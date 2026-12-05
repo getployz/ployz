@@ -143,11 +143,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1",
+      "id": "66b9e27c-d8d3-465b-a567-e013d5c66bc8",
       "lifecycle": "create",
       "name": "api",
       "restarts": [],
-      "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:node",
+      "row": "66b9e27c-d8d3-465b-a567-e013d5c66bc8:node",
       "settings": [
         {
           "after": "alpine:3.23.3",
@@ -155,7 +155,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "api.image",
-          "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:source"
+          "row": "66b9e27c-d8d3-465b-a567-e013d5c66bc8:source"
         },
         {
           "after": "sh -c 'echo api up; sleep 100000'",
@@ -163,7 +163,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "api.startCommand",
-          "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:startCommand"
+          "row": "66b9e27c-d8d3-465b-a567-e013d5c66bc8:startCommand"
         }
       ],
       "type": "service"
@@ -171,11 +171,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
+      "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:node",
+      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
       "settings": [
         {
           "after": "alpine:3.23.3",
@@ -183,7 +183,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.image",
-          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:source"
+          "row": "8b4343a1-39ee-459f-af24-09629169a2ac:source"
         },
         {
           "after": "sh -c 'echo started; while true; do echo tick; sleep 2; done'",
@@ -191,7 +191,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.startCommand",
-          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:startCommand"
+          "row": "8b4343a1-39ee-459f-af24-09629169a2ac:startCommand"
         },
         {
           "after": 2,
@@ -199,7 +199,7 @@ stdout:
           "canRestore": true,
           "kind": "update",
           "path": "web.replicas",
-          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:replicas"
+          "row": "8b4343a1-39ee-459f-af24-09629169a2ac:replicas"
         }
       ],
       "type": "service"
@@ -207,7 +207,7 @@ stdout:
   ],
   "decision": "allow",
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 6
@@ -246,8 +246,9 @@ Deploying #1 of shop/production
   web (depth 0): waiting 0/2 (pulling alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659)
   api (depth 0): pulling 0/1
   web (depth 0): pulling 0/2
-  web (depth 0): booting 0/2
   api (depth 0): booting 0/1
+  web (depth 0): booting 0/2
+  web (depth 0): switching 2/2
 Deployment #1 Live.
 Deployment #1 of shop/production
   api (depth 0): switched 1/1
@@ -283,87 +284,259 @@ TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; r
 ```
 web  1 variable added
 Add --show-signed to see every detail and the exact text your key signs.
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  booting 0/2  0.8s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  booting 0/2  0.4s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠙ web  booting 0/2  0.9s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠙ web  booting 0/2  0.5s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠹ web  booting 0/2  1.0s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠹ web  booting 0/2  0.6s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠸ web  booting 0/2  1.1s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠸ web  booting 0/2  0.7s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠼ web  booting 0/2  1.2s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠼ web  booting 0/2  0.8s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠴ web  booting 0/2  1.3s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠴ web  booting 0/2  0.9s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠦ web  booting 0/2  1.4s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠦ web  booting 0/2  1.0s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠧ web  booting 0/2  1.5s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠧ web  booting 0/2  1.1s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠇ web  booting 0/2  1.6s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠇ web  booting 0/2  1.2s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  booting 0/2  1.7s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  booting 0/2  1.3s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  booting 0/2  1.8s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  booting 0/2  1.4s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠙ web  booting 0/2  1.9s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠙ web  booting 0/2  1.5s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠹ web  booting 0/2  2.0s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠹ web  booting 0/2  1.6s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠸ web  booting 0/2  2.1s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠸ web  booting 0/2  1.7s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠼ web  booting 0/2  2.2s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠼ web  booting 0/2  1.8s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠴ web  booting 0/2  2.3s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠴ web  booting 0/2  1.9s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠦ web  booting 0/2  2.4s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠦ web  booting 0/2  2.0s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠧ web  booting 0/2  2.5s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠧ web  booting 0/2  2.1s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠇ web  booting 0/2  2.6s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠇ web  booting 0/2  2.2s
 
 
 
-Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  booting 0/2  2.7s
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  booting 0/2  2.3s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  switching 2/2  2.4s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  switching 2/2  2.5s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠙ web  switching 2/2  2.6s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠹ web  switching 2/2  2.7s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠸ web  switching 2/2  2.8s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠼ web  switching 2/2  2.9s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠴ web  switching 2/2  3.0s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠦ web  switching 2/2  3.1s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠧ web  switching 2/2  3.2s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠇ web  switching 2/2  3.3s
+
+
+
+Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠏ web  switching 2/2  3.4s
 
 
 
 Deployment #2 Live.
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
+
+
+
 Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
@@ -1687,30 +1860,35 @@ $ ployz deploy --yes --json --events /tmp/ployz-cap-home/events.ndjson
 
 stdout:
 ```
-{"at":"2026-12-05T05:49:01Z","event":"note","message":"api  1 variable added"}
-{"at":"2026-12-05T05:49:01Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
-{"at":"2026-12-05T05:49:01Z","event":"deployment","id":"199c7767-4e40-4f4a-9293-09adec123193","number":3,"state":"started"}
-{"at":"2026-12-05T05:49:01Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","environment":"shop/production","event":"plan","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","type":"service"}]}
-{"at":"2026-12-05T05:49:02Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"booting 0/1","service":"api"}
-{"at":"2026-12-05T05:49:02Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"unchanged","service":"web"}
-{"at":"2026-12-05T05:49:02Z","event":"note","message":"Deploying #3 of shop/production"}
-{"at":"2026-12-05T05:49:02Z","event":"note","message":"  api (depth 0): booting 0/1"}
-{"at":"2026-12-05T05:49:02Z","event":"note","message":"  web (depth 0): unchanged"}
-{"at":"2026-12-05T05:49:04Z","event":"note","message":"Deployment #3 Live."}
-{"at":"2026-12-05T05:49:04Z","event":"note","message":"Deployment #3 stopping_old"}
-{"at":"2026-12-05T05:49:04Z","event":"note","message":"  api (depth 0): switched 1/1"}
-{"at":"2026-12-05T05:49:04Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"switched 1/1","service":"api"}
-{"at":"2026-12-05T05:49:36Z","event":"note","message":"Deployment #3 of shop/production"}
-{"at":"2026-12-05T05:49:36Z","event":"note","message":"1 deployed · 1 unchanged · across 1 server"}
-{"admitted_at":1796449741,"admitted_by":null,"approved":[{"digest":"5f481179cfbba51420aa83e5b4f9c407ab1ea28a0e5016210a1c65ed025bc709","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"api","settings":["variables MODE=fast, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo api up; sleep 100000\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"ef35f5a0-e24b-45f6-893b-acc6df1aafa1\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"},{"digest":"832abae812ca2cf22c9c4b9139f102580c736e800e4b135636c8b30d958de658","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"web","settings":["variables GREETING=hello, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo started; while true; do echo tick; sleep 2; done\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"}],"builds":[],"ci":null,"ended_at":1796449744,"environment":{"id":"e8bb44c5-39e5-445f-90b7-970476f2bb93","name":"production","project":"shop","revision":8},"environment_id":"e8bb44c5-39e5-445f-90b7-970476f2bb93","held":false,"id":"199c7767-4e40-4f4a-9293-09adec123193","in_flight":false,"live_at":1796449744,"message":null,"namespace":"shop-production","next":"ployz deployment show 3","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"deployed","rows":[{"finished_at":1796449744,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":6},"state":"completed"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","server":"alpha","started_at":1796449742,"state":"completed"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"outcome":{"cause":[],"reason":null,"services":[{"result":"new","service":"api"}],"summary":{"completed":1,"type":"success"},"type":"executed"},"preview":{"dependencies":[],"depths":{"api":0,"web":0},"namespace":"shop-production","operations":[{"display_name":"api-eb545a2f9f7d","index":0,"machine_id":"eca3f4f59dcb41b5957b35286a13566d","machine_name":"alpha","operation":{"machine_id":"eca3f4f59dcb41b5957b35286a13566d","old_container_id":"6d5e289810b0457b5ae5a991269d0434229765773d4443b5dc25df643ca1d5a9","skip_health_monitor":false,"spec":{"configs":[],"container":{"cap_add":[],"cap_drop":[],"command":[],"config_mounts":[],"entrypoint":["sh","-c","echo api up; sleep 100000"],"environment":{},"extra_hosts":[],"healthcheck":{"state":"disabled"},"hostname":null,"image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","init":null,"labels":{"cloud.ployz.service.id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1"},"open_stdin":false,"pid_mode":null,"privileged":false,"pull_policy":"missing","resources":{"cpu_nanos":null,"device_reservations":[],"devices":[],"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"ulimits":{}},"restart":{"name":"unless-stopped"},"stop_signal":"SIGTERM","stop_timeout_secs":30,"sysctls":{},"tty":false,"user":null,"working_directory":null},"mode":{"mode":"replicated","replicas":1},"mounts":[],"name":"api","placement":{"constraints":["node.labels.region==default"]},"ports":[],"pre_deploy":null,"service_id":"e425b92a28414a60b1cefcdf5744efb1","update":{"monitor_millis":null,"order":"start_first"},"volumes":[]},"type":"replace_container"},"service_name":"api","status":{"type":"pending"}}],"placed_on":{"api":["eca3f4f59dcb41b5957b35286a13566d"],"web":["794b9aaad0d344c6a5eb43b50c148a7b","d3dfcbbd27c84a789f589eb8d618dcd5"]},"preserved_volumes":[],"prune_refusal":null,"storage":[],"volumes_to_create":[],"warnings":[],"would_remove":[]},"prune":true,"push":null,"remove":false,"rolls_back":[],"runner":"cli-1896025a-28bf-463e-b28e-5f6c793cd2b9","runtime_names":{"api":"api","web":"web"},"saved":3,"services":[],"ships":["web","api"],"started_at":1796449741,"status":"applied","steps":[{"ended_at":1796449741000,"name":"queued","started_at":1796449741000},{"ended_at":1796449742105,"name":"planning","started_at":1796449741862},{"ended_at":1796449742621,"name":"pulling_images","started_at":1796449742128},{"ended_at":1796449744081,"name":"starting","service":"api","started_at":1796449742621},{"ended_at":1796449744192,"name":"waiting_for_new_routes","service":"api","started_at":1796449744168},{"ended_at":1796449744177,"name":"switching_traffic","started_at":1796449744168},{"ended_at":1796449776777,"name":"stopping_old","service":"api","started_at":1796449744253},{"ended_at":1796449744411,"name":"checking_ingress","started_at":1796449744318},{"ended_at":1796449776785,"name":"recording","started_at":1796449776777}],"trace_id":"199c77674e404f4a929309adec123193","upload":null}
+{"at":"2026-12-05T06:07:50Z","event":"note","message":"api  1 variable added"}
+{"at":"2026-12-05T06:07:50Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
+{"at":"2026-12-05T06:07:51Z","event":"deployment","id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","number":3,"state":"started"}
+{"at":"2026-12-05T06:07:51Z","deployment":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","environment":"shop/production","event":"plan","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","type":"service"}]}
+{"at":"2026-12-05T06:07:52Z","deployment":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","event":"service","phase":"waiting","service":"api"}
+{"at":"2026-12-05T06:07:52Z","deployment":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","event":"service","phase":"unchanged","service":"web"}
+{"at":"2026-12-05T06:07:52Z","event":"note","message":"Deploying #3 of shop/production"}
+{"at":"2026-12-05T06:07:52Z","event":"note","message":"  api (depth 0): waiting"}
+{"at":"2026-12-05T06:07:52Z","event":"note","message":"  web (depth 0): unchanged"}
+{"at":"2026-12-05T06:07:53Z","event":"note","message":"  api (depth 0): booting 0/1"}
+{"at":"2026-12-05T06:07:53Z","deployment":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","event":"service","phase":"booting 0/1","service":"api"}
+{"at":"2026-12-05T06:07:55Z","event":"note","message":"Deployment #3 Live."}
+{"at":"2026-12-05T06:07:55Z","event":"note","message":"Deployment #3 cleaning up"}
+{"at":"2026-12-05T06:07:55Z","event":"note","message":"  api (depth 0): switched 1/1"}
+{"at":"2026-12-05T06:07:55Z","deployment":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","event":"service","phase":"switched 1/1","service":"api"}
+{"at":"2026-12-05T06:07:56Z","event":"note","message":"Deployment #3 stopping_old"}
+{"at":"2026-12-05T06:08:28Z","event":"note","message":"Deployment #3 of shop/production"}
+{"at":"2026-12-05T06:08:28Z","event":"note","message":"1 deployed · 1 unchanged · across 1 server"}
+{"admitted_at":1796450871,"admitted_by":null,"approved":[{"digest":"6ea030752fec64026c8d88e08131271b8708ba420b75af2af7b13c6235e14a19","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"api","settings":["variables MODE=fast, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo api up; sleep 100000\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"66b9e27c-d8d3-465b-a567-e013d5c66bc8\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"},{"digest":"19a35f49e9dd64e6a02169c159df7319d82ecd62cd4067479f84fa37cb3a7584","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"web","settings":["variables GREETING=hello, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo started; while true; do echo tick; sleep 2; done\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"8b4343a1-39ee-459f-af24-09629169a2ac\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"}],"builds":[],"ci":null,"ended_at":1796450876,"environment":{"id":"bd2d1817-9635-4ad1-85d5-b9658aabc6cf","name":"production","project":"shop","revision":8},"environment_id":"bd2d1817-9635-4ad1-85d5-b9658aabc6cf","held":false,"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","in_flight":false,"live_at":1796450875,"message":null,"namespace":"shop-production","next":"ployz deployment show 3","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"deployed","rows":[{"finished_at":1796450875,"history":[{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":1},"state":"pending"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":2},"phase":"starting","serving":false,"state":"running"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":6},"state":"completed"}],"machine_id":"a5c34610152840faa932bd5a5878ddb4","server":"gamma","started_at":1796450872,"state":"completed"}],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"outcome":{"cause":[],"reason":null,"services":[{"result":"new","service":"api"}],"summary":{"completed":1,"type":"success"},"type":"executed"},"preview":{"dependencies":[],"depths":{"api":0,"web":0},"namespace":"shop-production","operations":[{"display_name":"api-7c5332885658","index":0,"machine_id":"a5c34610152840faa932bd5a5878ddb4","machine_name":"gamma","operation":{"machine_id":"a5c34610152840faa932bd5a5878ddb4","old_container_id":"03b64a47d7201fd16b7748d811cf178824c76e8837aa13e6de037e3df949f272","skip_health_monitor":false,"spec":{"configs":[],"container":{"cap_add":[],"cap_drop":[],"command":[],"config_mounts":[],"entrypoint":["sh","-c","echo api up; sleep 100000"],"environment":{},"extra_hosts":[],"healthcheck":{"state":"disabled"},"hostname":null,"image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","init":null,"labels":{"cloud.ployz.service.id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8"},"open_stdin":false,"pid_mode":null,"privileged":false,"pull_policy":"missing","resources":{"cpu_nanos":null,"device_reservations":[],"devices":[],"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"ulimits":{}},"restart":{"name":"unless-stopped"},"stop_signal":"SIGTERM","stop_timeout_secs":30,"sysctls":{},"tty":false,"user":null,"working_directory":null},"mode":{"mode":"replicated","replicas":1},"mounts":[],"name":"api","placement":{"constraints":["node.labels.region==default"]},"ports":[],"pre_deploy":null,"service_id":"88186b88efb14e4a8566bddcac9c7da5","update":{"monitor_millis":null,"order":"start_first"},"volumes":[]},"type":"replace_container"},"service_name":"api","status":{"type":"pending"}}],"placed_on":{"api":["a5c34610152840faa932bd5a5878ddb4"],"web":["f73a7d5f15ed40db8cdb3b0766344083","fd7e32fc1b0e4c44af605bb3a25adacd"]},"preserved_volumes":[],"prune_refusal":null,"storage":[],"volumes_to_create":[],"warnings":[],"would_remove":[]},"prune":true,"push":null,"remove":false,"rolls_back":[],"runner":"cli-2f1f99de-c938-4382-b7cd-c6bf315badd4","runtime_names":{"api":"api","web":"web"},"saved":3,"services":[],"ships":["api","web"],"started_at":1796450871,"status":"applied","steps":[{"ended_at":1796450871000,"name":"queued","started_at":1796450871000},{"ended_at":1796450872337,"name":"planning","started_at":1796450871734},{"ended_at":1796450872969,"name":"pulling_images","started_at":1796450872428},{"ended_at":1796450875271,"name":"starting","service":"api","started_at":1796450872969},{"ended_at":1796450875630,"name":"waiting_for_new_routes","service":"api","started_at":1796450875520},{"ended_at":1796450875590,"name":"switching_traffic","started_at":1796450875520},{"ended_at":1796450908460,"name":"stopping_old","service":"api","started_at":1796450875742},{"ended_at":1796450876294,"name":"checking_ingress","started_at":1796450876038},{"ended_at":1796450908511,"name":"recording","started_at":1796450908461}],"trace_id":"f4280f643f104b39b31b2f2cca6db80c","upload":null}
 ```
 
 ### deploy --events NDJSON (first 15 lines)
 
 ```
-{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"pending","rows":[],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"pending","rows":[],"type":"service"}],"number":3,"status":"queued","type":"deployment"}
-{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","phase":"creating_container","server":"alpha","serving":false,"started_at":1796449742,"state":"running"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
-{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"deployed","rows":[{"finished_at":1796449744,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":6},"state":"completed"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","server":"alpha","started_at":1796449742,"state":"completed"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"applied","type":"deployment"}
+{"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"pending","rows":[],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"pending","rows":[],"type":"service"}],"number":3,"status":"queued","type":"deployment"}
+{"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"pending","rows":[],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
+{"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":1},"state":"pending"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":2},"phase":"starting","serving":false,"state":"running"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":3},"phase":"creating_container","serving":false,"state":"running"}],"machine_id":"a5c34610152840faa932bd5a5878ddb4","phase":"creating_container","server":"gamma","serving":false,"started_at":1796450872,"state":"running"}],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
+{"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":1},"state":"pending"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":2},"phase":"starting","serving":false,"state":"running"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":4},"phase":"waiting_for_switch","serving":false,"state":"running"}],"machine_id":"a5c34610152840faa932bd5a5878ddb4","server":"gamma","started_at":1796450872,"state":"completed"}],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
+{"id":"f4280f64-3f10-4b39-b31b-2f2cca6db80c","nodes":[{"id":"66b9e27c-d8d3-465b-a567-e013d5c66bc8","name":"api","outcome":"deployed","rows":[{"finished_at":1796450875,"history":[{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":1},"state":"pending"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":2},"phase":"starting","serving":false,"state":"running"},{"at":1796450872,"marks":{"f05165977790432c8e906fcd6557b4f2":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796450875,"marks":{"f05165977790432c8e906fcd6557b4f2":6},"state":"completed"}],"machine_id":"a5c34610152840faa932bd5a5878ddb4","server":"gamma","started_at":1796450872,"state":"completed"}],"type":"service"},{"id":"8b4343a1-39ee-459f-af24-09629169a2ac","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"applied","type":"deployment"}
 ```
 
 ### deploy with nothing staged
@@ -1767,13 +1945,13 @@ stdout:
 {
   "deployments": [
     {
-      "admitted_at": 1796449780,
+      "admitted_at": 1796450915,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796449780,
-      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+      "ended_at": 1796450917,
+      "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
       "held": false,
-      "id": "dfe780b5-ea0e-4aba-973c-08e890b7771b",
+      "id": "026817d8-6fae-4a26-be5b-901d6c4a101e",
       "in_flight": false,
       "message": null,
       "number": 5,
@@ -1790,25 +1968,25 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-31d9683e-9373-4f85-8dba-5117cd168922",
+      "runner": "cli-ada49296-a683-4c30-a661-887a6c9b09a2",
       "saved": 3,
       "services": [],
       "ships": [
-        "web",
-        "api"
+        "api",
+        "web"
       ],
-      "started_at": 1796449780,
+      "started_at": 1796450915,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796449778,
+      "admitted_at": 1796450911,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796449779,
-      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+      "ended_at": 1796450912,
+      "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
       "held": false,
-      "id": "6fa8ef7b-20c8-4a47-afee-7b66ac5f0ae2",
+      "id": "9c8cc02b-f11e-40e7-94ef-ebd0e7eaa21e",
       "in_flight": false,
       "message": null,
       "number": 4,
@@ -1825,27 +2003,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-d2825b17-71b6-41b1-8302-df013b3f2a9c",
+      "runner": "cli-6bcc7e6d-c9dc-444b-9ba5-4c85e6e39438",
       "saved": 3,
       "services": [],
       "ships": [
-        "web",
-        "api"
+        "api",
+        "web"
       ],
-      "started_at": 1796449778,
+      "started_at": 1796450911,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796449741,
+      "admitted_at": 1796450871,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796449744,
-      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+      "ended_at": 1796450876,
+      "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
       "held": false,
-      "id": "199c7767-4e40-4f4a-9293-09adec123193",
+      "id": "f4280f64-3f10-4b39-b31b-2f2cca6db80c",
       "in_flight": false,
-      "live_at": 1796449744,
+      "live_at": 1796450875,
       "message": null,
       "number": 3,
       "outcome": {
@@ -1866,27 +2044,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-1896025a-28bf-463e-b28e-5f6c793cd2b9",
+      "runner": "cli-2f1f99de-c938-4382-b7cd-c6bf315badd4",
       "saved": 3,
       "services": [],
       "ships": [
-        "web",
-        "api"
+        "api",
+        "web"
       ],
-      "started_at": 1796449741,
+      "started_at": 1796450871,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796449704,
+      "admitted_at": 1796450827,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796449707,
-      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+      "ended_at": 1796450830,
+      "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
       "held": false,
-      "id": "d2703bc8-c184-413e-b99e-a2cc10c1847e",
+      "id": "0a1a2e2b-d20a-4a69-b671-4bb7bd3df8c4",
       "in_flight": false,
-      "live_at": 1796449707,
+      "live_at": 1796450830,
       "message": "greeting",
       "number": 2,
       "outcome": {
@@ -1907,27 +2085,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-f3abc0dd-5d1e-46a8-be7e-baee48104eba",
+      "runner": "cli-b516eec7-7ea5-4874-85e9-ae51c8953eb7",
       "saved": 2,
       "services": [],
       "ships": [
-        "web",
-        "api"
+        "api",
+        "web"
       ],
-      "started_at": 1796449704,
+      "started_at": 1796450827,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796449697,
+      "admitted_at": 1796450818,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796449703,
-      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+      "ended_at": 1796450825,
+      "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
       "held": false,
-      "id": "d9546b65-dce3-44df-9933-dd2a8bbe9f03",
+      "id": "0deff43d-0528-4e5e-9083-31724e569a85",
       "in_flight": false,
-      "live_at": 1796449703,
+      "live_at": 1796450824,
       "message": "first deploy",
       "number": 1,
       "outcome": {
@@ -1936,11 +2114,11 @@ stdout:
         "services": [
           {
             "result": "new",
-            "service": "web"
+            "service": "api"
           },
           {
             "result": "new",
-            "service": "api"
+            "service": "web"
           }
         ],
         "summary": {
@@ -1952,33 +2130,33 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-edd4b450-d028-4bd6-9f56-5a3e73679cff",
+      "runner": "cli-2eff7353-6c14-44dd-a723-f6dff568176b",
       "saved": 1,
       "services": [],
       "ships": [
-        "web",
-        "api"
+        "api",
+        "web"
       ],
-      "started_at": 1796449697,
+      "started_at": 1796450818,
       "status": "applied",
       "upload": null
     }
   ],
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 8
   },
   "in_flight": [],
   "latest": {
-    "admitted_at": 1796449780,
+    "admitted_at": 1796450915,
     "admitted_by": null,
     "ci": null,
-    "ended_at": 1796449780,
-    "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "ended_at": 1796450917,
+    "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "held": false,
-    "id": "dfe780b5-ea0e-4aba-973c-08e890b7771b",
+    "id": "026817d8-6fae-4a26-be5b-901d6c4a101e",
     "in_flight": false,
     "message": null,
     "number": 5,
@@ -1995,14 +2173,14 @@ stdout:
     "prune": true,
     "push": null,
     "remove": false,
-    "runner": "cli-31d9683e-9373-4f85-8dba-5117cd168922",
+    "runner": "cli-ada49296-a683-4c30-a661-887a6c9b09a2",
     "saved": 3,
     "services": [],
     "ships": [
-      "web",
-      "api"
+      "api",
+      "web"
     ],
-    "started_at": 1796449780,
+    "started_at": 1796450915,
     "status": "applied",
     "upload": null
   },
@@ -2013,270 +2191,270 @@ stdout:
 ### deployment show
 
 ```console
-$ ployz deployment show d9546b65-dce3-44df-9933-dd2a8bbe9f03
+$ ployz deployment show 0deff43d-0528-4e5e-9083-31724e569a85
 # exit 0
 ```
 
 stdout:
 ```
 Deployment #1 of shop/production: applied
-  Live at 2026-12-05T05:48:23+00:00
-  web: serves its new copies
+  Live at 2026-12-05T06:07:04+00:00
   api: serves its new copies
+  web: serves its new copies
   api: deployed
   web: deployed
   Steps:
     queued                      +0ms      0ms
-    planning                    +367ms    182ms
-    pulling_images              +563ms    3.9s
-    starting web                +4.3s     1.5s
-    starting api                +4.5s     1.4s
-    waiting_for_new_routes web  +5.9s     0ms
-    waiting_for_switch web      +5.9s     148ms
-    waiting_for_new_routes api  +6.0s     0ms
-    switching_traffic           +6.0s     12ms
-    recording                   +6.0s     174ms
-    checking_ingress            +6.1s     81ms
+    planning                    +813ms    188ms
+    pulling_images              +1.0s     4.2s
+    starting web                +5.2s     1.6s
+    starting api                +5.2s     1.6s
+    waiting_for_new_routes web  +6.9s     0ms
+    waiting_for_switch web      +6.9s     90ms
+    waiting_for_new_routes api  +7.0s     0ms
+    switching_traffic           +7.0s     16ms
+    recording                   +7.0s     436ms
+    checking_ingress            +7.3s     91ms
 ```
 
 ### deployment show --json
 
 ```console
-$ ployz deployment show d9546b65-dce3-44df-9933-dd2a8bbe9f03 --json
+$ ployz deployment show 0deff43d-0528-4e5e-9083-31724e569a85 --json
 # exit 0
 ```
 
 stdout:
 ```
 {
-  "admitted_at": 1796449697,
+  "admitted_at": 1796450818,
   "admitted_by": null,
   "builds": [],
   "ci": null,
-  "ended_at": 1796449703,
+  "ended_at": 1796450825,
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 8
   },
-  "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+  "environment_id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
   "held": false,
-  "id": "d9546b65-dce3-44df-9933-dd2a8bbe9f03",
+  "id": "0deff43d-0528-4e5e-9083-31724e569a85",
   "in_flight": false,
-  "live_at": 1796449703,
+  "live_at": 1796450824,
   "message": "first deploy",
   "namespace": "shop-production",
   "nodes": [
     {
-      "id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1",
+      "id": "66b9e27c-d8d3-465b-a567-e013d5c66bc8",
       "name": "api",
       "outcome": "deployed",
       "rows": [
         {
-          "finished_at": 1796449703,
+          "finished_at": 1796450824,
           "history": [
             {
-              "at": 1796449697,
+              "at": 1796450819,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 1
+                "5743701393cd4e85aab29901126c96c7": 1
               },
               "state": "pending"
             },
             {
-              "at": 1796449699,
+              "at": 1796450820,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 6
+                "5743701393cd4e85aab29901126c96c7": 4
               },
               "phase": "pulling_image",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 13
+                "5743701393cd4e85aab29901126c96c7": 13
               },
               "state": "pending"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 14
+                "5743701393cd4e85aab29901126c96c7": 14
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 15
+                "5743701393cd4e85aab29901126c96c7": 15
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449702,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 18
+                "5743701393cd4e85aab29901126c96c7": 18
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449703,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 19
+                "5743701393cd4e85aab29901126c96c7": 19
               },
               "state": "completed"
             }
           ],
-          "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
-          "server": "alpha",
-          "started_at": 1796449699,
+          "machine_id": "a5c34610152840faa932bd5a5878ddb4",
+          "server": "gamma",
+          "started_at": 1796450820,
           "state": "completed"
         }
       ],
       "type": "service"
     },
     {
-      "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
+      "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
       "name": "web",
       "outcome": "deployed",
       "rows": [
         {
-          "finished_at": 1796449703,
+          "finished_at": 1796450824,
           "history": [
             {
-              "at": 1796449697,
+              "at": 1796450819,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 2
+                "5743701393cd4e85aab29901126c96c7": 2
               },
               "state": "pending"
             },
             {
-              "at": 1796449699,
+              "at": 1796450820,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 5
+                "5743701393cd4e85aab29901126c96c7": 6
               },
               "phase": "pulling_image",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 7
+                "5743701393cd4e85aab29901126c96c7": 7
               },
               "state": "pending"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 8
+                "5743701393cd4e85aab29901126c96c7": 8
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 9
+                "5743701393cd4e85aab29901126c96c7": 9
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449702,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 16
+                "5743701393cd4e85aab29901126c96c7": 16
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449703,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 20
+                "5743701393cd4e85aab29901126c96c7": 20
               },
               "state": "completed"
             }
           ],
-          "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
-          "server": "beta",
-          "started_at": 1796449699,
+          "machine_id": "f73a7d5f15ed40db8cdb3b0766344083",
+          "server": "alpha",
+          "started_at": 1796450820,
           "state": "completed"
         },
         {
-          "finished_at": 1796449703,
+          "finished_at": 1796450824,
           "history": [
             {
-              "at": 1796449697,
+              "at": 1796450819,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 3
+                "5743701393cd4e85aab29901126c96c7": 3
               },
               "state": "pending"
             },
             {
-              "at": 1796449698,
+              "at": 1796450820,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 4
+                "5743701393cd4e85aab29901126c96c7": 5
               },
               "phase": "pulling_image",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 10
+                "5743701393cd4e85aab29901126c96c7": 10
               },
               "state": "pending"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 11
+                "5743701393cd4e85aab29901126c96c7": 11
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449701,
+              "at": 1796450823,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 12
+                "5743701393cd4e85aab29901126c96c7": 12
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449702,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 17
+                "5743701393cd4e85aab29901126c96c7": 17
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796449703,
+              "at": 1796450824,
               "marks": {
-                "7b45cdd5b77545628762b21141126fc6": 21
+                "5743701393cd4e85aab29901126c96c7": 21
               },
               "state": "completed"
             }
           ],
-          "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
-          "server": "gamma",
-          "started_at": 1796449698,
+          "machine_id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+          "server": "beta",
+          "started_at": 1796450820,
           "state": "completed"
         }
       ],
@@ -2290,11 +2468,11 @@ stdout:
     "services": [
       {
         "result": "new",
-        "service": "web"
+        "service": "api"
       },
       {
         "result": "new",
-        "service": "api"
+        "service": "web"
       }
     ],
     "summary": {
@@ -2314,172 +2492,10 @@ stdout:
       {
         "display_name": null,
         "index": 0,
-        "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
-        "machine_name": "beta",
-        "operation": {
-          "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
-          "skip_health_monitor": false,
-          "spec": {
-            "configs": [],
-            "container": {
-              "cap_add": [],
-              "cap_drop": [],
-              "command": [],
-              "config_mounts": [],
-              "entrypoint": [
-                "sh",
-                "-c",
-                "echo started; while true; do echo tick; sleep 2; done"
-              ],
-              "environment": {},
-              "extra_hosts": [],
-              "healthcheck": {
-                "state": "disabled"
-              },
-              "hostname": null,
-              "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
-              "init": null,
-              "labels": {
-                "cloud.ployz.service.id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9"
-              },
-              "open_stdin": false,
-              "pid_mode": null,
-              "privileged": false,
-              "pull_policy": "missing",
-              "resources": {
-                "cpu_nanos": null,
-                "device_reservations": [],
-                "devices": [],
-                "memory_bytes": null,
-                "memory_reservation_bytes": null,
-                "shared_memory_bytes": null,
-                "ulimits": {}
-              },
-              "restart": {
-                "name": "unless-stopped"
-              },
-              "stop_signal": "SIGTERM",
-              "stop_timeout_secs": 30,
-              "sysctls": {},
-              "tty": false,
-              "user": null,
-              "working_directory": null
-            },
-            "mode": {
-              "mode": "replicated",
-              "replicas": 2
-            },
-            "mounts": [],
-            "name": "web",
-            "placement": {
-              "constraints": [
-                "node.labels.region==default"
-              ]
-            },
-            "ports": [],
-            "pre_deploy": null,
-            "service_id": "7fb555232b9d415699491b971451be17",
-            "update": {
-              "monitor_millis": null,
-              "order": "start_first"
-            },
-            "volumes": []
-          },
-          "type": "run_container"
-        },
-        "service_name": "web",
-        "status": {
-          "type": "pending"
-        }
-      },
-      {
-        "display_name": null,
-        "index": 1,
-        "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
+        "machine_id": "a5c34610152840faa932bd5a5878ddb4",
         "machine_name": "gamma",
         "operation": {
-          "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
-          "skip_health_monitor": false,
-          "spec": {
-            "configs": [],
-            "container": {
-              "cap_add": [],
-              "cap_drop": [],
-              "command": [],
-              "config_mounts": [],
-              "entrypoint": [
-                "sh",
-                "-c",
-                "echo started; while true; do echo tick; sleep 2; done"
-              ],
-              "environment": {},
-              "extra_hosts": [],
-              "healthcheck": {
-                "state": "disabled"
-              },
-              "hostname": null,
-              "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
-              "init": null,
-              "labels": {
-                "cloud.ployz.service.id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9"
-              },
-              "open_stdin": false,
-              "pid_mode": null,
-              "privileged": false,
-              "pull_policy": "missing",
-              "resources": {
-                "cpu_nanos": null,
-                "device_reservations": [],
-                "devices": [],
-                "memory_bytes": null,
-                "memory_reservation_bytes": null,
-                "shared_memory_bytes": null,
-                "ulimits": {}
-              },
-              "restart": {
-                "name": "unless-stopped"
-              },
-              "stop_signal": "SIGTERM",
-              "stop_timeout_secs": 30,
-              "sysctls": {},
-              "tty": false,
-              "user": null,
-              "working_directory": null
-            },
-            "mode": {
-              "mode": "replicated",
-              "replicas": 2
-            },
-            "mounts": [],
-            "name": "web",
-            "placement": {
-              "constraints": [
-                "node.labels.region==default"
-              ]
-            },
-            "ports": [],
-            "pre_deploy": null,
-            "service_id": "7fb555232b9d415699491b971451be17",
-            "update": {
-              "monitor_millis": null,
-              "order": "start_first"
-            },
-            "volumes": []
-          },
-          "type": "run_container"
-        },
-        "service_name": "web",
-        "status": {
-          "type": "pending"
-        }
-      },
-      {
-        "display_name": null,
-        "index": 2,
-        "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
-        "machine_name": "alpha",
-        "operation": {
-          "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
+          "machine_id": "a5c34610152840faa932bd5a5878ddb4",
           "skip_health_monitor": false,
           "spec": {
             "configs": [],
@@ -2502,7 +2518,7 @@ stdout:
               "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
               "init": null,
               "labels": {
-                "cloud.ployz.service.id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1"
+                "cloud.ployz.service.id": "66b9e27c-d8d3-465b-a567-e013d5c66bc8"
               },
               "open_stdin": false,
               "pid_mode": null,
@@ -2540,7 +2556,7 @@ stdout:
             },
             "ports": [],
             "pre_deploy": null,
-            "service_id": "e425b92a28414a60b1cefcdf5744efb1",
+            "service_id": "88186b88efb14e4a8566bddcac9c7da5",
             "update": {
               "monitor_millis": null,
               "order": "start_first"
@@ -2553,15 +2569,177 @@ stdout:
         "status": {
           "type": "pending"
         }
+      },
+      {
+        "display_name": null,
+        "index": 1,
+        "machine_id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+        "machine_name": "beta",
+        "operation": {
+          "machine_id": "fd7e32fc1b0e4c44af605bb3a25adacd",
+          "skip_health_monitor": false,
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [
+                "sh",
+                "-c",
+                "echo started; while true; do echo tick; sleep 2; done"
+              ],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": {
+                "state": "disabled"
+              },
+              "hostname": null,
+              "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
+              "init": null,
+              "labels": {
+                "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac"
+              },
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_signal": "SIGTERM",
+              "stop_timeout_secs": 30,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "web",
+            "placement": {
+              "constraints": [
+                "node.labels.region==default"
+              ]
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "service_id": "abe3af9a63cd4f7a982e1003532de074",
+            "update": {
+              "monitor_millis": null,
+              "order": "start_first"
+            },
+            "volumes": []
+          },
+          "type": "run_container"
+        },
+        "service_name": "web",
+        "status": {
+          "type": "pending"
+        }
+      },
+      {
+        "display_name": null,
+        "index": 2,
+        "machine_id": "f73a7d5f15ed40db8cdb3b0766344083",
+        "machine_name": "alpha",
+        "operation": {
+          "machine_id": "f73a7d5f15ed40db8cdb3b0766344083",
+          "skip_health_monitor": false,
+          "spec": {
+            "configs": [],
+            "container": {
+              "cap_add": [],
+              "cap_drop": [],
+              "command": [],
+              "config_mounts": [],
+              "entrypoint": [
+                "sh",
+                "-c",
+                "echo started; while true; do echo tick; sleep 2; done"
+              ],
+              "environment": {},
+              "extra_hosts": [],
+              "healthcheck": {
+                "state": "disabled"
+              },
+              "hostname": null,
+              "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
+              "init": null,
+              "labels": {
+                "cloud.ployz.service.id": "8b4343a1-39ee-459f-af24-09629169a2ac"
+              },
+              "open_stdin": false,
+              "pid_mode": null,
+              "privileged": false,
+              "pull_policy": "missing",
+              "resources": {
+                "cpu_nanos": null,
+                "device_reservations": [],
+                "devices": [],
+                "memory_bytes": null,
+                "memory_reservation_bytes": null,
+                "shared_memory_bytes": null,
+                "ulimits": {}
+              },
+              "restart": {
+                "name": "unless-stopped"
+              },
+              "stop_signal": "SIGTERM",
+              "stop_timeout_secs": 30,
+              "sysctls": {},
+              "tty": false,
+              "user": null,
+              "working_directory": null
+            },
+            "mode": {
+              "mode": "replicated",
+              "replicas": 2
+            },
+            "mounts": [],
+            "name": "web",
+            "placement": {
+              "constraints": [
+                "node.labels.region==default"
+              ]
+            },
+            "ports": [],
+            "pre_deploy": null,
+            "service_id": "abe3af9a63cd4f7a982e1003532de074",
+            "update": {
+              "monitor_millis": null,
+              "order": "start_first"
+            },
+            "volumes": []
+          },
+          "type": "run_container"
+        },
+        "service_name": "web",
+        "status": {
+          "type": "pending"
+        }
       }
     ],
     "placed_on": {
       "api": [
-        "eca3f4f59dcb41b5957b35286a13566d"
+        "a5c34610152840faa932bd5a5878ddb4"
       ],
       "web": [
-        "794b9aaad0d344c6a5eb43b50c148a7b",
-        "d3dfcbbd27c84a789f589eb8d618dcd5"
+        "f73a7d5f15ed40db8cdb3b0766344083",
+        "fd7e32fc1b0e4c44af605bb3a25adacd"
       ]
     },
     "preserved_volumes": [],
@@ -2580,7 +2758,7 @@ stdout:
     4,
     5
   ],
-  "runner": "cli-edd4b450-d028-4bd6-9f56-5a3e73679cff",
+  "runner": "cli-2eff7353-6c14-44dd-a723-f6dff568176b",
   "runtime_names": {
     "api": "api",
     "web": "web"
@@ -2588,74 +2766,74 @@ stdout:
   "saved": 1,
   "services": [],
   "ships": [
-    "web",
-    "api"
+    "api",
+    "web"
   ],
-  "started_at": 1796449697,
+  "started_at": 1796450818,
   "status": "applied",
   "steps": [
     {
-      "ended_at": 1796449697000,
+      "ended_at": 1796450818000,
       "name": "queued",
-      "started_at": 1796449697000
+      "started_at": 1796450818000
     },
     {
-      "ended_at": 1796449697549,
+      "ended_at": 1796450819001,
       "name": "planning",
-      "started_at": 1796449697367
+      "started_at": 1796450818813
     },
     {
-      "ended_at": 1796449701502,
+      "ended_at": 1796450823238,
       "name": "pulling_images",
-      "started_at": 1796449697563
+      "started_at": 1796450819028
     },
     {
-      "ended_at": 1796449702770,
+      "ended_at": 1796450824749,
       "name": "starting",
       "service": "web",
-      "started_at": 1796449701274
+      "started_at": 1796450823166
     },
     {
-      "ended_at": 1796449702910,
+      "ended_at": 1796450824818,
       "name": "starting",
       "service": "api",
-      "started_at": 1796449701502
+      "started_at": 1796450823238
     },
     {
-      "ended_at": 1796449702884,
+      "ended_at": 1796450824881,
       "name": "waiting_for_new_routes",
       "service": "web",
-      "started_at": 1796449702884
+      "started_at": 1796450824881
     },
     {
-      "ended_at": 1796449703032,
+      "ended_at": 1796450824971,
       "name": "waiting_for_switch",
       "service": "web",
-      "started_at": 1796449702884
+      "started_at": 1796450824881
     },
     {
-      "ended_at": 1796449703020,
+      "ended_at": 1796450824954,
       "name": "waiting_for_new_routes",
       "service": "api",
-      "started_at": 1796449703020
+      "started_at": 1796450824954
     },
     {
-      "ended_at": 1796449703032,
+      "ended_at": 1796450824970,
       "name": "switching_traffic",
-      "started_at": 1796449703020
+      "started_at": 1796450824954
     },
     {
-      "ended_at": 1796449703207,
+      "ended_at": 1796450825409,
       "name": "recording",
-      "started_at": 1796449703033
+      "started_at": 1796450824973
     },
     {
-      "ended_at": 1796449703179,
+      "ended_at": 1796450825376,
       "name": "checking_ingress",
-      "started_at": 1796449703098
+      "started_at": 1796450825285
     }
   ],
-  "trace_id": "d9546b65dce344df9933dd2a8bbe9f03",
+  "trace_id": "0deff43d05284e5e908331724e569a85",
   "upload": null
 }
 ```

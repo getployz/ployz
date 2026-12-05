@@ -35,17 +35,17 @@ web       web           image    -
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
-  "lineage": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
+  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:node",
+  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
   "settings": [
     {
       "apply": "staged",
@@ -153,7 +153,7 @@ web       web           image    -
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:variables.GREETING",
+      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
       "value": "hello"
     },
     {

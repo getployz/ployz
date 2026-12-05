@@ -61,17 +61,17 @@ stdout:
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
-  "lineage": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
+  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:node",
+  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
   "settings": [
     {
       "apply": "staged",
@@ -179,7 +179,7 @@ stdout:
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:variables.GREETING",
+      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
       "value": "hello"
     },
     {
@@ -216,7 +216,7 @@ $ ployz service stop api
 
 stdout:
 ```
-Stopped shop-production/api on alpha.
+Stopped shop-production/api on gamma.
 ```
 
 ### service start
@@ -228,7 +228,7 @@ $ ployz service start api
 
 stdout:
 ```
-Started shop-production/api on alpha.
+Started shop-production/api on gamma.
 ```
 
 ### service restart
@@ -240,7 +240,7 @@ $ ployz service restart web
 
 stdout:
 ```
-Restarted shop-production/web on gamma.
+Restarted shop-production/web on alpha.
 Restarted shop-production/web on beta.
 ```
 
@@ -258,14 +258,14 @@ stdout:
   "containers": [
     {
       "action": "restart",
-      "container_id": "26834982ccfc875e299d9340923b91d29e025489b533cb22bf627aa1ea3698e4",
-      "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
+      "container_id": "5e74cad829a75071b1ff813a67fcfafeac7a42c44d1e52a7ee4b6d88587e821c",
+      "machine_id": "a5c34610152840faa932bd5a5878ddb4",
       "service": "shop-production/api"
     }
   ],
   "failures": [],
   "notes": [
-    "Restarted shop-production/api on alpha."
+    "Restarted shop-production/api on gamma."
   ],
   "omitted": [],
   "untouched": []
@@ -293,7 +293,7 @@ $ ployz service port-forward web 0:80
 
 stdout:
 ```
-Forwarding 127.0.0.1:36125 to shop-production/web (web-ca44b0fc5819) port 80.
+Forwarding 127.0.0.1:45525 to shop-production/web (web-3b18a8ccf20d) port 80.
 ```
 
 stderr:
@@ -306,7 +306,7 @@ Ctrl-C stops it.
 
 stdout:
 ```
-{"container":"55ebc5017b898c7cae186aaeeeaf4b8a347be074fcbdbc863faf3fe12359190e","local":"127.0.0.1:39429","remote":"10.210.2.4:80","service":"shop-production/web"}
+{"container":"b41ee576a7778eda00ba91ad630af3f3e3bd9d92c28b100d349a04b4537be9be","local":"127.0.0.1:41949","remote":"10.210.1.4:80","service":"shop-production/web"}
 ```
 
 stderr:

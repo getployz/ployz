@@ -41,7 +41,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -52,7 +52,7 @@ stdout:
     "api.mounts.cache"
   ],
   "volume": {
-    "id": "1060a020-3944-4e6d-bb92-7723b4c71c92",
+    "id": "cb37d15c-9941-4a45-ab2b-fcfb7dc50a72",
     "name": "cache",
     "shared_writes": false,
     "storage": {
@@ -113,7 +113,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -123,7 +123,7 @@ stdout:
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "1060a020-3944-4e6d-bb92-7723b4c71c92",
+      "id": "cb37d15c-9941-4a45-ab2b-fcfb7dc50a72",
       "mounts": [
         {
           "path": "/cache",
@@ -142,7 +142,7 @@ stdout:
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
+      "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
       "mounts": [
         {
           "path": "/data",
@@ -192,13 +192,13 @@ stdout:
   "change": "create",
   "deployed": false,
   "environment": {
-    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
-  "id": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
-  "lineage": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
+  "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
+  "lineage": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
   "mounts": [
     {
       "path": "/data",
@@ -291,17 +291,19 @@ stderr:
 api  Volume store uses existing data, Placement changed, 1 other setting changed
 Add --show-signed to see every detail and the exact text your key signs.
 Needs your yes:
-  api: mounts Docker volume data at /data, read-write: data made as data, 5 Dec 05:52 UTC, today (Ployz Cloud calls it store), that no server lists a container using
+  api: mounts Docker volume data at /data, read-write: data made as data, 5 Dec 06:11 UTC, today (Ployz Cloud calls it store), that no server lists a container using
 Deploying #8 of shop/production
-  api (depth 0): stopping old 0/1
+  api (depth 0): waiting 0/1 (pulling alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659)
   web (depth 0): unchanged
   Volume store: pending
-  api (depth 0): stopping old 0/1 · waiting on alpha · stopping
+  api (depth 0): stopping old 0/1
+  api (depth 0): stopping old 0/1 · waiting on gamma · stopping
   api (depth 0): booting 0/1
 Deployment #8 Live.
-Deployment #8 of shop/production
+Deployment #8 stopping_old
   api (depth 0): switched 1/1
   Volume store: completed
+Deployment #8 of shop/production
 ──────────────────────────────────────────
 2 deployed · 1 unchanged · across 1 server
 ```
@@ -361,9 +363,9 @@ $ ployz deploy --json
 
 stdout:
 ```
-{"at":"2026-12-05T05:52:59Z","event":"note","message":"api  Placement changed, 3 other settings changed"}
-{"at":"2026-12-05T05:52:59Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
-{"error":{"cause":[],"code":"confirmation_required","details":{"accept":["store"],"asked":"Delete the data of store?","does":["This deletes the data of store. Accept each by name"],"retry":"ployz --json deploy --yes","version":"17:5:0.8:fbe18d369a36957e","volumes":[{"deletes":[{"machine_id":"eca3f4f59dcb41b5957b35286a13566d","name":"shop-production_vol-a82f6e2c-fdd4-402c-9545-ec584b0844a7"}],"docker_volume":"shop-production_vol-a82f6e2c-fdd4-402c-9545-ec584b0844a7","id":"a82f6e2c-fdd4-402c-9545-ec584b0844a7","name":"store"}]},"message":"Delete the data of store needs your yes, and nothing prompts under --json. Nothing deleted."}}
+{"at":"2026-12-05T06:12:28Z","event":"note","message":"api  Placement changed, 3 other settings changed"}
+{"at":"2026-12-05T06:12:28Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
+{"error":{"cause":[],"code":"confirmation_required","details":{"accept":["store"],"asked":"Delete the data of store?","does":["This deletes the data of store. Accept each by name"],"retry":"ployz --json deploy --yes","version":"17:5:0.8:096e03712fb21206","volumes":[{"deletes":[{"machine_id":"a5c34610152840faa932bd5a5878ddb4","name":"shop-production_vol-9b7cd2ed-9493-4049-af47-532a1e3f48d5"}],"docker_volume":"shop-production_vol-9b7cd2ed-9493-4049-af47-532a1e3f48d5","id":"9b7cd2ed-9493-4049-af47-532a1e3f48d5","name":"store"}]},"message":"Delete the data of store needs your yes, and nothing prompts under --json. Nothing deleted."}}
 ```
 
 ### volume inspect unknown
