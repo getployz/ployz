@@ -229,6 +229,7 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
                 slot: ask.slot,
                 from: ManagementAddress(address),
                 upto: ask.upto,
+                stamp: ask.stamp,
             },
         )
         .await;

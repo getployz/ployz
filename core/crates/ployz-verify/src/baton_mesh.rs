@@ -865,6 +865,7 @@ impl Model for BatonMesh {
                         machine: skipped,
                         number,
                     },
+                    before: Vec::new(),
                     volumes: vec![Mount {
                         volume: target,
                         point: Some(point),

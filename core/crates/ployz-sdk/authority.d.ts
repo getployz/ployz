@@ -7,6 +7,11 @@ export type {
   AutoDeployRule,
   BuildPolicy,
   CommitApproval,
+  ConfirmationDraft,
+  ConfirmationStep,
+  ConfirmationTerms,
+  ConfirmedMirror,
+  ConfirmedVolume,
   CopyDraft,
   CopyTerms,
   GithubSource,
@@ -32,8 +37,10 @@ export type {
   RuleSource,
   RuleSummary,
   RuleTerms,
+  ServiceBirth,
   Signed,
   SignerKey,
+  SkippedHolder,
   SourceNeed,
   SourceSummary,
   StepDigest,
@@ -51,6 +58,8 @@ export type {
 import type {
   ClientSealedValue,
   CommitApproval,
+  ConfirmationDraft,
+  ConfirmationTerms,
   CopyDraft,
   CopyTerms,
   HeldContainer,
@@ -132,6 +141,15 @@ export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { o
  * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
  */
 export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
+
+/**
+ * A start of `terms.service` on `terms.target` past `terms.skipped`, a Server that holds its Baton and can't answer, as the
+ * one step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the target is handed with it. Each of `terms.volumes` starts at its
+ * point; one with `mirror` lands from that Mirror on the target first. Writes after each point may be lost. Throws an Error
+ * for malformed terms.
+ */
+export function confirmationStep(terms: ConfirmationTerms): ConfirmationDraft;
 
 /**
  * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one

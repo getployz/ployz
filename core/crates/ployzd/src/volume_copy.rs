@@ -279,6 +279,8 @@ pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
 /// On a Baton's successor: its Mirror slot of the giver's Volume made the root of a new
 /// Volume, at the point the Baton passed. Answers the same once landed.
 pub const MIRROR_LAND_ROUTE: &str = "Ployz.Mirror.Land";
+/// On a Mirror's Server: the Baton the slot's last pull stamped, with its newest point.
+pub const MIRROR_BATON_ROUTE: &str = "Ployz.Mirror.Baton";
 /// On the Volume's own Server: what its writer root takes, against its size limit.
 pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
 
@@ -315,6 +317,14 @@ pub struct MirrorPullRequest {
     pub from: ManagementAddress,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upto: Option<SnapshotName>,
+    /// The Baton the Volume's Server holds for it as it asks for the pull.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<ployz_core::baton::StampedBaton>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorBatonRequest {
+    pub name: DockerVolumeName,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

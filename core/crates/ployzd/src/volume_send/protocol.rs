@@ -20,6 +20,8 @@ pub struct MirrorAsk {
     pub slot: SlotId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upto: Option<SnapshotName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<ployz_core::baton::StampedBaton>,
 }
 
 #[must_use]

@@ -556,7 +556,7 @@ impl DeployOperations for Client {
         machine_id: &MachineId,
     ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
         self.call_shared::<op::BatonStatus>(
-            ployz_core::baton::BatonStatusRequest {},
+            ployz_core::baton::BatonStatusRequest::default(),
             Call::once().to(&MachineTarget::from(machine_id)),
         )
         .await

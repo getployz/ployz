@@ -1313,20 +1313,6 @@ impl LocalMachine {
         }
     }
 
-    /// Every Baton record this Machine keeps.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable or the Machine store can't be read.
-    pub(crate) async fn baton_status(
-        &self,
-        _request: ployz_core::baton::BatonStatusRequest,
-    ) -> Result<ployz_core::baton::BatonStatus, Error> {
-        Ok(ployz_core::baton::BatonStatus {
-            batons: self.docker()?.lifecycle().batons().await?,
-        })
-    }
-
     /// This Machine's Kept Volumes, each measured if there is time.
     ///
     /// # Errors

@@ -29,6 +29,7 @@ pub use payloads::generated_files;
 pub mod agent;
 mod build;
 mod deploy;
+mod failover;
 mod github_build;
 mod logs;
 mod metrics;

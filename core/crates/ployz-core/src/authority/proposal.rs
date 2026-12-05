@@ -55,6 +55,9 @@ pub enum StepKind {
     Copy,
     /// A [`super::MirrorStopStep`]. One-shot: only inside the bundle's window.
     MirrorStop,
+    /// A [`super::ConfirmationStep`]. One-shot: a Server takes it first only inside the
+    /// bundle's window, and answers a resend after.
+    Confirmation,
 }
 
 /// One step of a proposal: its place in the order, what it runs, and the digest of the
