@@ -300,7 +300,7 @@ deploy of another environment from it builds on your servers.
 - **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When pushes to more
   than one branch deploy, name one with `--branch`. Pushes to that branch no longer deploy on
   those servers, until a deploy approves the rule again. A push opens no deployment, its GitHub run
-  exits cleanly saying the rule was revoked, and a deploy that was waiting for CI is cancelled with
+  says the rule was revoked, and a deploy that was waiting for CI is cancelled with
   `Automatic deploys from main were revoked on 5 Dec 18:02 UTC. Your next deploy signs a new rule.`
 - **A server checks the approval's time.** It refuses a rule approved more than 10 minutes ahead
   of its own clock. Fix the clock on the device or the server, and pushes deploy again.
