@@ -490,6 +490,7 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                 restored_from: Some(ployz_core::config::RestoredFrom {
                     volume: volume.to_owned(),
                     at: 1_790_000_000,
+                    moved: None,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),

@@ -451,6 +451,14 @@ fn plain_rows() -> Vec<Row> {
             },
         ),
         row(
+            "plan/cannot-move",
+            PlanError::CannotMove {
+                service: ServiceName::parse("db").unwrap(),
+                to: machine_name(),
+                why: "it runs more than one replica".to_owned(),
+            },
+        ),
+        row(
             "plan/server-takes-no-services",
             PlanError::VolumeServerTakesNoServices {
                 volume: "v".into(),

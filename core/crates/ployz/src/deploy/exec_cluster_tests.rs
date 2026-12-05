@@ -266,6 +266,7 @@ async fn assert_replacement_health_compensation(
                 old_container_id: old,
                 spec: failing,
                 skip_health_monitor: false,
+                hand_over: None,
             }),
             run_without_health_monitor(machine, &suffix_spec),
         ];

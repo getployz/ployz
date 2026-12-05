@@ -89,6 +89,7 @@ plan/holder-unknown | unavailable | null
 plan/storage-unknown | unavailable | null
 plan/storage-required | conflict | null
 plan/stateful-volume-count | conflict | null
+plan/cannot-move | conflict | null
 plan/server-takes-no-services | conflict | null
 plan/existing-plain-volume | conflict | null
 operator/connect | unsupported | null
