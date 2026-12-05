@@ -239,3 +239,42 @@ pub enum Fresh {
     /// Anything else: named by a Held record, not Ready, or not here.
     Taken,
 }
+
+/// One stateful Service's life, which its Baton records are kept by. It names no Service
+/// and no Server, so a rename or a move keeps it; a Service removed and made again is
+/// another.
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct ServiceBirth {
+    pub namespace: crate::Namespace,
+    pub made_at: crate::authority::Timestamp,
+    pub nonce: crate::BirthNonce,
+}
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum MachineIds {}
+
+impl Ids for MachineIds {
+    type Machine = crate::MachineId;
+    type Volume = crate::VolumeOrigin;
+    type Point = crate::SnapshotGuid;
+    type Container = crate::ContainerId;
+    type Run = crate::DeploymentLogId;
+    type Branch = crate::authority::StepDigest;
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatonStatusRequest {}
+
+/// Every Baton record this Machine keeps, one per Service birth.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub struct BatonStatus {
+    pub batons: Vec<KeptBaton>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct KeptBaton {
+    pub birth: ServiceBirth,
+    pub record: Record<MachineIds>,
+}
