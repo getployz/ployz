@@ -197,17 +197,10 @@ pub(crate) async fn forget_servers(
 
 #[derive(Deserialize)]
 struct Departed {
-    held: bool,
+    dropped: bool,
 }
 
-/// Tell Cloud that Server `machine` left the Cluster through this CLI, as a Device: Cloud
-/// reads the Cluster through another Server and lets go of each Server it no longer lists,
-/// so it stops handing the removed one out. Answers whether Cloud still holds it.
-///
-/// # Errors
-///
-/// Returns Cloud's refusal, or a Cloud failure.
-pub(crate) async fn record_departed(
+pub(crate) async fn drop_departed_row(
     credential: &Credential,
     machine: &MachineId,
 ) -> Result<bool, StoreCallError> {
@@ -219,7 +212,7 @@ pub(crate) async fn record_departed(
         None,
     )
     .await?;
-    Ok(departed.held)
+    Ok(departed.dropped)
 }
 
 /// What Cloud's removal of a Server did.

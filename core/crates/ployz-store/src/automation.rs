@@ -431,7 +431,7 @@ pub(crate) fn record(
         Ok(Some(Deploy::NoServers)) => crate::trusted::NO_SERVERS.to_owned(),
         Ok(Some(Deploy::NeedsApproval)) => crate::pull_request::NEEDS_APPROVAL.to_owned(),
         Ok(Some(Deploy::Reapprove(changed))) => crate::auto_rule::reapprove(&changed),
-        Ok(Some(Deploy::Revoked(why))) => why,
+        Ok(Some(Deploy::Revoked { reason })) => reason,
         Ok(Some(Deploy::Idle) | None) => return Ok(None),
         Err(error) if crate::error::skippable(&error) => error.message,
         Err(error) => return Err(error),
@@ -458,8 +458,9 @@ pub(crate) enum Deploy {
     /// It would deploy settings the Environment's automatic deploy rule doesn't
     /// approve: these Services.
     Reapprove(Vec<ServiceName>),
-    /// It follows a branch whose automatic deploy rule a person ended: why.
-    Revoked(String),
+    Revoked {
+        reason: String,
+    },
 }
 
 /// What a push deploys of an Environment: a shut-down PR Environment comes back as a whole
@@ -604,8 +605,6 @@ fn admit(
     }
     let mut names = plan.names(&selected)?;
     deployment::ship_shared_images(&saved.intent, &mut names)?;
-    // A push of a rule's branch deploys only the settings a live rule approves: any other
-    // Deployment would fail on every Server, so it waits for a person instead.
     let rules: Vec<_> = (crate::auto_rule::kept(tx, id)?.into_iter())
         .filter(|rule| {
             crate::auto_rule::branch(rule).is_some_and(|(repository, branch)| {
@@ -615,7 +614,9 @@ fn admit(
         .collect();
     let live = rules.iter().find(|rule| !rule.ended);
     if let (None, Some(ended)) = (live, rules.first()) {
-        return Ok(Some(Deploy::Revoked(crate::auto_rule::revoked(ended))));
+        return Ok(Some(Deploy::Revoked {
+            reason: crate::auto_rule::revoked_reason(ended),
+        }));
     }
     if let Some(rule) = live {
         let target = crate::deployment::query::saved_target(

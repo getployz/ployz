@@ -1396,8 +1396,6 @@ pub(crate) fn github_close_cohort(
     })
 }
 
-/// Why a push run of a rule's own workflow finds no build: a person ended that rule, and no
-/// rule for its branch is on.
 fn revoked_for_run(tx: &mut dyn Tx, claims: &GithubClaims) -> Result<Option<String>, RpcError> {
     let Some(branch) = (claims.workflow_ref.split_once('@'))
         .and_then(|(_, at)| at.strip_prefix("refs/heads/"))
@@ -1431,7 +1429,7 @@ fn revoked_for_run(tx: &mut dyn Tx, claims: &GithubClaims) -> Result<Option<Stri
         }
         ended.get_or_insert(rule);
     }
-    Ok(ended.as_ref().map(crate::auto_rule::revoked))
+    Ok(ended.as_ref().map(crate::auto_rule::revoked_reason))
 }
 
 pub(crate) fn github_starts_recorded(

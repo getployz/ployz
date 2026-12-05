@@ -689,8 +689,10 @@ async fn rule_build(
         })?;
         let rule = rule.signed().clone();
         if let Some(ended) = rule.open().ok().filter(|terms| terms.ended) {
-            return Err(ployz_core::RpcError::conflict(ployz_store::revoked(&ended))
-                .with_details(serde_json::json!({ "reason": "rule_ended" })));
+            return Err(
+                ployz_core::RpcError::conflict(ployz_store::revoked_reason(&ended))
+                    .with_details(serde_json::json!({ "reason": "rule_ended" })),
+            );
         }
         let built = store.github_input(&id)?;
         if built.commit.as_str() != commit {

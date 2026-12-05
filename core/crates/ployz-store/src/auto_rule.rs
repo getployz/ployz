@@ -816,9 +816,8 @@ pub(crate) fn approved_by(
         .collect()
 }
 
-/// Why nothing builds or deploys under `rule` once a person ended it.
 #[must_use]
-pub fn revoked(rule: &AutoDeployRule) -> String {
+pub fn revoked_reason(rule: &AutoDeployRule) -> String {
     let from = rule
         .source
         .github()
