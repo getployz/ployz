@@ -109,7 +109,7 @@ const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
   {
     name: "proposal_status",
     title: "Show a proposal's status",
-    description: "Show where a proposal stands: waiting on a human, denied with their reason, or how far each step got.",
+    description: "Show where a proposal stands: waiting on a human, denied with their reason, or how far each step got, with the number of the Deployment it started.",
     inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: ["proposal"] },
     gated: false,
     readOnly: true,

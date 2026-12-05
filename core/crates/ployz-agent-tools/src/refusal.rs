@@ -33,41 +33,25 @@ impl ToolResult {
         }
     }
 
-    /// A held call answered again without running: where its Proposal at `url` stands,
-    /// `None` when Cloud didn't say. Only a person at `url` decides it.
+    /// A held call answered again without running, still waiting at `url`; `read` is false
+    /// when Cloud didn't say where it stands. Only a person at `url` decides it.
     #[must_use]
-    pub fn held_at(proposal_id: &str, url: &str, standing: Option<&Standing>) -> Self {
+    pub fn held_at(proposal_id: &str, url: &str, read: bool) -> Self {
         let unapproved = RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE);
-        let (code, message, status) = match standing {
-            Some(Standing::Presented) => (
-                unapproved,
+        let (message, status) = if read {
+            (
                 format!("Waiting for approval at {url}. Nothing ran yet."),
                 Some("presented"),
-            ),
-            Some(Standing::Approved) => (
-                RpcErrorCode::Conflict,
-                format!("Approved at {url}. Ployz Cloud runs it; this call ran nothing."),
-                Some("approved"),
-            ),
-            Some(Standing::Denied { reason }) => {
-                let message = match reason.as_deref().map(str::trim) {
-                    Some(reason) if !reason.is_empty() => {
-                        let stop = if reason.ends_with('.') { "" } else { "." };
-                        format!("Denied at {url}: {reason}{stop} Nothing ran.")
-                    }
-                    _ => format!("Denied at {url}. Nothing ran."),
-                };
-                (unapproved, message, Some("denied"))
-            }
-            None => (
-                unapproved,
+            )
+        } else {
+            (
                 format!(
                     "Couldn't read whether it was approved; see {url}. Nothing ran from this call."
                 ),
                 None,
-            ),
+            )
         };
-        let refusal = Refusal::new(code, message)
+        let refusal = Refusal::new(unapproved, message)
             .with_detail("proposal_id", proposal_id.into())
             .with_detail("url", url.into());
         Self::from_refusal(match status {

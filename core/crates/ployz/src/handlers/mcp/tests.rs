@@ -301,6 +301,25 @@ fn shop() -> ConfigStore {
     store
 }
 
+/// [`shop`] with Service web on nginx.
+fn web_shop() -> ConfigStore {
+    let store = shop();
+    store
+        .write(
+            &who(),
+            &ployz_store::CreateService {
+                id: ployz_store::ServiceLineageId::parse("00000000-0000-4000-8000-000000000003")
+                    .unwrap(),
+                environment: ployz_store::EnvironmentRef::default(),
+                name: ployz_core::ServiceName::parse("web").unwrap(),
+                image: Some("nginx".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+}
+
 fn on_local(place: Place) -> Server {
     Server {
         keys: |_, _, tool| format!("call-{tool}"),
@@ -827,21 +846,54 @@ struct Held {
     _home: tempfile::TempDir,
 }
 
-/// A deploy Cloud holds on a Proposal every time it is written, `runs` times over, whose
-/// reads answer `standings` in turn.
-fn held(runs: usize, standings: &[&str]) -> Held {
-    let deploy = transcript("deploy", in_org());
-    let mut asks: Vec<Scripted> = (0..runs).flat_map(|_| script(&deploy)).collect();
-    asks.extend(standings.iter().map(|status| Scripted {
+const HELD_DEPLOYMENT: &str = "330d4b88-f0be-868a-b486-b1fc0c9319db";
+
+/// Cloud's read of Proposal `PROPOSAL` at `status`, which starts `HELD_DEPLOYMENT` once approved.
+fn standing_read(status: &str) -> Scripted {
+    Scripted {
         path: format!("/api/cli/proposals/{PROPOSAL}"),
         body: Value::Null,
         answer: Answered::Value(json!({ "proposal": {
             "status": status,
             "reason": null,
-            "deployment_id": "330d4b88-f0be-868a-b486-b1fc0c9319db",
+            "deployment_id": HELD_DEPLOYMENT,
             "url": PAGE,
         }})),
-    }));
+    }
+}
+
+/// Cloud's read of `HELD_DEPLOYMENT` as a Store that admitted it answers: Deployment 1, queued.
+fn deployment_read() -> Scripted {
+    use ployz_store::Ask as _;
+    let store = web_shop();
+    let deploy: ployz_store::Deploy =
+        serde_json::from_value(json!({ "id": HELD_DEPLOYMENT })).unwrap();
+    store
+        .write(&who(), &ployz_store::Admit::Deploy(deploy))
+        .unwrap();
+    let query = ployz_store::DeploymentQuery {
+        id: ployz_store::DeploymentId::parse(HELD_DEPLOYMENT).unwrap(),
+    };
+    let view = store.read(&who(), &query).unwrap();
+    Scripted {
+        path: "/api/config/read".to_owned(),
+        body: query.to_query(),
+        answer: Answered::Value(json!(ployz_store::View::Deployment(Box::new(view)))),
+    }
+}
+
+/// A deploy Cloud holds on a Proposal every time it is written, `runs` times over, whose
+/// reads answer `standings` in turn.
+fn held(runs: usize, standings: &[&str]) -> Held {
+    held_with(runs, standings, Vec::new())
+}
+
+/// [`held`], with `extra` requests Cloud also answers.
+fn held_with(runs: usize, standings: &[&str], extra: Vec<Scripted>) -> Held {
+    let deploy = transcript("deploy", in_org());
+    let mut asks: Vec<Scripted> = (0..runs).flat_map(|_| script(&deploy)).collect();
+    asks.extend(standings.iter().map(|status| standing_read(status)));
+    asks.extend(extra);
     let fake = fake_cloud(
         asks,
         Some(json!({ "error": {
@@ -892,13 +944,13 @@ fn standing_reads(seen: &[Seen]) -> usize {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn a_2026_client_s_accept_approves_nothing_and_runs_nothing() {
+async fn a_2026_client_s_accept_runs_nothing_and_answers_the_deployment_once_approved() {
     let Held {
         fake,
         server,
         deploy,
         _home,
-    } = held(1, &["presented", "approved"]);
+    } = held_with(1, &["presented", "approved"], vec![deployment_read()]);
     let url = json!({ "url": {} });
     let mut client = Client::connect(server);
     let call = |id, retry: &Value| modern(id, "deploy", deploy.input.clone(), &url, retry);
@@ -920,11 +972,11 @@ async fn a_2026_client_s_accept_approves_nothing_and_runs_nothing() {
         .send(&call(4, &accepted(&waiting["result"]["requestState"])))
         .await;
     let done = at_once(client.reply()).await;
-    assert_eq!(done["result"]["isError"], true, "{done}");
-    assert_eq!(
-        done["result"]["structuredContent"]["details"]["status"], "approved",
-        "{done}"
-    );
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    let followed = &done["result"]["structuredContent"];
+    assert_eq!(followed["status"], "approved", "{done}");
+    assert_eq!(followed["deployment"], 1, "{done}");
+    assert_eq!(followed["next"][0]["tool"], "deployment_show", "{done}");
     let seen = fake.requests();
     wrote_once(&seen);
     assert_eq!(standing_reads(&seen), 2, "{seen:?}");
@@ -1016,6 +1068,102 @@ async fn a_2025_client_s_inline_accept_approves_nothing() {
     let seen = fake.requests();
     wrote_once(&seen);
     assert_eq!(standing_reads(&seen), 1, "{seen:?}");
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_2025_client_s_inline_approval_answers_the_deployment_it_started() {
+    let Held {
+        fake,
+        server,
+        deploy,
+        _home,
+    } = held_with(1, &["approved"], vec![deployment_read()]);
+    let mut client = Client::initialized_at(
+        server,
+        "2025-11-25",
+        json!({ "elicitation": { "url": {} } }),
+    )
+    .await;
+    client
+        .send(&request(
+            2,
+            "tools/call",
+            json!({ "name": "deploy", "arguments": deploy.input }),
+        ))
+        .await;
+    let asked = at_once(client.reply()).await;
+    assert_eq!(asked["method"], "elicitation/create", "{asked}");
+    client
+        .send(&json!({ "jsonrpc": "2.0", "id": asked["id"], "result": { "action": "accept" } }))
+        .await;
+    let done = at_once(client.reply()).await;
+    assert_eq!(done["id"], 2, "{done}");
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    assert_eq!(
+        done["result"]["structuredContent"]["deployment"], 1,
+        "{done}"
+    );
+    wrote_once(&fake.requests());
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn a_deploy_called_again_after_its_approval_answers_the_deployment_it_started() {
+    let deploy = transcript("deploy", in_org());
+    let mut asks = script(&deploy);
+    asks.extend([standing_read("approved"), deployment_read()]);
+    let fake = fake_cloud(
+        asks,
+        Some(json!({ "error": {
+            "code": "conflict",
+            "message": format!("Approved at {PAGE}. Follow proposal {PROPOSAL} for the deploy."),
+            "details": { "proposal_id": PROPOSAL, "status": "approved", "url": PAGE },
+        }})),
+    );
+    let home = signed_in_home(&fake, true);
+    let server = in_home(on_cloud(&fake, deploy.place.clone()), &home, &fake.url);
+    let mut client = Client::initialized(server, json!({})).await;
+    let done = at_once(client.call(2, "deploy", deploy.input.clone())).await;
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    let followed = &done["result"]["structuredContent"];
+    assert_eq!(followed["deployment"], 1, "{done}");
+    assert_eq!(followed["next"][0]["tool"], "deployment_show", "{done}");
+    wrote_once(&fake.requests());
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn proposal_status_answers_a_denied_proposal_with_why_as_a_result() {
+    let fake = fake_cloud(
+        vec![Scripted {
+            path: format!("/api/cli/proposals/{PROPOSAL}"),
+            body: Value::Null,
+            answer: Answered::Value(json!({ "proposal": {
+                "status": "denied",
+                "reason": "not during the sale",
+                "url": PAGE,
+            }})),
+        }],
+        None,
+    );
+    let home = signed_in_home(&fake, true);
+    let server = in_home(
+        on_cloud(&fake, transcript("deploy", in_org()).place),
+        &home,
+        &fake.url,
+    );
+    let mut client = Client::initialized(server, json!({})).await;
+    let done = at_once(client.call(2, "proposal_status", json!({ "proposal": PROPOSAL }))).await;
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    let shown = &done["result"]["structuredContent"];
+    assert_eq!(shown["status"], "denied", "{done}");
+    assert!(
+        shown["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("not during the sale")),
+        "{done}"
+    );
 }
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
@@ -1123,6 +1271,11 @@ async fn a_deploy_held_in_a_proposal_names_its_link_and_offers_no_retry() {
     assert_eq!(held["details"]["proposal_id"], "p-1", "{done}");
     assert_eq!(held["details"]["url"], url, "{done}");
     assert!(held.get("retry").is_none(), "{done}");
+    assert_eq!(
+        held["next"],
+        json!([{ "tool": "proposal_status", "input": { "proposal": "p-1", "wait_seconds": 120 } }]),
+        "{done}"
+    );
     wrote_once(&fake.requests());
 }
 
@@ -1835,7 +1988,7 @@ mod published {
         );
         assert_eq!(
             tools.len(),
-            tools::catalog(&[]).len() + agent_facing.len() + 1
+            tools::catalog(&[]).len() + agent_facing.len() + 2
         );
         for entry in &entries {
             let Some(tool) = named(&tools, name(entry)) else {
@@ -2363,7 +2516,7 @@ mod published {
         let tools = listed(&mut client, 2).await;
         assert_eq!(
             tools.len(),
-            tools::catalog(&[]).len() + agent_facing().len() + 1
+            tools::catalog(&[]).len() + agent_facing().len() + 2
         );
     }
 
@@ -2374,7 +2527,7 @@ mod published {
         let mut client =
             Client::initialized(on_published(&fake, home.path()).await, json!({})).await;
         let tools = listed(&mut client, 2).await;
-        assert_eq!(tools.len(), tools::catalog(&[]).len() + 1);
+        assert_eq!(tools.len(), tools::catalog(&[]).len() + 2);
         assert!(!home.path().join("published").exists());
     }
 }
@@ -2510,11 +2663,8 @@ fn only_a_call_that_reached_for_cloud_may_have_landed() {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 mod tasks {
-    use ployz_core::{DeployOutcome, DeployPreview, ExecutionError, ServiceName};
-    use ployz_store::{
-        CreateService, DeploymentId, DeploymentStatus, EnvironmentRef, RunEvidence, RunnerId,
-        ServiceLineageId,
-    };
+    use ployz_core::{DeployOutcome, DeployPreview, ExecutionError};
+    use ployz_store::{DeploymentId, DeploymentStatus, RunEvidence, RunnerId};
 
     use super::*;
 
@@ -2551,20 +2701,7 @@ mod tasks {
     }
 
     fn shop_with_web() -> (Arc<ConfigStore>, Server) {
-        let store = shop();
-        store
-            .write(
-                &who(),
-                &CreateService {
-                    id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
-                    environment: EnvironmentRef::default(),
-                    name: ServiceName::parse("web").unwrap(),
-                    image: Some("nginx".into()),
-                    template: None,
-                },
-            )
-            .unwrap();
-        let store = Arc::new(store);
+        let store = Arc::new(web_shop());
         let place = transcript("deploy", StoreAt::Local).place;
         let server = Server {
             local: Some(Local {
