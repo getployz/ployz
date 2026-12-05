@@ -125,6 +125,23 @@ async fn a_restore_routes_the_copy_a_dead_run_stopped() {
 }
 
 #[tokio::test]
+async fn a_restore_over_the_servers_own_socket_starts_a_copy_it_kept_no_admission_for() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    let old = handed_off_and_stopped(&fleet, "api").await;
+    rusqlite::Connection::open(node.runtime.spec_store_path_for_test())
+        .unwrap()
+        .execute("DELETE FROM admitted WHERE id = ?1", [old.to_string()])
+        .unwrap();
+
+    assert_eq!(
+        restore(node, RUN, "api").await,
+        restored(old, HandoffOutcome::Restored)
+    );
+    assert!(node.running(old));
+}
+
+#[tokio::test]
 async fn a_restore_removes_the_runs_copy_before_it_starts_the_old_one() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);

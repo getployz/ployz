@@ -967,11 +967,10 @@ fn upgrade_first(shared: &Shared<'_>, machine_id: &MachineId) -> RpcError {
         .machine_names
         .get(machine_id)
         .map_or_else(|| machine_id.to_string(), ToString::to_string);
-    let channel = match ployz_core::MachineVersion::parse(env!("CARGO_PKG_VERSION")) {
-        Ok(version) if !version.is_prerelease() => "stable",
-        _ => "beta",
-    };
-    let next = format!("ployz server upgrade {channel} {name}");
+    let next = format!(
+        "ployz server upgrade {} {name} --connect ssh://root@HOST",
+        env!("CARGO_PKG_VERSION")
+    );
     RpcError::new(
         RpcErrorCode::Unsupported,
         format!(

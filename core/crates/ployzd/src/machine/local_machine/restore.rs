@@ -9,7 +9,7 @@ use tracing::Instrument as _;
 
 use super::{ContainerStep, Error, LocalMachine, is_running, starts_provisioned_holder};
 use crate::docker::Handoff;
-use crate::machine::local_machine::Call;
+use crate::machine::local_machine::{Call, Scope};
 
 impl LocalMachine {
     pub(crate) async fn restore_handoff(
@@ -30,7 +30,10 @@ impl LocalMachine {
                             .await?)
                     })
                     .await?;
-                let restorer = local.at(Call::daemon_for_operator());
+                let restorer = match local.scope_now() {
+                    Ok(Scope::Full(_)) => local,
+                    _ => local.at(Call::daemon_for_operator()),
+                };
                 restorer.wait_for_creates().await;
                 let mut copies = Vec::with_capacity(open.len());
                 for handoff in open {
