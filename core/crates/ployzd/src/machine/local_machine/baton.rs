@@ -477,7 +477,7 @@ impl LocalMachine {
             Err(_) => Vec::new(),
         };
         let taken = self
-            .take_snapshot(&request.name, Some(snapshot.clone()), keep)
+            .take_and_prune(&request.name, Some(snapshot.clone()), keep)
             .await?;
         let guid = taken.taken.ok_or_else(|| {
             refused(format!(
