@@ -35,6 +35,12 @@ export const RefusedReview = Schema.Struct({
   services: Schema.optional(Schema.Array(Schema.String)),
 });
 
+const RefusedProjectReview = Schema.Struct({
+  approval: Schema.String,
+  effects: RefusedReview.fields.effects,
+  diff: Schema.Record(Schema.String, Schema.declare<DiffView>((value): value is DiffView => isDiff(value))),
+});
+
 /**
  * Present one step a person decides. The same ask from the same credential finds the one still waiting, under a lock so
  * two at once make one. Answers the refusal that names the link, ending `nothing`: nothing runs until someone approves it there.
@@ -116,6 +122,12 @@ const latestTitle = (at: Readonly<Record<string, string>> | undefined, services:
  * refusal carries no review to bind.
  */
 export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(function* (caller: Caller, command: ConfigCommand, asked: StoreRefusal) {
+  if (command.command === "remove" && (command.environment === undefined || command.environment === null)) {
+    const project = Schema.decodeUnknownOption(RefusedProjectReview)(asked.details);
+    if (Option.isNone(project)) return null;
+    const { approval, effects } = project.value;
+    return yield* proposeCall(caller, null, { verb: "call", call: { write: command }, title: storeWriteTitle(command, command.project, undefined), effects, digest: approval });
+  }
   const reviewed = Schema.decodeUnknownOption(RefusedReview)(asked.details);
   if (Option.isNone(reviewed)) return null;
   const { approval, effects, diff, services } = reviewed.value;

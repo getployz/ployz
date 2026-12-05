@@ -79,8 +79,7 @@ const shop = Effect.fn(function* (kind: "cli" | "agent" = "cli") {
     const view = viewOf(await store.read(ORGANIZATION, query), query) ?? assert.fail("no environment view");
     return Object.fromEntries(view.settings.map((setting) => [setting.path, setting.value]));
   });
-  /** `web` deployed, then removed from the Config, so the next Save stops it. */
-  const webDeployedThenRemoved = Effect.gen(function* () {
+  const webDeployed = Effect.gen(function* () {
     yield* enrollStoreServer(ORGANIZATION);
     yield* Effect.promise(() => store.write(ORGANIZATION, {
       command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
@@ -90,6 +89,9 @@ const shop = Effect.fn(function* (kind: "cli" | "agent" = "cli") {
     yield* drizzle.execute(sql`insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)
       select environment_id, service->>'id', organization_id, ${DEPLOYMENT}, 'service', service::text
       from config_saved, lateral jsonb_array_elements(intent::jsonb->'services') service where environment_id = ${ENVIRONMENT}`);
+  });
+  const webDeployedThenRemoved = Effect.gen(function* () {
+    yield* webDeployed;
     yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove_service", environment: here, service: "web" }));
   });
   /** The ids of the Services the Environment's last Save holds. */
@@ -102,7 +104,7 @@ const shop = Effect.fn(function* (kind: "cli" | "agent" = "cli") {
   });
   /** Put `web` back as Head has it, so the next Save stops nothing. */
   const webKept = Effect.promise(() => store.write(ORGANIZATION, { command: "discard", environment: here, path: "web", target: "head", version: null }));
-  return { send, serverReported, settings, webDeployedThenRemoved, webKept, saved, userId };
+  return { send, serverReported, settings, webDeployed, webDeployedThenRemoved, webKept, saved, userId };
 });
 
 const cloud = storeTestCloudWith(AuthLive);
@@ -214,6 +216,29 @@ it.live("an agent's Save that stops a Service runs as the agent's member once ap
       const approved = yield* approveSigned(person, shown);
       assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
       assert.deepStrictEqual(yield* saved, [], "the approved Save stops web");
+    }).pipe(Effect.provide(yield* cloud));
+  }), 60_000);
+
+it.live("an agent's removal of a deployed Project waits in a proposal, and its approval removes the Project", () =>
+  Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const { send, webDeployed, userId } = yield* shop("agent");
+      yield* webDeployed;
+      const { drizzle } = yield* Database;
+      yield* drizzle.execute(sql`update config_deployment set started = extract(epoch from now())::bigint where id = ${DEPLOYMENT}`);
+      const removal = { command: "remove", project: "shop", environment: null, version: null, accept_volume_loss: {}, every_copy: {} } satisfies ConfigCommand;
+      const unconfirmed = yield* send("write", removal);
+      const version = Schema.decodeUnknownSync(Schema.Struct({ error: Schema.Struct({ code: Schema.Literal("confirmation_required"), details: Schema.Struct({ version: Schema.String }) }) }))(unconfirmed.json).error.details.version;
+      const asked = yield* send("write", { ...removal, version });
+      assert.strictEqual(asked.status, 409);
+      assert.match("error" in asked.json ? asked.json.error.message : "", /^Waiting for approval at .+\. Nothing ran yet\.$/);
+      const [row] = yield* drizzle.execute<{ environment_id: string | null; title: string }>(sql`select environment_id, steps->0->>'title' as title from operation_proposals where id = ${proposalOf(asked)}`, "objects");
+      assert.deepStrictEqual(row, { environment_id: null, title: "Remove shop" });
+
+      const approved = yield* approveSigned({ userId, organization: { id: ORGANIZATION, slug: "shop" } }, proposalOf(asked));
+      assert.isTrue(approved.ok, JSON.stringify(approved));
+      const [marked] = yield* drizzle.execute<{ state: string }>(sql`select state from config_removal_mark where project_id = ${PROJECT}`, "objects");
+      assert.isDefined(marked, "the approved removal marks the Project");
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);
 

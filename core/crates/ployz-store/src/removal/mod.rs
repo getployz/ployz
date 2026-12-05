@@ -444,6 +444,7 @@ pub(crate) fn remove(
         }
         _ => None,
     };
+    let qualified = matches!(target, Target::Project(_));
     gate(
         who,
         "remove",
@@ -451,7 +452,15 @@ pub(crate) fn remove(
         &version,
         reviews
             .iter()
-            .flat_map(|reviewed| reviewed.effects.clone())
+            .flat_map(|reviewed| {
+                let environment = &reviewed.environment.summary.name;
+                reviewed.effects.iter().cloned().map(move |mut effect| {
+                    if qualified && !effect.name.is_empty() {
+                        effect.name = format!("{environment}/{}", effect.name);
+                    }
+                    effect
+                })
+            })
             .collect(),
         &trusted.approval,
         || {

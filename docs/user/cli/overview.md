@@ -158,9 +158,9 @@ destructive where **Destructive deploys** is: with `--approve link` it prints a 
 with your passkey, and without it the command stops with exit 4 and names `--approve link`. It
 refuses `--yes` and never prompts, even in a terminal, except that `ployz env rm` and
 `ployz project rm` take `--yes` from it to confirm what goes. Where **Destructive deploys** asks
-first, `env rm` prints a link a person approves and exits 4, and `ployz approval wait <id>` waits
-for the decision; a person removes a project. It has no access to your servers, so it removes one
-through `ployz mcp`. It never reads this computer's
+first, in any of a project's environments for `project rm`, each prints a link a person approves
+and exits 4, and `ployz approval wait <id>` waits for the decision. It has no access to your
+servers, so it removes one through `ployz mcp`. It never reads this computer's
 [device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
 first line of stderr.
 

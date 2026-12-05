@@ -143,9 +143,9 @@ How you say yes depends on where the change starts:
   environment's **Destructive deploys**, or for a server the organization's **Server removals**,
   is **Allow**, the agent confirms it instead: a tool call comes back with what it destroys and
   runs when the agent repeats it with the yes Ployz handed back, and `ployz` takes `--yes`.
-  From `ployz`, a removal that waits for a person, such as `ployz server rm` or `ployz env rm`,
-  prints the link and exits 4 with `approval_required`. `ployz approval wait <id>` waits for the
-  decision.
+  From `ployz`, a removal that waits for a person, such as `ployz server rm`, `ployz env rm` or
+  `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
+  <id>` waits for the decision.
 
 Which commands ask:
 

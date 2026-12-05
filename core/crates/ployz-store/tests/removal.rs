@@ -1606,6 +1606,34 @@ fn an_agent_rerunning_a_removal_under_way_still_asks_a_human() {
     assert_eq!(left(rerun), [("fix".into(), LeftStatus::Removing)]);
 }
 
+#[test]
+fn a_project_removal_asks_by_each_environment_s_name_for_what_it_takes() {
+    let (store, who) = branched();
+    let required = Trusted {
+        approval: Approval::Required,
+        ..observing(observed())
+    };
+    let asked = refusal(confirmed(&store, &who, accepting_data(None), &required));
+    assert_eq!(asked.code, RpcErrorCode::from("approval_required"));
+    let mut named: Vec<String> = asked.details["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|effect| effect["kind"] == "removes_service")
+        .map(|effect| effect["name"].as_str().unwrap().to_owned())
+        .collect();
+    named.sort();
+    assert_eq!(named, ["fix/web", "production/db", "production/web"]);
+    let removing = confirmed(
+        &store,
+        &who,
+        accepting_data(None),
+        &approving(&asked, observing(observed())),
+    )
+    .unwrap();
+    assert!(matches!(removing, Removal::Removing { .. }));
+}
+
 /// Cloud's evidence holding a human's approval of what `asked` refused.
 fn approving(asked: &RpcError, trusted: Trusted) -> Trusted {
     Trusted {
