@@ -247,6 +247,9 @@ impl Stale {
 struct Source {
     root: String,
     point: Snapshot,
+    /// The point's own name on the root. A person's, an hourly or a deploy's snapshot has
+    /// no run name, so the copy receives it under `point`'s run name.
+    sent: String,
     /// The point's own origin, which a copy no Copy step binds records.
     record: Origin,
     bound: u64,
@@ -589,30 +592,38 @@ impl VolumeStorage {
             };
             return Err(SwitchError::Precondition.rpc_error(message));
         };
-        let point = self
+        let run = self
             .snapshots(&root)
             .await?
             .into_iter()
-            .find(|snapshot| snapshot.guid == guid)
-            .ok_or_else(|| {
+            .find(|snapshot| snapshot.guid == guid);
+        let (point, sent) = match run {
+            Some(point) => {
+                let sent = point.name.to_string();
+                (point, sent)
+            }
+            None if copy.is_some() => self.named_point(&root, guid).await?.ok_or_else(|| {
                 SwitchError::RestorePointGone.rpc_error(format!(
                     "restore point {guid} is no longer on Volume {name}"
                 ))
-            })?;
+            })?,
+            None => {
+                return Err(SwitchError::RestorePointGone.rpc_error(format!(
+                    "restore point {guid} is no longer on Volume {name}"
+                )));
+            }
+        };
         if bound == 0 {
             return Err(SwitchError::Precondition
                 .rpc_error(format!("Volume {name} has no bound to seed {into} with")));
         }
-        let read = self
-            .point(&root, point.name.as_str())
-            .await
-            .map_err(|error| {
-                if let PluginError::Unstamped(message) = error {
-                    SwitchError::Precondition.rpc_error(message)
-                } else {
-                    RpcError::from(error)
-                }
-            })?;
+        let read = self.point(&root, &sent).await.map_err(|error| {
+            if let PluginError::Unstamped(message) = error {
+                SwitchError::Precondition.rpc_error(message)
+            } else {
+                RpcError::from(error)
+            }
+        })?;
         if read.guid != guid {
             return Err(SwitchError::RestorePointGone.rpc_error(format!(
                 "restore point {guid} is no longer on Volume {name}"
@@ -622,6 +633,7 @@ impl VolumeStorage {
             return Ok(Source {
                 root,
                 point,
+                sent,
                 record: read.origin,
                 bound,
             });
@@ -638,9 +650,37 @@ impl VolumeStorage {
         Ok(Source {
             root,
             point,
+            sent,
             record: read.origin,
             bound,
         })
+    }
+
+    /// The snapshot of `guid` on `root` whatever its name, as the run point a copy receives
+    /// it under: `f-<seconds it was taken>`, with its own name beside it.
+    async fn named_point(
+        &self,
+        root: &str,
+        guid: SnapshotGuid,
+    ) -> Result<Option<(Snapshot, String)>, RpcError> {
+        let listing = self.snapshot_listed(root).await?;
+        let Some((name, created)) = listing
+            .into_iter()
+            .find_map(|(name, listed, created)| (listed == guid).then_some((name, created)))
+        else {
+            return Ok(None);
+        };
+        let run = format!("f-{created}")
+            .parse()
+            .map_err(|error| RpcError::from(PluginError::from(format!("{error}"))))?;
+        Ok(Some((
+            Snapshot {
+                name: run,
+                guid,
+                created_unix_seconds: created,
+            },
+            name,
+        )))
     }
 
     /// A new slot of `into` marked with the point it pulls, and the copy started into it.
@@ -684,16 +724,24 @@ impl VolumeStorage {
     ) -> Result<VolumeCopyView, RpcError> {
         let fs = DatasetLayout::of(pool).slot_fs(into);
         let Source {
-            root, point, bound, ..
+            root,
+            point,
+            sent,
+            bound,
+            ..
         } = source;
         let storage = self.clone();
-        let snapshot = format!("{root}@{}", point.name);
+        let snapshot = format!("{root}@{sent}");
+        let target = match sent == point.name.as_str() {
+            true => fs.clone(),
+            false => format!("{fs}@{}", point.name),
+        };
         // A receive still alive refuses the spawn, and the copy as it stands answers then too.
         let _ = self
             .receives
             .spawn(held, into, &point.name, |stop| async move {
                 storage
-                    .copy_snapshot(&snapshot, point.guid, &fs, bound, &stop)
+                    .copy_snapshot(&snapshot, point.guid, (&fs, &target), bound, &stop)
                     .await
             });
         self.seeded(pool, into).await
@@ -718,7 +766,7 @@ impl VolumeStorage {
         &self,
         snapshot: &str,
         guid: SnapshotGuid,
-        fs: &str,
+        (fs, target): (&str, &str),
         bound: u64,
         stop: &Stop,
     ) -> Result<(), String> {
@@ -753,7 +801,7 @@ impl VolumeStorage {
             }
         };
         let mut receive = self
-            .spawn_receive(fs, bound, Stdio::piped(), stop)
+            .spawn_receive(target, bound, Stdio::piped(), stop)
             .map_err(|error| format!("could not run zfs receive: {error}"))?;
         let mut stdin = receive
             .child()
