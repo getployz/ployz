@@ -184,7 +184,10 @@ enum Mutation {
     TakeAnyReceipt,
     ConfirmationAnyTarget,
     SecondSuccessor,
+    /// The runner goes back after the new copy was In, and the Server takes the pass.
     BackAfterIn,
+    /// The Server takes a back pass after the new copy was In.
+    ServerBackAfterIn,
     DropSkipped,
     GenesisAgain,
 }
@@ -257,8 +260,17 @@ impl BatonMesh {
             return take(receipt);
         }
         let held = state.held(holder)?;
+        // Deploy again first brings home a Baton an ended run passed on, unless its copy was
+        // In; a move to a Server whose slot already became a Volume needs a new Mirror
+        // first, so the old copy starts.
+        let ended_run = state
+            .passed(Server::A)
+            .is_some_and(|passed| passed.run != run);
         let target = match goal {
             Goal::To(target) if second => target,
+            Goal::To(_) if holder != Server::A && !state.host(holder).served && ended_run => {
+                Server::A
+            }
             Goal::To(target) if holder != Server::A && holder != target => holder,
             Goal::To(target) if holder == Server::A && state.host(target).landed => Server::A,
             Goal::To(target) => target,
@@ -274,8 +286,12 @@ impl BatonMesh {
             let host = state.host(holder);
             return (target == Server::A && !host.routed).then_some((holder, Request::In));
         }
-        let owned = held.owner == run || (second && fresh(held));
-        if !owned || (holder != target && !held.started.is_empty()) {
+        // Any run hands on a stopped copy's number, and passes back whatever started.
+        let hands_on = holder != target;
+        let back = hands_on && target == Server::A;
+        let owned =
+            held.owner == run || (second && fresh(held)) || (hands_on && (fresh(held) || back));
+        if !owned || (hands_on && !back && !held.started.is_empty()) {
             return pass(holder, held.number, To::Itself, None);
         }
         if holder == target {
@@ -289,7 +305,12 @@ impl BatonMesh {
             return pass(holder, held.number, To::Itself, None);
         }
         if holder != Server::A {
-            let point = state.host(Server::A).newest;
+            // The way back: A's Volume at the point A's pass named, as it landed here.
+            let point = state
+                .passed(Server::A)
+                .and_then(|passed| passed.volumes.first())
+                .and_then(|mount| mount.point)
+                .or(state.host(Server::A).newest);
             return pass(holder, held.number, To::Machine(Server::A), point);
         }
         if state.host(target).slot != held.volumes.first()?.point {
@@ -376,6 +397,15 @@ impl BatonMesh {
 
     fn pass(self, state: &mut State, server: Server, pass: &Pass<Mesh>) {
         state.passes += 1;
+        // A Server passes nothing back from a copy that went In, whichever run asks.
+        let back = server != Server::A && pass.to == To::Machine(Server::A);
+        if back
+            && state.host(server).served
+            && !self.has(Mutation::ServerBackAfterIn)
+            && !self.has(Mutation::BackAfterIn)
+        {
+            return;
+        }
         let begun = match begin_pass(state.record(server), pass) {
             Ok(Begin::Passing(passing)) => passing,
             Err(PassRefused::PassedBy { .. }) if self.has(Mutation::SecondSuccessor) => {
@@ -966,6 +996,16 @@ mod tests {
     #[test]
     fn nothing_goes_back_once_in() {
         breaks(mutated(Scenario::Move, Mutation::BackAfterIn), NOTHING_LOST);
+    }
+
+    /// A dead run's go-back, landing after Deploy again set the new copy In, loses the
+    /// write it took.
+    #[test]
+    fn a_server_passes_nothing_back_once_in() {
+        breaks(
+            mutated(Scenario::Move, Mutation::ServerBackAfterIn),
+            NOTHING_LOST,
+        );
     }
 
     #[test]

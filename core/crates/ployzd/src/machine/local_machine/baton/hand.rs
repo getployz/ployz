@@ -4,7 +4,7 @@
 //! Server reaches the other.
 
 use ployz_core::{
-    DeploymentLogId, DockerVolumeName, MachineId, VolumeOrigin,
+    CopyRotation, DeploymentLogId, DockerVolumeName, MachineId, VolumeOrigin,
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonReceipt, KeptBaton, Landing, MachineIds,
         Mount, Number, Pass, Proof, Record, To,
@@ -107,6 +107,19 @@ impl LocalMachine {
                 "Baton number {} still has a copy started on it; deploy again",
                 pass.number.0
             )));
+        }
+        if back && !passing.held.started.is_empty() {
+            let started = passing.held.started.iter().map(|s| s.container).collect();
+            let rotations = containers.observation().rotations(started).await?;
+            if rotations
+                .values()
+                .any(|rotation| matches!(rotation, CopyRotation::In | CopyRotation::Held(_)))
+            {
+                return Err(refused(format!(
+                    "Baton number {} has a copy here that took traffic, so it stays here; deploy again",
+                    pass.number.0
+                )));
+            }
         }
         let names = volume_names(containers, &passing.held.volumes).await?;
         for (successor, mine) in pass.volumes.iter().zip(&passing.held.volumes) {
