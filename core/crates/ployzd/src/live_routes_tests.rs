@@ -485,7 +485,13 @@ async fn each_out_judges_only_reads_sent_after_it_was_asked() {
         !heard[&proxy.id].answered(),
         "the earlier Out's answer is not this one's: {heard:?}"
     );
-    assert_eq!(Instant::now(), start + READ_BOUND);
+    let counted = fake
+        .sent()
+        .into_iter()
+        .find(|sent| sent.at >= start)
+        .unwrap()
+        .at;
+    assert_eq!(Instant::now(), counted + READ_BOUND);
 }
 
 #[tokio::test(start_paused = true)]
@@ -902,6 +908,48 @@ async fn an_out_behind_a_read_it_cannot_count_still_hears_a_slow_proxy() {
     };
 
     let proxies = [proxy];
+    let (heard, ()) = tokio::join!(
+        waits.read_out(
+            api(),
+            Asked::Copies(BTreeSet::from([copy(1)])),
+            &proxies,
+            |heard| heard.routes_in(&api(), &copy(1)),
+            |heard| heard.values().all(Heard::answered),
+        ),
+        proxy_answers,
+    );
+
+    assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
+    drop(deploy);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_right_after_a_quick_poll_hears_a_reply_just_inside_one_read_bound() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
+    let proxy = fake.add(
+        MachineId::random(),
+        1,
+        Some(routes(&[1])),
+        Mode::Gated(Arc::clone(&gate)),
+    );
+    let waits = Waits::new(live.clone());
+    let deploy = polling(live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(60),
+    ));
+    fake.asked(1).await;
+    gate.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(1)).await;
+    let proxies = [proxy];
+    let proxy_answers = async {
+        fake.asked(2).await;
+        tokio::time::sleep(Duration::from_millis(4900)).await;
+        gate.add_permits(1);
+    };
+
     let (heard, ()) = tokio::join!(
         waits.read_out(
             api(),

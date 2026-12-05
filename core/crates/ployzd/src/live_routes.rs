@@ -29,6 +29,9 @@ const REFRESH: Duration = Duration::from_secs(1);
 const IDLE: Duration = Duration::from_secs(30);
 const READER_TTL: Duration = Duration::from_secs(5);
 const BUDGET: Duration = ployz_core::ACK_WAIT;
+/// An Out's whole observation: a read already in flight that it can't count, the lane's
+/// spacing, then one full read it can.
+const OUT_BUDGET: Duration = Duration::from_secs(2 * READ_BOUND.as_secs() + REFRESH.as_secs());
 
 pub(crate) type Question = BTreeMap<QualifiedService, Asked>;
 pub(crate) type Answer = BTreeMap<QualifiedService, BTreeMap<ContainerId, Routed>>;
@@ -113,6 +116,7 @@ struct Reader {
     satisfied: bool,
     polls: usize,
     delivered: u64,
+    first_counted: Option<Instant>,
     heard: Arc<Notify>,
 }
 
@@ -227,6 +231,7 @@ impl Watch {
                 satisfied: false,
                 polls: self.polls,
                 delivered: 0,
+                first_counted: None,
                 heard: Arc::clone(&self.heard),
             });
             if !state.driving {
@@ -239,20 +244,15 @@ impl Watch {
         }
     }
 
-    /// When the reads already in flight on this watch's lanes, which it can't count, are
-    /// over at the latest.
-    fn behind(&self) -> Option<Instant> {
-        self.lanes
-            .values()
-            .filter_map(|lane| {
-                let state = lock(&lane.state);
-                let floor = state.readers.get(&self.id)?.floor;
-                let sent = state.sent.filter(|sent| {
-                    *sent < floor && state.newest.as_ref().is_none_or(|read| read.sent < *sent)
-                })?;
-                Some(sent + READ_BOUND)
-            })
-            .max()
+    /// One read bound past the latest of each lane's first read this watch can count, once
+    /// every lane has sent one.
+    fn counted_until(&self) -> Option<Instant> {
+        let mut until = Instant::now();
+        for lane in self.lanes.values() {
+            let first = lock(&lane.state).readers.get(&self.id)?.first_counted?;
+            until = until.max(first + READ_BOUND);
+        }
+        Some(until)
     }
 
     fn end_at(&mut self, deadline: Instant) {
@@ -424,7 +424,16 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
             }
             continue;
         }
-        lock(&lane.state).sent = Some(now);
+        {
+            let mut state = lock(&lane.state);
+            state.sent = Some(now);
+            for reader in state.readers.values_mut() {
+                if reader.first_counted.is_none() && reader.counts(now, &next.question, now) {
+                    reader.first_counted = Some(now);
+                    reader.heard.notify_one();
+                }
+            }
+        }
         let finished = {
             let read = read(
                 &shared,
@@ -691,40 +700,25 @@ impl Waits {
             service,
             asked,
             satisfied: BTreeSet::new(),
-            budget_ms: millis(READ_BOUND + POLL + READ_BOUND),
+            budget_ms: millis(OUT_BUDGET),
             proxies: BTreeSet::new(),
         };
         let readers = self.start(vec![question], proxies);
         let _polling = self.polling(&readers);
-        let now = Instant::now();
-        let end = {
-            let mut kept = lock(&self.kept);
-            let Some(wait) = readers
-                .first()
-                .and_then(|reader| kept.waits.get_mut(reader))
-            else {
-                return BTreeMap::new();
-            };
-            let end = wait
-                .watch
-                .behind()
-                .map_or(now, |behind| behind.max(now) + POLL)
-                + READ_BOUND;
-            wait.watch.end_at(end);
-            wait.until = end;
-            end
-        };
+        let cap = Instant::now() + OUT_BUDGET;
         loop {
-            let (heard, changed) = {
+            let (heard, changed, end) = {
                 let kept = lock(&self.kept);
                 let Some(wait) = readers.first().and_then(|reader| kept.waits.get(reader)) else {
                     return BTreeMap::new();
                 };
+                let changed = wait.watch.changed();
                 let heard = wait.watch.heard();
                 for (proxy, heard) in &heard {
                     wait.watch.satisfied(proxy, confirms(heard));
                 }
-                (heard, wait.watch.changed())
+                let end = wait.watch.counted_until().map_or(cap, |end| end.min(cap));
+                (heard, changed, end)
             };
             if done(&heard) || Instant::now() >= end {
                 return heard;
