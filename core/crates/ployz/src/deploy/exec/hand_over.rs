@@ -380,7 +380,16 @@ pub(super) async fn replace<C: MachineOperations>(
                 let _ = remove_by_id(client, &to, &made, Drain::NONE).await;
             }
             match go_back(client, operation, hand_over, &handed, shared).await {
-                Ok(()) => held_old,
+                Ok(()) => {
+                    progress.warn(DeployWarning::WentBack {
+                        service: service.clone(),
+                        on: name_of(shared, hand_over.from),
+                        left_on: to_name.clone(),
+                        volume: hand_over.new_volume.to_string(),
+                        written_bytes: written(client, to, hand_over).await,
+                    });
+                    held_old
+                }
                 Err(why) => {
                     tracing::warn!(%service, %why, "a move couldn't go back");
                     let mut unstarted = unstarted;
@@ -528,6 +537,29 @@ async fn carry<C: MachineOperations>(
         ));
     }
     Ok(handed)
+}
+
+/// What the new copy wrote to its Volume on `to` after the move landed it, as `to` says.
+async fn written<C: MachineOperations>(
+    client: &C,
+    to: MachineId,
+    hand_over: &HandOver,
+) -> Option<u64> {
+    let asked = client
+        .mirror_volume(
+            &to,
+            MirrorVolumeRequest {
+                name: hand_over.new_volume.clone(),
+                ask: MirrorAsk::List,
+                approval: None,
+            },
+        )
+        .await
+        .ok()?;
+    match asked {
+        VolumeMirrors::Mirrors { usage, .. } => usage.map(|usage| usage.written_bytes),
+        VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => None,
+    }
 }
 
 /// The way back once the Baton passed on: the new Server takes it if it hasn't, passes it

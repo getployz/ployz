@@ -464,6 +464,9 @@ pub struct VolumeUsage {
     pub used_bytes: u64,
     /// What its snapshots hold on top.
     pub snapshot_bytes: u64,
+    /// What was written since its newest snapshot.
+    #[serde(default)]
+    pub written_bytes: u64,
     pub limit_bytes: Option<u64>,
     #[serde(default)]
     pub running: Option<String>,

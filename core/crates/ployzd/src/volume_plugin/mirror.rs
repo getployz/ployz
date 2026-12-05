@@ -437,13 +437,13 @@ impl VolumeStorage {
                 "-Hp",
                 "-o",
                 "value",
-                "referenced,usedbysnapshots,refquota",
+                "referenced,usedbysnapshots,refquota,written",
                 &root,
             ])
             .await?;
         let mut values = output.lines().map(|line| line.trim().parse::<u64>().ok());
-        let (Some(Some(used_bytes)), Some(Some(snapshot_bytes)), Some(limit)) =
-            (values.next(), values.next(), values.next())
+        let (Some(Some(used_bytes)), Some(Some(snapshot_bytes)), Some(limit), Some(written)) =
+            (values.next(), values.next(), values.next(), values.next())
         else {
             return Err(RpcError::from(PluginError::from(format!(
                 "{root}'s space doesn't read: {output:?}"
@@ -453,6 +453,7 @@ impl VolumeStorage {
             used_bytes,
             snapshot_bytes,
             limit_bytes: limit.filter(|limit| *limit > 0),
+            written_bytes: written.unwrap_or(0),
             running: None,
         })
     }

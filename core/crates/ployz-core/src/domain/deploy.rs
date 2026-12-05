@@ -1269,6 +1269,20 @@ pub enum DeployWarning {
         #[ts(optional)]
         mirror_on: Option<String>,
     },
+    /// A move went back: its new copy never took traffic and the old one serves again.
+    /// The new copy's Volume stays on the new Server, not in use.
+    WentBack {
+        service: ServiceName,
+        /// The old Server, by name, serving again.
+        on: String,
+        /// The new Server, by name, keeping the new copy's Volume.
+        left_on: String,
+        volume: String,
+        /// What the new copy wrote after the move; none when its Server didn't say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        written_bytes: Option<u64>,
+    },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
         /// Machine with limited remaining capacity.
@@ -1470,6 +1484,7 @@ impl DeployWarning {
             | Self::NotInStore { .. }
             | Self::SnapshotMissed { .. }
             | Self::Moved { .. }
+            | Self::WentBack { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1500,6 +1515,7 @@ impl DeployWarning {
             | Self::NotInStore { .. }
             | Self::SnapshotMissed { .. }
             | Self::Moved { .. }
+            | Self::WentBack { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1514,6 +1530,14 @@ impl Display for DeployWarning {
                 match mirror_on {
                     Some(on) => write!(f, " Its new volume isn't protected yet: {on} is starting a mirror of it."),
                     None => f.write_str(" Its new volume isn't protected yet: add a mirror to protect it."),
+                }
+            }
+            Self::WentBack { service, on, left_on, volume, written_bytes } => {
+                write!(f, "{service} went back to {on}. Its copy on {left_on} never took traffic, and its data stays there as {volume}, not in use.")?;
+                match written_bytes {
+                    Some(0) => Ok(()),
+                    Some(bytes) => write!(f, " That copy wrote {} MiB after the move; none of it is on {on}.", bytes.div_ceil(1 << 20)),
+                    None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
