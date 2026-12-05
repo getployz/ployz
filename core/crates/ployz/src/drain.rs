@@ -527,26 +527,6 @@ async fn preflight(
         .map_err(|error| DrainError::Unchanged(Stop::Refused(error)))?
         .machine
         .clone();
-    // The drained Server and each that may take its copies read their own route acks,
-    // and the entry reads the shared view.
-    let entry = client.entry_machine();
-    let readers = machines
-        .iter()
-        .filter(|observed| {
-            observed.machine.id == server.id
-                || Some(observed.machine.id) == entry
-                || (observed.machine.accepts_services && observed.invites_rpc())
-        })
-        .map(|observed| &observed.machine);
-    let names =
-        crate::deploy::pipeline::lacking(client, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
-            .await;
-    if !names.is_empty() {
-        let refusal = crate::deploy::PlanError::RouteReadsUnbatched { names };
-        return Err(DrainError::Unchanged(Stop::Refused(
-            refusal.into_rpc_error(),
-        )));
-    }
     if cancellation.is_cancelled() {
         return Err(DrainError::Unchanged(Stop::Cancelled));
     }
@@ -1064,7 +1044,7 @@ impl Behind {
                         Err(LastIn) => OldCopyEnd::In {
                             unconfirmed: Unconfirmed::Failed {
                                 detail: format!(
-                                    "{} still counted it as the last copy serving",
+                                    "{} couldn't confirm the new copy is serving",
                                     from.name
                                 ),
                             },

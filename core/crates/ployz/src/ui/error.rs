@@ -84,6 +84,14 @@ impl crate::setup_retry::Observer for WaitNotices {
 }
 
 fn retrying_line(operation: &str, error: Chain<'_>, seconds: u64) -> String {
+    if (error.downcast_ref::<crate::connect::ConnectError>())
+        .is_some_and(crate::connect::ConnectError::target_unreached)
+    {
+        return format!(
+            "{operation}: its ployzd isn't answering; retrying for up to {seconds}s. If ployzd stopped, start it there with {}.",
+            ployz_core::START_PLOYZD
+        );
+    }
     format!(
         "{operation}: {}; retrying for up to {seconds}s. Check outbound firewall access if this connection is blocked.",
         ployz_core::error_chain::row(error)

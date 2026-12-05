@@ -187,8 +187,8 @@ pub enum StayReason {
         #[ts(optional, as = "Option<Vec<MachineRef>>")]
         upgrade: Vec<MachineRef>,
     },
-    /// Its old copy refused Out: it is the last copy In. The replacement stays as it is
-    /// on its destination.
+    /// Its old copy refused Out: its Server couldn't confirm another copy In and serving.
+    /// The replacement stays as it is on its destination.
     LastIn,
     /// A reason a later release added, which this one reads without its details.
     #[serde(other)]
@@ -232,7 +232,7 @@ impl fmt::Display for StayReason {
             Self::BindMount { server } => write!(f, "Bind Mount on {server}"),
             Self::Volume { server } => write!(f, "its Volume is on {server}"),
             Self::NoDestination { detail, .. } => write!(f, "no eligible Server: {detail}"),
-            Self::LastIn => f.write_str("last copy in rotation; deploy it elsewhere first"),
+            Self::LastIn => f.write_str("couldn't confirm the new copy is serving"),
             Self::Unrecognized => f.write_str(UNRECOGNIZED),
         }
     }

@@ -24,10 +24,10 @@ pub(crate) use approvals::{Approvals, KeptVersions, RuleProofs, kept_query};
 pub(crate) use exec::{MoveEnd, MoveError, health_error, move_container};
 pub(crate) use machine_calls::{
     Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,
-    StartedReplica, StartedReplicas, set_each,
+    StartedReplica, StartedReplicas, answer_of, set_each,
 };
 #[cfg(test)]
-pub(crate) use machine_calls::{RedialFailure, Session};
+pub(crate) use machine_calls::{Observer, RedialFailure, Session};
 pub(crate) mod pipeline;
 mod planning;
 mod progress;
@@ -560,12 +560,22 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
-    /// Whether `machine` answered a read of this snapshot that Docker isn't running on it.
-    pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
-        matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
-            || (self.container_failures.iter())
-                .chain(&self.volume_snapshot.machine_failures)
-                .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
+    pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
+        let link_down = dead_links(&self.machines, None)
+            .iter()
+            .any(|link| link.machine == *machine);
+        let storage = match self.storage_capacity.get(machine) {
+            Some(Err(error)) => Some(error),
+            Some(Ok(_)) | None => None,
+        };
+        let failures = (self.container_failures.iter())
+            .chain(&self.volume_snapshot.machine_failures)
+            .filter(|failure| failure.machine_id == *machine)
+            .map(|failure| &failure.error);
+        ployz_core::Unheard::most_telling(
+            (storage.into_iter().chain(failures))
+                .map(|error| ployz_core::Unheard::of(error, link_down)),
+        )
     }
 
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
@@ -1171,16 +1181,6 @@ pub enum PlanError {
         /// The Servers left out for it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
-    /// A Server this Deploy waits on route acks through runs a ployz that can't read
-    /// them for several Services at once.
-    #[error(
-        "Upgrade {} first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    RouteReadsUnbatched {
-        /// The Servers that lack it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
     /// No Server in a region the Service runs in can run it.
     #[error("{}", region_unmatched(regions))]
     RegionUnmatched {
@@ -1419,28 +1419,29 @@ impl fmt::Display for MachineNames<'_> {
 /// Why a Deploy could not read a Machine's storage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unread {
-    /// The Machine did not answer.
-    Silent,
+    Unheard(ployz_core::Unheard),
     /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
     /// holds.
     PoolMissing,
-    /// The Machine answered that Docker isn't running on it.
-    DockerDown,
 }
 
 impl Unread {
     fn copies_unknown(self, name: &str, machine: &MachineName) -> String {
         match self {
-            Self::Silent => format!(
+            Self::Unheard(ployz_core::Unheard::NoAnswer) => format!(
                 "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
             ),
             Self::PoolMissing => format!(
                 "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
                 reconnect_disk_advice(machine)
             ),
-            Self::DockerDown => format!(
+            Self::Unheard(ployz_core::Unheard::DockerDown) => format!(
                 "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_DOCKER
+            ),
+            Self::Unheard(ployz_core::Unheard::DaemonSilent) => format!(
+                "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_PLOYZD
             ),
         }
     }
@@ -1547,9 +1548,7 @@ impl PlanError {
 
     /// This refusal's row: its code on each surface and whether it holds again.
     pub(crate) fn refusal(&self) -> Refusal {
-        use RpcErrorCode::{
-            Conflict, Internal, InvalidArgument as Invalid, Unavailable, Unsupported,
-        };
+        use RpcErrorCode::{Conflict, Internal, InvalidArgument as Invalid, Unavailable};
         use ployz_core::CodedRefusal as _;
         let row = |cli, rpc, preparation, same_again| Refusal {
             cli,
@@ -1600,7 +1599,6 @@ impl PlanError {
             Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
-            Self::RouteReadsUnbatched { .. } => row(Unsupported, Unsupported, Unsupported, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1665,7 +1663,6 @@ impl PlanError {
             | Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
-            | Self::RouteReadsUnbatched { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1693,11 +1690,6 @@ impl PlanError {
             Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
-            }),
-            Self::RouteReadsUnbatched { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::READ_ROUTES_BATCH_CAPABILITY,
             }),
             Self::RegionUnmatched { regions } => {
                 let mut details = serde_json::json!({

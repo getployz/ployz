@@ -32,16 +32,16 @@ use ployz_core::{
     ContractDescription, CopyPlace, CopyRole, CopyRotation, DockerVolume, DockerVolumeId,
     DockerVolumeName, DockerVolumeStorageObservation, DoorChange, DoorOutcome, EnrollmentSnapshot,
     EnsuredContainer, HealthObservation, Heard, IngressDoors, IngressDoorsSet, LiveLogTarget,
-    LocalMachinePhase, LogBody, LogEntry, LogMetadata, LogOrigin, MACHINE_RPC_MESSAGE_SIZE_LIMIT,
-    Machine, MachineDetails, MachineId, MachineList, MachineName, MachineObservation, MachinePath,
-    MachineRelease, MachineRow, MachineRpc, MachineRpcServer, MachineRuntime,
-    MachineUpgradeAttempt, MachineUpgradeOutcome, MachineVersion, MembershipObservation, Namespace,
-    OpaquePayload, PROTOCOL_MAJOR, PrivateAccessSet, ProvisionedCopy,
-    ProvisionedVolumeMaximumBytes, QualifiedService, ResolvedServiceSpec, RotationEdge,
-    RoutedAddresses, RoutesBatch, RoutesRead, RoutingRequest, RowOp, RpcError, RpcRequestBody,
-    RpcResponse, RunTarget, RuntimeChange, RuntimeRows, ServiceId, ServiceName, ServiceRoutes,
-    SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity, VolumeCopy,
-    VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch, labels,
+    LiveRoutesRead, LocalMachinePhase, LogBody, LogEntry, LogMetadata, LogOrigin,
+    MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineDetails, MachineId, MachineList, MachineName,
+    MachineObservation, MachinePath, MachineRelease, MachineRow, MachineRpc, MachineRpcServer,
+    MachineRuntime, MachineUpgradeAttempt, MachineUpgradeOutcome, MachineVersion,
+    MembershipObservation, Namespace, OpaquePayload, PROTOCOL_MAJOR, PrivateAccessSet,
+    ProvisionedCopy, ProvisionedVolumeMaximumBytes, QualifiedService, ResolvedServiceSpec,
+    RotationEdge, RouteAnswer, RouteQuestion, RouteToken, Routed, RoutedAddresses, RoutingRequest,
+    RowOp, RpcError, RpcRequestBody, RpcResponse, RunTarget, RuntimeChange, RuntimeRows, ServiceId,
+    ServiceName, SetPrivateAccessRequest, SlotId, SlotRole, StorageBacking, StorageCapacity,
+    VolumeCopy, VolumeCopyView, VolumeInventory, WireGuardPublicKey, WriterEpoch, labels,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1031,9 +1031,8 @@ impl Fleet {
             RpcRequestBody::SetPrivateAccess(request) => {
                 unary(self.set_private_access(target, &request)?.into())
             }
-            RpcRequestBody::ReadRoutes(request) => unary(self.routes(&request.service).into()),
-            RpcRequestBody::ReadRoutesBatch(request) => {
-                unary(self.routes_batch(request.services).into())
+            RpcRequestBody::ReadLiveRoutes(request) => {
+                unary(self.live_routes(request.questions).into())
             }
             RpcRequestBody::ReadRoutedAddresses(_) => unary(
                 RoutedAddresses {
@@ -1166,6 +1165,7 @@ impl Fleet {
                     reason: ContainerRefusalReason::NotFound,
                     message: format!("no Container {container_id}"),
                     capability: None,
+                    last_in: None,
                 },
             }
             .into());
@@ -1302,46 +1302,41 @@ impl Fleet {
         })
     }
 
-    fn routes(&self, service: &QualifiedService) -> RoutesRead {
-        let routed: BTreeSet<ContainerId> = self
-            .machines
-            .iter()
-            .flat_map(|machine| &machine.containers)
-            .filter(|container| {
-                container.spec.rotation == CopyRotation::In
-                    && container.spec.namespace == service.namespace
-                    && container.spec.service == service.name
-            })
-            .map(|container| container.id)
-            .collect();
+    fn live_routes(&self, questions: Vec<RouteQuestion>) -> LiveRoutesRead {
         let (online, offline): (Vec<_>, Vec<_>) =
             self.machines.iter().partition(|machine| machine.online);
-        RoutesRead {
-            routes: online
-                .iter()
-                .map(|machine| (machine.id, Some(routed.clone())))
-                .collect(),
+        let answers = questions
+            .into_iter()
+            .zip(0..)
+            .map(|(question, reader)| {
+                let routed: BTreeMap<ContainerId, Routed> = self
+                    .machines
+                    .iter()
+                    .flat_map(|machine| &machine.containers)
+                    .filter(|container| {
+                        container.spec.rotation == CopyRotation::In
+                            && container.spec.namespace == question.service.namespace
+                            && container.spec.service == question.service.name
+                            && question.asked.names(&container.id)
+                    })
+                    .map(|container| (container.id, Routed::In))
+                    .collect();
+                RouteAnswer {
+                    token: RouteToken {
+                        observer: 0,
+                        reader,
+                    },
+                    routes: online
+                        .iter()
+                        .map(|machine| (machine.id, Some(routed.clone())))
+                        .collect(),
+                }
+            })
+            .collect();
+        LiveRoutesRead {
+            answers,
             complete: true,
             down: offline.iter().map(|machine| machine.id).collect(),
-        }
-    }
-
-    fn routes_batch(&self, services: BTreeSet<QualifiedService>) -> RoutesBatch {
-        RoutesBatch {
-            services: services
-                .into_iter()
-                .map(|service| ServiceRoutes {
-                    routes: self.routes(&service).routes,
-                    service,
-                })
-                .collect(),
-            complete: true,
-            down: self
-                .machines
-                .iter()
-                .filter(|machine| !machine.online)
-                .map(|machine| machine.id)
-                .collect(),
         }
     }
 

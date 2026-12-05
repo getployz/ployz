@@ -3,11 +3,12 @@ use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
+    AnonymousVolumes, Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
     CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HandoffOutcome, HandoffsRestored,
-    HealthVerdict, MachineId, QualifiedService, RestoreStep, RoutesRead, RpcError, RpcErrorCode,
-    RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
+    HealthVerdict, LastInRefused, MachineId, QualifiedService, RestoreStep, RouteQuestion, Routed,
+    RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
+    routes_all, routes_none,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -15,9 +16,18 @@ use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::CopyLifecycle;
+use super::machine_calls::Observer;
 use ployz_core::error_chain::{then_sentence, with_reason};
+pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
+pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
+const LAST_IN_BACKOFF: Duration = Duration::from_secs(1);
+const LAST_IN_BACKOFF_CAP: Duration = Duration::from_secs(16);
+
+pub(crate) fn budget(left: Duration) -> u32 {
+    u32::try_from(left.as_millis()).unwrap_or(u32::MAX)
+}
 /// How long a proxy may stay silent once every other proxy has confirmed a route change
 /// before its Server counts as a gap. A live proxy that missed the change still rereads
 /// the store on its 30 s safety tick, so two ticks covers a slow load; a stopped or
@@ -204,7 +214,7 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
 ) -> Result<Waited, RpcError> {
     wait_listed_beside(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed::of(copy),
         &BTreeSet::new(),
@@ -233,7 +243,7 @@ impl Listed {
 /// dial: nothing there writes its ack.
 pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -254,7 +264,7 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
 /// [`wait_listed_beside`] that gives up at `deadline`, for a caller whose next step shares it.
 pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -268,7 +278,8 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
         client,
         observer,
         service,
-        |routed| copies.ids.is_subset(routed),
+        &copies.ids,
+        |routed| routes_all(routed, &copies.ids),
         gaps,
         cancellation,
         deadline,
@@ -276,8 +287,6 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     .await
 }
 
-/// Read through the entry Machine: every Machine reads the same replicated ack rows,
-/// so a cut-off owner in the group does not stop the wait.
 pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     client: &C,
     service: &QualifiedService,
@@ -289,9 +298,10 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     }
     wait_routes(
         client,
-        None,
+        Observer::Entry,
         service,
-        |routed| routed.is_disjoint(&copies.ids),
+        &copies.ids,
+        |routed| routes_none(routed, &copies.ids),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -307,11 +317,13 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     if !copy.publishes_hostname {
         return Ok(Waited::Done);
     }
+    let copies = BTreeSet::from([copy.container_id]);
     wait_routes(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
-        |routed| !routed.contains(&copy.container_id),
+        &copies,
+        |routed| routes_none(routed, &copies),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -319,23 +331,39 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each wait names its copies, what it waits for and where it reads"
+)]
 async fn wait_routes<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
-    satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
+    copies: &BTreeSet<ContainerId>,
+    satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
+    let mut question = RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Copies(copies.clone()),
+        satisfied: BTreeSet::new(),
+        budget_ms: budget(deadline.saturating_duration_since(Instant::now())),
+        proxies: BTreeSet::new(),
+    };
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
         let read = tokio::select! {
-            read = client.read_routes_once(observer, service) => read,
+            biased;
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+            () = tokio::time::sleep_until(deadline) => return heard.out_of_time(),
+            read = client.poll_routes(observer, &question) => read,
         };
         let read = match read {
             Ok(read) => read,
@@ -354,8 +382,10 @@ async fn wait_routes<C: CopyLifecycle>(
             }
         };
         let waiting = still_waiting(&read, &satisfied);
-        for machine in read.routes.keys() {
-            if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
+        question.token = read.token;
+        question.satisfied = read.acked(&satisfied).collect();
+        for machine in &question.satisfied {
+            if confirmed.insert(*machine) {
                 progressed = Instant::now();
             }
         }
@@ -468,7 +498,7 @@ impl Heard {
         &mut self,
         error: RpcError,
         asked: Instant,
-        observer: Option<&MachineId>,
+        observer: Observer,
         deadline: Instant,
     ) -> ControlFlow<Result<Waited, RpcError>> {
         let silence = self.silence.get_or_insert(Silence {
@@ -479,7 +509,8 @@ impl Heard {
         tracing::warn!(
             target: crate::trace::TARGET,
             observer = observer
-                .map_or_else(|| String::from("entry"), ToString::to_string)
+                .machine()
+                .map_or_else(|| String::from("entry"), |machine| machine.to_string())
                 .as_str(),
             code = error.code.as_str(),
             error = error.message.as_str(),
@@ -494,11 +525,21 @@ impl Heard {
         }
         ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
+
+    fn out_of_time(&mut self) -> Result<Waited, RpcError> {
+        self.last_waiting
+            .take()
+            .map(Waited::TimedOut)
+            .ok_or_else(|| {
+                RpcError::unavailable("No route read was answered before the wait's deadline.")
+                    .timed_out_call()
+            })
+    }
 }
 
 pub(crate) fn still_waiting(
     read: &RoutesRead,
-    satisfied: &impl Fn(&BTreeSet<ContainerId>) -> bool,
+    satisfied: &impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
 ) -> Unconfirmed {
     let mut waiting = Unconfirmed::default();
     for unacked in read.unacked(satisfied) {
@@ -605,37 +646,6 @@ impl ProxyWait {
     }
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct PlannedCopies {
-    pub(crate) planned_in: BTreeSet<ContainerId>,
-    pub(crate) retiring: BTreeSet<ContainerId>,
-    pub(crate) in_snapshot: BTreeSet<ContainerId>,
-}
-
-pub(crate) fn retries_cover(
-    read: &RoutesRead,
-    planned: &PlannedCopies,
-    brought_in: &BTreeSet<ContainerId>,
-) -> bool {
-    read.complete
-        && read.routes.values().all(|listed| {
-            listed.as_ref().is_some_and(|listed| {
-                if !listed
-                    .iter()
-                    .all(|copy| planned.in_snapshot.contains(copy) || brought_in.contains(copy))
-                {
-                    return false;
-                }
-                let stale: BTreeSet<&ContainerId> = listed
-                    .iter()
-                    .filter(|copy| !planned.planned_in.contains(copy) && !brought_in.contains(copy))
-                    .chain(&planned.retiring)
-                    .collect();
-                stale.len() <= ployz_core::FENCED_RETIREMENTS
-            })
-        })
-}
-
 impl From<ployz_core::RemoveContainerPurpose> for EmptyPolicy {
     fn from(purpose: ployz_core::RemoveContainerPurpose) -> Self {
         match purpose {
@@ -698,23 +708,108 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+    let abandoned = |why: &str| {
+        RpcError::unavailable(format!(
+            "The Out to {} on {} {why} before its answer came back.",
+            copy.container_id, copy.machine_id
+        ))
+        .reply_lost_from(&copy.machine_id)
+    };
+    let mut backoff = LAST_IN_BACKOFF;
     loop {
-        let asked = Instant::now();
-        let refusal = match send_out(client, copy, EmptyPolicy::RequireOtherIn).await? {
+        let sent = tokio::select! {
+            biased;
+            sent = send_out(client, copy, EmptyPolicy::RequireOtherIn) => sent?,
+            () = cancellation.cancelled() => return Err(abandoned("was cancelled")),
+            () = tokio::time::sleep_until(deadline) => {
+                return Err(abandoned("reached its deadline").timed_out_call());
+            }
+        };
+        let refusal = match sent {
             Ok(sent) => return Ok(Ok(sent)),
             Err(refusal) => refusal,
         };
-        if refusal.reason != ContainerRefusalReason::LastIn
-            || Instant::now().max(asked + ACK_POLL) >= deadline
-        {
+        let retry = match (&refusal.reason, &refusal.last_in) {
+            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings })) => {
+                routed_elsewhere(client, copy, siblings, cancellation, deadline).await
+            }
+            (ContainerRefusalReason::LastIn, _) => {
+                let floor = if backoff == LAST_IN_BACKOFF_CAP {
+                    0.75
+                } else {
+                    0.5
+                };
+                let wait = backoff.mul_f64(floor + fastrand::f64() * (1.0 - floor));
+                backoff = (backoff * 2).min(LAST_IN_BACKOFF_CAP);
+                tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => false,
+                    () = tokio::time::sleep_until(deadline) => false,
+                    () = tokio::time::sleep(wait) => true,
+                }
+            }
+            _ => false,
+        };
+        if !retry {
             return Ok(Err(refusal));
         }
+    }
+}
+
+async fn routed_elsewhere<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    siblings: &BTreeSet<ContainerId>,
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> bool {
+    let mut question = RouteQuestion {
+        token: None,
+        service: copy.service.clone(),
+        asked: Asked::Copies(siblings.clone()),
+        satisfied: BTreeSet::new(),
+        budget_ms: 0,
+        proxies: BTreeSet::new(),
+    };
+    let mut asked = Instant::now();
+    loop {
         tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
-            () = cancellation.cancelled() => return Ok(Err(refusal)),
         }
-        if cancellation.is_cancelled() || Instant::now() >= deadline {
-            return Ok(Err(refusal));
+        asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
+        let read = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
+            read = client.poll_routes(Observer::Machine(copy.machine_id), &question) => read,
+        };
+        if let Ok(read) = read {
+            question.token = read.token;
+            question.satisfied = read
+                .routes
+                .iter()
+                .filter(|(_, routed)| {
+                    routed.as_ref().is_some_and(|routed| {
+                        siblings
+                            .iter()
+                            .any(|sibling| routed.get(sibling) == Some(&Routed::In))
+                    })
+                })
+                .map(|(machine, _)| *machine)
+                .collect();
+            if read.complete
+                && siblings.iter().any(|sibling| {
+                    read.unacked(|routed| routed.get(sibling) == Some(&Routed::In))
+                        .next()
+                        .is_none()
+                })
+            {
+                return true;
+            }
         }
     }
 }
@@ -737,7 +832,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     let deadline = Instant::now() + ACK_WAIT;
     let waited = wait_listed_until(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed {
             ids: listed.clone(),

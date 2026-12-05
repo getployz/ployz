@@ -4,6 +4,7 @@
 //! capacity read those assignments; preview rows are derived only at finish.
 //! Failed inventory reads remain errors when absence would authorize creation.
 
+use ployz_core::Unheard;
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::{
@@ -308,17 +309,21 @@ impl<'snapshot> VolumePlan<'snapshot> {
             })
         };
         unread(Unread::PoolMissing)
-            .or_else(|| unread(Unread::DockerDown))
-            .or_else(|| unread(Unread::Silent))
+            .or_else(|| unread(Unread::Unheard(Unheard::DockerDown)))
+            .or_else(|| unread(Unread::Unheard(Unheard::DaemonSilent)))
+            .or_else(|| unread(Unread::Unheard(Unheard::NoAnswer)))
     }
 
     fn storage_unread(&self, machine: &MachineObservation) -> Option<Unread> {
         match self.snapshot.storage_capacity.get(&machine.machine.id) {
             Some(Ok(_)) => None,
             _ if self.snapshot.pool_missing(machine.machine.id) => Some(Unread::PoolMissing),
-            _ if self.snapshot.docker_down_on(&machine.machine.id) => Some(Unread::DockerDown),
-            _ => Some(Unread::Silent),
+            _ => Some(Unread::Unheard(self.unheard_on(machine))),
         }
+    }
+
+    fn unheard_on(&self, machine: &MachineObservation) -> Unheard {
+        (self.snapshot.unheard_on(&machine.machine.id)).unwrap_or(Unheard::NoAnswer)
     }
 
     /// Whether this Deploy cannot tell if `machine` holds Docker Volume `name`: it was
@@ -346,11 +351,9 @@ impl<'snapshot> VolumePlan<'snapshot> {
             PlanError::CopiesUnknown {
                 name,
                 machine: machine.machine.name.clone(),
-                unread: match self.storage_unread(machine) {
-                    Some(unread) => unread,
-                    None if self.snapshot.docker_down_on(&machine.machine.id) => Unread::DockerDown,
-                    None => Unread::Silent,
-                },
+                unread: self
+                    .storage_unread(machine)
+                    .unwrap_or_else(|| Unread::Unheard(self.unheard_on(machine))),
             }
         } else {
             PlanError::VolumeHolderUnknown {

@@ -88,7 +88,7 @@ fn each_way_a_move_ends_prints_its_plan_line() {
         line(DrainOutcome::Stays {
             reason: StayReason::LastIn
         }),
-        "app/web  stays on web-2 (last copy in rotation; deploy app/web elsewhere first)"
+        "app/web  stays on web-2 (couldn't confirm the new copy is serving)"
     );
     assert_eq!(
         line(DrainOutcome::Moved {
@@ -292,7 +292,7 @@ fn the_drain_is_complete_once_every_copy_moved_and_every_old_copy_is_gone() {
     assert_eq!(
         (error.report().code, error.to_string()),
         (RpcErrorCode::Conflict, "app/web stays on web-2.".to_owned()),
-        "the last copy in rotation is the user's to resolve: Conflict"
+        "an old copy refused Out is the user's to resolve: Conflict"
     );
 
     let held = report(vec![entry("web", DrainOutcome::Held)], observed(&["web"]));

@@ -919,7 +919,7 @@ def launch(args, run, private, total_started):
         run["bootstrap_release"] = next(iter(booted)) if len(booted) == 1 and None not in booted else "0.2.2"
         select_cli(run, commands)
         if not run["cli"] and any(node["daemon"]["source"] not in LOCAL for node in run["machines"]):
-            print("This checkout's CLI needs daemons that serve its wire (ployz.serving.routes.v1), "
+            print("This checkout's CLI needs daemons that serve its wire (ployz.serving.routes.live.v1), "
                   "so release daemons in this mixed cluster may refuse it", file=sys.stderr)
         if run["provider"] == "aws":
             backend.choose_addressing()

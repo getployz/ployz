@@ -65,6 +65,7 @@ pub fn refusal(run: &DeploymentLogId) -> ContainerRefusal {
             "a Restore refused Deploy run {run} for this Service on this Server; deploy again"
         ),
         capability: None,
+        last_in: None,
     }
 }
 
@@ -76,6 +77,7 @@ pub fn restoring(run: &DeploymentLogId) -> ContainerRefusal {
             "a Restore of Deploy run {run} is bringing this Container back; try again once it ends"
         ),
         capability: None,
+        last_in: None,
     }
 }
 

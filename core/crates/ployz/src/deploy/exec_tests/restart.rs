@@ -911,12 +911,19 @@ async fn route_reads_out_when_the_entry_session_closes_share_one_failed_redial()
     client.redial = Some(Err(RedialFailure::Failed));
     let cancellation = CancellationToken::new();
     let tolerant = crate::deploy::machine_calls::RestartTolerant::new(&client, &cancellation);
-    let service = api();
+    let question = RouteQuestion {
+        token: None,
+        service: api(),
+        asked: ployz_core::Asked::Every,
+        satisfied: BTreeSet::new(),
+        budget_ms: 0,
+        proxies: BTreeSet::new(),
+    };
 
     let reads = futures_util::future::join_all(
         observers
             .iter()
-            .map(|observer| tolerant.read_routes_once(Some(observer), &service)),
+            .map(|observer| tolerant.poll_routes(Observer::Machine(*observer), &question)),
     )
     .await;
 

@@ -2,15 +2,16 @@ use super::report::{Left, left_by};
 use super::{DeployOperation, cleanup};
 use super::{OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at};
 use crate::deploy::cleanup::{ACK_POLL, EmptyPolicy, NotIn, ProxyWait, RotationFailure};
-use crate::deploy::machine_calls::MachineOperations;
+use crate::deploy::machine_calls::{MachineOperations, Observer};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::{ServiceGroup, Stage};
 use futures_util::FutureExt;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
-    QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode, ServiceName, UpdateOrder,
+    AnonymousVolumes, Asked, ContainerId, CopyRotation, ExecutionError, MachineAction, MachineId,
+    QualifiedService, ResolvedServiceSpec, RouteQuestion, RpcError, RpcErrorCode, ServiceName,
+    UpdateOrder, routes_none,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio::time::Instant;
@@ -358,7 +359,13 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     OldCopy::Observed(copy) => copy,
                     OldCopy::Missing(container_id) => {
                         if !shared.plan.publishes_hostname(&container_id)
-                            || unrouted(client, &machine_id, service, &container_id).await
+                            || owner_sees_no_proxy_routing(
+                                client,
+                                &machine_id,
+                                service,
+                                &container_id,
+                            )
+                            .await
                         {
                             checked.missing += 1;
                         } else {
@@ -400,7 +407,7 @@ pub(super) async fn publish_group<C: MachineOperations>(
                     };
                     let left = match cleanup::wait_listed_beside(
                         client,
-                        Some(&copy.machine_id),
+                        Observer::Machine(copy.machine_id),
                         service,
                         &judged,
                         &gaps,
@@ -461,7 +468,10 @@ pub(super) async fn publish_group<C: MachineOperations>(
     let mut unconfirmed = None;
     let mut unlisting = Vec::new();
     let mut fenced = Vec::new();
-    let proxy_wait = shared.plan.proxy_wait(client, None, service, &ids).await;
+    let proxy_wait = shared
+        .plan
+        .proxy_wait(client, Observer::Entry, service, &ids)
+        .await;
     for (copy, sent) in outs.into_iter().zip(sent) {
         match sent {
             Ok(Ok(sent)) if proxy_wait.skips(&copy, EmptyPolicy::RequireOtherIn, sent) => {
@@ -587,33 +597,46 @@ struct Checked {
     missing: usize,
 }
 
-/// Whether the owner's route read shows no proxy routing a copy the owner no longer
-/// knows. A Machine can lose a copy's record while a stale proxy still routes it.
-async fn unrouted<C: MachineOperations>(
+pub(super) async fn owner_sees_no_proxy_routing<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
     service: &QualifiedService,
     container_id: &ContainerId,
 ) -> bool {
+    let copies = BTreeSet::from([*container_id]);
     client
-        .read_routes(Some(machine_id), service)
+        .read_routes(Observer::Machine(*machine_id), &asking(service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
-                && cleanup::still_waiting(&read, &|routed| !routed.contains(container_id))
-                    .machines
-                    .is_empty()
+                && read.routes.values().all(|routed| {
+                    routed
+                        .as_ref()
+                        .is_some_and(|routed| routes_none(routed, &copies))
+                })
         })
 }
 
+fn asking(service: &QualifiedService, copies: &BTreeSet<ContainerId>) -> RouteQuestion {
+    RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Copies(copies.clone()),
+        satisfied: BTreeSet::new(),
+        budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
+        proxies: BTreeSet::new(),
+    }
+}
+
 async fn every_proxy_dropped<C: MachineOperations>(client: &C, copy: &cleanup::Copy) -> bool {
+    let copies = BTreeSet::from([copy.container_id]);
     client
-        .read_routes_once(None, &copy.service)
+        .read_routes(Observer::Entry, &asking(&copy.service, &copies))
         .await
         .is_ok_and(|read| {
             read.complete
                 && read.down.is_empty()
-                && cleanup::still_waiting(&read, &|routed| !routed.contains(&copy.container_id))
+                && cleanup::still_waiting(&read, &|routed| routes_none(routed, &copies))
                     .machines
                     .is_empty()
         })
@@ -640,10 +663,6 @@ fn retiring(
     }
 }
 
-/// Of `gaps`, the Servers whose stale proxy may still route `copy`: one the owner's
-/// route read doesn't report Down whose row lists the copy or is missing, or any
-/// when the read failed. None when there are none: those proxies' last routes
-/// already leave the copy out, so it drains as it would without a gap.
 pub(super) async fn gaps_still_routing<C: MachineOperations>(
     client: &C,
     copy: &cleanup::Copy,
@@ -652,22 +671,24 @@ pub(super) async fn gaps_still_routing<C: MachineOperations>(
     if !copy.publishes_hostname {
         return None;
     }
+    let gaps: BTreeSet<MachineId> = gaps.into_iter().collect();
+    let question = RouteQuestion {
+        proxies: gaps.clone(),
+        ..asking(&copy.service, &BTreeSet::from([copy.container_id]))
+    };
     let read = client
-        .read_routes(Some(&copy.machine_id), &copy.service)
+        .read_routes(Observer::Machine(copy.machine_id), &question)
         .await
         .ok();
     let routing: Vec<MachineId> = gaps
         .into_iter()
         .filter(|gap| {
-            // A Down Server's proxy no longer counts, as in any drain.
             read.as_ref().is_none_or(|read| {
-                !read.down.contains(gap)
-                    && read
-                        .routes
-                        .get(gap)
-                        .cloned()
-                        .flatten()
-                        .is_none_or(|routed| routed.contains(&copy.container_id))
+                read.routes.get(gap).is_none_or(|routed| {
+                    routed
+                        .as_ref()
+                        .is_none_or(|routed| routed.contains_key(&copy.container_id))
+                })
             })
         })
         .collect();
@@ -787,8 +808,15 @@ async fn wait_new_routes<C: MachineOperations>(
     let deadline = Instant::now() + cleanup::ACK_WAIT;
     let gaps = shared.plan.gaps();
     let late_gaps = {
-        let waited =
-            cleanup::wait_listed_until(client, None, service, ids, gaps, cancellation, deadline);
+        let waited = cleanup::wait_listed_until(
+            client,
+            Observer::Entry,
+            service,
+            ids,
+            gaps,
+            cancellation,
+            deadline,
+        );
         tokio::pin!(waited);
         tokio::select! {
             biased;
@@ -803,7 +831,7 @@ async fn wait_new_routes<C: MachineOperations>(
     };
     cleanup::wait_listed_until(
         client,
-        None,
+        Observer::Entry,
         service,
         ids,
         &gaps.union(&late_gaps).copied().collect(),

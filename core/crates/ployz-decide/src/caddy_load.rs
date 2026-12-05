@@ -1,14 +1,6 @@
-//! What the Caddy watcher last left the Ingress Proxy serving, and what it may claim about
-//! it.
-//!
-//! `watch_caddy` in `ployzd` runs the I/O of a pass and builds a [`PassOutcome`] from what
-//! each call returned. Everything after that is here and pure: whether the next pass loads
-//! anything ([`CaddyLoad::skip`]), what the pass left Caddy serving ([`CaddyLoad::after`])
-//! and the routed addresses `ployz status` may report ([`CaddyLoad::claim`]). The verify
-//! model for the watch loop calls these same functions.
-//!
-//! `I` is one pass's input and `A` the addresses a load routes; `ployzd` passes its
-//! `CaddyInput` and routed addresses, the model passes small stand-ins.
+use std::collections::{BTreeMap, BTreeSet};
+
+use ployz_core::{Asked, Routed};
 
 /// What `ployzd` tells this module about an input to compare and to attribute.
 pub trait Input {
@@ -81,7 +73,7 @@ pub enum PassOutcome<I: Input, A> {
 #[derive(Clone, Copy, Debug)]
 pub enum Through<'a, M> {
     Admin { live: Option<&'a M> },
-    File,
+    File { routes_bounded: bool },
 }
 
 impl<I: Input, A> PassOutcome<I, A> {
@@ -126,17 +118,16 @@ pub enum Probe {
 }
 
 impl<I: Input, A> CaddyLoad<I, A> {
-    /// Caddy already serves `input`, so the pass loads nothing. Through the admin, its last
-    /// load is `input`, the files hold it and Caddy still runs its marker; without, the
-    /// Caddyfile was written from it.
     #[must_use]
     pub fn skip(&self, input: &I, through: Through<'_, I::Marker>) -> bool {
         match (self, through) {
             (Self::Loaded { input: loaded, .. }, Through::Admin { live }) => {
                 live == Some(loaded.marker()) && loaded.serves_as(input)
             }
-            (Self::Written { input: written }, Through::File) => written.serves_as(input),
-            (Self::Loaded { .. }, Through::File)
+            (Self::Written { input: written }, Through::File { routes_bounded }) => {
+                routes_bounded && written.serves_as(input)
+            }
+            (Self::Loaded { .. }, Through::File { .. })
             | (Self::Written { .. }, Through::Admin { .. })
             | (Self::Unapplied | Self::Served { .. }, _) => false,
         }
@@ -230,6 +221,99 @@ impl<I, A: Clone + Default> CaddyLoad<I, A> {
     }
 }
 
+pub const POSSIBLY_IN_PER_SERVICE: usize = 1024;
+pub const POSSIBLY_IN: usize = 8 * POSSIBLY_IN_PER_SERVICE;
+
+/// What the proxy may say it routes: a bound over every config its Caddy may run now and the
+/// Caddyfile a restart reads, per Service and copy. `S` names a Service and `C` a copy.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub enum RouteEvidence<S, C> {
+    /// This process hasn't confirmed a load since it started, or a probe left Caddy
+    /// serving a config it didn't track. Caddy outlives the daemon, so it may serve anything.
+    #[default]
+    Unknown,
+    Bounded(BTreeMap<S, BTreeMap<C, Routed>>),
+}
+
+impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
+    /// Evidence after an outcome that leaves both the running config and the Caddyfile
+    /// routing exactly `routes`.
+    #[must_use]
+    pub fn settled(routes: &BTreeMap<S, BTreeSet<C>>) -> Self {
+        Self::Bounded(
+            routes
+                .iter()
+                .map(|(service, copies)| {
+                    let copies = copies.iter().map(|copy| (copy.clone(), Routed::In));
+                    (service.clone(), copies.collect())
+                })
+                .collect(),
+        )
+    }
+
+    #[must_use]
+    pub fn widened(self, next: &BTreeMap<S, BTreeSet<C>>) -> Self {
+        let Self::Bounded(mut routes) = self else {
+            return Self::Unknown;
+        };
+        for (service, copies) in &mut routes {
+            let kept = next.get(service);
+            for (copy, routed) in copies.iter_mut() {
+                if !kept.is_some_and(|kept| kept.contains(copy)) {
+                    *routed = Routed::PossiblyIn;
+                }
+            }
+        }
+        for (service, copies) in next {
+            let known = routes.entry(service.clone()).or_default();
+            for copy in copies {
+                known.entry(copy.clone()).or_insert(Routed::PossiblyIn);
+            }
+        }
+        let possibly_in: Vec<usize> = routes
+            .values()
+            .map(|copies| {
+                copies
+                    .values()
+                    .filter(|routed| **routed == Routed::PossiblyIn)
+                    .count()
+            })
+            .collect();
+        if possibly_in
+            .iter()
+            .any(|count| *count > POSSIBLY_IN_PER_SERVICE)
+            || possibly_in.iter().sum::<usize>() > POSSIBLY_IN
+        {
+            return Self::Unknown;
+        }
+        Self::Bounded(routes)
+    }
+
+    #[must_use]
+    pub fn answer(
+        &self,
+        asked: &BTreeMap<S, Asked<C>>,
+    ) -> Option<BTreeMap<S, BTreeMap<C, Routed>>> {
+        let Self::Bounded(routes) = self else {
+            return None;
+        };
+        Some(
+            asked
+                .iter()
+                .filter_map(|(service, asked)| {
+                    let answered: BTreeMap<_, _> = routes
+                        .get(service)?
+                        .iter()
+                        .filter(|(copy, _)| asked.names(copy))
+                        .map(|(copy, routed)| (copy.clone(), *routed))
+                        .collect();
+                    (!answered.is_empty()).then(|| (service.clone(), answered))
+                })
+                .collect(),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -302,6 +386,33 @@ mod tests {
     }
 
     #[test]
+    fn evidence_widened_past_the_doubt_cap_is_unknown() {
+        let settled = RouteEvidence::<u8, usize>::Bounded(BTreeMap::new());
+        let at_cap = BTreeMap::from([(0_u8, (1..=POSSIBLY_IN_PER_SERVICE).collect())]);
+        let past_cap = BTreeMap::from([(0_u8, (1..=POSSIBLY_IN_PER_SERVICE + 1).collect())]);
+
+        assert!(matches!(
+            settled.clone().widened(&at_cap),
+            RouteEvidence::Bounded(_)
+        ));
+        assert_eq!(settled.widened(&past_cap), RouteEvidence::Unknown);
+    }
+
+    #[test]
+    fn evidence_widened_across_services_past_the_total_cap_is_unknown() {
+        let mut evidence = RouteEvidence::<usize, usize>::Bounded(BTreeMap::new());
+        let services = POSSIBLY_IN / POSSIBLY_IN_PER_SERVICE;
+        for service in 0..services {
+            let doubt = BTreeMap::from([(service, (1..=POSSIBLY_IN_PER_SERVICE).collect())]);
+            evidence = evidence.widened(&doubt);
+        }
+        assert!(matches!(evidence, RouteEvidence::Bounded(_)));
+
+        let one_more = BTreeMap::from([(services, BTreeSet::from([1]))]);
+        assert_eq!(evidence.widened(&one_more), RouteEvidence::Unknown);
+    }
+
+    #[test]
     fn skip_holds_only_for_the_route_the_last_load_took() {
         let table: [(Load, bool, bool); 8] = [
             (loaded(X), true, true),
@@ -319,7 +430,9 @@ mod tests {
                     live: Some(&X.page),
                 }
             } else {
-                Through::File
+                Through::File {
+                    routes_bounded: true,
+                }
             }
         };
         for (load, through_admin, skips) in table {
@@ -334,6 +447,15 @@ mod tests {
             "the page's value is not compared"
         );
         assert!(!loaded(X).skip(&Y, through(true)));
+        assert!(
+            !Load::Written { input: X }.skip(
+                &X,
+                Through::File {
+                    routes_bounded: false
+                }
+            ),
+            "unknown route evidence rewrites the Caddyfile"
+        );
         assert!(
             !loaded(X).skip(&X, Through::Admin { live: Some(&1) }),
             "Caddy runs another load's marker"
@@ -475,6 +597,82 @@ mod tests {
                 "{load:?} {through_admin} {no_caddy}"
             );
         }
+    }
+
+    fn routes(copies: &[(char, u8)]) -> BTreeMap<char, BTreeSet<u8>> {
+        let mut routes = BTreeMap::<char, BTreeSet<u8>>::new();
+        for (service, copy) in copies {
+            routes.entry(*service).or_default().insert(*copy);
+        }
+        routes
+    }
+
+    fn asking(copies: &[(char, u8)]) -> BTreeMap<char, Asked<u8>> {
+        routes(copies)
+            .into_iter()
+            .map(|(service, copies)| (service, Asked::Copies(copies)))
+            .collect()
+    }
+
+    fn answered(copies: &[(char, u8, Routed)]) -> BTreeMap<char, BTreeMap<u8, Routed>> {
+        let mut answer = BTreeMap::<char, BTreeMap<u8, Routed>>::new();
+        for (service, copy, routed) in copies {
+            answer.entry(*service).or_default().insert(*copy, *routed);
+        }
+        answer
+    }
+
+    #[test]
+    fn a_change_in_doubt_answers_only_what_every_config_agrees_on() {
+        let asked = asking(&[('a', 1), ('a', 2), ('a', 3), ('b', 9)]);
+        let before = RouteEvidence::settled(&routes(&[('a', 1), ('a', 2)]));
+        assert_eq!(
+            before.answer(&asked),
+            Some(answered(&[('a', 1, Routed::In), ('a', 2, Routed::In)])),
+            "an asked copy no config routes is left out"
+        );
+        let loading = before.widened(&routes(&[('a', 2), ('a', 3)]));
+        assert_eq!(
+            loading.answer(&asked),
+            Some(answered(&[
+                ('a', 1, Routed::PossiblyIn),
+                ('a', 2, Routed::In),
+                ('a', 3, Routed::PossiblyIn),
+            ]))
+        );
+        assert_eq!(
+            loading.clone().widened(&routes(&[('b', 9)])).answer(&asked),
+            Some(answered(&[
+                ('a', 1, Routed::PossiblyIn),
+                ('a', 2, Routed::PossiblyIn),
+                ('a', 3, Routed::PossiblyIn),
+                ('b', 9, Routed::PossiblyIn),
+            ])),
+            "a second failure keeps every config either load may have left"
+        );
+        assert_eq!(
+            loading.answer(&BTreeMap::from([('a', Asked::Every)])),
+            Some(answered(&[
+                ('a', 1, Routed::PossiblyIn),
+                ('a', 2, Routed::In),
+                ('a', 3, Routed::PossiblyIn),
+            ])),
+            "a whole-Service question names every copy any config may route"
+        );
+    }
+
+    #[test]
+    fn unknown_evidence_answers_nothing_until_an_outcome_settles_it() {
+        let asked = asking(&[('a', 1)]);
+        let unknown = RouteEvidence::<char, u8>::Unknown;
+        assert_eq!(unknown.answer(&asked), None, "unknown is never empty");
+        let widened = unknown.widened(&routes(&[('a', 1)]));
+        assert_eq!(widened, RouteEvidence::Unknown);
+        assert_eq!(
+            RouteEvidence::settled(&routes(&[])).answer(&asked),
+            Some(BTreeMap::new()),
+            "a settled empty route answers that it routes none of them"
+        );
     }
 
     #[test]

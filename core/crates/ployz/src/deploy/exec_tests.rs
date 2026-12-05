@@ -9,10 +9,11 @@ use ployz_core::{
     ContainerPlacementUpdated, ContainerRefusal, ContainerRefusalReason,
     ContainerRuntimeObservation, CreationKey, DependencyHealthFailure, DockerVolumeId,
     DockerVolumeName, EnsuredContainer, Gen, HealthFailure, HealthObservation, HookFailure,
-    ImagePulled, LastHealthCheck, MembershipObservation, Namespace, NewContainer, OutOfMemory,
-    RotationTarget, RoutesBatch, RpcErrorCode, RunRotation, RunTarget, ServiceName, ServiceResult,
-    ServiceRoutes, UpdateOrder,
+    ImagePulled, LastHealthCheck, LiveRoutesRead, MembershipObservation, Namespace, NewContainer,
+    OutOfMemory, RotationTarget, RouteQuestion, RpcErrorCode, RunRotation, RunTarget, ServiceName,
+    ServiceResult, UpdateOrder,
 };
+use ployz_testkit::fake_machine::live_routes;
 
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::deploy::{DeployOutcome, FailedOperation};
@@ -21,7 +22,7 @@ use ployz_decide::rotation::{Checked, RotationWant, in_rotation, in_rotation_ref
 use super::*;
 use crate::deploy::cleanup::ACK_POLL;
 use crate::deploy::machine_calls::{
-    CopyLifecycle, DeployOperations, Listed, RedialFailure, Session, Unanswered,
+    CopyLifecycle, DeployOperations, Listed, Observer, RedialFailure, Session, Unanswered,
     omission_requires_observation,
 };
 use crate::deploy::machine_calls::{RESTART_POLL, RESTART_WAIT, wait_out_restart};
@@ -296,6 +297,7 @@ struct Scripted {
     /// An Out ask on this copy lands, but no reply to it, or to a resend, ever
     /// arrives.
     unanswered_out: BTreeSet<ContainerId>,
+    slow_out: BTreeMap<ContainerId, fn() -> tokio::time::Sleep>,
     /// An In ask on this copy lands and the copy runs, but the Machine answers
     /// with an error, as when its inspect after the write fails.
     answered_error_after_in: BTreeSet<ContainerId>,
@@ -324,12 +326,10 @@ struct Scripted {
     /// reads after it leaves In; `usize::MAX` never drops it.
     withheld: BTreeMap<QualifiedService, usize>,
     lingering: Mutex<BTreeMap<ContainerId, usize>>,
-    /// This Machine's view of every ack row shows the routes from before the
-    /// run for this many of its reads; its owner checks LastIn on that view.
     lagging: Mutex<BTreeMap<MachineId, usize>>,
-    /// This Machine's store lists the new copies' acks but not yet their In rows, so
-    /// its owner refuses this many Outs (LastIn) after its route reads show them acked.
     rowless: Mutex<BTreeMap<MachineId, usize>>,
+    outs_asked: Mutex<usize>,
+    route_polls: Mutex<usize>,
     /// Route reads answer that the Machine list is not replicated in full.
     incomplete: bool,
     /// Once this move is applied, every route read fails.
@@ -395,6 +395,7 @@ impl Scripted {
             unhealthy_in: BTreeMap::new(),
             unanswered_in: BTreeSet::new(),
             unanswered_out: BTreeSet::new(),
+            slow_out: BTreeMap::new(),
             answered_error_after_in: BTreeSet::new(),
             unrouted_in: BTreeSet::new(),
             unanswered_held: BTreeSet::new(),
@@ -410,6 +411,8 @@ impl Scripted {
             lingering: Mutex::new(BTreeMap::new()),
             lagging: Mutex::new(BTreeMap::new()),
             rowless: Mutex::new(BTreeMap::new()),
+            outs_asked: Mutex::new(0),
+            route_polls: Mutex::new(0),
             incomplete: false,
             reads_fail_after: None,
             cut_off_after: None,
@@ -482,8 +485,9 @@ impl Scripted {
     async fn read_at(
         &self,
         machine_id: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
+        questions: &[RouteQuestion],
+    ) -> Result<LiveRoutesRead, RpcError> {
+        *self.route_polls.lock().unwrap() += 1;
         if self.read_latency {
             tokio::task::yield_now().await;
         }
@@ -518,25 +522,24 @@ impl Scripted {
                 .filter(|(applied, _)| self.moves().contains(applied))
                 .map(|(_, machine)| *machine),
         );
-        Ok(RoutesBatch {
-            services: services
-                .iter()
-                .map(|service| {
-                    let mut routes = if lags {
-                        self.before(service)
-                    } else {
-                        self.routes(service, true)
-                    };
-                    routes.retain(|machine, _| !down.contains(machine));
-                    ServiceRoutes {
-                        service: service.clone(),
-                        routes,
+        Ok(live_routes(
+            questions,
+            !self.incomplete,
+            down.clone(),
+            |service| {
+                let mut routes = if lags {
+                    self.before(service)
+                } else {
+                    self.routes(service, true)
+                };
+                for (machine, routed) in &mut routes {
+                    if down.contains(machine) {
+                        *routed = None;
                     }
-                })
-                .collect(),
-            complete: !self.incomplete,
-            down,
-        })
+                }
+                routes
+            },
+        ))
     }
 
     /// Every proxy already routes the In copies of `service`, as it would
@@ -799,8 +802,10 @@ impl Scripted {
         let mut reads = self.route_reads.lock().unwrap();
         proxies
             .into_iter()
-            .filter(|machine| !self.down.contains(machine))
             .map(|machine| {
+                if self.down.contains(&machine) {
+                    return (machine, None);
+                }
                 let route = match self.acks.get(&machine).copied().unwrap_or(Ack::Prompt) {
                     Ack::Prompt => Some(now(machine)),
                     Ack::After(reads_before) => {
@@ -945,10 +950,18 @@ impl Scripted {
                 .map(|outs| *outs -= 1)
                 .is_some();
             if !acked || rowless {
-                return Decision::Refused(refusal(
+                let mut refused = refusal(
                     ContainerRefusalReason::LastIn,
-                    "no other In copy is acked by every live proxy",
-                ));
+                    "no other In copy is routed by every live proxy",
+                );
+                refused.last_in = Some(if rowless || live.is_empty() {
+                    ployz_core::LastInRefused::SiblingOwners
+                } else {
+                    ployz_core::LastInRefused::Routes {
+                        siblings: live.iter().copied().collect(),
+                    }
+                });
+                return Decision::Refused(refused);
             }
         }
         Decision::Write(to)
@@ -980,6 +993,9 @@ impl Scripted {
             && refused(run)
         {
             return run_restored();
+        }
+        if matches!(target, RotationTarget::Out) {
+            *self.outs_asked.lock().unwrap() += 1;
         }
         let decision = self.decide(
             machine_id,
@@ -1101,6 +1117,9 @@ impl Scripted {
                 RpcErrorCode::Unavailable,
                 self.unanswered_reason.into(),
             ));
+        }
+        if let Some(delay) = self.slow_out.get(&container_id).filter(|_| withdrawing) {
+            delay().await;
         }
         Ok(EnsuredContainer::Ensured {
             now: self.now(machine_id, &container_id),
@@ -1374,6 +1393,7 @@ fn refusal(reason: ContainerRefusalReason, message: &str) -> ContainerRefusal {
         reason,
         message: message.into(),
         capability: None,
+        last_in: None,
     }
 }
 
@@ -1703,27 +1723,28 @@ impl CopyLifecycle for Scripted {
         Ok(ployz_core::HandoffsRestored { copies: restored })
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
-        if observer.is_none() && take_one(&self.timed_out_entry_reads) {
+        observer: Observer,
+        questions: &[RouteQuestion],
+        _within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
+        if observer == Observer::Entry && take_one(&self.timed_out_entry_reads) {
             return Err(RpcError::unavailable("target Machine RPC timed out").timed_out_call());
         }
         if let Some(out) = &self.closed_session_reads {
             out.wait().await;
             return Err(crate::connect::closed_session_error());
         }
-        if observer.is_some() && take_one(&self.unavailable_owner_reads) {
+        if observer != Observer::Entry && take_one(&self.unavailable_owner_reads) {
             return Err(RpcError::unavailable("the owner is restarting"));
         }
-        if (observer.is_none() || observer == self.entry.as_ref())
+        if (observer == Observer::Entry || observer.machine() == self.entry)
             && take_one(&self.unavailable_entry_reads)
         {
             return Err(RpcError::unavailable("the entry Machine is restarting"));
         }
-        if observer.is_none() {
+        if observer == Observer::Entry {
             let mut blipped = self.blipped_entry_reads.lock().unwrap();
             if *blipped > 0 {
                 *blipped -= 1;
@@ -1733,7 +1754,7 @@ impl CopyLifecycle for Scripted {
                 ));
             }
         }
-        self.read_at(observer, services).await
+        self.read_at(observer.machine().as_ref(), questions).await
     }
 }
 
@@ -2413,6 +2434,119 @@ async fn a_removal_whose_reply_a_restart_lost_is_sent_again() {
         "{gone:?}"
     );
     client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_answered_after_its_deadline_is_given_up_at_the_deadline() {
+    let machine = machine('1');
+    let (old, other) = (container('a'), container('b'));
+    let client = Scripted {
+        slow_out: BTreeMap::from([(
+            old,
+            (|| tokio::time::sleep(crate::deploy::cleanup::ACK_WAIT + Duration::from_millis(1)))
+                as fn() -> _,
+        )]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&machine, &old, CopyRotation::In)
+    .with_copy(&machine, &other, CopyRotation::In);
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: machine,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
+
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
+
+    let Err(error) = sent else {
+        panic!("an answer after the deadline is not waited for: {sent:?}");
+    };
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    assert!(error.timed_out() && error.reply_lost(), "{error:?}");
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_refused_for_routes_is_resent_once_reads_after_it_show_a_sibling_routed() {
+    let (owner, other_machine) = (machine('1'), machine('2'));
+    let (old, other) = (container('a'), container('b'));
+    let client = Scripted {
+        acks: BTreeMap::from([(other_machine, Ack::After(5))]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &old, CopyRotation::In)
+    .with_copy(&other_machine, &other, CopyRotation::Pending);
+    client.record(other, |copy| copy.rotation = CopyRotation::In);
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    let deadline = tokio::time::Instant::now() + crate::deploy::cleanup::ACK_WAIT;
+
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
+
+    assert!(matches!(sent, Ok(Ok(_))), "{sent:?}");
+    assert_eq!(
+        *client.outs_asked.lock().unwrap(),
+        2,
+        "one refusal, then one Out once a proxy's answer changed"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_refused_for_its_siblings_backs_off_without_reading_routes() {
+    let (owner, other_machine) = (machine('1'), machine('2'));
+    let (old, other) = (container('a'), container('b'));
+    let client = Scripted::new(Vec::new())
+        .with_copy(&owner, &old, CopyRotation::In)
+        .with_copy(&other_machine, &other, CopyRotation::Pending);
+    let copy = crate::deploy::cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_secs(60);
+
+    let sent = crate::deploy::cleanup::send_out_retrying_last_in(
+        &client,
+        &copy,
+        &CancellationToken::new(),
+        deadline,
+    )
+    .await;
+
+    let Ok(Err(refusal)) = &sent else {
+        panic!("the copy is left In: {sent:?}");
+    };
+    assert_eq!(refusal.reason, ContainerRefusalReason::LastIn);
+    assert_eq!(tokio::time::Instant::now(), deadline);
+    assert_eq!(*client.route_polls.lock().unwrap(), 0);
+    let outs = *client.outs_asked.lock().unwrap();
+    assert!(
+        (7..=9).contains(&outs),
+        "1 s doubling to 16 s, jittered down by up to half and by up to a quarter at 16 s, sends 7 to 9 Outs in a minute: {outs}"
+    );
 }
 
 #[test]

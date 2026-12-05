@@ -1,21 +1,3 @@
-//! The rounds one Deploy run reads route acks in, for one observer.
-//!
-//! `RouteWatch` in `ployz`'s deploy/machine_calls/route_watch.rs keeps one [`Rounds`] per
-//! observer behind a lock and does the waiting and the reads; every decision about who
-//! reads, when, for which Services, and who takes which answer is here. The verify model
-//! for the watcher calls these same functions.
-//!
-//! A waiter [`Rounds::join`]s the round open now and gets a [`Ticket`]. Each time it wakes
-//! it calls [`Rounds::step`]: it takes its round's answer, leads the round when nobody
-//! does and no earlier round is out, or waits. A leader sleeps until the round's start,
-//! then [`Rounds::send`]s it, which closes it to joiners and opens the next, and
-//! [`Rounds::answer`]s it with the read.
-//! A waiter that stops waiting before it took an answer calls [`Rounds::leave`]; a leader
-//! that leaves mid-send hands its round's other waiters to the round open now.
-//!
-//! `S` names a Service, `A` is one read's answer, and `T` is a point in time the caller
-//! passes; nothing here reads a clock.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 /// One observer's rounds. Its rounds number up from 0.

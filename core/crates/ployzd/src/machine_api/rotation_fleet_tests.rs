@@ -1,8 +1,3 @@
-//! Three real Machine API handlers over one fake Corrosion cluster, each on its own
-//! fake Docker. The tests write membership by hand, and the ack rows too unless
-//! they run the real Ingress watchers; every Container row reaches the cluster
-//! through the real observation publisher.
-
 #![expect(clippy::indexing_slicing, reason = "JSON fixture reads")]
 
 use crate::progress::Answered as _;
@@ -19,15 +14,16 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 use ployz_core::{
-    AdvertisedEndpoint, AnswerWhen, ConfiguredHealthcheck, ContainerId, ContainerLocator,
+    AdvertisedEndpoint, AnswerWhen, Asked, ConfiguredHealthcheck, ContainerId, ContainerLocator,
     ContainerNow, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
     Departure, DeploymentLogId, EnsureContainerRequest, EnsuredContainer, HealthVerdict,
     HealthcheckCommand, HealthcheckSpec, HttpHealthcheck, KeptNames, Machine, MachineId,
     MachineName, MachineRpc, MachineRuntime, NewContainer, ProxyRoutes, QualifiedService,
-    ReadRoutesRequest, ResolvedServiceSpec, RoutesRead, RpcError, RpcErrorCode, RpcResponse,
-    RpcResponseBody, RunRotation, RunTarget, WireGuardPublicKey, op, proxy_routes,
-    service_containers,
+    ReadLiveRoutesRequest, ResolvedServiceSpec, RouteQuestion, Routed, RoutesRead, RpcError,
+    RpcErrorCode, RpcResponse, RpcResponseBody, RunRotation, RunTarget, WireGuardPublicKey, op,
+    proxy_routes, service_containers,
 };
+use ployz_decide::caddy_load::RouteEvidence;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -39,14 +35,14 @@ use tonic::Request;
 
 use super::MachineService;
 use crate::corrosion::{
-    AdminClient, IngressRouteAck, IngressRouteChange, IngressRouteRow, MachineView, ProxyState,
-    ReplicatedStore, fake_cluster::FakeCluster,
+    AdminClient, MachineView, ProxyState, ReplicatedStore, fake_cluster::FakeCluster,
 };
 use crate::docker::{
     ContainerRuntime,
     test_support::{FakeDocker, fake_runtime_with, spec_with_sources},
 };
 use crate::ingress::PublishedRoutes;
+use crate::live_routes::{LiveRoutes, Published, Waits};
 use crate::machine::{
     EnsurePause, EnsurePausePoint, LocalMachineError, LocalMachineStore, RecordOwner,
 };
@@ -54,15 +50,13 @@ use crate::{reach::Reach, route_acks::load_down};
 
 const SETTLE: Duration = Duration::from_secs(10);
 const SERVICE_CONTAINERS: &str = "SELECT id, machine_id, container FROM containers WHERE namespace = ? AND service_name = ? ORDER BY id";
-const SERVICE_ROUTES: &str =
-    "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
-const CONTAINER_ROW: &str = "SELECT machine_id, container FROM containers WHERE id = ?";
 
 struct Node {
     service: MachineService,
     runtime: ContainerRuntime,
     fake: FakeDocker,
     row: Machine,
+    routes: watch::Sender<PublishedRoutes>,
 }
 
 /// The Machine whose copies the next peer inspect holds, and the gate it waits on.
@@ -192,7 +186,30 @@ impl Fleet {
                 runtime,
                 fake,
                 row,
+                routes: watch::Sender::new(PublishedRoutes::default()),
             });
+        }
+        let answering: BTreeMap<_, _> = nodes
+            .iter()
+            .map(|node| {
+                let address = std::net::SocketAddr::new(
+                    std::net::IpAddr::V6(node.row.management_address().0),
+                    crate::network::MACHINE_API_PORT,
+                );
+                (address, (node.row.id, node.routes.subscribe()))
+            })
+            .collect();
+        for node in &mut nodes {
+            let live = LiveRoutes::new(
+                node.row.id,
+                node.routes.subscribe(),
+                Arc::new(Published(answering.clone())),
+            );
+            node.service.local = node
+                .service
+                .local
+                .clone()
+                .with_route_waits(Waits::new(live));
         }
         Self {
             nodes,
@@ -308,7 +325,7 @@ impl Fleet {
                 },
                 dir.join("Caddyfile"),
                 dir.join("admin.sock"),
-                None,
+                crate::ingress::caddy::CaddyHost::NoContainers,
                 {
                     let (sender, receiver) = watch::channel(PublishedRoutes::default());
                     publishes.push(receiver);
@@ -324,7 +341,6 @@ impl Fleet {
         AdminClient::new(self.dir.join("admin.sock")).with_sample_bound_for_test(SETTLE)
     }
 
-    /// A watcher writes its ack rows before it announces the publish.
     async fn acked_by_all(
         &self,
         publishes: &[watch::Receiver<PublishedRoutes>],
@@ -335,45 +351,38 @@ impl Fleet {
         for publish in publishes {
             tokio::time::timeout(
                 SETTLE,
-                publish
-                    .clone()
-                    .wait_for(|published| published.routes.get(service) == Some(&want)),
+                publish.clone().wait_for(|published| {
+                    published
+                        .evidence
+                        .answer(&BTreeMap::from([(service.clone(), Asked::Every)]))
+                        .and_then(|mut answer| answer.remove(service))
+                        .is_some_and(|routed| {
+                            routed.keys().copied().collect::<BTreeSet<_>>() == want
+                                && routed.values().all(|routed| *routed == Routed::In)
+                        })
+                }),
             )
             .await
             .unwrap_or_else(|_| panic!("an Ingress never acked {service} with {want:?}"))
             .unwrap();
         }
-        let rows = self.store.service_ingress_routes(service).await.unwrap();
-        for node in &self.nodes {
-            assert!(
-                matches!(
-                    rows.get(&(node.row.id, service.clone())),
-                    Some(IngressRouteRow::Acked(ack)) if ack.containers == want
-                ),
-                "{} acked {service} as {rows:?}",
-                node.row.name,
-            );
-        }
     }
 
-    async fn ack(&self, index: usize, service: &QualifiedService, containers: &[ContainerId]) {
-        self.store
-            .publish_ingress_routes(
-                &self.id(index),
-                &BTreeMap::from([(
-                    service.clone(),
-                    IngressRouteChange::Upsert(IngressRouteAck {
-                        containers: containers.iter().copied().collect(),
-                    }),
-                )]),
-            )
-            .await
-            .unwrap();
+    fn ack(&self, index: usize, service: &QualifiedService, containers: &[ContainerId]) {
+        self.node(index).routes.send_modify(|published| {
+            let mut routes = match &published.evidence {
+                RouteEvidence::Bounded(routes) => routes.clone(),
+                RouteEvidence::Unknown => BTreeMap::new(),
+            };
+            let routed = containers.iter().map(|copy| (*copy, Routed::In)).collect();
+            routes.insert(service.clone(), routed);
+            published.evidence = RouteEvidence::Bounded(routes);
+        });
     }
 
-    async fn ack_all(&self, service: &QualifiedService, containers: &[ContainerId]) {
+    fn ack_all(&self, service: &QualifiedService, containers: &[ContainerId]) {
         for index in 0..self.nodes.len() {
-            self.ack(index, service, containers).await;
+            self.ack(index, service, containers);
         }
     }
 
@@ -467,18 +476,61 @@ impl Fleet {
     }
 
     async fn read_routes(&self, index: usize, service: &QualifiedService) -> RoutesRead {
-        let request = op::ReadRoutes::into_request(ReadRoutesRequest {
-            service: service.clone(),
+        self.read_live_routes(index, service, None).await
+    }
+
+    async fn read_live_routes(
+        &self,
+        index: usize,
+        service: &QualifiedService,
+        ingress: Option<(&MachineView, &[watch::Receiver<PublishedRoutes>])>,
+    ) -> RoutesRead {
+        let mut reader = self.node(index).service.clone();
+        let (published, answering) = match ingress {
+            Some((machines, publishes)) => {
+                reader.machines = Some(machines.clone());
+                let answering = self
+                    .nodes
+                    .iter()
+                    .zip(publishes)
+                    .map(|(node, published)| {
+                        let address = std::net::SocketAddr::new(
+                            std::net::IpAddr::V6(node.row.management_address().0),
+                            crate::network::MACHINE_API_PORT,
+                        );
+                        (address, (node.row.id, published.clone()))
+                    })
+                    .collect();
+                (publishes[index].clone(), answering)
+            }
+            None => (
+                watch::channel(PublishedRoutes::default()).1,
+                BTreeMap::new(),
+            ),
+        };
+        let live = LiveRoutes::new(self.id(index), published, Arc::new(Published(answering)));
+        reader.local = reader.local.clone().with_route_waits(Waits::new(live));
+        let request = op::ReadLiveRoutes::into_request(ReadLiveRoutesRequest {
+            questions: vec![RouteQuestion {
+                token: None,
+                service: service.clone(),
+                asked: Asked::Every,
+                satisfied: BTreeSet::new(),
+                budget_ms: 5_000,
+                proxies: BTreeSet::new(),
+            }],
+            within_ms: 5_000,
         });
-        self.node(index)
-            .service
-            .read_routes(Request::new(request.encode().unwrap()))
+        reader
+            .read_live_routes(Request::new(request.encode().unwrap()))
             .await
             .unwrap()
             .into_inner()
             .decode_response()
             .unwrap()
-            .decode::<op::ReadRoutes>()
+            .decode::<op::ReadLiveRoutes>()
+            .unwrap()
+            .read(0)
             .unwrap()
     }
 }
@@ -689,10 +741,7 @@ fn machine_row(octet: u8) -> Machine {
         advertised_endpoints: vec![AdvertisedEndpoint(
             format!("192.0.2.{octet}:51820").parse().unwrap(),
         )],
-        runtime: MachineRuntime {
-            capabilities: BTreeSet::from([ployz_core::INGRESS_DISABLE_CAPABILITY.to_owned()]),
-            ..MachineRuntime::default()
-        },
+        runtime: MachineRuntime::default(),
         join_approval: None,
         build_concurrency: None,
     }
@@ -919,6 +968,13 @@ fn refused(reply: &EnsuredContainer, reason: ContainerRefusalReason) -> &str {
     &refusal.message
 }
 
+fn last_in_refused(reply: &EnsuredContainer) -> Option<&ployz_core::LastInRefused> {
+    let EnsuredContainer::Refused { refusal, .. } = reply else {
+        panic!("expected a refusal, got {reply:?}");
+    };
+    refusal.last_in.as_ref()
+}
+
 // Lane 2.
 #[tokio::test]
 async fn out_with_an_acked_sibling() {
@@ -926,7 +982,7 @@ async fn out_with_an_acked_sibling() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
@@ -941,11 +997,15 @@ async fn out_with_an_acked_sibling() {
 async fn out_of_the_last_in_copy() {
     let fleet = Fleet::start().await;
     let a = fleet.routed(0, "a", "api", 1).await;
-    fleet.ack_all(&service("api"), &[a]).await;
+    fleet.ack_all(&service("api"), &[a]);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
     refused(&reply, ContainerRefusalReason::LastIn);
+    assert_eq!(
+        last_in_refused(&reply),
+        Some(&ployz_core::LastInRefused::SiblingOwners)
+    );
     assert_eq!(rotation_of(&reply), CopyRotation::In);
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
@@ -969,15 +1029,21 @@ async fn out_while_a_proxy_has_not_acked() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack(0, &api, &[a, b]).await;
-    fleet.ack(1, &api, &[a, b]).await;
-    fleet.ack(2, &api, &[a]).await;
+    fleet.ack(0, &api, &[a, b]);
+    fleet.ack(1, &api, &[a, b]);
+    fleet.ack(2, &api, &[a]);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
 
     let message = refused(&reply, ContainerRefusalReason::LastIn);
     assert!(message.contains("machine-3"), "{message}");
     assert!(!message.contains("machine-1"), "{message}");
+    assert_eq!(
+        last_in_refused(&reply),
+        Some(&ployz_core::LastInRefused::Routes {
+            siblings: BTreeSet::from([b]),
+        })
+    );
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
@@ -988,9 +1054,9 @@ async fn out_while_the_unacked_proxy_is_down() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack(0, &api, &[a, b]).await;
-    fleet.ack(1, &api, &[a, b]).await;
-    fleet.ack(2, &api, &[a]).await;
+    fleet.ack(0, &api, &[a, b]);
+    fleet.ack(1, &api, &[a, b]);
+    fleet.ack(2, &api, &[a]);
     fleet.down(2);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
@@ -999,7 +1065,7 @@ async fn out_while_the_unacked_proxy_is_down() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
     let routes = fleet.read_routes(1, &api).await;
     assert_eq!(routes.down, BTreeSet::from([fleet.id(2)]));
-    assert!(!routes.routes.contains_key(&fleet.id(2)), "{routes:?}");
+    assert_eq!(routes.routes.get(&fleet.id(2)), Some(&None), "{routes:?}");
 }
 
 // Lane 7.
@@ -1137,7 +1203,7 @@ async fn stale_out_race() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
 
     ensured(&ensure(fleet.node(1), out(b, true, Some(CopyRotation::In))).await);
     ensured(&ensure(fleet.node(1), gone(b)).await);
@@ -1157,8 +1223,8 @@ async fn an_out_that_read_its_sibling_in_before_the_sibling_left_is_refused() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
-    let reading = fleet.cluster.hold_query(CONTAINER_ROW, 1);
+    fleet.ack_all(&api, &[a, b]);
+    let reading = fleet.cluster.hold_query(SERVICE_CONTAINERS, 1);
 
     let (late, ()) = tokio::join!(
         ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))),
@@ -1183,7 +1249,7 @@ async fn of_two_outs_racing_on_the_last_two_copies_one_is_refused() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     let asking = fleet.hold_inspect(1);
 
     let (first, second) = tokio::time::timeout(SETTLE * 4, async {
@@ -1250,7 +1316,7 @@ async fn last_in_does_not_count_a_sibling_whose_owner_does_not_answer() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     fleet.silence(1);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
@@ -1526,8 +1592,6 @@ async fn in_write_rechecks_that_the_copy_runs() {
     assert_eq!(node.rotation(a).await, CopyRotation::Pending);
 }
 
-/// A copy moved while the LastIn guard read replicated rows is checked again under
-/// the turn: the read leaves the turn free, and the fence refuses the stale want.
 #[tokio::test]
 async fn a_move_after_the_pre_read_is_caught_under_the_turn() {
     let fleet = Fleet::start().await;
@@ -1535,8 +1599,8 @@ async fn a_move_after_the_pre_read_is_caught_under_the_turn() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
-    let reading = fleet.cluster.hold_query(SERVICE_ROUTES, 1);
+    fleet.ack_all(&api, &[a, b]);
+    let reading = fleet.cluster.hold_query(SERVICE_CONTAINERS, 1);
 
     let (reply, ()) = tokio::join!(ensure(node, out(a, false, Some(CopyRotation::In))), async {
         reading.wait().await;
@@ -1561,8 +1625,8 @@ async fn last_in_ignores_a_sibling_on_a_down_machine() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(2, "b", "api", 1).await;
-    fleet.ack(0, &api, &[a, b]).await;
-    fleet.ack(1, &api, &[a, b]).await;
+    fleet.ack(0, &api, &[a, b]);
+    fleet.ack(1, &api, &[a, b]);
     fleet.down(2);
 
     let reply = ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await;
@@ -1571,9 +1635,6 @@ async fn last_in_ignores_a_sibling_on_a_down_machine() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
-/// The guard reads the acks, the acked sibling exits, and the guard admits Out.
-/// The copy set Out still runs, so a proxy keeps routing it beside its exited
-/// sibling rather than routing the exited sibling alone.
 #[tokio::test]
 async fn a_running_copy_set_out_as_its_acked_sibling_exits_stays_routed() {
     let fleet = Fleet::start().await;
@@ -1582,13 +1643,13 @@ async fn a_running_copy_set_out_as_its_acked_sibling_exits_stays_routed() {
     fleet.addressed(0, a, "10.210.1.2").await;
     let b = fleet.routed(1, "b", "api", 2).await;
     fleet.addressed(1, b, "10.210.2.2").await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     let current = proxy_routes(
         &service_containers(fleet.store.containers().await.unwrap().observations),
         |_| false,
         &ProxyRoutes::new(),
     );
-    let reading = fleet.cluster.hold_query(SERVICE_ROUTES, 1);
+    let reading = fleet.cluster.hold_query(SERVICE_CONTAINERS, 1);
 
     let (reply, ()) = tokio::join!(
         ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))),
@@ -1634,7 +1695,7 @@ async fn an_out_copy_that_exits_and_recovers_stays_routed() {
     fleet.addressed(0, a, "10.210.1.2").await;
     let b = fleet.routed(1, "b", "api", 2).await;
     fleet.addressed(1, b, "10.210.2.2").await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     let current = fleet.proxy_routes(&ProxyRoutes::new()).await;
     ensured(&ensure(fleet.node(0), out(a, false, Some(CopyRotation::In))).await);
     fleet.published(a, Some(CopyRotation::Out)).await;
@@ -1711,13 +1772,18 @@ async fn stale_evidence_keeps_in_copy_routed() {
         .collect();
     assert_eq!(dns_routed, BTreeSet::from([a, b]));
     fleet.acked_by_all(&publishes, &api, &[a, b]).await;
-    let routes = fleet.read_routes(0, &api).await;
+    let routes = fleet
+        .read_live_routes(0, &api, Some((&machines, &publishes)))
+        .await;
     assert!(!routes.down.contains(&fleet.id(1)), "{routes:?}");
     assert!(routes.complete, "{routes:?}");
     assert_eq!(
         routes.routes,
         (0..3)
-            .map(|index| (fleet.id(index), Some(BTreeSet::from([a, b]))))
+            .map(|index| {
+                let routed = BTreeMap::from([(a, Routed::In), (b, Routed::In)]);
+                (fleet.id(index), Some(routed))
+            })
             .collect(),
     );
 }
@@ -2320,9 +2386,9 @@ mod rotation_commands {
         let fleet = Fleet::start().await;
         let api = service("api");
         let a = fleet.routed(0, "a", "api", 1).await;
-        fleet.ack(0, &api, &[a]).await;
-        fleet.ack(1, &api, &[a]).await;
-        fleet.ack(2, &api, &[a]).await;
+        fleet.ack(0, &api, &[a]);
+        fleet.ack(1, &api, &[a]);
+        fleet.ack(2, &api, &[a]);
         fleet.down(2);
 
         let routes = fleet.read_routes(1, &api).await;
@@ -2331,50 +2397,34 @@ mod rotation_commands {
         assert_eq!(
             routes.routes,
             BTreeMap::from([
-                (fleet.id(0), Some(BTreeSet::from([a]))),
-                (fleet.id(1), Some(BTreeSet::from([a]))),
-            ])
+                (fleet.id(0), None),
+                (fleet.id(1), None),
+                (fleet.id(2), None)
+            ]),
+            "a Machine whose proxy didn't answer is listed unanswered, Down or not"
         );
         assert!(routes.complete);
         let other = fleet.read_routes(0, &service("web")).await;
         assert_eq!(
             other.routes,
-            BTreeMap::from([(fleet.id(0), None), (fleet.id(1), None)]),
-            "every live Machine is listed, with no row read"
+            BTreeMap::from([
+                (fleet.id(0), None),
+                (fleet.id(1), None),
+                (fleet.id(2), None)
+            ]),
+            "every Machine is listed, with no row read"
         );
     }
 
     #[tokio::test]
-    async fn read_routes_keeps_unknown_apart_from_empty() {
+    async fn read_routes_lists_a_machine_the_view_has_not_read_in_full() {
         let fleet = Fleet::start().await;
         let api = service("api");
-        let a = fleet.routed(0, "a", "api", 1).await;
-        fleet.ack(0, &api, &[a]).await;
-        fleet
-            .cluster
-            .write_undecodable_route(&fleet.id(1).to_string(), &api.to_string());
-
-        let routes = fleet.read_routes(0, &api).await;
-
-        assert_eq!(
-            routes.routes,
-            BTreeMap::from([
-                (fleet.id(0), Some(BTreeSet::from([a]))),
-                (fleet.id(1), None),
-                (fleet.id(2), None),
-            ])
-        );
-        assert!(routes.complete);
-
-        fleet.ack(2, &api, &[]).await;
         let late = MachineId::random();
         fleet.cluster.write_incomplete_machine(late.as_str());
+
         let routes = fleet.read_routes(0, &api).await;
 
-        assert_eq!(
-            routes.routes.get(&fleet.id(2)),
-            Some(&Some(BTreeSet::new()))
-        );
         assert_eq!(routes.routes.get(&late), Some(&None));
         assert!(!routes.complete, "{routes:?}");
     }
@@ -2399,7 +2449,7 @@ async fn out_want_p95() {
                     .await,
             );
         }
-        fleet.ack_all(&service(&name), &siblings).await;
+        fleet.ack_all(&service(&name), &siblings);
         kept.push(keep);
         wants.extend(siblings.into_iter().skip(1));
     }
@@ -2931,7 +2981,7 @@ async fn disabled_proxy(fleet: &Fleet, index: usize) {
         .unwrap();
     fleet
         .store
-        .publish_proxy(&row.id, ProxyState::Disabled { drop_acks: true })
+        .publish_proxy(&row.id, ProxyState::Disabled)
         .await
         .unwrap();
 }
@@ -2942,7 +2992,7 @@ async fn readers_skip_a_disabled_proxy_without_asking_it() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     disabled_proxy(&fleet, 2).await;
     fleet.silence(2);
 
@@ -2963,7 +3013,7 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
     let api = service("api");
     let a = fleet.routed(0, "a", "api", 1).await;
     let b = fleet.routed(1, "b", "api", 1).await;
-    fleet.ack_all(&api, &[a, b]).await;
+    fleet.ack_all(&api, &[a, b]);
     let publication = fleet.store.machine_publication().await;
     let workers = (0..247_u16)
         .map(|worker| Machine {
@@ -2976,7 +3026,7 @@ async fn an_out_among_250_servers_asks_none_of_the_247_without_ingress() {
         publication.publish(worker).await.unwrap();
         fleet
             .store
-            .publish_proxy(&worker.id, ProxyState::Disabled { drop_acks: true })
+            .publish_proxy(&worker.id, ProxyState::Disabled)
             .await
             .unwrap();
     }

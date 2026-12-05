@@ -781,7 +781,6 @@ impl RequestedServiceSpec {
 }
 
 impl ResolvedServiceSpec {
-    /// Whether a copy of this spec publishes an Ingress Hostname, so its routes get Route Acks.
     #[must_use]
     pub fn publishes_hostname(&self) -> bool {
         self.ports

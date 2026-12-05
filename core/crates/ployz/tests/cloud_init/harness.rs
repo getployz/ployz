@@ -16,7 +16,7 @@ use ployz_core::{
     HealthObservation, Left, LeftPhase, LocalMachinePhase, Machine, MachineDetails, MachineId,
     MachineImages, MachineList, MachineName, MachineNow, MachineObservation, MachineToken,
     MembershipObservation, NewContainer, OpaquePayload, PROTOCOL_MAJOR, RecoverySeed, Registered,
-    RoutesRead, RpcError, RpcRequestBody, RunRotation, RunTarget, SET_CLUSTER_NAME_CAPABILITY,
+    RpcError, RpcRequestBody, RunRotation, RunTarget, SET_CLUSTER_NAME_CAPABILITY,
     SealingKeyBackup, SealingKeyWrapped, SealingPublicKey, SetManagementClientResponse,
     VolumeInventory, WRAP_SEALING_KEY_CAPABILITY, WireGuardPublicKey,
 };
@@ -1184,7 +1184,7 @@ impl FakeMachine for JoinDaemon {
             docker_root: None,
         })
     }
-    async fn read_routes(
+    async fn read_live_routes(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
@@ -1192,35 +1192,23 @@ impl FakeMachine for JoinDaemon {
             .into_inner()
             .decode_request()
             .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        let RpcRequestBody::ReadRoutes(_) = request.body else {
-            return Err(Status::invalid_argument("expected ReadRoutes"));
+        let RpcRequestBody::ReadLiveRoutes(read) = request.body else {
+            return Err(Status::invalid_argument("expected ReadLiveRoutes"));
         };
-        reply(RoutesRead::default())
-    }
-    async fn read_routes_batch(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let request = request
-            .into_inner()
-            .decode_request()
-            .map_err(|error| Status::invalid_argument(error.to_string()))?;
-        let RpcRequestBody::ReadRoutesBatch(read) = request.body else {
-            return Err(Status::invalid_argument("expected ReadRoutesBatch"));
-        };
-        reply(ployz_core::RoutesBatch {
-            services: read
-                .services
-                .into_iter()
-                .map(|service| ployz_core::ServiceRoutes {
-                    service,
-                    routes: Default::default(),
-                })
-                .collect(),
-            ..Default::default()
-        })
+        reply(ployz_testkit::fake_machine::live_routes(
+            &read.questions,
+            false,
+            Default::default(),
+            |_| Default::default(),
+        ))
     }
     async fn read_routed_addresses(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        unused()
+    }
+    async fn read_routed_copies(
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {

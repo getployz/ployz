@@ -711,8 +711,9 @@ A server whose Ployz daemon answers but whose Docker is stopped reads
 `! web-2: Docker isn't running on web-2` with `next: start it there with sudo systemctl start docker`
 instead, in `ps`, `status`, `server show`, a deploy that needs its volumes, and `server upgrade`
 connected to it. A server whose Docker runs but whose daemon, ployzd, is stopped still reads `up` in
-`server ls`, because its cluster store keeps running in Docker. `ps`, `status` and `server show`
-then say `ployzd isn't running on web-2` and to start it with
+`server ls`, because its cluster store keeps running in Docker. `ps`, `status`, `server show` and
+a deploy that needs its volumes then say `web-2 is up, but its ployzd isn't answering`, and
+`server upgrade` says `Server web-2's ployzd didn't answer`. Each says to start it with
 `sudo systemctl start ployz.socket ployz`. Neither needs `server forget`.
 
 ## A server's address changed

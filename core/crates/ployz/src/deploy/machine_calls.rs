@@ -1,5 +1,6 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::cluster::{Call, Carried, Deadline};
 use crate::connect::{Client, ConnectError, TARGET_RPC_TIMEOUT};
@@ -7,16 +8,17 @@ use ployz_core::{
     ContainerDetails, ContainerId, ContainerKind, ContainerLimitsUpdated, ContainerNow,
     ContainerObservation, ContainerPlacementUpdated, ContainerWant, CreationKey, DeployWarning,
     DeploymentLogId, EnsuredContainer, EnvironmentValues, HandoffsRestored, HealthVerdict,
-    ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest, MachineFailure,
-    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    ObservationGap, ObservationGapReason, ObservationKind, ObservedVolume, PartialResult,
-    PrivateAccessSet, QualifiedService, ReadRoutesBatchRequest, ResolvedServiceSpec,
-    RestoreHandoffRequest, RoutesBatch, RoutesRead, RpcError, RunTarget, RuntimeChangesRequest,
-    SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
+    ImagePulled, IngressDoorsSet, InspectContainerRequest, ListContainersRequest, LiveRoutesRead,
+    MachineFailure, MachineId, MachineName, MachineObservation, MachineTarget,
+    MembershipObservation, Namespace, ObservationGap, ObservationGapReason, ObservationKind,
+    ObservedVolume, PartialResult, PrivateAccessSet, QualifiedService, ReadLiveRoutesRequest,
+    ResolvedServiceSpec, RestoreHandoffRequest, RouteQuestion, RoutesRead, RpcError, RunTarget,
+    RuntimeChangesRequest, SealedLogin, SetIngressDoorsRequest, SetPrivateAccessRequest, SlotKey,
     UpdateContainerLimitsRequest, UpdateContainerPlacementRequest, op,
 };
 
 use super::approvals::Approvals;
+use super::cleanup::{ACK_POLL, ROUTE_WITHIN};
 use super::progress::Progress;
 use crate::image::ImageHolders;
 
@@ -84,7 +86,22 @@ pub(crate) trait Session {
         None
     }
 
-    fn route_read_unanswered(&self, _observer: Option<&MachineId>) {}
+    fn route_read_unanswered(&self, _observer: Observer) {}
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+pub(crate) enum Observer {
+    Entry,
+    Machine(MachineId),
+}
+
+impl Observer {
+    pub(crate) fn machine(self) -> Option<MachineId> {
+        match self {
+            Self::Entry => None,
+            Self::Machine(machine) => Some(machine),
+        }
+    }
 }
 
 /// Listing, reading and settling one Container, which Drain, catch-up and cleanup do
@@ -169,43 +186,39 @@ pub(crate) trait CopyLifecycle: Session {
         run: &DeploymentLogId,
         service: &QualifiedService,
     ) -> Result<HandoffsRestored, RpcError>;
-    /// What each Machine's proxy routes for each of `services`, as `observer` reads it
-    /// under one membership sample: the entry Machine this client reaches when `None`.
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError>;
-    /// [`Self::read_routes_batch`] for one Service. A client that serves several waiters
-    /// at once answers them from shared reads.
+        observer: Observer,
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError>;
     async fn read_routes(
         &self,
-        observer: Option<&MachineId>,
-        service: &QualifiedService,
+        observer: Observer,
+        question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
-        let batch = self
-            .read_routes_batch(observer, &BTreeSet::from([service.clone()]))
+        let read = self
+            .read_live_routes(observer, std::slice::from_ref(question), ROUTE_WITHIN)
             .await?;
-        routes_of(&batch, service)
+        answer_of(&read, 0)
     }
-    async fn read_routes_once(
+    async fn poll_routes(
         &self,
-        observer: Option<&MachineId>,
-        service: &QualifiedService,
+        observer: Observer,
+        question: &RouteQuestion,
     ) -> Result<RoutesRead, RpcError> {
-        self.read_routes(observer, service).await
+        let read = self
+            .read_live_routes(observer, std::slice::from_ref(question), ACK_POLL)
+            .await?;
+        answer_of(&read, 0)
     }
 }
 
-/// `service`'s routes in `batch`, which a Machine answers for every Service asked.
-pub(crate) fn routes_of(
-    batch: &RoutesBatch,
-    service: &QualifiedService,
-) -> Result<RoutesRead, RpcError> {
-    batch.read(service).ok_or_else(|| {
+pub(crate) fn answer_of(read: &LiveRoutesRead, index: usize) -> Result<RoutesRead, RpcError> {
+    read.read(index).ok_or_else(|| {
         RpcError::new(
             ployz_core::RpcErrorCode::Internal,
-            format!("the routes read answered nothing for {service}"),
+            "the routes read answered fewer questions than it was asked",
         )
     })
 }
@@ -497,15 +510,17 @@ impl CopyLifecycle for Client {
         .map_err(|error| crate::cluster::answered_by(machine_id, error))
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
-        let target = observer.map(MachineTarget::from);
-        self.call_shared::<op::ReadRoutesBatch>(
-            ReadRoutesBatchRequest {
-                services: services.clone(),
+        observer: Observer,
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
+        let target = observer.machine().as_ref().map(MachineTarget::from);
+        self.call_shared::<op::ReadLiveRoutes>(
+            ReadLiveRoutesRequest {
+                questions: questions.to_vec(),
+                within_ms: u32::try_from(within.as_millis()).unwrap_or(u32::MAX),
             },
             Call::once()
                 .toward(target.as_ref())
@@ -897,12 +912,15 @@ impl CopyLifecycle for Approved {
             .await
     }
 
-    async fn read_routes_batch(
+    async fn read_live_routes(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
-        self.client.read_routes_batch(observer, services).await
+        observer: Observer,
+        questions: &[RouteQuestion],
+        within: Duration,
+    ) -> Result<LiveRoutesRead, RpcError> {
+        self.client
+            .read_live_routes(observer, questions, within)
+            .await
     }
 }
 

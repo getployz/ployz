@@ -10,17 +10,18 @@ use super::{
     operation_at, remove_by_id, stop,
 };
 use crate::deploy::cleanup::{EmptyPolicy, NotIn, ProxyWait, RotationFailure};
-use crate::deploy::machine_calls::{MachineOperations, naming_machine};
+use crate::deploy::machine_calls::{MachineOperations, Observer, naming_machine};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     AnonymousVolumes, AnswerWhen, CHECK_CONTAINER_CAPABILITY, ContainerId, ContainerKind,
-    ContainerLocator, ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation,
-    ContainerWant, CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId,
-    NewContainer, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
-    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    ContainerLocator, ContainerObservation, ContainerRefusal, ContainerRefusalReason,
+    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeploymentLogId, Drain,
+    ExecutionError, MachineAction, MachineId, NewContainer, OperationPhase, QualifiedService,
+    RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode, RunRotation, RunTarget,
+    SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -383,7 +384,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         .plan
         .proxy_wait(
             client,
-            Some(&copy.machine_id),
+            Observer::Machine(copy.machine_id),
             &copy.service,
             &shared.listed.get(&copy.service).unwrap_or_default(),
         )
@@ -445,11 +446,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
             shared.report.leave_unreached(progress, unreached.copies());
             Ok(Ran::default())
         }
-        // The run already ends with its Service's publish gapped, and no In copy
-        // the gap proxy routes is acked by every proxy: the owner keeps this one In
-        // for the next Deploy.
         Ok(Err(RotationFailure::Refused(refusal)))
-            if gapped.is_some() && refusal.reason == ContainerRefusalReason::LastIn =>
+            if kept_in_for_the_next_deploy(gapped.is_some(), &refusal) =>
         {
             shared
                 .report
@@ -472,6 +470,10 @@ pub(super) async fn remove_container<C: MachineOperations>(
             Err(machine_error(MachineAction::RemoveContainer, error).into())
         }
     }
+}
+
+fn kept_in_for_the_next_deploy(publish_gapped: bool, refusal: &ContainerRefusal) -> bool {
+    publish_gapped && refusal.reason == ContainerRefusalReason::LastIn
 }
 
 pub(super) async fn stop_old_copy<C: MachineOperations>(

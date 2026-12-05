@@ -4,15 +4,17 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     io,
+    net::{IpAddr, SocketAddr},
 };
 
 use ployz_core::{
-    Claim, ContainerId, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
-    QualifiedService, ResolvedServiceSpec,
+    MACHINE_API_PORT, Machine, MachineId, MachineName, ManagementAddress, MembershipEvidence,
+    ResolvedServiceSpec,
 };
 
-use crate::corrosion::{
-    AdminClient, Error as CorrosionError, IngressRouteRow, MachineView, ReplicatedObservations,
+use crate::{
+    corrosion::{AdminClient, Error as CorrosionError, MachineView, ReplicatedObservations},
+    live_routes::Proxy,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -67,6 +69,19 @@ impl Ackers {
 pub(crate) struct Membership {
     pub(crate) ackers: Ackers,
     pub(crate) down: BTreeSet<MachineId>,
+    pub(crate) addresses: BTreeMap<MachineId, ManagementAddress>,
+}
+
+impl Membership {
+    pub(crate) fn proxies(&self) -> Vec<Proxy> {
+        self.addresses
+            .iter()
+            .map(|(id, address)| Proxy {
+                id: *id,
+                address: SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT),
+            })
+            .collect()
+    }
 }
 
 pub(crate) async fn sample_ackers(
@@ -88,8 +103,6 @@ pub(crate) async fn sample_ackers(
     required_ackers(machines, disabled, local, states.as_ref())
 }
 
-/// The Machines a proxy drops from its routes, the same Down set `ReadRoutes`
-/// and the LastIn guard read.
 pub(crate) async fn load_down(
     machines: &MachineView,
     admin: &AdminClient,
@@ -135,12 +148,16 @@ pub(crate) fn required_ackers(
             reported_down(&machine.id, machine.management_address(), local, states)
         });
     let any_up = !up.is_empty();
-    let skips_disabled = every_machine_skips_disabled_acks(machines);
-    let named = up
+    let acking = up
         .into_iter()
-        .filter(|machine| {
-            machine.accepts_ingress || !(skips_disabled && disabled.contains(&machine.id))
-        })
+        .filter(|machine| machine.accepts_ingress || !disabled.contains(&machine.id))
+        .collect::<Vec<_>>();
+    let addresses = acking
+        .iter()
+        .map(|machine| (machine.id, machine.management_address()))
+        .collect();
+    let named = acking
+        .into_iter()
         .map(|machine| (machine.id, machine.name.clone()))
         .collect::<BTreeMap<_, _>>();
     let ackers = if !machines.incomplete_ids.is_empty() {
@@ -156,19 +173,8 @@ pub(crate) fn required_ackers(
     Membership {
         ackers,
         down: down.into_iter().map(|machine| machine.id).collect(),
+        addresses,
     }
-}
-
-pub(crate) fn every_machine_skips_disabled_acks(
-    machines: &ReplicatedObservations<Machine, MachineId>,
-) -> bool {
-    machines.incomplete_ids.is_empty()
-        && machines.observations.iter().all(|machine| {
-            machine
-                .runtime
-                .claim(ployz_core::INGRESS_DISABLE_CAPABILITY)
-                == Claim::Advertises
-        })
 }
 
 /// Only explicit Down evidence counts: a Machine with no evidence is unknown, not Down.
@@ -180,34 +186,6 @@ fn reported_down(
 ) -> bool {
     machine != local
         && states.is_some_and(|states| states.get(&address) == Some(&MembershipEvidence::Down))
-}
-
-pub(crate) fn routed(
-    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-    service: &QualifiedService,
-) -> BTreeMap<MachineId, BTreeSet<ContainerId>> {
-    rows.into_iter()
-        .filter(|((_, routed), _)| routed == service)
-        .filter_map(|((machine, _), row)| match row {
-            IngressRouteRow::Acked(ack) => Some((machine, ack.containers)),
-            IngressRouteRow::UnknownContainers => None,
-        })
-        .collect()
-}
-
-pub(crate) fn routed_by_service(
-    rows: BTreeMap<(MachineId, QualifiedService), IngressRouteRow>,
-) -> BTreeMap<QualifiedService, BTreeMap<MachineId, BTreeSet<ContainerId>>> {
-    let mut routed = BTreeMap::<_, BTreeMap<_, _>>::new();
-    for ((machine, service), row) in rows {
-        if let IngressRouteRow::Acked(ack) = row {
-            routed
-                .entry(service)
-                .or_default()
-                .insert(machine, ack.containers);
-        }
-    }
-    routed
 }
 
 #[cfg(test)]

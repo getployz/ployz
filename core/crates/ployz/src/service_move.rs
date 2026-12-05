@@ -59,7 +59,6 @@ pub enum DestinationRefused {
     Here,
     Unanswered,
     Unfinished,
-    SourceNeedsUpgrade,
     RoleOff,
     Down,
     Unreached,
@@ -521,15 +520,10 @@ impl Client {
         let machines = self.machines().await?;
         let (seen, unread) = self.deploy_snapshot(machines).await?.without_unread();
         let unanswered = !unread.is_empty();
-        let entry = self.entry_machine();
         let mut sources = Vec::new();
         for source in move_sources(&seen, &unread, service)? {
             let source = seen.machine(source).expect("a source is in the snapshot");
             let from = MachineTarget::from(&source.machine.id);
-            let source_lacks = !self
-                .lacking_batched_route_reads(&seen, [source.machine.id].into_iter().chain(entry))
-                .await
-                .is_empty();
             let mut destinations = Vec::new();
             for target in &seen.machines {
                 let refused = if unread.contains(&target.machine.id) {
@@ -543,17 +537,6 @@ impl Client {
                     match destination_refused(fits)? {
                         Some(refused) => Some(refused),
                         None if unanswered => Some(DestinationRefused::Unanswered),
-                        None if !self
-                            .lacking_batched_route_reads(
-                                &seen,
-                                [target.machine.id].into_iter().chain(entry),
-                            )
-                            .await
-                            .is_empty() =>
-                        {
-                            Some(DestinationRefused::NeedsUpgrade)
-                        }
-                        None if source_lacks => Some(DestinationRefused::SourceNeedsUpgrade),
                         None => None,
                     }
                 };
@@ -570,29 +553,6 @@ impl Client {
         Ok(sources)
     }
 
-    async fn preflight(
-        &mut self,
-        snapshot: &DeploySnapshot,
-        planned: &Planned,
-    ) -> Result<(), MoveRefusal> {
-        planned.fits(snapshot)?;
-        let entry = self.entry_machine();
-        let names = self
-            .lacking_batched_route_reads(
-                snapshot,
-                [planned.copy.machine_id, planned.to.id]
-                    .into_iter()
-                    .chain(entry),
-            )
-            .await;
-        if names.is_empty() {
-            return Ok(());
-        }
-        Err(MoveRefusal::Server(
-            crate::deploy::PlanError::RouteReadsUnbatched { names }.into_rpc_error(),
-        ))
-    }
-
     pub(crate) async fn move_copy(
         &mut self,
         service: &ServiceSelector,
@@ -605,7 +565,7 @@ impl Client {
         let snapshot = self.deploy_snapshot(machines).await?;
         let planned = plan(&snapshot, service, to, from)?;
         let mut approved = Approved::new(self.clone(), approvals);
-        self.preflight(&snapshot, &planned).await?;
+        planned.fits(&snapshot)?;
         if cancellation.is_cancelled() {
             return Err(MoveRefusal::Cancelled);
         }
@@ -633,7 +593,7 @@ impl Client {
         })?;
         let old = old.await.unwrap_or_else(|_| OldCopyEnd::In {
             unconfirmed: placement::Unconfirmed::Failed {
-                detail: format!("{} still counted it as the last copy serving", from.name),
+                detail: format!("{} couldn't confirm the new copy is serving", from.name),
             },
         });
         let finishing = planned.already_in_on_to.is_some();
@@ -663,21 +623,6 @@ impl Client {
             old,
             avoids: planned.avoids.filter(|_| confirmed || !finishing),
         })
-    }
-
-    async fn lacking_batched_route_reads(
-        &mut self,
-        snapshot: &DeploySnapshot,
-        ids: impl IntoIterator<Item = ployz_core::MachineId>,
-    ) -> Vec<MachineName> {
-        let ids: Vec<_> = ids.into_iter().collect();
-        let readers = snapshot
-            .machines
-            .iter()
-            .filter(|observed| ids.contains(&observed.machine.id))
-            .map(|observed| &observed.machine);
-        crate::deploy::pipeline::lacking(self, ployz_core::READ_ROUTES_BATCH_CAPABILITY, readers)
-            .await
     }
 }
 

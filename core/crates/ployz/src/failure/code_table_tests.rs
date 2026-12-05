@@ -418,7 +418,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::CopiesUnknown {
                 name: "v".into(),
                 machine: machine_name(),
-                unread: crate::deploy::Unread::Silent,
+                unread: crate::deploy::Unread::Unheard(ployz_core::Unheard::NoAnswer),
             },
         ),
         row(

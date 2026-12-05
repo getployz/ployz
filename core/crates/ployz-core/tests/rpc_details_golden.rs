@@ -515,6 +515,7 @@ fn a_container_refusal_carries_only_its_capability() {
         reason,
         message: "m".into(),
         capability: capability.map(str::to_owned),
+        last_in: None,
     };
     let with = refusal(ContainerRefusalReason::InvalidIngress, Some("ployz.x.v1")).into_error();
     assert_eq!(with.code, RpcErrorCode::InvalidArgument);
