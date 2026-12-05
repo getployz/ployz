@@ -87,6 +87,7 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "edited":
     case "discarded":
     case "history_staged":
+    case "restored":
       return written.environment.revision;
     case "project":
     case "project_renamed":
