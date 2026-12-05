@@ -1197,7 +1197,8 @@ fn served_domains(
 ) -> SavedEnvironmentIntent {
     let opened = opening.intent(&intent);
     for service in &mut intent.services {
-        let served = (opened.services.iter()).find(|theirs| theirs.lineage_id == service.lineage_id);
+        let served =
+            (opened.services.iter()).find(|theirs| theirs.lineage_id == service.lineage_id);
         service.config.managed_hostnames =
             served.map_or_else(Vec::new, |theirs| theirs.config.managed_hostnames.clone());
     }

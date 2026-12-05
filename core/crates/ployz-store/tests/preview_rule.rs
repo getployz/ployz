@@ -8,18 +8,18 @@ use ployz_core::authority::{
     deploy::Creation, rule_draft::RuleTerms,
 };
 use ployz_core::{
-    ContainerKind, EnvValue, MachineId, PortPublication, PreviewNamespace, ResolvedUpdateConfig,
-    ServiceId, ServiceName,
+    ContainerKind, DeployOutcome, DeployPreview, EnvValue, MachineId, PortPublication,
+    PreviewNamespace, ResolvedUpdateConfig, ServiceId, ServiceName,
 };
 use ployz_store::testing::backend;
 use ployz_store::{
     Actor, AddDomain, Admit, AuthorizedRepository, BranchHead, ClusterDomain, ClusterDomainStatus,
     ConfigStore, CreateEnvironment, CreateGitService, CreateProject, CreateService, CreateVolume,
-    Deploy, DeployPullRequestPreview, DeploymentId, DomainEvidence, Edit, EnvironmentId,
-    EnvironmentName, EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId, PreviewOutcome,
-    PreviewRuleQuery, PreviewsQuery, ProjectId, ProjectName, PullRequest, RunEvidence, RunnerId,
-    SealingRecipient, ServiceLineageId, SetPrPlan, SettingPath, Signers, SystemEvent, Trusted,
-    VolumeId, VolumeName,
+    Deploy, DeployPullRequestPreview, DeploymentId, DomainEvidence, DomainName, DomainsQuery, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId,
+    PreviewOutcome, PreviewRuleQuery, PreviewsQuery, ProjectId, ProjectName, PullRequest,
+    RunEvidence, RunnerId, SealingRecipient, ServiceLineageId, SetPrPlan, SettingPath, Signers,
+    SystemEvent, Trusted, VolumeId, VolumeName,
 };
 
 const PINNED: &str =
@@ -606,6 +606,89 @@ fn a_preview_of_settings_its_rule_does_not_cover_is_not_deployed() {
                 service: ServiceName::parse("web").unwrap(),
             }),
         }),
+    );
+}
+
+/// The address a preview shows, in its domains and once Live on its pull request's row, is
+/// the hostname its Servers route.
+#[test]
+fn a_preview_links_the_hostname_its_servers_route() {
+    let (store, who) = shop();
+    sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    let id = automated.admitted.first().unwrap().deployment.id.clone();
+    let runner = RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&id, &runner).unwrap();
+    let routed: Vec<String> = (claimed.intent.target.iter())
+        .flat_map(|spec| &spec.ports)
+        .filter_map(|port| match port {
+            PortPublication::Ingress { hostname, .. } => Some(hostname.as_str().to_owned()),
+            PortPublication::Host { .. } => None,
+        })
+        .collect();
+    let [routed] = routed.as_slice() else {
+        panic!("{routed:?}");
+    };
+
+    let query = DomainsQuery {
+        environment: at("pr-5"),
+        service: None,
+    };
+    let domains = store.read_trusted(&who, &query, &cloud()).unwrap();
+    let shown: Vec<_> = (domains.domains.iter())
+        .map(|row| row.domain.name.clone())
+        .collect();
+    assert_eq!(
+        shown,
+        [DomainName::Generated {
+            prefix: routed.split('.').next().unwrap().to_owned(),
+            hostname: Some(routed.clone()),
+        }]
+    );
+
+    let operation = serde_json::json!({"type": "remove_container", "machine_id": "a".repeat(32),
+        "container_id": "0".repeat(64)});
+    let prepared: DeployPreview = serde_json::from_value(serde_json::json!({
+        "namespace": claimed.intent.namespace,
+        "operations": [{"index": 0, "machine_id": "a".repeat(32), "service_name": "web",
+            "operation": operation, "status": {"type": "pending"}}],
+        "warnings": [], "would_remove": [], "preserved_volumes": []
+    }))
+    .unwrap();
+    store
+        .record(&id, &runner, RunEvidence::Prepared(prepared))
+        .unwrap();
+    let outcome: DeployOutcome<ployz_core::ExecutionError> =
+        serde_json::from_value(serde_json::json!({"type": "success", "completed": [operation]}))
+            .unwrap();
+    let executed = RunEvidence::Executed {
+        progress: Vec::new(),
+        outcome: Box::new(outcome),
+        removed: Vec::new(),
+    };
+    store.record(&id, &runner, executed).unwrap();
+    let query = PreviewsQuery {
+        project: None,
+        repository: backend::repo_name("acme/web"),
+        number: None,
+    };
+    let view = store.read_trusted(&who, &query, &cloud()).unwrap();
+    let row = (view.pull_requests.iter())
+        .find(|row| row.number == backend::pr_number(5))
+        .unwrap();
+    let PreviewOutcome::Live { address, .. } = &row.preview else {
+        panic!("{:?}", row.preview);
+    };
+    assert_eq!(
+        address.as_deref(),
+        Some(format!("https://{routed}").as_str())
     );
 }
 
