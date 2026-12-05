@@ -142,6 +142,9 @@ const isPermission = (action: Action): action is Permission => PERMISSIONS.some(
 const isStore = (action: Action): action is StoreChange => STORE_CHANGES.some((change) => change === action);
 const isOperation = (action: Action): action is Operation => !isPermission(action) && !isStore(action);
 
+/** An operation on a Service or a Volume, which lands in its Environment. */
+export const inEnvironmentOperation = (action: Action) => isOperation(action) && (action.startsWith("service.") || action.startsWith("volume."));
+
 const roleOf = (who: Who): PermissionRole | null => who.role ?? (who.support === null ? null : "support");
 
 const grantOf = (who: Who) => who.credential?.kind === "token" ? who.credential.grant : null;
@@ -287,7 +290,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     setting: "destructive_deploys",
     action: "Store changes and Environment operations that destroy something",
     place: "an Environment's Destructive deploys",
-    covers: (action) => DESTROYING_CHANGES.includes(action) || (isOperation(action) && !SERVER_REMOVALS.includes(action)),
+    covers: (action) => DESTROYING_CHANGES.includes(action) || inEnvironmentOperation(action),
     applies: ({ action, place }) => isStore(action) ? place.destroys !== false : place.destroys === true,
     destroying: true,
   }),

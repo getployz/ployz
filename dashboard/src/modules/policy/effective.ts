@@ -1,9 +1,10 @@
 import { PERMISSIONS, type Permission, reads } from "#/modules/organization/permissions";
 import { OPERATIONS } from "#/modules/operations/operations";
-import { type Answerer, type Asks, decide, type Decision, type Lands, STORE_CHANGES, type StoreChange, type Who } from "#/modules/policy/decide";
+import { type Answerer, type Asks, decide, type Decision, inEnvironmentOperation, type Lands, STORE_CHANGES, type StoreChange, type Who } from "#/modules/policy/decide";
 
 type InspectedOperation = keyof typeof OPERATIONS;
-const INSPECTED_OPERATIONS = Object.keys(OPERATIONS) as ReadonlyArray<InspectedOperation>;
+const isInspectedOperation = (name: string): name is InspectedOperation => Object.hasOwn(OPERATIONS, name);
+const INSPECTED_OPERATIONS = Object.keys(OPERATIONS).filter(isInspectedOperation);
 
 export type Inspected = Permission | StoreChange | InspectedOperation;
 export const ACTIONS: ReadonlyArray<Inspected> = [...PERMISSIONS, ...STORE_CHANGES, ...INSPECTED_OPERATIONS];
@@ -25,10 +26,6 @@ const STORE_NEEDS = {
 
 /** The changes that also need `changes:destroy` when they destroy something. */
 const DESTROYING_NEEDS_DESTROY: ReadonlyArray<StoreChange> = ["save", "deploy", "retry", "shut_down"];
-
-/** Where an operation lands: a Service's or Volume's in its Environment, the rest in the Organization. */
-const operationLands = (operation: InspectedOperation, environment: Lands | undefined): Lands =>
-  operation.startsWith("service.") || operation.startsWith("volume.") ? environment ?? "organization" : "organization";
 
 export type Where = {
   readonly lands: Lands | undefined;
@@ -56,7 +53,7 @@ const outcome = (decision: Decision): Outcome => ({
 /** What `who` gets for `action` at `where`, as the gate and the Store decide it, for a change whose effects are not known yet. */
 export const effective = (who: Who, action: Inspected, where: Where): Row => {
   if (isPermission(action)) return { action, ...outcome(decide(who, action, { lands: reads(action) ? "reads" : where.lands })), destroying: null };
-  const lands = isStoreChange(action) ? where.lands : operationLands(action, where.lands);
+  const lands = isStoreChange(action) || inEnvironmentOperation(action) ? where.lands : "organization";
   const at = (destroys: boolean) => {
     const needs: Permission[] = isStoreChange(action) ? [STORE_NEEDS[action]] : [OPERATIONS[action].requires];
     if (destroys && isStoreChange(action) && DESTROYING_NEEDS_DESTROY.includes(action)) needs.push("changes:destroy");

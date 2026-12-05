@@ -31,7 +31,6 @@ it("shows the picked image as the dialog closes, and the stored one again when t
   vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
   vi.spyOn(sealing, "useSealing").mockReturnValue(asTestDouble<sealing.Sealing>()({}));
   vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue(undefined);
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(undefined);
   vi.spyOn(selectors, "ImageSelectorDialog").mockImplementation(({ open, initialImage, onSelectImage }) =>
     open ? <button type="button" data-initial={initialImage} onClick={() => onSelectImage("redis:7.2-alpine")}>Continue</button> : null);
   let fail = (_error: Error) => {};
@@ -65,8 +64,6 @@ it("shows the picked image as the dialog closes, and the stored one again when t
   expect(screen.getByText("redis:7-alpine")).toBeTruthy();
 });
 
-const LOCKED = "Only an owner or admin can change this.";
-
 function gitService(source: "git" | "empty") {
   return asTestDouble<StoreService>()({
     organizationSlug: "ada",
@@ -84,51 +81,22 @@ function gitService(source: "git" | "empty") {
   });
 }
 
-it("locks the repository and its branch in a Protected Environment, and says why", () => {
+it("leaves the repository and branch open to change", () => {
   vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
   vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue({ repositoryId: 1, installationId: 2 });
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(LOCKED);
-
-  render(<StoreSourceSection state={gitService("git")} />);
-
-  expect(screen.getByRole("button", { name: "Change repository" }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("button", { name: /Change branch/ }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getAllByText(LOCKED)).toHaveLength(2);
-  fireEvent.click(screen.getByRole("button", { name: "Source actions" }));
-  expect(screen.getByRole("menuitem", { name: "Switch to container image" }).getAttribute("aria-disabled")).toBe("true");
-  expect(screen.getByRole("menuitem", { name: "Disconnect" }).getAttribute("aria-disabled")).toBe("true");
-});
-
-it("leaves the repository and branch open when the Environment isn't locked to you", () => {
-  vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
-  vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue({ repositoryId: 1, installationId: 2 });
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(undefined);
 
   render(<StoreSourceSection state={gitService("git")} />);
 
   expect(screen.getByRole("button", { name: "Change repository" }).hasAttribute("disabled")).toBe(false);
   expect(screen.getByRole("button", { name: /Change branch/ }).hasAttribute("disabled")).toBe(false);
-  expect(screen.queryByText(LOCKED)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Source actions" }));
   expect(screen.getByRole("menuitem", { name: "Switch to container image" }).getAttribute("aria-disabled")).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Disconnect" }).getAttribute("aria-disabled")).toBeNull();
 });
 
-it("offers only an image to an empty Service in a Protected Environment", () => {
-  vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
-  vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue(undefined);
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(LOCKED);
-
-  render(<StoreSourceSection state={gitService("empty")} />);
-
-  expect(screen.getByRole("button", { name: /GitHub repository/ }).hasAttribute("disabled")).toBe(true);
-  expect(screen.getByRole("button", { name: /Container image/ }).hasAttribute("disabled")).toBe(false);
-});
-
 it("says once, under Auto-deploy, that pushes from a public repository need the GitHub App", () => {
   vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
   vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue(undefined);
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(undefined);
   const note = "Pushes reach Ployz only once the GitHub App is installed on ada/web.";
   const policy = (value: boolean) => asTestDouble<SettingRow>()({ value, default: value, apply: "immediate", note });
   const state = gitService("git");
@@ -144,7 +112,6 @@ it("says once, under Auto-deploy, that pushes from a public repository need the 
 it("switches a repository to an image in one edit, so a refused image keeps the repository", () => {
   vi.spyOn(github, "useGithubWebOrigin").mockReturnValue("https://github.com");
   vi.spyOn(gitFields, "useRepositoryRef").mockReturnValue({ repositoryId: 1, installationId: 2 });
-  vi.spyOn(gitFields, "useSourceLock").mockReturnValue(undefined);
   vi.spyOn(selectors, "ImageSelectorDialog").mockImplementation(({ open, onSelectImage }) =>
     open ? <button type="button" onClick={() => onSelectImage("nginx:1")}>Continue</button> : null);
   const state = gitService("git");

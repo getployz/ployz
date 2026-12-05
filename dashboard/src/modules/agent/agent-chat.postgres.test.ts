@@ -66,8 +66,7 @@ const drain = (stream: AsyncIterable<StreamChunk>) => Effect.promise(async () =>
 /**
  * Shop with `web` deployed (its Applied State written as a finished Deployment would), and Ada talking to the stub
  * model in her sidebar. `removeWeb` stages web's removal, so the next Deploy destroys it. With `asks`, Bea, a member,
- * talks instead, in a Protected Environment only Ada can approve for: a Deploy there still asks through an approval
- * card, where Ada's own Deploy would be linked to a person's tap, and Ada decides it as `decider`.
+ * talks instead: her agent's Deploy asks through an approval card, and Ada decides it as `decider`.
  */
 const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true }) {
   const stub = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PLOYZ_AGENT_STUB: "1" } }));
@@ -82,7 +81,6 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
   }));
   yield* provided(enrollStoreServer(ORGANIZATION));
   const store: ConfigStore = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
-  if (options.asks !== undefined) yield* Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: here, protected: true }));
   const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command));
   yield* Effect.promise(() => store.write(ORGANIZATION, {
     command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],

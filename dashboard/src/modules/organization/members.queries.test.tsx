@@ -12,14 +12,14 @@ afterEach(() => {
 });
 
 const EXPECTED = {
-  owner: { "servers:operate": true, "org:delete": true, "environments:protect": true },
-  admin: { "servers:operate": true, "org:delete": false, "environments:protect": true },
-  member: { "servers:operate": false, "org:delete": false, "environments:protect": false },
-  support: { "servers:operate": true, "org:delete": false, "environments:protect": false },
-  loading: { "servers:operate": undefined, "org:delete": undefined, "environments:protect": undefined },
-  failed: { "servers:operate": undefined, "org:delete": undefined, "environments:protect": undefined },
-  "cached-failed": { "servers:operate": undefined, "org:delete": undefined, "environments:protect": undefined },
-} satisfies Record<RoleState, Record<"servers:operate" | "org:delete" | "environments:protect", boolean | undefined>>;
+  owner: { "servers:operate": true, "org:delete": true, "environments:approvals": true },
+  admin: { "servers:operate": true, "org:delete": false, "environments:approvals": true },
+  member: { "servers:operate": false, "org:delete": false, "environments:approvals": false },
+  support: { "servers:operate": true, "org:delete": false, "environments:approvals": false },
+  loading: { "servers:operate": undefined, "org:delete": undefined, "environments:approvals": undefined },
+  failed: { "servers:operate": undefined, "org:delete": undefined, "environments:approvals": undefined },
+  "cached-failed": { "servers:operate": undefined, "org:delete": undefined, "environments:approvals": undefined },
+} satisfies Record<RoleState, Record<"servers:operate" | "org:delete" | "environments:approvals", boolean | undefined>>;
 
 it.each(ROLE_STATES)("knows what you may do only from a read of your role that succeeded (%s)", async (state) => {
   const client = await clientWithRole("ada", state);
@@ -28,7 +28,7 @@ it.each(ROLE_STATES)("knows what you may do only from a read of your role that s
   const { result } = renderHook(() => ({
     "servers:operate": useYouMay("ada", "servers:operate"),
     "org:delete": useYouMay("ada", "org:delete"),
-    "environments:protect": useYouMay("ada", "environments:protect"),
+    "environments:approvals": useYouMay("ada", "environments:approvals"),
   }), { wrapper });
   expect(result.current).toEqual(EXPECTED[state]);
 });

@@ -70,6 +70,7 @@ describe("drainPlan", () => {
     expect(plan).toEqual({
       subject: `server:${here}`,
       verb: "drain",
+      action: "server.drain",
       name: "fra-1",
       preview: { server: here, moves: ["shop/web"], stays: ["shop/db"] },
       effects: [],
@@ -286,6 +287,7 @@ describe("ingressOffPlan", () => {
       expect(ingressOffPlan(web({ here: [true, "203.0.113.1"], there }), here, off)).toEqual({
         subject: `server:${here}`,
         verb: "set",
+        action: "server.set",
         name: "fra-1",
         preview: { server: here, accepts_ingress: false },
         effects: [

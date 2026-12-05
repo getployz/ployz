@@ -3,7 +3,7 @@ import { SettingsRow } from "#/components/settings/settings-section";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import type { RoleGate } from "#/modules/organization/members.queries";
 
-const LABELS: Record<AskOrAllow, string> = { ask: "Ask first", allow: "Allow" };
+const LABELS = { ask: "Ask first", allow: "Allow" } satisfies Record<AskOrAllow, string>;
 
 /** One setting that asks a person before an agent acts, or lets the agent go ahead. */
 export function AskOrAllowRow({ id, label, hint, value, gate, onChange }: {

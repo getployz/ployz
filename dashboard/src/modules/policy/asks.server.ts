@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { AskOrAllow, ConfigCommand, EnvironmentRef } from "@ployz/sdk";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { commandEnvironment } from "#/modules/config-store/store.contract";
@@ -25,7 +25,7 @@ export const setServerRemovals = Effect.fn("Policy.setServerRemovals")(function*
   const { drizzle } = yield* Database;
   yield* drizzle.insert(organizationAsks)
     .values({ organizationId: caller.organization.id, serverRemovals, changedByUserId: caller.userId })
-    .onConflictDoUpdate({ target: organizationAsks.organizationId, set: { serverRemovals, changedByUserId: caller.userId, updatedAt: new Date() } });
+    .onConflictDoUpdate({ target: organizationAsks.organizationId, set: { serverRemovals, changedByUserId: caller.userId, updatedAt: sql`now()` } });
   return { serverRemovals };
 });
 
