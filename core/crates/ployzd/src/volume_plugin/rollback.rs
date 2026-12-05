@@ -1,11 +1,6 @@
-//! A person's rollback of a Volume to one of its snapshots, by clone: the snapshot is
-//! cloned beside the writer root with the root's bound and marks, the root goes to the
-//! Trash, the clone takes its name and is promoted. The promote moves every snapshot up to
-//! the chosen one onto the new root, so the old data in the Trash holds only what came
-//! after it and the sweep can let it go like any entry. Nothing may run on the Volume.
-//!
-//! A rollback run again after a stop finishes: a clone left beside a missing root lands,
-//! and a landed root still marked `ployz:restored` is promoted and unmarked.
+//! The promote moves every snapshot up to the chosen one onto the new root, so the old
+//! data in the Trash holds only what came after it and the sweep can let it go like any
+//! entry.
 
 use axum::{Json, extract::State};
 use ployz_core::{RpcError, TrashPlace};
@@ -19,7 +14,6 @@ use crate::{
     volume_copy::{RollbackRequest, RolledBack},
 };
 
-/// The marks a root carries that say what its data is; the clone takes them.
 const CARRIED: [Mark; 4] = [Mark::Origin, Mark::Epoch, Mark::Generation, Mark::Image];
 
 pub(super) async fn rollback(

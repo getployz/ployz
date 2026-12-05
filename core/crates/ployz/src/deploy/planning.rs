@@ -158,18 +158,12 @@ pub(super) struct Facts {
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
-    /// What each Service that sets Snapshot before start asks for before its first new
-    /// Container of this Deploy starts.
     pub(super) asked: BTreeMap<ServiceName, Asked>,
 }
 
-/// The snapshots one Service asks for of other Services' Volumes.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Asked {
-    /// Each Provisioned Volume a running copy of a named Service mounts, with that
-    /// Service and the Server the copy runs on.
     pub(super) volumes: Vec<(ServiceName, MachineId, DockerVolumeName)>,
-    /// Named Services this Environment doesn't have.
     pub(super) unknown: Vec<ServiceName>,
 }
 

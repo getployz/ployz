@@ -317,7 +317,6 @@ impl LocalMachine {
             .await?)
     }
 
-    /// The born origin of `name`'s root here, if it has one.
     pub(super) async fn root_origin(
         &self,
         name: &ployz_core::DockerVolumeName,

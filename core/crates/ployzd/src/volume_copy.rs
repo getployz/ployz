@@ -181,7 +181,6 @@ pub struct SnapshotTakeRequest {
     pub keep: Vec<SnapshotGuid>,
 }
 
-/// A rollback of a Volume's writer root to one of its snapshots.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct RollbackRequest {
     pub name: DockerVolumeName,

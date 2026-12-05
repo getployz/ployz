@@ -279,7 +279,6 @@ pub struct KeptBaton {
     pub record: Record<MachineIds>,
 }
 
-/// A snapshot a person or a Deploy asks a Server to take of one of its Volumes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotVolumeRequest {

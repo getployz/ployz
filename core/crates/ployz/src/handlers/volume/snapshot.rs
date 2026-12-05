@@ -1,6 +1,3 @@
-//! `ployz volume snapshot`: a person's snapshot of a Volume, taken by the Server that holds
-//! its writer. Pruning never lets go of it; it stays until a person deletes it.
-
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
@@ -35,7 +32,6 @@ pub(in crate::handlers) fn rollback_command(command: Command) -> Command {
     .arg(crate::cli::yes("Roll back without asking"))
 }
 
-/// The Server holding `volume`'s writer, as its name and ID, with the client that reaches it.
 struct Writer {
     client: crate::connect::Client,
     id: MachineId,

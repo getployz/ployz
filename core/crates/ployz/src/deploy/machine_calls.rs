@@ -264,7 +264,6 @@ pub(crate) trait DeployOperations: Session {
         auth: Option<SealedLogin>,
         holders: &ImageHolders,
     ) -> Result<ImagePulled, RpcError>;
-    /// Take the snapshot `request` asks for of a Volume `machine_id` writes.
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,

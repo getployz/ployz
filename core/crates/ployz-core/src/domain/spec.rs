@@ -427,7 +427,6 @@ pub struct ResolvedUpdateConfig {
     pub order: UpdateOrder,
     #[serde(default)]
     pub monitor_millis: Option<u64>,
-    /// As [`UpdateConfig::snapshot_before_start`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub snapshot_before_start: Vec<ServiceName>,
