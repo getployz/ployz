@@ -111,7 +111,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
     let budget = Duration::from_secs(u64::from(hand_over.max_downtime_secs));
     let mut pulls = Vec::new();
     loop {
-        let (took, _) = pull(client, hand_over, (to, mirror.slot), None, cancellation)
+        let (took, _) = pull(client, hand_over, (to, mirror.slot), cancellation)
             .await
             .map_err(|error| error.into_execution(service, to_name))?;
         pulls.push(took);
@@ -162,12 +162,11 @@ impl Pulled {
     }
 }
 
-/// One pull of the Mirror: until a newer point lands, or with `upto`, until `upto` has.
+/// One pull of the Mirror, until the Volume's newest point has landed on it.
 async fn pull<C: MachineOperations>(
     client: &C,
     hand_over: &HandOver,
     (to, slot): (MachineId, SlotId),
-    upto: Option<SnapshotGuid>,
     cancellation: &CancellationToken,
 ) -> Result<(Duration, Option<SnapshotGuid>), Pulled> {
     let began = Instant::now();
@@ -199,11 +198,7 @@ async fn pull<C: MachineOperations>(
             return Err(Pulled::Failed(why.clone()));
         }
         let landed = newest(&seen);
-        let done = match upto {
-            Some(upto) => landed == Some(upto),
-            None => seen.pulling.is_none() || landed != before,
-        };
-        if done {
+        if seen.pulling.is_none() || landed != before {
             return Ok((began.elapsed(), landed));
         }
         tokio::select! {
@@ -296,7 +291,7 @@ pub(super) async fn replace<C: MachineOperations>(
     };
     let slot = caught_up.slot;
     // One more pull right before the gap, so the final one carries little.
-    if let Err(error) = pull(client, hand_over, (to, slot), None, cancellation).await {
+    if let Err(error) = pull(client, hand_over, (to, slot), cancellation).await {
         return Err(Unstarted::before(error.into_execution(&service, &to_name)).into());
     }
     let moving = progress.step(StepName::Moving, Some(&service));
@@ -440,20 +435,16 @@ async fn carry<C: MachineOperations>(
         }
         Err(error) => return Err(Carry::Before(call(error))),
     };
-    let Some(point) = held
-        .volumes
-        .iter()
-        .find(|mount| mount.volume == old)
-        .and_then(|mount| mount.point)
-    else {
-        return Err(Carry::Before(failed(
-            service,
-            format!("{service}'s stop on {from_name} fixed no point to move"),
-        )));
+    let point = match pull(client, hand_over, (to, slot), cancellation).await {
+        Ok((_, Some(point))) => point,
+        Ok((_, None)) => {
+            return Err(Carry::Before(failed(
+                service,
+                format!("{to_name} holds no point of {service}'s data to move"),
+            )));
+        }
+        Err(error) => return Err(Carry::Before(error.into_execution(service, &to_name))),
     };
-    if let Err(error) = pull(client, hand_over, (to, slot), Some(point), cancellation).await {
-        return Err(Carry::Before(error.into_execution(service, &to_name)));
-    }
     let pass = BatonHandRequest {
         ask: BatonAsk::Pass {
             volume: old,
