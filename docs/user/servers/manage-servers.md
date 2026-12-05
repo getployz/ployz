@@ -315,6 +315,11 @@ connection: with `--connect`, name every server. It prints
 `PLOYZ_KEY=...` once. Store it as a secret where the key deploys from; see
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key).
 
+A CI key deploys only through Ployz Cloud. `ployz key add --ci` refuses on a computer that isn't
+signed in to it, before any server trusts the key. A deploy with the key over `--connect` or
+`--context` refuses unless `PLOYZ_CLOUD_URL` or this computer's sign-in names its Cloud, so it
+never reaches one you didn't name.
+
 `ployz key ls` lists each key with its kind, name, where it can deploy, its volumes and the
 servers that trust it.
 
@@ -1177,12 +1182,6 @@ from then on, even if Ployz Cloud or a rerun of `ployz server add` asks for it a
 same host again, run `ployz server add --reset` with a new token; if it never finished joining,
 reinstall it first. A server cut off from the rest when you removed it learns of it once it
 reaches them again.
-
-If a standalone context has no Servers left, runtime commands say which context is empty
-and print `ployz server add --standalone '<DESTINATION>' --context NAME` as the next step.
-This starts a new standalone Cluster in that empty context without signing in to Cloud. Run it
-from your computer with the server's SSH destination, such as `root@HOST`. See
-[Add a standalone server](add-a-server.md#add-a-standalone-server).
 
 Your other servers also forget which replicas the removed server was sending requests to, so
 `ployz status` never names it as a server that hasn't picked up a service's new version.

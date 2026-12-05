@@ -297,6 +297,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         .transpose()?;
     let skip = matches.get_flag("skip-deploy");
     let no_prune = matches.get_flag("no-prune");
+    if !skip && !matches.get_flag("plan") {
+        silent::refuse_over_cluster(matches)?;
+    }
     let store = store(root)?;
     if skip {
         return save(matches, &store, out.answer());
@@ -2352,6 +2355,7 @@ fn in_environment(
 pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let yes = matches.get_flag("yes");
+    silent::refuse_over_cluster(matches)?;
     let store = store(root)?;
     let source = deployment_id(matches, &store, "id")?;
     refuse_local_detach(matches, &store)?;

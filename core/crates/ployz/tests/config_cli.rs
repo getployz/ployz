@@ -4802,6 +4802,58 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
+#[test]
+fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.yaml"),
+        "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - tcp: 127.0.0.1:1\n",
+    )
+    .unwrap();
+    for args in [&["project", "new", "demo"][..], &["deploy"]] {
+        let output = isolated(home.path())
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(
+            refused["error"]["code"],
+            json!("unauthenticated"),
+            "{refused}"
+        );
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("even with context lab"), "{refused}");
+        assert_eq!(refused["error"]["details"]["next"], json!("ployz login"));
+    }
+}
+
+#[test]
+fn a_ci_key_needs_ployz_cloud_and_never_deploys_over_connect() {
+    let (code, made) = ployz(None, &["key", "add", "--ci", "--env", "production"]);
+    assert_eq!(code, Some(1), "{made}");
+    assert_eq!(made["error"]["code"], json!("unauthenticated"), "{made}");
+    assert_eq!(made["error"]["details"]["next"], json!("ployz login"));
+
+    let home = tempfile::tempdir().unwrap();
+    for args in [&["deploy", "--yes"][..], &["deployment", "redeploy", "1"]] {
+        let output = isolated(home.path())
+            .env("PLOYZ_KEY", "11".repeat(32))
+            .env_remove("PLOYZ_CLOUD_URL")
+            .args(["--json", "--connect", "ssh://root@192.0.2.1"])
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {refused}");
+        assert_eq!(
+            refused["error"]["code"],
+            json!("invalid_argument"),
+            "{refused}"
+        );
+    }
+}
+
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
 /// adds a Service, uploads it and deploys. Again, it reuses all of that; an unlinked
 /// directory of the same name is refused.
