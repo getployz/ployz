@@ -118,9 +118,6 @@ pub enum Probe {
 }
 
 impl<I: Input, A> CaddyLoad<I, A> {
-    /// Caddy already serves `input`, so the pass loads nothing. Through the admin, its last
-    /// load is `input`, the files hold it and Caddy still runs its marker; without, the
-    /// Caddyfile was written from it and the proxy's route evidence is bounded.
     #[must_use]
     pub fn skip(&self, input: &I, through: Through<'_, I::Marker>) -> bool {
         match (self, through) {
@@ -224,9 +221,8 @@ impl<I, A: Clone + Default> CaddyLoad<I, A> {
     }
 }
 
-/// Past this many copies of one Service in doubt, [`RouteEvidence::widened`] gives
-/// [`RouteEvidence::Unknown`] until a confirmed outcome settles it again.
 pub const POSSIBLY_IN_PER_SERVICE: usize = 1024;
+pub const POSSIBLY_IN: usize = 8 * POSSIBLY_IN_PER_SERVICE;
 
 /// What the proxy may say it routes: a bound over every config its Caddy may run now and the
 /// Caddyfile a restart reads, per Service and copy. `S` names a Service and `C` a copy.
@@ -236,7 +232,6 @@ pub enum RouteEvidence<S, C> {
     /// serving a config it didn't track. Caddy outlives the daemon, so it may serve anything.
     #[default]
     Unknown,
-    /// A copy left out is routed by no config Caddy may serve.
     Bounded(BTreeMap<S, BTreeMap<C, Routed>>),
 }
 
@@ -256,8 +251,6 @@ impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
         )
     }
 
-    /// Evidence while a change that may leave Caddy routing `next` is in doubt: a copy
-    /// stays In only where `next` routes it too, and every copy either routes may be In.
     #[must_use]
     pub fn widened(self, next: &BTreeMap<S, BTreeSet<C>>) -> Self {
         let Self::Bounded(mut routes) = self else {
@@ -277,21 +270,25 @@ impl<S: Ord + Clone, C: Ord + Clone> RouteEvidence<S, C> {
                 known.entry(copy.clone()).or_insert(Routed::PossiblyIn);
             }
         }
-        let overgrown = routes.values().any(|copies| {
-            copies
-                .values()
-                .filter(|routed| **routed == Routed::PossiblyIn)
-                .count()
-                > POSSIBLY_IN_PER_SERVICE
-        });
-        if overgrown {
+        let possibly_in: Vec<usize> = routes
+            .values()
+            .map(|copies| {
+                copies
+                    .values()
+                    .filter(|routed| **routed == Routed::PossiblyIn)
+                    .count()
+            })
+            .collect();
+        if possibly_in
+            .iter()
+            .any(|count| *count > POSSIBLY_IN_PER_SERVICE)
+            || possibly_in.iter().sum::<usize>() > POSSIBLY_IN
+        {
             return Self::Unknown;
         }
         Self::Bounded(routes)
     }
 
-    /// The answer for `asked`: each asked copy Caddy may route, by Service, with every
-    /// asked copy left out routed by no config Caddy may serve. `None` when unknown.
     #[must_use]
     pub fn answer(
         &self,
@@ -399,6 +396,20 @@ mod tests {
             RouteEvidence::Bounded(_)
         ));
         assert_eq!(settled.widened(&past_cap), RouteEvidence::Unknown);
+    }
+
+    #[test]
+    fn evidence_widened_across_services_past_the_total_cap_is_unknown() {
+        let mut evidence = RouteEvidence::<usize, usize>::Bounded(BTreeMap::new());
+        let services = POSSIBLY_IN / POSSIBLY_IN_PER_SERVICE;
+        for service in 0..services {
+            let doubt = BTreeMap::from([(service, (1..=POSSIBLY_IN_PER_SERVICE).collect())]);
+            evidence = evidence.widened(&doubt);
+        }
+        assert!(matches!(evidence, RouteEvidence::Bounded(_)));
+
+        let one_more = BTreeMap::from([(services, BTreeSet::from([1]))]);
+        assert_eq!(evidence.widened(&one_more), RouteEvidence::Unknown);
     }
 
     #[test]
