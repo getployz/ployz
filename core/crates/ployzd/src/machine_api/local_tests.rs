@@ -2942,7 +2942,7 @@ mod set_volume_copy {
         plugin
             .routes_called()
             .into_iter()
-            .filter(|route| route != INSPECT_ROUTE)
+            .filter(|route| route != INSPECT_ROUTE && route != crate::volume_copy::ARRIVED_ROUTE)
             .collect()
     }
 
@@ -4961,6 +4961,97 @@ mod set_volume_copy {
             json!({"copy": writer_root(1, Some(snapshot("f-1", 7)))["Ok"]})
         );
         assert_eq!(effects(&plugin), Vec::<&str>::new());
+        server.abort();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    /// The old move promotes a copy into the writer here, and the Service's first start on
+    /// it is refused: a stateful Service starts only on data a hand-over or a recorded
+    /// restore landed.
+    #[tokio::test]
+    async fn a_first_start_on_a_copy_promoted_outside_a_move_is_refused() {
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
+        let plugin = FakePlugin::default();
+        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
+        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
+        plugin.reply(crate::volume_copy::ARRIVED_ROUTE, json!({"Ok": true}));
+        let replies = plugin.replies.clone();
+        plugin.on(WRITER_ROUTE, move || {
+            replies.lock().unwrap().insert(
+                INSPECT_ROUTE.into(),
+                writer_root(1, Some(snapshot("f-1", 900))),
+            );
+        });
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+
+        let refused = refusal(
+            &set_copy(
+                &service,
+                json!({"name":VOLUME,
+                    "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
+                    "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
+                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
+            )
+            .await,
+        );
+
+        assert!(
+            refused
+                .message
+                .contains("copied to this Server outside a move")
+                && refused.message.contains("ployz service move"),
+            "{}",
+            refused.message
+        );
+        assert!(
+            !holder_status(&fake).contains(&json!("running")),
+            "the Service started on the promoted copy"
+        );
+        server.abort();
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    /// Once a Baton record names the writer here, the old move's cut of it is refused,
+    /// pointing at the hand-over.
+    #[tokio::test]
+    async fn a_cut_of_a_writer_a_baton_names_is_refused() {
+        let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;
+        let plugin = FakePlugin::default();
+        plugin.reply(INSPECT_ROUTE, slot(Some(snapshot("f-1", 900))));
+        plugin.reply(WRITER_ROUTE, writer_root(1, Some(snapshot("f-1", 900))));
+        let replies = plugin.replies.clone();
+        plugin.on(WRITER_ROUTE, move || {
+            replies.lock().unwrap().insert(
+                INSPECT_ROUTE.into(),
+                writer_root(1, Some(snapshot("f-1", 900))),
+            );
+        });
+        let (socket, server) = plugin.serve(&data_dir);
+        let service = service.with_volume_plugin(socket);
+        reply(
+            &set_copy(
+                &service,
+                json!({"name":VOLUME,
+                    "expect":{"kind":"mirror", "newest":"900", "slot":"1"},
+                    "want":{"kind":"writer", "at":"900", "epoch":1, "start":{
+                        "kind":"create", "namespace":"app", "resolved_spec":spec(),
+                        "creation_key":"move-1", "gen":1, "rotation":"pending"}}}),
+            )
+            .await,
+        );
+        assert_eq!(holder_status(&fake), vec![json!("running")]);
+
+        let refused = refusal(&set_copy(&service, cut(json!({"kind":"writer", "epoch":1}))).await);
+
+        assert!(
+            refused.message.contains("ployz service move"),
+            "{}",
+            refused.message
+        );
+        assert_eq!(holder_status(&fake), vec![json!("running")]);
+        assert_eq!(effects(&plugin), vec![WRITER_ROUTE]);
         server.abort();
         std::fs::remove_dir_all(data_dir).unwrap();
     }

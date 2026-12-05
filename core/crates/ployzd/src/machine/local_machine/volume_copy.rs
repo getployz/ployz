@@ -137,6 +137,10 @@ impl LocalMachine {
         if request.want == WantedCopy::Floor {
             return self.floor_copy(&request.name, request.r#gen).await;
         }
+        if matches!(request.want, WantedCopy::Mirror { .. }) {
+            self.require_joined()?;
+            self.refuse_baton_cut(&request.name).await?;
+        }
         self.admit_gen(&request.name, request.r#gen).await?;
         let switch = self.lock_switch().await?;
         crate::faults::apply(
@@ -754,7 +758,7 @@ impl LocalMachine {
         Ok(turn)
     }
 
-    async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
+    pub(super) async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
         self.plugin_copy(INSPECT_ROUTE, &CopyRequest { name: name.clone() })
             .await
     }

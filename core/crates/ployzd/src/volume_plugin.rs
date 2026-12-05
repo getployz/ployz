@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use tokio::net::UnixListener;
 use tower_service::Service;
 
+mod arrived;
 mod capacity;
 mod close;
 mod copy;
@@ -49,7 +50,7 @@ pub(crate) use trash::TrashSwept;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, MIRROR_HOLD_ROUTE,
+        ARRIVED_ROUTE, CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, MIRROR_HOLD_ROUTE,
         MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE, MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE,
         MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE,
         SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE,
@@ -189,6 +190,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
         .route(&at(READONLY_ROUTE), post(readonly::readonly))
+        .route(&at(ARRIVED_ROUTE), post(arrived::arrived))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
         .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))

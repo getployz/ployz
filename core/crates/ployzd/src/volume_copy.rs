@@ -70,6 +70,9 @@ pub const SNAPSHOT_LIST_ROUTE: &str = "Ployz.Snapshot.List";
 /// Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
 /// Held set keeps its data and takes no more writes.
 pub const READONLY_ROUTE: &str = "Ployz.Volume.Readonly";
+/// Whether a writer root's data arrived by a seed or a promote of a copy, with no signed
+/// Copy step: a Baton's first start refuses such a root.
+pub const ARRIVED_ROUTE: &str = "Ployz.Volume.Arrived";
 /// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
 /// then every Volume's snapshots pruned as the Pool's room calls for.
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
@@ -183,6 +186,12 @@ pub struct SnapshotTakeRequest {
     /// Points a Baton record names, which pruning never lets go.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keep: Vec<SnapshotGuid>,
+}
+
+/// Ask whether `name`'s writer root holds data that arrived around the Baton.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ArrivedRequest {
+    pub name: DockerVolumeName,
 }
 
 /// Make `name`'s writer root read-only, or writable again.

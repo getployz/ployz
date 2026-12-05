@@ -1,3 +1,7 @@
+//! Beside them: the first Deploy's genesis take and start, resent and landing late; the
+//! old move promoting C's Mirror slot into its writer outside the Baton, then a first
+//! start there;
+
 use std::fmt::Write as _;
 
 use ployz_core::baton::{
@@ -70,6 +74,9 @@ struct Host {
     newest: Option<Point>,
     landed: bool,
     slot: Option<Point>,
+    /// The Volume's data arrived by a seed or a promote of a copy, with no hand-over or
+    /// recorded restore: the plugin's Arrived answer.
+    arrived: bool,
     running: bool,
     routed: bool,
     served: bool,
@@ -107,6 +114,8 @@ struct State {
     late: Option<(Server, Request)>,
     late_kept: bool,
     genesis: u8,
+    /// The old move's steps on C still to come: promote the slot, genesis take, start.
+    promoted: u8,
     confirmation: Option<Confirmation<Mesh>>,
     r3: u8,
     replayed: bool,
@@ -171,6 +180,8 @@ enum Action {
     StartR2 { goal: Goal, beside: bool },
     LateRequest,
     LateGenesis,
+    /// The old move: promote C's slot into its writer, then a genesis take and a start.
+    OldMove,
     Write(Server),
     Away(Server),
     Back(Server),
@@ -190,6 +201,8 @@ enum Mutation {
     ServerBackAfterIn,
     DropSkipped,
     GenesisAgain,
+    /// A genesis is admitted on a Volume whose data arrived outside a hand-over.
+    GenesisOnArrived,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -197,6 +210,7 @@ enum Scenario {
     Move,
     TwoRunners,
     Away,
+    /// R1's move, the first Deploy's genesis landing late, and the old move to C.
     LateGenesis,
 }
 
@@ -476,6 +490,12 @@ impl BatonMesh {
             }
             Proof::Genesis(_) | Proof::Receipt(_) | Proof::Confirmation(_) => server,
         };
+        if matches!(proof, Proof::Genesis(_))
+            && state.host(server).arrived
+            && !self.has(Mutation::GenesisOnArrived)
+        {
+            return;
+        }
         let record = if self.has(Mutation::GenesisAgain) && matches!(proof, Proof::Genesis(_)) {
             None
         } else {
@@ -585,6 +605,7 @@ impl Model for BatonMesh {
             newest: (server == Server::A).then_some(WARM),
             landed: server == Server::A,
             slot: (server != Server::A).then_some(WARM),
+            arrived: false,
             running: server == Server::A,
             routed: server == Server::A,
             served: server == Server::A,
@@ -601,6 +622,7 @@ impl Model for BatonMesh {
             late: None,
             late_kept: false,
             genesis: 2,
+            promoted: 3,
             confirmation: None,
             r3: 0,
             replayed: false,
@@ -677,6 +699,9 @@ impl Model for BatonMesh {
         if scenario == Scenario::LateGenesis && state.genesis > 0 {
             actions.push(Action::LateGenesis);
         }
+        if scenario == Scenario::LateGenesis && state.promoted > 0 {
+            actions.push(Action::OldMove);
+        }
         for server in SERVERS {
             let host = state.host(server);
             if scenario == Scenario::Move && host.running && !host.away && state.writes < MAX_WRITES
@@ -740,6 +765,28 @@ impl Model for BatonMesh {
                         Server::A,
                         &Request::Start(Number::FIRST, Run::R0),
                     );
+                }
+            }
+            Action::OldMove => {
+                state.promoted -= 1;
+                match state.promoted {
+                    2 => {
+                        let host = state.host_mut(Server::C);
+                        let point = host.slot.take()?;
+                        host.data = point.data;
+                        host.newest = Some(point);
+                        host.landed = true;
+                        host.arrived = true;
+                    }
+                    1 => {
+                        let proof = Proof::Genesis(vec![(Server::C, Fresh::Unnamed)]);
+                        self.deliver(&mut state, Server::C, &Request::Take(proof, Run::R0));
+                    }
+                    _ => self.deliver(
+                        &mut state,
+                        Server::C,
+                        &Request::Start(Number::FIRST, Run::R0),
+                    ),
                 }
             }
             Action::Write(server) => {
@@ -845,7 +892,10 @@ impl Model for BatonMesh {
             ),
             Scenario::LateGenesis => {
                 Property::sometimes("the late genesis is refused", |_, state: &State| {
-                    state.genesis == 0 && state.host(Server::B).running
+                    state.genesis == 0
+                        && state.promoted == 0
+                        && state.host(Server::B).running
+                        && !state.host(Server::C).running
                 })
             }
         });
@@ -1017,6 +1067,15 @@ mod tests {
     fn no_genesis_where_the_service_was_held() {
         breaks(
             mutated(Scenario::LateGenesis, Mutation::GenesisAgain),
+            FORKS_SIGNED,
+        );
+    }
+
+    /// The old move's first start on C's promoted slot runs a second copy beside A's.
+    #[test]
+    fn no_genesis_on_data_that_arrived_outside_a_hand_over() {
+        breaks(
+            mutated(Scenario::LateGenesis, Mutation::GenesisOnArrived),
             FORKS_SIGNED,
         );
     }
