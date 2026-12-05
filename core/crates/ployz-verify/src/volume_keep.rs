@@ -1,38 +1,3 @@
-//! What a Server lets into and out of its Volumes: a Restore that fills a new Volume and
-//! lands it, a person's cancel and delete, the Trash sweep, a Mirror slot started, pulled
-//! and stopped by its slot id with the holds its home keeps, and resizes by revision. A
-//! crash may land between any intent and its effect.
-//!
-//! Each check calls `ployz_decide::volume_admit` (`admit_restore`, `land`, `cancel`,
-//! `create`, `delete`, `sweeps`, `mirror_start`, `mirror_pulls`, `mirror_stop`,
-//! `slot_holds`, `prune`, `resize`, `kept_bound`). The daemon steps around them are the
-//! order the daemon must keep when it enforces these checks: the ledger's intent before
-//! each ZFS effect. Three scenarios check three slices, which share no state:
-//!
-//! - `Restore`: one restored birth R and the signed Restore step that fills it. The step
-//!   is admitted (its ledger intent, then the slot: the effect), its receive fills the slot
-//!   with a partial then a whole point, and the slot lands under the birth's lock (the
-//!   rename, then Ready in the ledger). A person cancels at any moment (the ledger ends
-//!   the birth, then the receive stops and the slot goes to Trash if it holds a whole
-//!   point, else is destroyed) or deletes the landed Volume (the ledger, then the rename to
-//!   Trash). The step arrives again late, and a late Create of R arrives. Another Volume is
-//!   restored as new by cloning a Trash entry, and the sweep destroys entries. A crash
-//!   loses every effect in flight; daemon start finishes each from the ledger and the
-//!   datasets it finds.
-//! - `Mirror`: a home Machine whose Volume takes snapshots for pulls and prunes them, and
-//!   a target that starts a slot for a person's request, pulls into it (the home holds the
-//!   point it sends from the send's start, and moves its hold when the target names the
-//!   new base), loses a send halfway, and stops the slot by its id. The same start arrives
-//!   late after the stop, a second request adds the Mirror again, and the first stop
-//!   arrives late after that. The home asks the target about the slots it holds for.
-//! - `Resize`: a person grows the Volume, then shrinks it naming the revision the grow
-//!   left. Each resize is resent and lands in any order; the Store keeps what each applied
-//!   resize read back, in any order.
-//!
-//! Out of scope: ZFS (a dataset is a value), real Pool room and the 85% and 95% rules,
-//! more than one birth or step, more than one live slot at a time, backups, and preview
-//! Close.
-
 use std::fmt::Write as _;
 
 use ployz_decide::volume_admit::{
@@ -49,11 +14,9 @@ enum Scenario {
     Resize,
 }
 
-/// The one Restore step.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Step;
 
-/// The point the step names.
 const NAMED: u8 = 1;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -63,11 +26,9 @@ enum Fill {
     Whole,
 }
 
-/// An effect whose intent is in the ledger, under the birth's lock.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Effect {
     MakeSlot,
-    /// The slot is renamed in; Ready is written next.
     Rename,
     Ready,
     StopSlot,
@@ -76,7 +37,6 @@ enum Effect {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct TrashEntry {
-    /// A restored Volume was cloned from it.
     cloned: bool,
 }
 
@@ -94,18 +54,13 @@ struct Restore {
     deleted: bool,
     created: bool,
     cloned: bool,
-    /// Ghost: a person's cancel or delete was answered done.
     ended: bool,
-    /// Ghost: a root of R was made after its birth ended or a cancel or delete of it was
-    /// answered done.
     reached: bool,
-    /// Ghost: a Trash entry a Volume was cloned from was destroyed.
     destroyed_wrong: bool,
     landed: bool,
     swept: bool,
 }
 
-/// A home snapshot taken for a pull.
 type Point = u8;
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord)]
@@ -116,23 +71,16 @@ enum Request {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Mirror {
-    /// The home's snapshots, oldest first.
     snapshots: Vec<Point>,
     next_point: Point,
-    /// The points the home holds, per slot id.
     holds: Vec<(u8, Vec<Point>)>,
-    /// The target's slots.
     slots: Vec<Slot<Request, u8>>,
-    /// Each slot's base and the point in flight into it.
     bases: Vec<(u8, Option<Point>, Option<Point>)>,
     starts: u8,
     stops: u8,
     pulls: u8,
-    /// The person's stop of each request was answered.
     stopped: Vec<Request>,
-    /// Ghost: a stopped request's slot is live again.
     remade: bool,
-    /// Ghost: a pruned point was a slot's base or in flight, or the newest.
     pruned_wrong: bool,
     pruned: bool,
 }
@@ -147,12 +95,9 @@ enum Resize {
 struct Sizes {
     home: (u8, Revision),
     store: (u8, Revision),
-    /// Resizes on the wire: which, and the revision it names.
     wire: Vec<(Resize, Revision)>,
-    /// What applied resizes read back, still to reach the Store.
     readback: Vec<(u8, Revision)>,
     sent: u8,
-    /// Ghost: the Store's bound went back to an older revision.
     went_back: bool,
 }
 
@@ -188,16 +133,11 @@ enum Action {
     Read(usize),
 }
 
-/// One change to the rules, each a guard this model shows is needed.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
-    /// A cancel that arrives before its step answers done without ending the birth.
     CancelBeforeLedger,
-    /// A start answers only live slots, so a late start makes a stopped one again.
     StartRemakes,
-    /// The home moves its hold to the new point when the send begins.
     HoldMovedEarly,
-    /// The home applies any resize, and the Store keeps what it read last.
     NoRevision,
 }
 
@@ -354,7 +294,6 @@ impl VolumeKeep {
                 r.crashed = true;
                 r.receiving = false;
                 let pending = r.pending.take();
-                // Daemon start: each intent in the ledger is finished from what it finds.
                 match r.ledger {
                     Some(Entry::Restoring(_)) if pending == Some(Effect::Ready) || r.root => {
                         r.ledger = Some(Entry::Ready);
@@ -561,7 +500,6 @@ impl VolumeKeep {
         match action {
             Action::Send(resize) => {
                 s.sent += 1;
-                // The person names the revision they read: before the grow, or after it.
                 let asked = match resize {
                     Resize::Grow => Revision(0),
                     Resize::Shrink => Revision(1),
@@ -665,7 +603,6 @@ impl Mirror {
             .expect("a slot's base")
     }
 
-    /// Retention has nothing left to prune.
     fn pruned_all(&self) -> bool {
         let snapshots: Vec<volume_admit::Snapshot<Point>> = self
             .snapshots
@@ -679,7 +616,6 @@ impl Mirror {
         volume_admit::prune(&snapshots).is_empty()
     }
 
-    /// K3: every live slot's base and in-flight point is held and still on the home.
     fn held_whole(&self) -> bool {
         self.slots.iter().filter(|slot| !slot.stopped).all(|slot| {
             let (_, base, inflight) = self.base(slot.id);
@@ -869,8 +805,6 @@ mod tests {
         VolumeKeep { scenario, variant }
     }
 
-    /// Every scenario keeps K1 to K5 and settles every restore, and reaches every
-    /// `sometimes`.
     #[test]
     fn a_server_keeps_its_volumes() {
         for scenario in [Scenario::Restore, Scenario::Mirror, Scenario::Resize] {
@@ -880,7 +814,6 @@ mod tests {
         }
     }
 
-    /// A cancel that arrives before its step and records nothing lets the late step land.
     #[test]
     fn a_cancel_ends_the_birth_before_its_step_arrives() {
         breaks(
@@ -900,8 +833,6 @@ mod tests {
         );
     }
 
-    /// A hold moved when the send begins leaves the base unheld while the target still
-    /// stands on it.
     #[test]
     fn the_home_moves_its_hold_only_when_the_target_names_the_new_base() {
         breaks(

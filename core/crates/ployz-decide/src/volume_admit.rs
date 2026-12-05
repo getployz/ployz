@@ -1,12 +1,7 @@
-//! What a Machine lets into and out of its Volumes: the birth ledger's Create, Restore,
-//! landing, cancel and delete; a Mirror slot's start, pull and stop by slot id; the holds a
-//! home keeps for each slot; resize revisions; and which snapshots retention prunes.
-//!
 //! The ledger keeps every non-preview Volume birth this Machine held and how it ended, so
 //! no data reaches a birth once it ended here. Each check reads the ledger entry under the
 //! birth's lock, and the caller writes the entry it returns before the ZFS effect.
 
-/// How a birth was minted.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Tag {
     /// A Volume's first data, made by its first Create.
@@ -15,7 +10,6 @@ pub enum Tag {
     Restored,
 }
 
-/// The ledger's entry for one birth on this Machine.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Entry<S> {
     /// A root holds it: Ready.
@@ -33,19 +27,15 @@ pub enum End {
     Trashed,
 }
 
-/// What a Create, or a Deploy's Prepare, does with a birth.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Create {
     /// A first Create: record Ready, then make the root.
     Make,
-    /// The root is here already.
     Exists,
 }
 
-/// Why data can't arrive into a birth.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Refused {
-    /// The birth ended here.
     Ended,
     /// A restored birth gets data only from a Restore.
     Restored,
@@ -112,17 +102,14 @@ pub fn land<S: PartialEq, P: PartialEq>(
     }
 }
 
-/// What a cancel of step `step` does.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Cancel {
     /// Record the birth ended, then stop the receive and clear the slot: a slot holding a
     /// whole point goes to Trash, any other is destroyed.
     End,
-    /// It ended already.
     Ended,
     /// It landed: a cancel no longer reaches it.
     Landed,
-    /// Another step fills it.
     OtherStep,
 }
 
@@ -141,7 +128,6 @@ pub fn cancel<S: PartialEq>(entry: Option<&Entry<S>>, step: &S) -> Cancel {
     }
 }
 
-/// Why a Volume can't be deleted.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DeleteRefused {
     /// A deployed or staged mount, or a Held record, names it.
@@ -170,16 +156,13 @@ pub const fn sweeps(held: bool, cloned: bool) -> bool {
     !held && !cloned
 }
 
-/// A Mirror slot this Machine made for one birth, under the id it minted.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Slot<R, I> {
-    /// The `mirror.start` request that made it.
     pub request: R,
     pub id: I,
     pub stopped: bool,
 }
 
-/// What a `mirror.start` gets.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum MirrorStart<I> {
     /// Mint an id and make a slot.
@@ -209,7 +192,6 @@ pub fn mirror_pulls<R, I: PartialEq>(slots: &[Slot<R, I>], id: &I) -> bool {
     slots.iter().any(|slot| slot.id == *id && !slot.stopped)
 }
 
-/// What a `mirror.stop` does.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum MirrorStop {
     /// Mark the slot stopped, then move it to Trash.
@@ -230,10 +212,8 @@ pub fn mirror_stop<R, I: PartialEq>(slots: &[Slot<R, I>], id: &I, landing: bool)
     }
 }
 
-/// What a home learns about one of its Mirror slots.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Sent<P> {
-    /// A send of `point` begins.
     Begins(P),
     /// The target names `base` as the point it holds whole.
     Confirmed(P),
@@ -289,7 +269,6 @@ pub fn kept_bound<B>(kept: (B, Revision), read: (B, Revision)) -> (B, Revision) 
     if read.1 > kept.1 { read } else { kept }
 }
 
-/// Why a snapshot was taken.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Kind {
     Hourly,
@@ -313,7 +292,6 @@ impl Kind {
         }
     }
 
-    /// Where it falls in the order a Volume past half its bound prunes, first first.
     const fn pressure_order(self) -> Option<u8> {
         match self {
             Self::Hourly => Some(0),
@@ -325,7 +303,6 @@ impl Kind {
     }
 }
 
-/// One snapshot of a Volume, as retention reads it.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Snapshot<P> {
     pub point: P,

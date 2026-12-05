@@ -1,40 +1,3 @@
-//! A stateful Service's Baton across three Servers: a move from A to B, the runs that
-//! drive it, their late and duplicated requests, a Server away and back, and a person's
-//! Data Loss Confirmation past it.
-//!
-//! Each Server decides alone with `ployz_decide::baton` (`begin_pass`, `end_pass`, `take`,
-//! `admit_start`). A pass is one step: "all stopped" is a local fact `baton_local` checks.
-//! The runs follow the hand-over a Deploy's executor must follow, reading every record
-//! afresh before each step:
-//!
-//! - toward a Server T (a move): own the number on A with a pass to itself, which stops
-//!   the old copy and fixes F; pull F into T's Mirror slot; pass to T with a receipt; take
-//!   on T with it; land T's Volume from the slot at F; start under the held number;
-//!   then the health check either passes, and the run sends In, or fails before In, and
-//!   the run goes back: T passes to itself, then back to A naming A's Volume at F, A
-//!   takes with T's receipt, and the old copy starts.
-//! - back to A (Discard and Deploy): the same go-back from wherever the Baton is,
-//!   refused once the new copy was In.
-//!
-//! A run that finds a number another run owns, or a copy it didn't start, first passes
-//! it to itself. Run R1 moves to B and may die at any step, and may leave one request to
-//! land late, as a lost reply's resend does. Run R2 is either Deploy again (toward B) or
-//! Discard and Deploy, started once R1 died, or a second runner moving to C beside R1,
-//! where either run may leave one request to land late.
-//!
-//! Beside them: the first Deploy's genesis take and start, resent and landing late;
-//! A or B away once and back, with its copy still running while away; and, while one is
-//! away, a person's Data Loss Confirmation going past it, which run R3 takes on its
-//! target, lands, starts, and later Deploys again (a pass to itself, then a start).
-//!
-//! Writes are bits of a Volume's data: a running copy writes, and a write to an In copy
-//! is a client's, acknowledged. A point is a snapshot: its own id and the writes it holds.
-//!
-//! Out of scope: the second Store (another Service birth has its own record, so it reads
-//! as a genesis refused on a Volume a Held record names), Retire, Mirrors beyond one
-//! pull into each slot, more than one Confirmation, and stops that don't end (they are
-//! `baton_local`'s).
-
 use std::fmt::Write as _;
 
 use ployz_core::baton::{
@@ -64,30 +27,23 @@ impl Server {
     }
 }
 
-/// Each Server's one Volume of the Service, which a Container there of the same name
-/// mounts: A's is the Volume the Service runs on, B's and C's are new Volumes a move or a
-/// failover lands from their Mirror slot.
 type Vol = Server;
 type Container = Server;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 enum Run {
-    /// The first Deploy, whose genesis started the Service on A.
     R0,
     R1,
     R2,
-    /// A person's failover past a Server away.
     R3,
 }
 
-/// A snapshot: its id, and the writes it holds.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 struct Point {
     id: u8,
     data: u8,
 }
 
-/// The one branch a Confirmation begins.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 struct Dlc;
 
@@ -104,35 +60,26 @@ impl Ids for Mesh {
 }
 
 const MAX_WRITES: u8 = 2;
-/// The snapshot each Mirror slot already holds.
 const WARM: Point = Point { id: 0, data: 1 };
 const MAX_PASSES: u8 = 8;
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Host {
     record: Option<Record<Mesh>>,
-    /// The writes the Volume holds.
     data: u8,
     newest: Option<Point>,
-    /// A's root, or B's and C's new Volume once it landed.
     landed: bool,
-    /// B's and C's Mirror slot of A's Volume.
     slot: Option<Point>,
     running: bool,
-    /// The copy is In: clients write to it.
     routed: bool,
-    /// A copy on this Volume was In since it landed, which the routes record: nothing goes
-    /// back from it.
     served: bool,
     away: bool,
 }
 
-/// A request a run sends to one Server.
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 enum Request {
     Pass(Pass<Mesh>),
     Take(Proof<Mesh>, Run),
-    /// Pull A's newest point into the slot.
     Pull,
     Land,
     Start(Number, Run),
@@ -142,7 +89,6 @@ enum Request {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Goal {
     To(Server),
-    /// Discard and Deploy: back to A.
     Back,
 }
 
@@ -157,15 +103,11 @@ struct State {
     hosts: [Host; 3],
     r1: Runner,
     r2: Option<Runner>,
-    /// R2 is a second runner beside R1, not one started after it died.
     beside: bool,
-    /// One run's request, delayed to land later.
     late: Option<(Server, Request)>,
     late_kept: bool,
-    /// The first Deploy's genesis take, then its start, still to land late.
     genesis: u8,
     confirmation: Option<Confirmation<Mesh>>,
-    /// R3's steps: take, land, start, In, then a Deploy again: pass to itself, start.
     r3: u8,
     replayed: bool,
     went_away: bool,
@@ -173,15 +115,10 @@ struct State {
     writes: u8,
     passes: u8,
     next_point: u8,
-    /// Ghost: every client write acknowledged.
     acked: u8,
-    /// Ghost: the writes the copy stopped last on the line that began at genesis held.
     stopped_with: u8,
-    /// Ghost: a signed version or a Confirmation named the data a start takes since.
     waived: bool,
-    /// Ghost: a first start under a number on data missing a write before the last stop.
     started_short: bool,
-    /// Ghost: a start on data missing an acknowledged client write.
     lost: bool,
 }
 
@@ -228,22 +165,10 @@ impl State {
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Action {
-    /// A run sends its next request. `late` delays it to land later, as a lost request
-    /// the run sends again: one of R1's in Move, either run's beside the other.
-    Step {
-        run: Run,
-        late: bool,
-    },
-    /// The new copy passes its health check, or fails it.
-    Health {
-        run: Run,
-        ok: bool,
-    },
+    Step { run: Run, late: bool },
+    Health { run: Run, ok: bool },
     Die,
-    StartR2 {
-        goal: Goal,
-        beside: bool,
-    },
+    StartR2 { goal: Goal, beside: bool },
     LateRequest,
     LateGenesis,
     Write(Server),
@@ -251,39 +176,24 @@ enum Action {
     Back(Server),
     Confirm,
     R3,
-    /// The Confirmation's take, replayed at C.
     Replay,
 }
 
-/// One change to the rules or the runner, each a guard this model shows is needed.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
-    /// A take admits a receipt naming another successor.
     TakeAnyReceipt,
-    /// A take admits a Confirmation naming another target.
     ConfirmationAnyTarget,
-    /// A pass of a number already passed admits another successor.
     SecondSuccessor,
-    /// The runner goes back after the new copy was In.
     BackAfterIn,
-    /// A pass drops the skipped holders.
     DropSkipped,
-    /// A genesis is admitted where the Service was held before.
     GenesisAgain,
 }
 
-/// Each scenario checks one slice of the product, which together is too large.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Scenario {
-    /// R1's move, its death, Deploy again or Discard and Deploy after it, one late
-    /// request, writes and a failed health check.
     Move,
-    /// R1's move and a second runner moving to C beside it, one request landing late.
     TwoRunners,
-    /// R1's move, A or B away and back, a Confirmation past it, R3's failover and its
-    /// replay at C.
     Away,
-    /// R1's move and the first Deploy's genesis landing late.
     LateGenesis,
 }
 
@@ -298,9 +208,6 @@ impl BatonMesh {
         self.variant.proposal() == Some(mutation)
     }
 
-    /// The request run `run` sends next toward `goal`, and the Server it goes to, as
-    /// the hand-over reads every record afresh. A second runner beside R1 passes a
-    /// number R1 fixed without owning it first, and takes on its own target.
     fn next(self, state: &State, run: Run, goal: Goal) -> Option<(Server, Request)> {
         let second = run == Run::R2 && state.beside;
         let pass = |server: Server, number, to: To<Mesh>, point| {
@@ -321,8 +228,6 @@ impl BatonMesh {
         let fresh = |held: &Held<Mesh>| {
             held.started.is_empty() && held.volumes.iter().all(|mount| mount.point.is_some())
         };
-        // The receipt a pass on the line left that its successor hasn't taken, and whether
-        // this run's pass made it.
         let receipt =
             SERVERS.into_iter().find_map(|giver| {
                 let passed = state.passed(giver)?;
@@ -346,16 +251,12 @@ impl BatonMesh {
                 .is_some_and(|held| held.branch.is_none())
         });
         let Some(holder) = holder else {
-            // Passed on: the successor takes with the giver's receipt.
             return take(receipt?.0);
         };
-        // A run whose own pass ended takes with its receipt, whatever else it reads.
         if let Some((receipt, true)) = receipt {
             return take(receipt);
         }
         let held = state.held(holder)?;
-        // Deploy again goes on toward wherever the Baton went; a move to a Server whose
-        // slot already became a Volume needs a new Mirror first, so the old copy starts.
         let target = match goal {
             Goal::To(target) if second => target,
             Goal::To(target) if holder != Server::A && holder != target => holder,
@@ -364,13 +265,11 @@ impl BatonMesh {
             Goal::Back => Server::A,
         };
         if holder != target && holder != Server::A {
-            // Nothing goes back once the new copy was In: it may be serving.
             let serving = state.host(holder).served && !self.has(Mutation::BackAfterIn);
             if second || serving {
                 return None;
             }
         }
-        // A run adopts a copy that runs where it is going, whoever started it.
         if holder == target && state.host(holder).running {
             let host = state.host(holder);
             return (target == Server::A && !host.routed).then_some((holder, Request::In));
@@ -390,7 +289,6 @@ impl BatonMesh {
             return pass(holder, held.number, To::Itself, None);
         }
         if holder != Server::A {
-            // The way back: A's Volume at the point A last fixed.
             let point = state.host(Server::A).newest;
             return pass(holder, held.number, To::Machine(Server::A), point);
         }
@@ -400,7 +298,6 @@ impl BatonMesh {
         pass(holder, held.number, To::Machine(target), None)
     }
 
-    /// Server `server` takes `request`, if it answers.
     fn deliver(self, state: &mut State, server: Server, request: &Request) {
         if state.host(server).away {
             return;
@@ -416,7 +313,6 @@ impl BatonMesh {
                 }
             }
             Request::Land => {
-                // A slot lands only where a Held record names it from the slot's point.
                 let named = state
                     .held(server)
                     .and_then(|held| held.volumes.first())
@@ -580,7 +476,6 @@ impl BatonMesh {
         Some(())
     }
 
-    /// The run whose new copy is running and not yet In, or In under a mutation.
     fn checking(self, state: &State, run: Run) -> Option<Server> {
         let runner = state.runner(run)?;
         let Goal::To(target) = runner.goal else {
@@ -803,7 +698,6 @@ impl Model for BatonMesh {
             Action::LateGenesis => {
                 state.genesis -= 1;
                 if state.genesis == 1 {
-                    // Local facts only: A's Volume is Ready, and named or not by A's record.
                     let named = state
                         .held(Server::A)
                         .is_some_and(|held| held.volumes.iter().any(|m| m.volume == Server::A));
@@ -835,7 +729,6 @@ impl Model for BatonMesh {
             Action::Confirm => {
                 let skipped = SERVERS.into_iter().find(|s| state.host(*s).away)?;
                 let (target, number, point) = match skipped {
-                    // B may hold the number after the one A passed it.
                     Server::B => {
                         let passed = state.passed(Server::A)?;
                         (Server::A, passed.number, state.host(Server::A).newest?)
@@ -930,7 +823,6 @@ impl Model for BatonMesh {
     }
 }
 
-/// M1: no two Servers hold one number on one branch.
 fn one_holder(state: &State) -> bool {
     let holding = |server: Server| match state.record(server)? {
         Record::Held(held) => Some((held.branch, held.number)),
@@ -945,8 +837,6 @@ fn one_holder(state: &State) -> bool {
     })
 }
 
-/// M2: two copies run only on two branches, and the one on a Confirmation's branch names
-/// the other as skipped.
 fn forks_signed(state: &State) -> bool {
     let running: Vec<Server> = SERVERS
         .into_iter()
@@ -1032,7 +922,6 @@ mod tests {
         }
     }
 
-    /// Every scenario keeps M1 to M5, and reaches every `sometimes`.
     #[test]
     fn three_servers_keep_one_holder_per_branch() {
         for scenario in [
@@ -1050,7 +939,6 @@ mod tests {
         }
     }
 
-    /// The second runner's take on C with A's receipt for B holds the number twice.
     #[test]
     fn a_take_needs_a_receipt_naming_its_server() {
         breaks(
@@ -1059,7 +947,6 @@ mod tests {
         );
     }
 
-    /// The Confirmation for A or B, replayed at C, holds its branch's number twice.
     #[test]
     fn a_confirmation_binds_its_target() {
         breaks(
@@ -1076,19 +963,16 @@ mod tests {
         );
     }
 
-    /// Going back after In loses the client's write the new copy took.
     #[test]
     fn nothing_goes_back_once_in() {
         breaks(mutated(Scenario::Move, Mutation::BackAfterIn), NOTHING_LOST);
     }
 
-    /// The failover's Deploy again forgets the Server it went past, which still runs.
     #[test]
     fn every_pass_carries_the_skipped_holders() {
         breaks(mutated(Scenario::Away, Mutation::DropSkipped), FORKS_SIGNED);
     }
 
-    /// The first Deploy's genesis, landing after the move, starts a second copy on A.
     #[test]
     fn no_genesis_where_the_service_was_held() {
         breaks(

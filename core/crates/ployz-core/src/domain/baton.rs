@@ -1,16 +1,11 @@
 //! The Baton: the one right to start a stateful Service. Each Machine that held a Service
 //! birth's Baton keeps one record of it, which only moves forward: Held, Passing, then
-//! Passed or Held again under the next number. The decisions that move it live in
-//! `ployz_decide::baton`.
-//!
-//! The record is generic over its identities so a model checks the same record with small
-//! ones.
+//! Passed or Held again under the next number.
 
 use std::{fmt::Debug, hash::Hash};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
-/// The identities a Baton record names, on an uninhabited marker type.
 pub trait Ids: Clone + Debug + Eq + Hash + 'static {
     type Machine: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
     /// A Volume by its birth.
@@ -38,7 +33,6 @@ impl Number {
     }
 }
 
-/// One Machine's record of one Service birth's Baton.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(bound = "", tag = "state", rename_all = "snake_case")]
 pub enum Record<I: Ids> {
@@ -48,7 +42,6 @@ pub enum Record<I: Ids> {
 }
 
 impl<I: Ids> Record<I> {
-    /// The record as Held, when it is.
     #[must_use]
     pub const fn held(&self) -> Option<&Held<I>> {
         match self {
@@ -57,7 +50,6 @@ impl<I: Ids> Record<I> {
         }
     }
 
-    /// The branch the record is on.
     #[must_use]
     pub const fn branch(&self) -> Option<&I::Branch> {
         match self {
@@ -88,7 +80,6 @@ pub struct Held<I: Ids> {
 }
 
 impl<I: Ids> Held<I> {
-    /// The Service Container the supervisor restarts.
     #[must_use]
     pub fn service_container(&self) -> Option<&I::Container> {
         self.started
@@ -98,7 +89,6 @@ impl<I: Ids> Held<I> {
             .map(|started| &started.container)
     }
 
-    /// Whether `container` started under this number.
     #[must_use]
     pub fn names(&self, container: &I::Container) -> bool {
         self.started
@@ -127,7 +117,6 @@ pub struct Started<I: Ids> {
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Service,
-    /// A pre-deploy hook that mounts the Volume before the Service Container starts.
     Hook,
 }
 
@@ -139,7 +128,6 @@ pub struct Skipped<I: Ids> {
     pub number: Number,
 }
 
-/// How the pass that made a number failed.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fault {
@@ -157,7 +145,6 @@ pub struct Passing<I: Ids> {
     pub pass: Pass<I>,
 }
 
-/// A request to pass the number `number` on.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(bound = "")]
 pub struct Pass<I: Ids> {
@@ -209,8 +196,7 @@ impl<I: Ids> Passed<I> {
     }
 }
 
-/// A giver's word that it passed `number` to `successor`. Carried by the runner, so the
-/// successor never reaches the giver.
+/// A giver's word that it passed `number` to `successor`.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(bound = "")]
 pub struct Receipt<I: Ids> {
@@ -234,7 +220,6 @@ pub struct Confirmation<I: Ids> {
     pub volumes: Vec<Mount<I>>,
 }
 
-/// Why a Machine may take a Baton.
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(bound = "", rename_all = "snake_case")]
 pub enum Proof<I: Ids> {
@@ -244,7 +229,6 @@ pub enum Proof<I: Ids> {
     Genesis(Vec<(I::Volume, Fresh)>),
 }
 
-/// What a Machine finds of a Volume a genesis names.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Fresh {
