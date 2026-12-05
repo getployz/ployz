@@ -328,7 +328,7 @@ pub(in crate::handlers) fn list(
     let places = crate::handlers::runtime()?.block_on(async {
         let client = crate::handlers::route::connect(matches, context(matches)).await?;
         let rows = client.runtime_rows().await?;
-        Ok::<_, Error>(places(&client, &rows, &volume, &docker).await)
+        Ok::<_, Error>(places(&client, &rows, &volume, (&docker, None)).await)
     })?;
     let mut table = Table::new(
         ["MIRROR", "SERVER", "STATE", "SIZE"],
@@ -358,6 +358,16 @@ pub struct Places {
     pub(in crate::handlers) mirrors: Vec<Placed>,
     pub(in crate::handlers) not_in_use: Vec<Kept>,
     pub(in crate::handlers) silent: Vec<Kept>,
+    /// While no Server says it writes the Volume: the Server its last Server handed it to.
+    pub(in crate::handlers) handed_to: Option<HandedTo>,
+}
+
+/// The Server a Volume was handed to, and whether it answers.
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct HandedTo {
+    pub(in crate::handlers) server: String,
+    pub(in crate::handlers) machine: MachineId,
+    pub(in crate::handlers) answering: bool,
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -435,7 +445,7 @@ pub(crate) async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
     volume: &ployz_store::VolumeName,
-    docker: &DockerVolumeName,
+    (docker, moved_from): (&DockerVolumeName, Option<&DockerVolumeName>),
 ) -> Places {
     let seen = copies(client, rows, docker, false).await;
     let mut places = Places {
@@ -447,6 +457,7 @@ pub(crate) async fn places(
         mirrors: Vec::new(),
         not_in_use: Vec::new(),
         silent: Vec::new(),
+        handed_to: None,
     };
     let home = seen.iter().find(|seen| {
         matches!(
@@ -575,7 +586,81 @@ pub(crate) async fn places(
             size_bytes: mirror.size_bytes,
         });
     }
+    if places.server.is_none() {
+        let left = match moved_from {
+            Some(from) => copies(client, rows, from, false)
+                .await
+                .into_iter()
+                .map(|seen| (seen, from))
+                .collect(),
+            None => Vec::new(),
+        };
+        let roots = seen
+            .iter()
+            .map(|seen| (seen, docker))
+            .chain(left.iter().map(|(seen, from)| (seen, *from)));
+        places.handed_to = handed_to(client, roots).await.map(|to| {
+            let server = seen
+                .iter()
+                .find(|seen| seen.id == to)
+                .map_or_else(|| to.to_string(), |seen| seen.name.clone());
+            let answering = !places.silent.iter().any(|kept| kept.server == server);
+            HandedTo {
+                server,
+                machine: to,
+                answering,
+            }
+        });
+    }
     places
+}
+
+/// The Server a read-only root among `seen` was handed to, as its Server's Baton record
+/// says.
+async fn handed_to<'a>(
+    client: &crate::connect::Client,
+    roots: impl Iterator<Item = (&'a Seen, &'a DockerVolumeName)>,
+) -> Option<MachineId> {
+    use ployz_core::baton::{BatonStatusRequest, Record, To};
+    for (seen, name) in roots {
+        let Ok(Some(VolumeCopy::Root {
+            readonly: true,
+            origin,
+            ..
+        })) = &seen.copy
+        else {
+            continue;
+        };
+        let Ok(status) = client
+            .call_shared::<op::BatonStatus>(
+                BatonStatusRequest {},
+                Call::once()
+                    .to(&MachineTarget::from(&seen.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+        else {
+            continue;
+        };
+        for kept in status.batons {
+            let (to, volumes) = match &kept.record {
+                Record::Passed(passed) => (passed.successor, &passed.volumes),
+                Record::Passing(passing) => match passing.pass.to {
+                    To::Machine(to) => (Some(to), &passing.pass.volumes),
+                    To::Itself | To::Nobody => (None, &passing.pass.volumes),
+                },
+                Record::Held(_) => (None, &Vec::new()),
+            };
+            let Some(to) = to.filter(|to| *to != seen.id) else {
+                continue;
+            };
+            let origin = origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
+            if volumes.iter().any(|mount| mount.volume == origin) {
+                return Some(to);
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn remove(
@@ -653,7 +738,7 @@ pub(in crate::handlers) fn placed(
             .map_err(|error| error.to_string())?;
         let mut all = Vec::new();
         for (volume, docker) in volumes {
-            all.push(places(&client, &rows, volume, docker).await);
+            all.push(places(&client, &rows, volume, (docker, None)).await);
         }
         Ok(all)
     })
