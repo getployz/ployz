@@ -263,6 +263,10 @@ fn an_image_someone_else_staged_shows_in_the_review_when_the_base_cant_be_checke
         Some("against an unchecked version")
     );
     assert!(!summary.is_unchanged());
+    assert!(
+        summary.health.is_some(),
+        "an unchecked base still shows every setting"
+    );
 
     let unread = summary_against(approved(no_volume("18")), Before::Unknown(Unknown::Unread));
     assert_eq!(unread.changes, ["No approved version to compare"]);

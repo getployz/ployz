@@ -128,17 +128,34 @@ impl ChangeSummary {
     #[must_use]
     pub fn of(
         spec: &RequestedServiceSpec,
-        (pinned_tag, source): (Option<&str>, Option<&ReviewedSource>),
+        sourced: (Option<&str>, Option<&ReviewedSource>),
         mounted: &MountLines,
         before: Option<&Before>,
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
-        let (prior, base) = match before {
-            Some(Before::Approved(approved)) => (Some(approved.spec()), SummaryBase::Update),
-            Some(Before::Claimed(_, spec)) => (Some(&**spec), SummaryBase::Unknown),
-            Some(Before::New) => (None, SummaryBase::New),
-            _ => (None, SummaryBase::Unknown),
-        };
+        let against = |prior, base| Self::against(spec, sourced, mounted, (prior, base), names);
+        match before {
+            Some(Before::Approved(approved)) => against(Some(approved.spec()), SummaryBase::Update),
+            Some(Before::New) => against(None, SummaryBase::New),
+            Some(Before::Claimed(_, claimed)) => {
+                let mut changes = against(Some(claimed), SummaryBase::Update).changes;
+                changes.push("against an unchecked version".to_owned());
+                Self {
+                    changes,
+                    ..against(None, SummaryBase::Unknown)
+                }
+            }
+            Some(Before::Unknown(_)) | None => against(None, SummaryBase::Unknown),
+        }
+    }
+
+    fn against(
+        spec: &RequestedServiceSpec,
+        (pinned_tag, source): (Option<&str>, Option<&ReviewedSource>),
+        mounted: &MountLines,
+        (prior, base): (Option<&RequestedServiceSpec>, SummaryBase),
+        names: &BTreeMap<Uuid, ServiceName>,
+    ) -> Self {
         let (image, mut imaged) = image_view(
             &spec.container.image,
             pinned_tag,
@@ -215,24 +232,16 @@ impl ChangeSummary {
             .into_iter()
             .map(String::from)
             .collect();
-        let changed = || {
-            changes(
-                imaged.clone(),
+        let changes = match base {
+            SummaryBase::New => vec!["New service".to_owned()],
+            SummaryBase::Unknown => vec!["No approved version to compare".to_owned()],
+            SummaryBase::Update => changes(
+                imaged,
                 &variables,
                 &storage,
                 (placed, checked, started),
                 other.len(),
-            )
-        };
-        let changes = match (base, prior) {
-            (SummaryBase::New, _) => vec!["New service".to_owned()],
-            (SummaryBase::Unknown, None) => vec!["No approved version to compare".to_owned()],
-            (SummaryBase::Unknown, Some(_)) => {
-                let mut changes = changed();
-                changes.push("against an unchecked version".to_owned());
-                changes
-            }
-            (SummaryBase::Update, _) => changed(),
+            ),
         };
         Self {
             service: spec.name.clone(),
