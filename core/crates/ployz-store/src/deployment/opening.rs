@@ -55,12 +55,7 @@ impl Opening {
             return Ok(None);
         };
         let parent_saved = crate::review::latest_saved(tx, &parent)?
-            .ok_or_else(|| {
-                error::invalid(
-                    "The environment previews start from has nothing saved, so a preview has nothing to copy",
-                    json!({}),
-                )
-            })?
+            .ok_or_else(nothing_saved)?
             .intent;
         let pinned = crate::pull_request::preview::rule(tx, environment)?
             .and_then(|rule| rule.open().ok())
@@ -162,6 +157,13 @@ impl Opening {
                 .collect(),
         }
     }
+}
+
+pub(crate) fn nothing_saved() -> RpcError {
+    error::invalid(
+        "The environment previews start from has nothing saved, so a preview has nothing to copy",
+        json!({}),
+    )
 }
 
 /// The label a generated domain `prefix` takes in preview `namespace`: the prefix, cut to

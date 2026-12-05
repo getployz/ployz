@@ -1101,11 +1101,11 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
-    if let Some(parent) = review::latest_saved(tx, &start.summary.id)? {
-        let opening =
-            deployment::Opening::sample(start.summary.id.clone(), parent.intent, preview.clone());
-        environment.working = with_opened_hostnames(environment.working, &opening);
-    }
+    let parent = review::latest_saved(tx, &start.summary.id)?
+        .ok_or_else(deployment::nothing_saved)?
+        .intent;
+    let opening = deployment::Opening::sample(start.summary.id.clone(), parent, preview.clone());
+    environment.working = with_opened_hostnames(environment.working, &opening);
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.
