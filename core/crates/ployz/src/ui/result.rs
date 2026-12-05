@@ -1070,7 +1070,7 @@ mod tests {
         let mut machine = crate::global_fixtures::machine('2', "q2");
         machine.runtime.daemon_version = "0.4.0".into();
         let up = ployz_core::MachineObservation::new(machine, MembershipObservation::Up);
-        let gaps = Gaps::from_parts(Vec::new(), Vec::new()).observed(&[up.clone()]);
+        let gaps = Gaps::from_parts(Vec::new(), Vec::new()).observed(std::slice::from_ref(&up));
         let docker = MachineFailure {
             machine_id: up.machine.id,
             error: RpcError::docker_down(),
