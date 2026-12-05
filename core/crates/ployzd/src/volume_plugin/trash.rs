@@ -51,11 +51,16 @@ use super::{
     transfer::Stop,
 };
 use crate::{
-    dataset_layout::{DatasetLayout, Place},
+    dataset_layout::{DatasetLayout, Place, SlotAt},
     machine_pool::{MachinePool, Read},
 };
 
 const HOUR_SECONDS: i64 = 3600;
+
+/// How long a restore's slot that never landed waits before the sweep deletes it. A
+/// restore lands only on a resend of its own Copy step, and a restore approved again signs
+/// another step, which an older slot refuses.
+const UNLANDED_RESTORE_SECONDS: i64 = 24 * HOUR_SECONDS;
 
 /// The `refreservation` the Trash parent keeps for a rename on a full Pool.
 const TRASH_SLACK: &str = "1M";
@@ -1109,7 +1114,64 @@ impl VolumeStorage {
                 }),
             }
         }
+        self.reap_unlanded_restores(&pool, &datasets).await;
         Ok(swept)
+    }
+
+    /// Deletes, as [`Self::discard_slot`] does, each slot a restore made that no root of
+    /// its Volume took up and no receive is making, once [`UNLANDED_RESTORE_SECONDS`] passed
+    /// since ZFS made it.
+    async fn reap_unlanded_restores(&self, pool: &MachinePool, datasets: &[Dataset]) {
+        let layout = DatasetLayout::of(pool);
+        let now = self.now_seconds();
+        for dataset in datasets {
+            let Place::Slot {
+                name,
+                at: SlotAt::Parent,
+            } = layout.place(&dataset.name)
+            else {
+                continue;
+            };
+            let reaped = async {
+                let name = name.parse::<VolumeName>()?;
+                if Self::dataset(datasets, pool, &name)?.is_some()
+                    || self.receives.status(&name).busy()
+                    || self
+                        .marks(&dataset.name)
+                        .local(Mark::CopyStep)
+                        .await?
+                        .is_none()
+                {
+                    return Ok(false);
+                }
+                let made = self
+                    .zfs(&["get", "-Hp", "-o", "value", "creation", &dataset.name])
+                    .await?;
+                let made = made.trim_end_matches('\n');
+                let made = made.parse::<i64>().map_err(|error| {
+                    PluginError::from(format!(
+                        "{} has an unreadable creation {made:?}: {error}",
+                        dataset.name
+                    ))
+                })?;
+                if now.saturating_sub(made) < UNLANDED_RESTORE_SECONDS {
+                    return Ok(false);
+                }
+                self.discard_slot(&dataset.name, &name).await?;
+                self.receives.forget(&name);
+                Ok::<_, PluginError>(true)
+            }
+            .await;
+            match reaped {
+                Ok(true) => {
+                    tracing::info!(slot = %dataset.name, "the Trash sweep deleted a restore that never landed");
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(slot = %dataset.name, %error, "the Trash sweep could not delete a restore that never landed; it tries again next hour");
+                }
+            }
+        }
     }
 }
 
