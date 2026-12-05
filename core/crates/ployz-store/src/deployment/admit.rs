@@ -519,6 +519,7 @@ fn deploy(
             target: &saved_intent,
             namespace: &namespace,
             shipping,
+            narrowed: narrowed.as_ref(),
             pruning: &pruning,
             version: admit.version.as_deref(),
             accept_volume_loss: &admit.accept_volume_loss,

@@ -457,7 +457,8 @@ fn refuse_destroying(
 
 /// Refuse shipping `target` while it destroys something, unless no approval is
 /// required or Cloud holds a human's approval of exactly this version and set.
-/// Publishing already-Saved State asks nothing: the Publish that saved it did. Under
+/// Publishing already-Saved State asks nothing; deploying it asks when what the Deploy
+/// ships destroys something. Under
 /// [`Asks::EveryDeploy`] every Deploy asks, even one that destroys nothing or ships
 /// already-Saved State, and a Deploy's approval covers only the Services and upload
 /// it deploys.
@@ -469,6 +470,7 @@ pub(crate) fn approve(
     who: &Actor,
     review: &Review,
     (target, shipping, pruning): (&SavedEnvironmentIntent, Shipping<'_>, &Pruning),
+    narrowed: Option<&crate::deployment::Frozen>,
     gate: &Gate<'_>,
 ) -> Result<(), RpcError> {
     let diff = &review.view;
@@ -487,13 +489,20 @@ pub(crate) fn approve(
         Shipping::Publish => ("this publish", "publish it"),
         Shipping::Deploy { .. } => ("this deploy", "deploy it"),
     };
-    if matches!(shipping, Shipping::Deploy { services, .. } if services.is_empty()) {
-        refuse_destroying(gate, effects, what, then)?;
-    }
+    let ships: BTreeSet<DestructiveEffect> = match (shipping, narrowed) {
+        (Shipping::Deploy { .. }, Some(frozen)) => effects
+            .iter()
+            .filter(|effect| frozen.targets(&effect.node))
+            .cloned()
+            .collect(),
+        (Shipping::Deploy { .. }, None) => effects.clone(),
+        (Shipping::Publish, _) => BTreeSet::new(),
+    };
+    refuse_destroying(gate, &ships, what, then)?;
     // A prune's removals, named or not, are new to every Deploy, even one that resaves.
     if asks == Asks::Destroys
         && !gate.carried()
-        && (diff.effects.is_empty() || resaves)
+        && (diff.effects.is_empty() || (resaves && ships.is_empty()))
         && pruned.is_empty()
         && !pruning.unseen()
     {
@@ -899,7 +908,6 @@ pub(crate) fn approve_retry(
     // A redeploy of a pruning Deployment prunes again, what runs now.
     let effects: BTreeSet<DestructiveEffect> =
         effects.into_iter().chain(pruning.removes()).collect();
-    let takes_off = !effects.is_empty();
     let effects: BTreeSet<DestructiveEffect> = effects
         .into_iter()
         .chain(rollback.replays.iter().cloned())
@@ -914,7 +922,7 @@ pub(crate) fn approve_retry(
         &what,
         &format!("redeploy #{}", rollback.number),
     )?;
-    if !gate.asks_retry() && !takes_off && !pruning.unseen() && !gate.carried() {
+    if !gate.asks_retry() && effects.is_empty() && !pruning.unseen() && !gate.carried() {
         return Ok(());
     }
     let accepted: BTreeSet<&VolumeName> = retry.accept_volume_loss.iter().collect();

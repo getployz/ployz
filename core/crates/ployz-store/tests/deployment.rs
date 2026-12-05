@@ -6648,17 +6648,18 @@ fn a_new_deploy_asks_again_for_a_removal_still_queued() {
 }
 
 #[test]
-fn deploying_or_retrying_saved_state_asks_nothing_again() {
+fn deploying_or_retrying_saved_state_that_destroys_asks_each_time() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     let refused = deploy_as(&store, &who, 2, Approval::Required).unwrap_err();
     deploy_as(&store, &who, 2, approved(&refused)).unwrap();
     cancel(&store, &who, 2).unwrap();
-    deploy_as(&store, &who, 3, Approval::Required).unwrap();
-    cancel(&store, &who, 3).unwrap();
-    store
-        .write_trusted(
+    let again = deploy_as(&store, &who, 3, Approval::Required).unwrap_err();
+    assert_eq!(again.code.as_str(), "approval_required", "{again:?}");
+    assert_eq!(effects(&again), removes(&["web"]));
+    let retry = |approval| {
+        store.write_trusted(
             &who,
             &Admit::Retry(Retry {
                 id: id(4),
@@ -6670,12 +6671,16 @@ fn deploying_or_retrying_saved_state_asks_nothing_again() {
                 copies: Vec::new(),
             }),
             &Trusted {
-                approval: Approval::Required,
+                approval,
                 running: nothing_else_runs(),
                 ..Trusted::default()
             },
         )
-        .unwrap();
+    };
+    let asked = retry(Approval::Required).unwrap_err();
+    assert_eq!(asked.code.as_str(), "approval_required", "{asked:?}");
+    assert_eq!(effects(&asked), removes(&["web"]));
+    retry(approved(&asked)).unwrap();
 }
 
 #[test]
@@ -7007,7 +7012,9 @@ fn removing_a_service_the_deployment_in_flight_creates_asks() {
     store
         .record(&id(1), &a, succeeded(&["web", "api"]))
         .unwrap();
-    deploy_as(&store, &who, 2, Approval::Required).unwrap();
+    let again = deploy_as(&store, &who, 2, Approval::Required).unwrap_err();
+    assert_eq!(effects(&again), removes(&["web"]));
+    deploy_as(&store, &who, 2, approved(&again)).unwrap();
 }
 
 #[test]
@@ -7451,6 +7458,96 @@ fn a_deploy_token_ships_another_service_while_a_saved_removal_waits() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn a_deploy_tokens_named_deploy_of_a_saved_change_that_destroys_is_refused() {
+    let (store, who) = shop();
+    add_web_domain(&store, &who, "app.example.com");
+    apply_both(&store, &who, 1);
+    remove_domain(&store, &who, "app.example.com");
+    save(&store, &who);
+    let named = |n, service: &str| {
+        deploy_choosing(
+            &store,
+            &who,
+            n,
+            &cannot_destroy(Approval::NotRequired),
+            |deploy| {
+                deploy.services = vec![ServiceName::parse(service).unwrap()];
+            },
+        )
+    };
+    let refused = named(2, "web").unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    named(2, "api").unwrap();
+}
+
+#[test]
+fn a_deploy_tokens_named_deploy_is_refused_when_a_service_it_references_destroys() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::AddDomain {
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("api").unwrap(),
+                hostname: Some(ployz_store::Hostname::parse("api.example.com").unwrap()),
+                prefix: None,
+                port: None,
+            },
+        )
+        .unwrap();
+    set(
+        &store,
+        &who,
+        "web.env.API",
+        json!("${{ api.PLOYZ_PRIVATE_DOMAIN }}"),
+    );
+    apply_both(&store, &who, 1);
+    remove_domain(&store, &who, "api.example.com");
+    save(&store, &who);
+    let refused = deploy_choosing(
+        &store,
+        &who,
+        2,
+        &cannot_destroy(Approval::NotRequired),
+        |deploy| {
+            deploy.services = vec![ServiceName::parse("web").unwrap()];
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+}
+
+#[test]
+fn an_agent_allowed_to_deploy_asks_before_shipping_a_saved_removal() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    save(&store, &who);
+    let refused =
+        deploy_trusted(&store, &who, 2, &admin(Approval::Required, Asks::Destroys)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(effects(&refused), removes(&["web"]));
+}
+
+#[test]
+fn an_agent_allowed_to_deploy_asks_before_redeploying_a_cancelled_teardown() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
+    cancel(&store, &who, 2).unwrap();
+    let refused = retry_as(
+        &store,
+        &who,
+        (3, 2),
+        &admin(Approval::Required, Asks::Destroys),
+    )
+    .unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(effects(&refused), removes(&["web"]));
 }
 
 #[test]

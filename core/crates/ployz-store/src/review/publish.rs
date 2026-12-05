@@ -203,6 +203,8 @@ pub(crate) struct Save<'a> {
     pub(crate) target: &'a SavedEnvironmentIntent,
     pub(crate) namespace: &'a ployz_core::Namespace,
     pub(crate) shipping: review::Shipping<'a>,
+    /// A named Deploy's frozen target, which says what it ships.
+    pub(crate) narrowed: Option<&'a crate::deployment::Frozen>,
     pub(crate) pruning: &'a review::Pruning,
     pub(crate) version: Option<&'a str>,
     pub(crate) accept_volume_loss: &'a [VolumeName],
@@ -228,6 +230,7 @@ pub(crate) fn save(
         target,
         namespace,
         shipping,
+        narrowed,
         pruning,
         version,
         accept_volume_loss,
@@ -249,7 +252,7 @@ pub(crate) fn save(
     )?;
     pruning.admit(trusted, None)?;
     let gate = review::Gate::new(trusted);
-    review::approve(who, review, (target, shipping, pruning), &gate)?;
+    review::approve(who, review, (target, shipping, pruning), narrowed, &gate)?;
     let (saved, created) = review::publish(
         tx,
         who,
@@ -309,6 +312,7 @@ pub(crate) fn publish(
                 who,
                 &review,
                 (&target, review::Shipping::Publish, &review::Pruning::Off),
+                None,
                 &gate,
             )?;
         }
@@ -334,6 +338,7 @@ pub(crate) fn publish(
             target: &target,
             namespace: &namespace,
             shipping: review::Shipping::Publish,
+            narrowed: None,
             pruning: &review::Pruning::Off,
             version: publish.version.as_deref(),
             accept_volume_loss: &publish.accept_volume_loss,
