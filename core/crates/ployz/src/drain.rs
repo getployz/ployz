@@ -1044,7 +1044,7 @@ impl Behind {
                         Err(LastIn) => OldCopyEnd::In {
                             unconfirmed: Unconfirmed::Failed {
                                 detail: format!(
-                                    "{} still counted it as the last copy serving",
+                                    "{} couldn't confirm the new copy is serving",
                                     from.name
                                 ),
                             },

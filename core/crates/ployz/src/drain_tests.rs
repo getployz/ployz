@@ -821,7 +821,7 @@ async fn an_old_copy_refused_out_keeps_its_move_and_stays() {
                             old: OldCopyEnd::In {
                                 unconfirmed: Unconfirmed::Failed {
                                     detail: format!(
-                                        "{} still counted it as the last copy serving",
+                                        "{} couldn't confirm the new copy is serving",
                                         step.from.name
                                     ),
                                 },
@@ -854,7 +854,7 @@ async fn a_service_s_rows_follow_from_its_convergence_its_leftovers_and_a_refuse
                 old: OldCopyEnd::In {
                     unconfirmed: Unconfirmed::Failed {
                         detail: format!(
-                            "{} still counted it as the last copy serving",
+                            "{} couldn't confirm the new copy is serving",
                             step.from.name
                         ),
                     },

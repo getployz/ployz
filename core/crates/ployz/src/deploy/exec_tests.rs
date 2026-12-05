@@ -2533,8 +2533,8 @@ async fn an_out_refused_for_its_siblings_backs_off_without_reading_routes() {
     assert_eq!(*client.route_polls.lock().unwrap(), 0);
     let outs = *client.outs_asked.lock().unwrap();
     assert!(
-        (7..=11).contains(&outs),
-        "1 s doubling to 16 s, each jittered down by up to half, sends 7 to 11 Outs in a minute: {outs}"
+        (7..=9).contains(&outs),
+        "1 s doubling to 16 s, jittered down by up to half and by up to a quarter at 16 s, sends 7 to 9 Outs in a minute: {outs}"
     );
 }
 

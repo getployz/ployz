@@ -593,7 +593,7 @@ impl Client {
         })?;
         let old = old.await.unwrap_or_else(|_| OldCopyEnd::In {
             unconfirmed: placement::Unconfirmed::Failed {
-                detail: format!("{} still counted it as the last copy serving", from.name),
+                detail: format!("{} couldn't confirm the new copy is serving", from.name),
             },
         });
         let finishing = planned.already_in_on_to.is_some();

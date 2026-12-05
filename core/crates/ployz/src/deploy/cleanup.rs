@@ -734,7 +734,12 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
                 routed_elsewhere(client, copy, siblings, cancellation, deadline).await
             }
             (ContainerRefusalReason::LastIn, _) => {
-                let wait = backoff.mul_f64(0.5 + fastrand::f64() / 2.0);
+                let floor = if backoff == LAST_IN_BACKOFF_CAP {
+                    0.75
+                } else {
+                    0.5
+                };
+                let wait = backoff.mul_f64(floor + fastrand::f64() * (1.0 - floor));
                 backoff = (backoff * 2).min(LAST_IN_BACKOFF_CAP);
                 tokio::select! {
                     biased;
