@@ -163,8 +163,15 @@ pub(super) struct Facts {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Asked {
-    pub(super) volumes: Vec<(ServiceName, MachineId, DockerVolumeName)>,
+    pub(super) volumes: Vec<AskedVolume>,
     pub(super) unknown: Vec<ServiceName>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AskedVolume {
+    pub(super) service: ServiceName,
+    pub(super) server: MachineId,
+    pub(super) volume: DockerVolumeName,
 }
 
 fn asked_snapshots(
@@ -205,10 +212,13 @@ fn asked_snapshots(
                             .map(|name| (copy.machine_id, name.clone()))
                     })
                     .collect();
-                asked.volumes.extend(
-                    held.into_iter()
-                        .map(|(machine, volume)| (of.clone(), machine, volume)),
-                );
+                asked
+                    .volumes
+                    .extend(held.into_iter().map(|(server, volume)| AskedVolume {
+                        service: of.clone(),
+                        server,
+                        volume,
+                    }));
             }
             (spec.name.clone(), asked)
         })
