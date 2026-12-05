@@ -418,6 +418,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::CopiesUnknown {
                 name: "v".into(),
                 machine: machine_name(),
+                unread: crate::deploy::Unread::Silent,
             },
         ),
         row(
@@ -431,6 +432,7 @@ fn plain_rows() -> Vec<Row> {
             "plan/storage-unknown",
             PlanError::ProvisionedVolumeStorageUnknown {
                 names: vec![machine_name()],
+                pool_missing: None,
             },
         ),
         row(
