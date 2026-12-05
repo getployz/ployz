@@ -330,7 +330,7 @@ async fn inspect(
                 (unshown(selector, None), false, false)
             };
             let mut error = crate::cluster::unanswered_kept(error);
-            if let Some(message) = stopped(selector, &error, linked, reported_full) {
+            if let Some(message) = unshown_reason(selector, &error, linked, reported_full) {
                 error.message = message;
                 return Err(Error::from(error));
             }
@@ -383,9 +383,7 @@ async fn inspect(
     )
 }
 
-/// Why Server `selector` can't be shown when it says so itself, or its row says its disk
-/// filled (`reported_full`): a full disk, Docker or its ployzd stopped.
-fn stopped(
+fn unshown_reason(
     selector: &MachineTarget,
     error: &ployz_core::RpcError,
     linked: bool,

@@ -68,7 +68,6 @@ pub(crate) struct FakeDocker {
     /// Named mode: every stop fails and leaves the Container as it was.
     pub(crate) refuse_stop: Arc<AtomicBool>,
     pub(crate) refuse_start: Arc<AtomicBool>,
-    /// Named mode: the next start fails and leaves the Container as it was.
     pub(crate) refuse_next_start: Arc<AtomicBool>,
     pub(crate) refuse_update: Arc<AtomicBool>,
     /// Named mode: a stop lands and the next inspect sees it, then a restart policy

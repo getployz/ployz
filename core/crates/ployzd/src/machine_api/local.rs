@@ -1300,10 +1300,8 @@ fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
     )
 }
 
-/// The directories a write that ran out of room may have gone to, and the free bytes under
-/// which one counts as full: any, after ENOSPC, or nearly full when Corrosion, which keeps
-/// its store under the data directory, can't be reached.
-fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, u64)> {
+/// The directories a write that ran out of room may have gone to.
+fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, FullUnder)> {
     let data = ployz_core::MachineLayout::production()
         .data_dir()
         .to_path_buf();
@@ -1312,7 +1310,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, u64)
         if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
             && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
         {
-            return Some((vec![data], u64::MAX));
+            return Some((vec![data], FullUnder::Any));
         }
         let io_full = error
             .downcast_ref::<std::io::Error>()
@@ -1327,13 +1325,22 @@ fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, u64)
                     "/var/lib/docker".into(),
                     data,
                 ],
-                u64::MAX,
+                FullUnder::Any,
             ));
         }
         source = error.source();
     }
-    corrosion_in_docker_explains(error)
-        .then(|| (vec![data], ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES))
+    corrosion_in_docker_explains(error).then(|| {
+        (
+            vec![data],
+            FullUnder::Bytes(ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES),
+        )
+    })
+}
+
+enum FullUnder {
+    Any,
+    Bytes(u64),
 }
 
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
@@ -1356,7 +1363,10 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
             })
         })
         .min_by_key(|(_, free_bytes)| *free_bytes)
-        .filter(|(_, free_bytes)| *free_bytes < full_under)?;
+        .filter(|(_, free_bytes)| match full_under {
+            FullUnder::Any => true,
+            FullUnder::Bytes(line) => *free_bytes < line,
+        })?;
     Some(
         RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
             dir: dir.display().to_string(),

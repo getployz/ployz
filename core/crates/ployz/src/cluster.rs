@@ -977,9 +977,6 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
-    /// Mark each Down Server whose own ployzd answers that its disk is full as its row
-    /// does when it last reported a nearly full disk. Its Corrosion is out, which is why
-    /// membership reads it Down, but its ployzd may still answer.
     pub(crate) async fn observe_full_disks(&self, machines: &mut [MachineObservation]) {
         let probes = machines
             .iter_mut()

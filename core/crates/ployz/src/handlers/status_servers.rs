@@ -79,7 +79,13 @@ pub(super) fn attention(
             }
         }
         Ok(Some(Some(observed))) => {
-            let full = disk_attention(&observed.machines);
+            let up = observed
+                .machines
+                .iter()
+                .filter(|observed| observed.membership != MembershipObservation::Down)
+                .cloned()
+                .collect::<Vec<_>>();
+            let full = disk_attention(&up);
             let check = judge(
                 observed,
                 namespace,
@@ -125,14 +131,8 @@ pub(super) fn attention(
     }
 }
 
-/// A Server that is down is named once, by [`away_attention`].
 fn disk_attention(machines: &[MachineObservation]) -> Vec<Attention> {
-    let up = machines
-        .iter()
-        .filter(|observed| observed.membership != MembershipObservation::Down)
-        .cloned()
-        .collect::<Vec<_>>();
-    disk::disk_warnings(&up)
+    disk::disk_warnings(machines)
         .into_iter()
         .map(|warning| match warning {
             disk::DiskWarning::Full(machine) => Attention::new(

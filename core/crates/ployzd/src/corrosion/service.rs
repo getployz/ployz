@@ -136,13 +136,7 @@ impl CorrosionConfig {
                 }
                 ensured
             };
-            // Retried below like any later failure, so a full disk or a registry outage
-            // holds the daemon's start instead of ending it in a restart loop.
-            let ensured = ensure().await;
-            let kept = matches!(ensured, Ok(Ensure::Keep));
-            if let Err(error) = ensured {
-                report(Err(error), &mut false, KEEP_EVERY);
-            }
+            let kept = matches!(ensure().await, Ok(Ensure::Keep));
             // Only now does the running Corrosion sync each commit itself. An older one,
             // still serving while the new image pulls, relies on the flag.
             let refused = clear_sync_writes(&self.paths.data_dir);
@@ -371,7 +365,6 @@ impl DockerService {
             ))
             .await
         {
-            // Docker failed with the image still missing, so its pull did: name the registry.
             Err(source) if self.docker.inspect_image(IMAGE).await.is_err() => {
                 Err(Error::ImagePull {
                     image: IMAGE,
@@ -416,8 +409,6 @@ fn container_config(data_dir: &Path, run_dir: &Path, user: String) -> ContainerC
     }
 }
 
-/// Runs `start` for at most [`START_TIMEOUT`]. One that runs out names `last_failure`, the
-/// last reason Corrosion's container couldn't be made to run, when there was one.
 async fn bounded_start<F, T>(
     last_failure: &std::sync::Mutex<Option<String>>,
     start: F,
@@ -932,7 +923,6 @@ mod tests {
                     let ready = started.elapsed() >= answers_at;
                     async move { ready }
                 },
-                // An inspect on a loaded dockerd, still running when the kept wait ends.
                 || async {
                     tokio::time::sleep(Duration::from_secs(30)).await;
                     Ok(Ensure::Keep)

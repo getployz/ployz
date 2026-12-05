@@ -210,8 +210,6 @@ impl<R: ServiceRuntime> ManagedService<R> {
             Ensure::Keep => {}
             Ensure::Start => {
                 if let Err(error) = docker.start_container(&self.name, None).await {
-                    // Such as one whose filesystem a full disk broke. Nothing it keeps
-                    // lives in the container, so a new one loses nothing.
                     tracing::warn!(
                         container = %self.name,
                         error = %ployz_core::error_chain::inline(&error),

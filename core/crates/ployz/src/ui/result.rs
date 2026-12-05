@@ -355,9 +355,7 @@ pub(crate) struct Gaps {
     names: BTreeMap<MachineId, MachineName>,
     /// Why a Machine that didn't answer couldn't, as the entry's WireGuard sees it.
     dead_links: Vec<crate::deploy::DeadLink>,
-    /// The Machines the entry's membership reads Down, with what brings each back or
-    /// takes it out.
-    down: BTreeMap<MachineId, String>,
+    down_remedies: BTreeMap<MachineId, String>,
 }
 
 /// Why a Machine is in `omitted`, as JSON gives it.
@@ -382,7 +380,7 @@ impl Serialize for Gaps {
             .iter()
             .map(|machine_id| Omitted {
                 machine_id: *machine_id,
-                reason: match self.down.contains_key(machine_id) {
+                reason: match self.down_remedies.contains_key(machine_id) {
                     true => Omission::Down,
                     false => Omission::Unanswered,
                 },
@@ -409,7 +407,7 @@ impl Gaps {
             omitted,
             names: BTreeMap::new(),
             dead_links: Vec::new(),
-            down: BTreeMap::new(),
+            down_remedies: BTreeMap::new(),
         }
     }
 
@@ -445,7 +443,7 @@ impl Gaps {
                     ])
                 ),
             };
-            self.down.insert(id, remedy);
+            self.down_remedies.insert(id, remedy);
         }
         self
     }
@@ -537,7 +535,7 @@ impl Gaps {
     /// that forgets it, or silent.
     fn silence(&self, machine_id: &MachineId, missing: &str) -> String {
         let name = self.name(machine_id);
-        match self.down.get(machine_id) {
+        match self.down_remedies.get(machine_id) {
             Some(remedy) => format!("{name} is down. {remedy}"),
             None => unanswered_that(&name, missing),
         }
@@ -583,7 +581,7 @@ impl Gaps {
                 Some(Under::Next("free space there, then try again".to_owned())),
             );
         }
-        if self.down.contains_key(&failure.machine_id) {
+        if self.down_remedies.contains_key(&failure.machine_id) {
             return (self.silence(&failure.machine_id, missing), None);
         }
         if failure.error.undialed() && self.dead_link(&failure.machine_id).is_none() {
@@ -688,7 +686,6 @@ impl Under {
 
 const ROWS_MISSING: &str = "its rows are missing";
 
-/// What brings back a Server that is down because its disk is full.
 pub(crate) const FULL_DISK_REMEDY: &str =
     "Its disk is full. Free space there and it comes back on its own.";
 
@@ -1036,8 +1033,6 @@ mod tests {
         );
     }
 
-    /// A Server that is down because its disk is full, as its last report or its own ployzd
-    /// says, is told to free space, never to be forgotten.
     #[test]
     fn a_server_down_on_a_full_disk_says_to_free_space_and_never_forget() {
         let mut machine = crate::global_fixtures::machine('3', "q3");
