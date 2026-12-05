@@ -1,6 +1,6 @@
 use ployz_core::authority::{
-    AutoDeployRule, Births, BuildPolicy, PlannedVolumes, RuleBasis, RuleId, RuleSource,
-    SealedDigest, Signed,
+    AutoDeployRule, Births, BuildPolicy, PinnedService, PlannedVolumes, RuleBasis, RuleId,
+    RuleSource, SealedDigest, Signed,
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
     version_draft::{SourceNeed, source_need},
@@ -687,6 +687,20 @@ pub(crate) fn approved(
         .into_iter()
         .filter(|service| rule.service(service).is_some() && !changed.contains(service))
         .collect()
+}
+
+pub(crate) fn pin_covered_images(pinned: &[PinnedService], intent: &mut SavedEnvironmentIntent) {
+    for service in &mut intent.services {
+        let ServiceSource::Image { image, .. } = &mut service.config.source else {
+            continue;
+        };
+        if let Some(runs) = (pinned.iter())
+            .find(|pinned| pinned.name == service.config.private_dns)
+            .and_then(|pinned| pinned.runs(image))
+        {
+            *image = runs;
+        }
+    }
 }
 
 /// The first of `target`, a preview's specs lowered from `saved` in preview `namespace`,

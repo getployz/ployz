@@ -223,6 +223,14 @@ pub fn content_addressed(image: &str) -> bool {
     crate::ImageRef::new(image).content().is_some()
 }
 
+/// Whether `pin` is tag `image` pinned to a digest, as `image@sha256:…`.
+#[must_use]
+pub fn pins_tag(image: &str, pin: &str) -> bool {
+    pin.strip_prefix(image)
+        .is_some_and(|digest| digest.starts_with('@'))
+        && content_addressed(pin)
+}
+
 /// One Service as the approver's client shows it before signing: the digest it signs, its
 /// image, what the spec asks of the host beyond an ordinary Container, and
 /// every other setting it signs. The CLI and the browser show these, computed from the
