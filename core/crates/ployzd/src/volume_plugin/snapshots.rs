@@ -101,17 +101,22 @@ impl VolumeStorage {
         }
         self.prune_root(&root, &request.keep).await?;
         let listed = self.listed(&root.dataset.name).await?;
-        let mut newest = listed.first().map(|s| s.point);
+        let mut unwritten = None;
         for kept in listed.iter().filter(|s| request.keep.contains(&s.point)) {
             if !self
                 .written_since_name(&root.dataset.name, &kept.name)
                 .await?
             {
-                newest = Some(kept.point);
+                unwritten = Some(kept.point);
                 break;
             }
         }
-        Ok(TakenSnapshot { taken, newest })
+        let newest = unwritten.or_else(|| listed.first().map(|s| s.point));
+        Ok(TakenSnapshot {
+            taken,
+            newest,
+            unwritten,
+        })
     }
 
     async fn snapshot_list(

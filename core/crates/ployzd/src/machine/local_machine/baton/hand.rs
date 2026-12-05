@@ -122,8 +122,15 @@ impl LocalMachine {
                     mine.volume
                 )));
             };
-            let newest = self.root_newest(name).await;
-            if successor.point.is_none() || successor.point != newest {
+            let unwritten = match successor.point {
+                Some(point) => self
+                    .take_and_prune(name, None, vec![point])
+                    .await
+                    .ok()
+                    .and_then(|taken| taken.unwritten),
+                None => None,
+            };
+            if successor.point.is_none() || successor.point != unwritten {
                 return Err(refused(format!(
                     "Volume {name} was written after the point this pass names; pull it again"
                 )));
@@ -238,7 +245,14 @@ impl LocalMachine {
                 Err(TakeRefused::Holds { number })
                     if taken_by(record.as_ref(), carried.number.next(), &carried.run) =>
                 {
-                    return Ok(BatonHanded::Taken { number });
+                    if record
+                        .as_ref()
+                        .and_then(Record::held)
+                        .is_some_and(|held| !held.started.is_empty())
+                    {
+                        return Ok(BatonHanded::Taken { number });
+                    }
+                    number
                 }
                 Err(refusal) => {
                     return Err(refused(format!("the Baton couldn't be taken: {refusal:?}")));
@@ -262,24 +276,6 @@ impl LocalMachine {
         }
         tracing::info!(birth = ?receipt.birth, number = number.0, "took the Baton from another Server");
         Ok(BatonHanded::Taken { number })
-    }
-
-    async fn root_newest(&self, name: &DockerVolumeName) -> Option<ployz_core::SnapshotGuid> {
-        let view: ployz_core::VolumeCopyView = self
-            .plugin
-            .call(
-                crate::volume_copy::VOLUME_INSPECT_ROUTE,
-                &ployz_core::InspectVolumeCopyRequest {
-                    name: name.clone(),
-                    prove: false,
-                },
-            )
-            .await
-            .ok()?;
-        match view.copy? {
-            ployz_core::VolumeCopy::Root { newest, .. } => newest.map(|newest| newest.guid),
-            _ => None,
-        }
     }
 }
 

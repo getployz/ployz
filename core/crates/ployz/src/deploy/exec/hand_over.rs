@@ -250,6 +250,7 @@ struct Handed {
     point: SnapshotGuid,
     old: VolumeOrigin,
     new: VolumeOrigin,
+    taken: ployz_core::baton::Number,
 }
 
 #[expect(
@@ -441,58 +442,75 @@ async fn carry<C: MachineOperations>(
         }
         Err(error) => return Err(Carry::NothingLeft(call(error))),
     };
-    let point = match pull(client, hand_over, (to, slot), cancellation).await {
-        Ok((_, Some(point))) => point,
-        Ok((_, None)) => {
-            return Err(Carry::NothingLeft(failed(
-                service,
-                format!("{to_name} holds no point of {service}'s data to move"),
-            )));
-        }
-        Err(error) => return Err(Carry::NothingLeft(error.into_execution(service, &to_name))),
-    };
-    let pass = BatonHandRequest {
-        ask: BatonAsk::Pass {
-            volume: old,
-            number: held.number,
-            to,
-            run: shared.plan.run().clone(),
-            successor: vec![Mount {
-                volume: new,
-                point: Some(point),
-            }],
-            back: false,
-        },
-    };
-    let mut answered = client.baton_hand(&hand_over.from, pass.clone()).await;
-    for _ in 0..2 {
-        if answered.is_ok() {
-            break;
-        }
-        answered = client.baton_hand(&hand_over.from, pass.clone()).await;
-    }
-    let receipt = match answered {
-        Ok(BatonHanded::Passed { receipt }) => receipt,
-        Ok(BatonHanded::Taken { .. }) => {
-            return Err(Carry::PassUnknown(failed(
-                service,
-                format!("{from_name} answered a pass with a take"),
-            )));
-        }
-        Err(error) => {
-            return Err(match record_of(client, &hand_over.from, old).await {
-                Ok(Some(Record::Held(_))) => Carry::NothingLeft(call(error)),
-                _ => Carry::PassUnknown(failed(
+    let mut pulled_again = false;
+    let (point, receipt) = loop {
+        let point = match pull(client, hand_over, (to, slot), cancellation).await {
+            Ok((_, Some(point))) => point,
+            Ok((_, None)) => {
+                return Err(Carry::NothingLeft(failed(
                     service,
-                    format!(
-                        "{service} is stopped: {from_name} didn't say whether it handed {service}'s data to {to_name}: {}. Deploy again once it answers.",
-                        ployz_core::error_chain::row(&error)
-                    ),
-                )),
-            });
+                    format!("{to_name} holds no point of {service}'s data to move"),
+                )));
+            }
+            Err(error) => {
+                return Err(Carry::NothingLeft(error.into_execution(service, &to_name)));
+            }
+        };
+        let pass = BatonHandRequest {
+            ask: BatonAsk::Pass {
+                volume: old,
+                number: held.number,
+                to,
+                run: shared.plan.run().clone(),
+                successor: vec![Mount {
+                    volume: new,
+                    point: Some(point),
+                }],
+                back: false,
+            },
+        };
+        let mut answered = client.baton_hand(&hand_over.from, pass.clone()).await;
+        for _ in 0..2 {
+            if answered.is_ok() {
+                break;
+            }
+            answered = client.baton_hand(&hand_over.from, pass.clone()).await;
+        }
+        match answered {
+            Ok(BatonHanded::Passed { receipt }) => break (point, receipt),
+            Ok(BatonHanded::Taken { .. }) => {
+                return Err(Carry::PassUnknown(failed(
+                    service,
+                    format!("{from_name} answered a pass with a take"),
+                )));
+            }
+            Err(error) => match record_of(client, &hand_over.from, old).await {
+                Ok(Some(Record::Held(_))) if !pulled_again => {
+                    pulled_again = true;
+                    tokio::select! {
+                        () = cancellation.cancelled() => return Err(Carry::NothingLeft(ExecutionError::Cancelled)),
+                        () = tokio::time::sleep(Duration::from_secs(1)) => {}
+                    }
+                }
+                Ok(Some(Record::Held(_))) => return Err(Carry::NothingLeft(call(error))),
+                _ => {
+                    return Err(Carry::PassUnknown(failed(
+                        service,
+                        format!(
+                            "{service} is stopped: {from_name} didn't say whether it handed {service}'s data to {to_name}: {}. Deploy again once it answers.",
+                            ployz_core::error_chain::row(&error)
+                        ),
+                    )));
+                }
+            },
         }
     };
-    let handed = Handed { point, old, new };
+    let handed = Handed {
+        point,
+        old,
+        new,
+        taken: held.number.next(),
+    };
     let take = BatonHandRequest {
         ask: BatonAsk::Take {
             receipt,
@@ -554,7 +572,13 @@ async fn go_back<C: MachineOperations>(
     let run = shared.plan.run().clone();
     let why = |error: RpcError| ployz_core::error_chain::row(&error);
     let number = match record_of(client, &to, handed.new).await.map_err(why)? {
-        Some(Record::Held(held)) => held.number,
+        Some(Record::Held(held)) if held.number == handed.taken => held.number,
+        Some(Record::Held(_)) => {
+            return Err(format!(
+                "it ran on {} since this deploy moved it",
+                name_of(shared, to)
+            ));
+        }
         Some(Record::Passing(_) | Record::Passed(_)) | None => {
             let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
                 return Err("the old Server lost its receipt".to_owned());
@@ -655,7 +679,10 @@ pub(super) async fn bring_home<C: MachineOperations>(
         .find(|kept| kept.birth == birth)
         .map(|kept| kept.record);
     let number = match there {
-        Some(Record::Held(held)) => held.number,
+        Some(Record::Held(held)) if held.number == passed.number.next() => held.number,
+        Some(Record::Held(_)) => {
+            return Err(format!("it ran on {to} since this deploy moved it"));
+        }
         Some(Record::Passing(_) | Record::Passed(_)) | None => {
             let resent = BatonHandRequest {
                 ask: BatonAsk::Pass {
