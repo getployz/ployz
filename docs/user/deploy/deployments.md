@@ -384,13 +384,15 @@ runs under, so when any other change waits to deploy, in any service, volume or 
 deploy stops before it signs:
 
 ```text
-error: api has a staged change at api.startCommand that no person approved. CI and agent keys ship only the images --image names. Deploy it on a Device. Nothing signed or deployed.
-next: ployz deploy api
+error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
+next: ployz discard api.startCommand
+retry: ployz deploy web --image web=ghcr.io/acme/web:4f2c1d9 --approve link
 ```
 
-Deploy those changes on a device first, discard them, or run the deploy again with
-`--approve link`: it prints a link for a person to approve with their passkey, and waits for them.
-`--forget-older` always needs a device.
+Deploy that change from a device, discard it with the command `next:` names, or run the deploy
+again with `--approve link`: it prints a link for a person to approve with their passkey, and
+waits for them. Discarding drops the change for everyone in the environment. `--forget-older`
+always needs a device.
 
 If you set an image with `ployz set web.image=...`, deploy it with `--image web=...` in the same
 command: a deploy that ships a saved image `--image` doesn't name stops before it signs. A service
@@ -404,6 +406,11 @@ fails. If someone else edits the environment just as the deploy stages its image
 stops with nothing staged and asks you to run it again. `ployz diff` then shows what is
 staged. Once the deploy is sent to be queued, the image you named stays in the service's settings
 even if the deploy is refused or fails, and the next deploy ships it.
+
+In a [Protected environment](../environments/environments.md#protect-an-environment), a CI key's
+deploy waits for an owner or admin to approve it at the link it prints, and warns that its image
+stays staged meanwhile. If someone deploys the environment first, their deploy ships the new
+image. The link then stops working, and `ployz approval wait` says it was denied.
 
 A server runs a CI key's version only when it builds on one a person approved, and only
 within the environments, services and volumes the key was given, so a leaked CI key can't start a

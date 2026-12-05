@@ -537,7 +537,6 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
         Refused::Pending {
             node: "api".to_owned(),
             field: Some("api.startCommand".to_owned()),
-            service: Some(ServiceName::parse("api").unwrap()),
         }
     );
     let error = refusal(refused, &["--yes", "--image", "web=nginx:2"]);
@@ -545,7 +544,7 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
     assert!(
         error.hints().iter().any(|hint| matches!(
             hint,
-            Hint::Next(next) if next == "ployz deploy api"
+            Hint::Next(next) if next == "ployz discard api.startCommand"
         )),
         "{:?}",
         error.hints()
@@ -553,18 +552,35 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
 }
 
 /// A named Service's other staged change ships beside its image as surely as another
-/// Service's, so the deploy stops on it before reading any parent.
+/// Service's, so the deploy stops on it before reading any parent, and names the discard
+/// that lets the same deploy pass, since deploying the Service again refuses again.
 #[test]
-fn a_staged_change_in_the_named_service_beyond_its_image_refuses() {
-    let changes = staged_by_store(&[("web.image", json!("nginx:2")), ("web.replicas", json!(3))]);
+fn a_staged_change_in_the_named_service_beyond_its_image_refuses_and_names_its_discard() {
+    let changes = staged_by_store(&[
+        ("web.image", json!("nginx:2")),
+        ("web.env.GREETING", json!("hi")),
+    ]);
+
+    let refused = pending(&changes, &edit_to_nginx_2()).unwrap_err();
 
     assert_eq!(
-        pending(&changes, &edit_to_nginx_2()),
-        Err(Refused::Pending {
+        refused,
+        Refused::Pending {
             node: "web".to_owned(),
-            field: Some("web.replicas".to_owned()),
-            service: Some(web()),
-        })
+            field: Some("web.env.GREETING".to_owned()),
+        }
+    );
+    let error = refusal(
+        refused,
+        &["web", "--image", "web=nginx:2", "--env", "production"],
+    );
+    assert!(
+        error.hints().iter().any(|hint| matches!(
+            hint,
+            Hint::Next(next) if next == "ployz discard web.env.GREETING --env production"
+        )),
+        "{:?}",
+        error.hints()
     );
 }
 
@@ -586,15 +602,14 @@ fn a_ci_key_never_forgets() {
 fn a_staged_region_move_refuses_and_names_the_service() {
     let service = ServiceName::parse("api").expect("service name");
     let region = Region::parse("eu").expect("region");
-    let regions = BTreeMap::from([(service.clone(), Some(region))]);
+    let regions = BTreeMap::from([(service, Some(region))]);
 
     assert_eq!(moves(&BTreeMap::new()), Ok(()));
     assert_eq!(
         moves(&regions),
         Err(Refused::Pending {
             node: "api".to_owned(),
-            field: Some("region".to_owned()),
-            service: Some(service),
+            field: Some("@environment.region".to_owned()),
         })
     );
 }

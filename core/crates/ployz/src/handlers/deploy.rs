@@ -545,10 +545,11 @@ pub(super) fn upload_and_ship(
         })
         .map_err(|error| {
             let error = store.accepting(store.at_review(error, "diff"));
-            match &asked {
+            let error = match &asked {
                 Some(reason) => error.with_detail("reason", reason.clone().into()),
                 None => error,
-            }
+            };
+            staged.waiting(error)
         })?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
@@ -627,6 +628,25 @@ impl Staged {
             ui::warn(format!(
                 "The new image of {} stays staged. ployz diff shows what is staged.",
                 kept.join(", ")
+            ));
+        }
+        error
+    }
+
+    /// `error` as it came. When it is a link a person approves, each image this deploy
+    /// staged stays staged, and the next deploy of the environment ships it with whatever
+    /// else is staged, so a warning says so.
+    fn waiting(&self, error: Error) -> Error {
+        if !self.edits.is_empty() && error.report().details.get("proposal_id").is_some() {
+            let services: Vec<&str> = self
+                .edits
+                .iter()
+                .map(|edit| edit.service.as_str())
+                .collect();
+            ui::warn(format!(
+                "The new image of {} stays staged until the link is approved. The next deploy \
+                 of this environment ships it. ployz diff shows what is staged.",
+                services.join(", ")
             ));
         }
         error

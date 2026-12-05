@@ -305,13 +305,8 @@ pub(super) enum Refused {
     /// The deploy ships a staged image for a Service `--image` doesn't name.
     Unnamed { service: ServiceName, image: String },
     /// The deploy ships another staged change: to `node`, a Service's name, `volumes.NAME`
-    /// or `configs.NAME`, at `field` when a Setting changed, and `service` when the node
-    /// is one.
-    Pending {
-        node: String,
-        field: Option<String>,
-        service: Option<ServiceName>,
-    },
+    /// or `configs.NAME`, at `field` when a Setting changed.
+    Pending { node: String, field: Option<String> },
     /// No Deployment ran a version of it a person approved; `deployed` when it runs one
     /// nobody signed.
     NoParent {
@@ -357,7 +352,6 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
         let pending = |field: Option<&str>| Refused::Pending {
             node: node.clone(),
             field: field.map(str::to_owned),
-            service: service.clone(),
         };
         if change.lifecycle != ReviewLifecycleKind::Update {
             return Err(pending(None));
@@ -407,13 +401,12 @@ fn image_only(before: &Value, after: &Value) -> bool {
 /// for a person, like any other.
 ///
 /// # Errors
-/// Returns [`Refused::Pending`] at `region` for the first Service the deploy moves.
+/// Returns [`Refused::Pending`] at `@environment.region` for the first Service the deploy moves.
 pub(super) fn moves(regions: &BTreeMap<ServiceName, Option<Region>>) -> Result<(), Refused> {
     match regions.keys().next() {
         Some(service) => Err(Refused::Pending {
             node: service.to_string(),
-            field: Some("region".to_owned()),
-            service: Some(service.clone()),
+            field: Some("@environment.region".to_owned()),
         }),
         None => Ok(()),
     }
@@ -559,28 +552,25 @@ impl Refused {
                 json!({ "service": service, "image": image }),
             )
             .hint(again.add("image", &format!("{service}={image}"))),
-            Self::Pending {
-                node,
-                field,
-                service,
-            } => {
+            Self::Pending { node, field } => {
                 let at = field
                     .as_deref()
                     .map(|field| format!(" at {field}"))
                     .unwrap_or_default();
-                let deploy: Vec<&str> = std::iter::once("deploy")
-                    .chain(service.as_ref().map(ServiceName::as_str))
-                    .collect();
+                let discard = super::super::store::next(
+                    matches,
+                    &["discard", field.as_deref().unwrap_or(&node)],
+                );
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,
                     format!(
-                        "{node} has a staged change{at} that no person approved. CI and agent \
-                         keys ship only the images --image names. Deploy it on a Device. \
+                        "{node} has a staged change{at}. CI and agent keys ship only the \
+                         images --image names, so deploy it from a Device or discard it first. \
                          Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),
                 )
-                .hint(Hint::Next(super::super::store::next(matches, &deploy)))
+                .hint(Hint::Next(discard))
             }
             Self::NoParent {
                 service,
