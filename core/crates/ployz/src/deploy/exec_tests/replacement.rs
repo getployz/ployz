@@ -2082,7 +2082,7 @@ async fn a_server_too_old_to_check_a_new_copy_is_named_with_the_ssh_destination_
     .with_machine_names(&[machine])
     .with_chosen_ssh(BTreeMap::from([(
         machine,
-        "ssh://<USER>@203.0.113.9:19040".to_owned(),
+        crate::context::redacted("root@203.0.113.9:19040"),
     )]));
     let client = Scripted {
         refused_checks: BTreeMap::from([(

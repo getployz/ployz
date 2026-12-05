@@ -531,7 +531,10 @@ impl Connection {
     /// address whole; a Unix socket by its path when that path exists here.
     pub(crate) fn shown(&self) -> Shown {
         match &self.transport {
-            Transport::Ssh { .. } => redacted(&self.to_string()),
+            Transport::Ssh { destination, .. } => redacted(&match destination.port() {
+                Some(port) => format!("ssh://{}:{port}", destination.copy_target()),
+                None => format!("ssh://{}", destination.copy_target()),
+            }),
             Transport::Management(_) => match &self.machine_id {
                 Some(machine_id) => {
                     Shown::joined(Shown::word("management"), ":", Shown::of(machine_id))

@@ -157,8 +157,7 @@ pub(super) struct Facts {
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
-    /// The SSH destination the person chose for each Machine they connect to directly.
-    pub(super) chosen_ssh: BTreeMap<MachineId, String>,
+    pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
 }
 
 fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
@@ -379,7 +378,10 @@ impl DeployPlan {
         self
     }
 
-    pub(super) fn with_chosen_ssh(mut self, chosen_ssh: BTreeMap<MachineId, String>) -> Self {
+    pub(super) fn with_chosen_ssh(
+        mut self,
+        chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
+    ) -> Self {
         self.facts.chosen_ssh = chosen_ssh;
         self
     }

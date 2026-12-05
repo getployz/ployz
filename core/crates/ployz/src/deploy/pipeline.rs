@@ -62,7 +62,7 @@ impl Client {
     ) -> Result<(DeployPlan, CensusTail), DeployError> {
         let machines = Box::pin(self.machines()).await?;
         let (plan, tail) = Box::pin(plan_gathered(self, machines, &intent)).await?;
-        Ok((plan.with_chosen_ssh(self.full_routes().chosen_ssh()), tail))
+        Ok((plan.with_chosen_ssh(self.ssh_named()), tail))
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the

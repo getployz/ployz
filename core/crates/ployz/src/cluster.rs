@@ -30,12 +30,13 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Streaming, transport::Channel};
 
 use crate::{
+    cli::Shown,
     coded::Coded,
     connect::{
         BoxProxyStream, CONNECT_CONFIRM_TIMEOUT, ConnectError, Connector, TARGET_RPC_TIMEOUT,
         TransportError, rpc_error, target_request,
     },
-    context::{Connection, ConnectionSource},
+    context::{Connection, ConnectionSource, Transport},
     deploy::{
         CopyLifecycle, DeploySnapshot, VolumeSnapshot,
         cleanup::{self, ServiceStarted, UserStarted},
@@ -86,12 +87,21 @@ pub struct Client {
     session: Session,
     /// The Full-scope connections a Full call may dial.
     routes: FullRoutes,
+    ssh_named: Arc<BTreeMap<MachineId, Shown>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct MachineImagesObservation {
     pub machine_name: MachineName,
     pub images: MachineImages,
+}
+
+fn ssh_named(connections: &[Connection]) -> BTreeMap<MachineId, Shown> {
+    connections
+        .iter()
+        .filter(|connection| matches!(connection.transport(), Transport::Ssh { .. }))
+        .filter_map(|connection| Some((*connection.machine_id()?, connection.shown())))
+        .collect()
 }
 
 impl Client {
@@ -104,7 +114,24 @@ impl Client {
         Self {
             session: Session::new(channel, connection, source, connector),
             routes: FullRoutes::default(),
+            ssh_named: Arc::default(),
         }
+    }
+
+    #[must_use]
+    pub(crate) fn naming_ssh(mut self, connections: &[Connection]) -> Self {
+        self.ssh_named = Arc::new(ssh_named(connections));
+        self
+    }
+
+    pub(crate) fn ssh_named(&self) -> BTreeMap<MachineId, Shown> {
+        let mut named = (*self.ssh_named).clone();
+        if let Some(entry) = self.entry_machine()
+            && matches!(self.connection().transport(), Transport::Ssh { .. })
+        {
+            named.insert(entry, self.connection().shown());
+        }
+        named
     }
 
     #[must_use]

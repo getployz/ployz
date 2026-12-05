@@ -494,6 +494,7 @@ async fn dial(
     connector: Arc<dyn Connector>,
     expect: Option<crate::connect::ClusterExpectation>,
 ) -> Result<Session, ConnectError> {
+    let named = connections.clone();
     let selected = SelectedConnections {
         source: ConnectionSource::Direct,
         connections,
@@ -503,7 +504,8 @@ async fn dial(
             crate::connect::connect_selected_expecting(selected, connector, expect).await?
         }
         None => connect_selected_with(selected, connector).await?,
-    };
+    }
+    .naming_ssh(&named);
     Ok(Session {
         inner: Arc::new(SessionInner {
             client: std::sync::Mutex::new(Some(client)),
