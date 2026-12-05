@@ -4,10 +4,7 @@ import { updatedAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
 import { organization } from "#/modules/organization/tables";
 
-/**
- * What asks a person first before an agent's change across the Organization: Server removals, and the deploy settings
- * every Environment follows unless it sets its own. No row reads as ask.
- */
+/** What asks a person first before an agent's change across the Organization. No row reads as ask. */
 export const organizationAsks = pgTable("organization_asks", {
   organizationId: uuid("organization_id").primaryKey()
     .references(() => organization.id, { onDelete: "cascade" }),

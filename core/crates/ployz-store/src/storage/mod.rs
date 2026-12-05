@@ -1093,8 +1093,6 @@ mod mixed_version_tests {
         assert_eq!(migrated.len(), 1);
     }
 
-    /// Catches the move to settings that follow the Organization dropping an
-    /// Environment's own Allow.
     #[test]
     fn an_environment_that_allowed_agents_keeps_it_once_settings_follow_the_organization() {
         let dir = tempfile::tempdir().unwrap();

@@ -107,7 +107,6 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
   return names;
 });
 
-/** What an Environment's agent settings answer, its own or else the Organization's. */
 export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, project: string, environmentId: string) {
   const { environments } = yield* readStore(organizationId, { query: "environments", project });
   return resolveAsks(yield* organizationAsksOf(organizationId), environments.find(({ id }) => id === environmentId)?.asks);

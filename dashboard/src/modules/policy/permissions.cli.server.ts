@@ -4,7 +4,7 @@ import { Uuid } from "#/lib/schema";
 import { type CliRoutes, missingRefusal } from "#/modules/commands/cli-call.server";
 import { environmentNamed, tokenActor } from "#/modules/identity/organization-token.server";
 import { hasApprover } from "#/modules/operations/gate.server";
-import type { Who } from "#/modules/policy/decide";
+import type { OrganizationAsks, Who } from "#/modules/policy/decide";
 import { organizationAsksOf, resolveAsks } from "#/modules/policy/asks.server";
 import { ACTIONS, effective, isAction, type Where } from "#/modules/policy/effective";
 import { Validation } from "#/server/public-error";
@@ -37,12 +37,15 @@ export const permissionsCliRoutes = {
       return {
         as: { kind: token !== null ? "token" : who.via === "agent" ? "agent" : "you", name: who.name ?? null, role: who.role, via: who.via ?? caller.via },
         environment: environment === null ? null : { place: environment.place, asks: environment.asks },
-        organization: {
-          agent_deploys: organization.agentDeploys,
-          destructive_deploys: organization.destructiveDeploys,
-          server_removals: organization.serverRemovals,
-        },
+        organization: shownAsks(organization),
         rules: (asked === null ? ACTIONS : [asked]).map((action) => effective(who, action, where)),
       };
     }),
+  "GET organization-asks": ({ caller }) => organizationAsksOf(caller.organization.id).pipe(Effect.map(shownAsks)),
 } satisfies CliRoutes;
+
+const shownAsks = (organization: OrganizationAsks) => ({
+  agent_deploys: organization.agentDeploys,
+  destructive_deploys: organization.destructiveDeploys,
+  server_removals: organization.serverRemovals,
+});

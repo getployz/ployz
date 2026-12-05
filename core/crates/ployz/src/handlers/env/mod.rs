@@ -366,16 +366,13 @@ pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         )
         .field(
             "Agent deploys",
-            follows_word(
-                found.asks.agent_deploys,
-                organization.map(|asks| asks.agent_deploys),
-            ),
+            follows_word(found.asks.agent_deploys, organization.agent_deploys),
         )
         .field(
             "Destructive deploys",
             follows_word(
                 found.asks.destructive_deploys,
-                organization.map(|asks| asks.destructive_deploys),
+                organization.destructive_deploys,
             ),
         );
     out.fields(&answer, &record)
@@ -404,29 +401,21 @@ pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
     }
 }
 
-/// An Environment's setting, or the Organization's it follows when it sets none.
-fn follows_word(setting: Option<AskOrAllow>, organization: Option<AskOrAllow>) -> String {
-    match (setting, organization) {
-        (Some(setting), _) => asks_word(setting).to_owned(),
-        (None, Some(organization)) => format!("{} (organization)", asks_word(organization)),
-        (None, None) => "organization default".to_owned(),
-    }
+fn follows_word(setting: Option<AskOrAllow>, organization: AskOrAllow) -> String {
+    setting.map_or_else(
+        || format!("{} (organization)", asks_word(organization)),
+        |setting| asks_word(setting).to_owned(),
+    )
 }
 
 pub(super) fn asks_line(
     asks: EnvironmentAsks,
-    organization: Option<&super::permissions::OrganizationAsks>,
+    organization: &super::permissions::OrganizationAsks,
 ) -> String {
     format!(
         "Agent deploys: {}, Destructive deploys: {}",
-        follows_word(
-            asks.agent_deploys,
-            organization.map(|asks| asks.agent_deploys)
-        ),
-        follows_word(
-            asks.destructive_deploys,
-            organization.map(|asks| asks.destructive_deploys)
-        )
+        follows_word(asks.agent_deploys, organization.agent_deploys),
+        follows_word(asks.destructive_deploys, organization.destructive_deploys)
     )
 }
 

@@ -53,9 +53,7 @@ struct Answer {
     rules: Vec<Effective>,
 }
 
-/// The Organization's settings for agents: Server removals, and the deploy settings an
-/// Environment follows where it sets none of its own.
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub(crate) struct OrganizationAsks {
     pub(crate) agent_deploys: AskOrAllow,
     pub(crate) destructive_deploys: AskOrAllow,
@@ -145,13 +143,10 @@ fn ask(root: &ArgMatches, action: Option<&str>) -> Result<Answer, Error> {
     })
 }
 
-/// The Organization's settings for agents, as Cloud keeps them.
 pub(crate) async fn organization_asks(
     credential: &cloud::account::Credential,
 ) -> Result<OrganizationAsks, cloud::login::LoginError> {
-    let answer: Answer =
-        cloud::account::call(credential, Method::GET, "permissions?action=deploy", None).await?;
-    Ok(answer.organization)
+    cloud::account::call(credential, Method::GET, "organization-asks", None).await
 }
 
 /// The effect, then what changes when the action destroys something.
@@ -202,7 +197,7 @@ fn heading(answer: &Answer) -> String {
         Some(environment) => format!(
             "in {} ({})",
             environment.place,
-            super::env::asks_line(environment.asks, Some(&answer.organization))
+            super::env::asks_line(environment.asks, &answer.organization)
         ),
         None => format!(
             "in this Organization (Agent deploys: {}, Destructive deploys: {}, Server removals: {})",

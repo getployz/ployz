@@ -48,7 +48,6 @@ export type Asks = {
 };
 export type Setting = keyof Asks;
 
-/** The Organization's settings for agents: Server removals, and the deploy settings its Environments follow. */
 export type OrganizationAsks = { readonly serverRemovals: AskOrAllow; readonly agentDeploys: AskOrAllow; readonly destructiveDeploys: AskOrAllow };
 
 /** What decide reads about where an action lands. Every fact absent reads as no. */

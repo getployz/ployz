@@ -34,7 +34,6 @@ export const setOrganizationAsks = Effect.fn("Policy.setOrganizationAsks")(funct
   return yield* organizationAsksOf(caller.organization.id);
 });
 
-/** What an Environment's agent settings answer: its own where it set one, else the Organization's. */
 export const resolveAsks = (organization: OrganizationAsks, environment: EnvironmentAsks | null | undefined): Asks => ({
   agent_deploys: environment?.agent_deploys ?? organization.agentDeploys,
   destructive_deploys: environment?.destructive_deploys ?? organization.destructiveDeploys,
