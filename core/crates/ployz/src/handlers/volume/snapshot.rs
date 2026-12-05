@@ -1,7 +1,7 @@
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{RollbackVolumeRequest, SnapshotAsk, SnapshotVolumeRequest},
+    baton::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
     op,
 };
 use ployz_store::VolumeQuery;
@@ -11,17 +11,26 @@ use super::restore::{copies, docker_volume};
 use crate::cli::{Rerun, positional, value};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
+use crate::ui::{Cell, Table};
 
 pub(in crate::handlers) fn command(command: Command) -> Command {
     store::scoped(command.about("Take a snapshot of a Volume that Ployz keeps until you delete it"))
         .arg(positional("volume", true).help("Volume name"))
 }
 
+pub(in crate::handlers) fn list_command(command: Command) -> Command {
+    store::scoped(command.about("List a Volume's snapshots, newest first"))
+        .arg(positional("volume", true).help("Volume name"))
+}
+
 pub(in crate::handlers) fn rollback_command(command: Command) -> Command {
-    store::scoped(command.about(
-        "Put a Volume back to one of its snapshots; its data now goes to the Server's Trash",
-    ))
+    store::scoped(
+        command.about(
+            "Restore a Volume to one of its snapshots as a new Volume, mounted in its place",
+        ),
+    )
     .arg(positional("volume", true).help("Volume name"))
     .arg(
         value("to", None)
@@ -126,6 +135,55 @@ pub(in crate::handlers) fn run(
     )
 }
 
+pub(in crate::handlers) fn list(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let (volume, docker) = located(root)?;
+    let (server, listed) = crate::handlers::runtime()?.block_on(async {
+        let writer = writer(matches, &volume, &docker).await?;
+        let listed = writer
+            .client
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
+                    name: docker.clone(),
+                },
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        Ok::<_, Error>((writer.name, listed))
+    })?;
+    let now = chrono::Utc::now();
+    let mut table = Table::new(
+        ["SNAPSHOT", "KIND", "TAKEN", "SIZE"],
+        format!("{volume} has no snapshots on {server} yet."),
+    );
+    for snapshot in &listed.snapshots {
+        let kind = match snapshot.kind {
+            SnapshotKind::Hourly => "hourly",
+            SnapshotKind::BeforeDeploy => "before a deploy",
+            SnapshotKind::Asked => "asked by its service",
+            SnapshotKind::Manual => "yours",
+        };
+        let taken = chrono::DateTime::from_timestamp(snapshot.created_unix_seconds, 0)
+            .map_or_else(String::new, |at| crate::ui::ago(at, now));
+        table.row([
+            Cell::from(snapshot.snapshot.clone()),
+            Cell::from(kind),
+            Cell::from(taken),
+            Cell::from(size(snapshot.used_bytes)),
+        ]);
+    }
+    out.list(
+        &json!({ "volume": volume, "server": server, "snapshots": listed.snapshots }),
+        &table,
+    )
+}
+
 pub(in crate::handlers) fn rollback(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -142,7 +200,7 @@ pub(in crate::handlers) fn rollback(
     if !matches.get_flag("yes") {
         crate::ui::confirm(
             &format!(
-                "Put {volume} on {server} back to {snapshot}? Its data now goes to {server}'s Trash."
+                "Restore {volume} on {server} to {snapshot} as a new volume, and mount it in its place? {volume} stays, not in use."
             ),
             |why| {
                 Error::coded(
@@ -154,30 +212,215 @@ pub(in crate::handlers) fn rollback(
             "Nothing changed.",
         )?;
     }
-    let rolled = runtime.block_on(async {
-        writer
+    let signer = device_signer(root)?;
+    let store = store::store(root)?;
+    let environment = store::environment(matches)?;
+    let restored = runtime.block_on(async {
+        let listed = writer
             .client
-            .call_shared::<op::RollbackVolume>(
-                RollbackVolumeRequest {
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
                     name: docker.clone(),
-                    snapshot: snapshot.clone(),
                 },
                 Call::once()
                     .to(&MachineTarget::from(&writer.id))
                     .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
             )
             .await
-            .map_err(crate::connect::rpc_error)
+            .map_err(crate::connect::rpc_error)?;
+        let point = listed
+            .snapshots
+            .into_iter()
+            .find(|listed| listed.snapshot == snapshot)
+            .ok_or_else(|| {
+                Error::not_found(format!(
+                    "{volume} has no snapshot {snapshot} on {server}. See them with ployz volume snapshots {volume}."
+                ))
+            })?;
+        let details = writer
+            .client
+            .call_shared::<op::Inspect>(
+                ployz_core::InspectRequest::default(),
+                Call::once().to(&MachineTarget::from(&writer.id)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        let cluster = details
+            .sealing
+            .and_then(ployz_core::Sealing::held_key)
+            .ok_or_else(|| {
+                Error::coded(
+                    RpcErrorCode::Unavailable,
+                    format!("{server} holds no Cluster key yet, so it can't restore {volume}."),
+                )
+            })?;
+        let at = u64::try_from(point.created_unix_seconds).unwrap_or(0);
+        let staged = match pending_restore(&store, &environment, &volume, at)? {
+            Some(pending) => pending,
+            None => {
+                let staged = store.write(&ployz_store::RestoreVolume {
+                    id: ployz_store::VolumeId::parse(store::mint())?,
+                    environment: environment.clone(),
+                    volume: volume.clone(),
+                    at,
+                    name: None,
+                    keep_as_new: false,
+                })?;
+                Restoring {
+                    name: staged.volume.name,
+                    namespace: staged.namespace,
+                    source: staged.source,
+                    source_birth: staged.source_birth,
+                    into: staged.into,
+                    birth: staged.birth,
+                }
+            }
+        };
+        let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
+        let request = ployz_core::SeedCopyRequest {
+            seed: ployz_core::SeedVolumeRequest {
+                name: staged.source.clone(),
+                into: staged.into.clone(),
+                guid: point.guid,
+                r#gen: None,
+            },
+            step: step.clone(),
+        };
+        send_until_landed(&writer, &request, &volume).await?;
+        store.write(&ployz_store::RecordRestore { environment, step })?;
+        Ok::<_, Error>(staged.name)
     })?;
     out.reply(
-        &json!({ "volume": volume, "server": server, "snapshot": rolled.snapshot, "trash": rolled.trash }),
+        &json!({ "volume": volume, "server": server, "snapshot": snapshot, "restored": restored }),
         || {
-            crate::ui::stream(match rolled.trash {
-                Some(id) => format!(
-                    "Put {volume} back to {snapshot} on {server}. Its data from before is in {server}'s Trash as {id}."
-                ),
-                None => format!("Put {volume} back to {snapshot} on {server}."),
-            });
+            crate::ui::stream(format!(
+                "Restored {volume} to {snapshot} on {server} as new volume {restored}, mounted in its place. {volume} stays, not in use."
+            ));
+            crate::ui::note("Deploy to start on the restored data.");
         },
     )
+}
+
+async fn send_until_landed(
+    writer: &Writer,
+    request: &ployz_core::SeedCopyRequest,
+    volume: &ployz_store::VolumeName,
+) -> Result<(), Error> {
+    let server = &writer.name;
+    loop {
+        let seeded = writer
+            .client
+            .call_shared::<op::SeedCopy>(
+                request.clone(),
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        match seeded.copy {
+            Some(VolumeCopy::Root { .. }) => return Ok(()),
+            Some(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            None => {
+                return Err(Error::coded(
+                    RpcErrorCode::Unavailable,
+                    format!("{server} no longer holds the copy of {volume}. Roll back again."),
+                ));
+            }
+        }
+    }
+}
+
+struct Restoring {
+    name: ployz_store::VolumeName,
+    namespace: ployz_core::Namespace,
+    source: ployz_core::DockerVolumeName,
+    source_birth: Option<ployz_core::VolumeBirth>,
+    into: ployz_core::DockerVolumeName,
+    birth: ployz_core::VolumeBirth,
+}
+
+fn pending_restore(
+    store: &store::Store<'_>,
+    environment: &ployz_store::EnvironmentRef,
+    volume: &ployz_store::VolumeName,
+    at: u64,
+) -> Result<Option<Restoring>, Error> {
+    let view = store.read(&ployz_store::VolumesQuery {
+        environment: environment.clone(),
+    })?;
+    let pending = view.volumes.into_iter().find_map(|listing| {
+        let restore = listing.restore?;
+        let retry = restore.state == ployz_store::RestoreState::Pending
+            && !restore.moved
+            && restore.at == at
+            && restore.from.as_ref() == Some(volume);
+        let (source, into, birth) = (restore.source?, restore.into?, restore.birth?);
+        retry.then_some((listing.volume, source, restore.source_birth, into, birth))
+    });
+    let Some((restored, source, source_birth, into, birth)) = pending else {
+        return Ok(None);
+    };
+    let (namespace, _) = docker_volume(store, &restored.name, &restored.id, &view.environment)?;
+    Ok(Some(Restoring {
+        name: restored.name,
+        namespace,
+        source,
+        source_birth,
+        into,
+        birth,
+    }))
+}
+
+fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Error> {
+    let key = crate::device::key::path(&crate::handlers::config_path(root)?);
+    match crate::device::key::load(&key)? {
+        Some(secret) => Ok(ployz_core::authority::Signer::from_seed(&secret)),
+        None => Err(Error::coded(
+            RpcErrorCode::Unauthenticated,
+            "This CLI has no device key, so it can't sign a restore. Run ployz login \
+             and approve this computer with your passkey.",
+        )),
+    }
+}
+
+fn restore_step(
+    signer: &ployz_core::authority::Signer,
+    cluster: ployz_core::SealingPublicKey,
+    staged: &Restoring,
+    (machine, guid, at): (MachineId, ployz_core::SnapshotGuid, u64),
+) -> Result<ployz_core::authority::Signed<ployz_core::authority::CopyStep>, Error> {
+    use ployz_core::authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp};
+    let now = Timestamp::now();
+    if staged.birth.namespace != staged.namespace || staged.birth.name != staged.name.as_str() {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "The restore staged as {} names another volume's birth, so this CLI won't sign it.",
+                staged.name
+            ),
+        ));
+    }
+    let terms = CopyTerms {
+        cluster,
+        namespace: staged.namespace.clone(),
+        machine,
+        source: staged.source.clone(),
+        source_birth: staged.source_birth.clone(),
+        point: guid,
+        taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
+        into: staged.into.clone(),
+        birth: staged.birth.clone(),
+        operation: ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(Error::command)?,
+        issued_at: now,
+        expires_at: now.plus(10 * 60 * 1000),
+    };
+    let (body, bundle) = CopyStep::drafted(&terms, SignerKey::Device(signer.public().into()))
+        .map_err(Error::command)?;
+    Signed::proposed(
+        &body,
+        Signed::sign(&bundle, signer).map_err(Error::command)?,
+    )
+    .map_err(Error::command)
 }

@@ -25,7 +25,7 @@ use crate::cli::{base, positional, switch, value};
 use crate::ui::{Cell, Fields, Table, Tone};
 
 pub(super) mod leftovers;
-pub(super) mod mirror;
+pub(crate) mod mirror;
 pub(crate) mod restore;
 pub(super) mod run;
 pub(super) mod snapshot;
@@ -673,6 +673,7 @@ mod tests {
             born: false,
             recorded_storage,
             change: None,
+            restore: None,
         };
         let managed = VolumeKind::Provisioned {
             maximum_bytes: gb("10"),

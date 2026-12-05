@@ -783,6 +783,7 @@ async fn a_failed_stop_first_global_start_restores_the_old_copy_and_leaves_the_a
         old_container_id: old,
         spec: global,
         skip_health_monitor: false,
+        hand_over: None,
     })];
     let mut client = Scripted::new(vec![
         observed(Call::Inspect(machine, old), running()),

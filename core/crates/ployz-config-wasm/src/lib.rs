@@ -4,9 +4,10 @@
 //! All policy lives in ployz-core.
 use ployz_core::OperationId;
 use ployz_core::authority::{
-    AutoDeployRule, CommitApproval, JoinApproval, KeyMember, KeyStep, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    AutoDeployRule, CommitApproval, CopyStep, CopyTerms, JoinApproval, KeyMember, KeyStep,
+    MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey, PreviewBasis,
+    PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey, Timestamp,
+    TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -216,6 +217,33 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&TrashApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The removal of one Mirror as step 0 of a bundle a passkey answers, as
+/// [`MirrorStopStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn mirror_stop_step(input: &str) -> Result<String, JsError> {
+    let terms: MirrorStopTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft =
+        MirrorStopStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// A restore of one point into a new Volume as step 0 of a bundle a passkey answers, as
+/// [`CopyStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn copy_step(input: &str) -> Result<String, JsError> {
+    let terms: CopyTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = CopyStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
 #[derive(serde::Deserialize)]

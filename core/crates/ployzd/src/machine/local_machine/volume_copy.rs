@@ -458,6 +458,9 @@ impl SwitchGuard {
         // while the request queued behind a cut.
         self.admit_gen(&name, r#gen).await?;
         let copy = self.inspect_copy(&name).await?;
+        if let (WantedCopy::Mirror { .. }, Some(VolumeCopy::Root { origin, .. })) = (&want, &copy) {
+            self.refuse_baton_cut(&name, *origin).await?;
+        }
         let start = match &want {
             WantedCopy::Writer {
                 start: Some(start), ..

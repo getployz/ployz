@@ -535,6 +535,7 @@ fn swap(
         old_container_id: *old_container_id,
         spec,
         skip_health_monitor: true,
+        hand_over: None,
     })
 }
 

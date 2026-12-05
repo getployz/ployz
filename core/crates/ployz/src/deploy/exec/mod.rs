@@ -28,6 +28,7 @@ use crate::image::ImageHolders;
 
 mod asked;
 mod gens;
+mod hand_over;
 mod health;
 mod hooks;
 mod partway;
@@ -329,9 +330,59 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run, start, census);
-    if let Some(partway::StopAt { operation, error }) =
-        partway::restore_stopped_partway(&client, &progress, &shared, cancellation).await
+    let caught_up = async {
+        for (index, operation) in operations.iter().enumerate() {
+            let DeployOperation::ReplaceContainer(replacement) = operation else {
+                continue;
+            };
+            let Some(hand_over) = &replacement.hand_over else {
+                continue;
+            };
+            let to = shared.report.machine_name(&replacement.machine_id);
+            let old_volumes = shared
+                .plan
+                .facts
+                .copy_volumes
+                .get(&replacement.old_container_id)
+                .map_or(&[][..], Vec::as_slice);
+            match Box::pin(hand_over::catch_up(
+                &client,
+                &progress,
+                (replacement, hand_over, old_volumes),
+                &to,
+                cancellation,
+            ))
+            .await
+            {
+                Ok(caught_up) => {
+                    shared
+                        .caught_up
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(index, caught_up);
+                }
+                Err(error) => {
+                    return Some(partway::StopAt {
+                        operation: index,
+                        error,
+                    });
+                }
+            }
+        }
+        None
+    };
+    let stopped = match Box::pin(partway::restore_stopped_partway(
+        &client,
+        &progress,
+        &shared,
+        cancellation,
+    ))
+    .await
     {
+        Some(stop) => Some(stop),
+        None => Box::pin(caught_up).await,
+    };
+    if let Some(partway::StopAt { operation, error }) = stopped {
         progress.fail(operation, error.clone());
         progress.settle_unexecuted();
         let stop = Stop {
@@ -382,14 +433,14 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                         } else if cancellation.is_cancelled() {
                             Err(ExecutionError::Cancelled.into())
                         } else {
-                            execute_operation(
+                            Box::pin(execute_operation(
                                 operation,
                                 Row { progress, index },
                                 client,
                                 cancellation,
                                 slots,
                                 shared,
-                            )
+                            ))
                             .await
                         };
                         if let (Ok(_), Some(step)) = (&result, step) {
@@ -1233,6 +1284,7 @@ struct Shared<'a> {
     stop_first: StopFirstSteps<'a>,
     started: Started,
     asked: asked::AskedOnce,
+    caught_up: std::sync::Mutex<BTreeMap<usize, hand_over::CaughtUp>>,
 }
 
 impl<'a> Shared<'a> {
@@ -1255,7 +1307,16 @@ impl<'a> Shared<'a> {
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
             started: Started::default(),
             asked: asked::AskedOnce::default(),
+            caught_up: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    fn caught_up(&self, index: usize) -> Option<hand_over::CaughtUp> {
+        self.caught_up
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&index)
+            .copied()
     }
 }
 
@@ -1415,6 +1476,13 @@ impl<'a> PlanFacts<'a> {
     }
 }
 
+/// `make`'s future, built on the heap in a frame of its own, so a large one costs the
+/// caller's poll no stack while it is made.
+#[inline(never)]
+fn built<'a, T>(make: impl FnOnce() -> T + 'a) -> std::pin::Pin<Box<T>> {
+    Box::pin(make())
+}
+
 async fn execute_operation<C: MachineOperations>(
     operation: &DeployOperation,
     row: Row<'_>,
@@ -1440,10 +1508,10 @@ async fn execute_operation<C: MachineOperations>(
     if let DeployOperation::RunContainer { spec, .. } | DeployOperation::RunHook { spec, .. } =
         operation
     {
-        asked::before_start(client, progress, shared, &spec.name).await;
+        built(|| asked::before_start(client, progress, shared, &spec.name)).await;
     }
     if let DeployOperation::ReplaceContainer(replacement) = operation {
-        asked::before_start(client, progress, shared, &replacement.spec.name).await;
+        built(|| asked::before_start(client, progress, shared, &replacement.spec.name)).await;
     }
     let attempt = Attempt {
         client,
@@ -1462,15 +1530,11 @@ async fn execute_operation<C: MachineOperations>(
                 )
                 .into()
             }),
-        DeployOperation::WaitHealthy { dependency, .. } => wait_healthy(
-            client,
-            index,
-            progress,
-            dependency,
-            &shared.plan.expected(dependency, &shared.started),
-            cancellation,
-        )
-        .await
+        DeployOperation::WaitHealthy { dependency, .. } => {
+            let expected = shared.plan.expected(dependency, &shared.started);
+            built(|| wait_healthy(client, index, progress, dependency, &expected, cancellation))
+                .await
+        }
         .map(|()| Ran::default())
         .map_err(Into::into),
         DeployOperation::RunContainer {
@@ -1489,7 +1553,7 @@ async fn execute_operation<C: MachineOperations>(
                 answer: answer_when(*skip_health_monitor),
                 replaces: None,
             };
-            start(&attempt, run, FailedStart::Discard)
+            built(|| start(&attempt, run, FailedStart::Discard))
                 .await
                 .map(Ran::started)
                 .map_err(Into::into)
@@ -1499,14 +1563,16 @@ async fn execute_operation<C: MachineOperations>(
             container_id,
             ..
         } => match inspect(client, machine_id, container_id).await {
-            Ok(details) => stop_old_copy(
-                client,
-                (index, progress),
-                &details.container,
-                None,
-                shared,
-                cancellation,
-            )
+            Ok(details) => built(|| {
+                stop_old_copy(
+                    client,
+                    (index, progress),
+                    &details.container,
+                    None,
+                    shared,
+                    cancellation,
+                )
+            })
             .await
             .map(|copy| Ran {
                 held_old: (copy.rotation == CopyRotation::Held(shared.plan.run().clone()))
@@ -1524,13 +1590,15 @@ async fn execute_operation<C: MachineOperations>(
             container_id,
             ..
         } if let Some(service) = shared.plan.stray(index) => {
-            remove_stray(
-                client,
-                progress,
-                shared,
-                (&service, machine_id, *container_id),
-                cancellation,
-            )
+            built(|| {
+                remove_stray(
+                    client,
+                    progress,
+                    shared,
+                    (&service, machine_id, *container_id),
+                    cancellation,
+                )
+            })
             .await;
             Ok(Ran::default())
         }
@@ -1540,14 +1608,16 @@ async fn execute_operation<C: MachineOperations>(
             purpose,
             anonymous_volumes,
         } => {
-            remove_container(
-                client,
-                index,
-                progress,
-                (machine_id, container_id, *purpose, *anonymous_volumes),
-                shared,
-                cancellation,
-            )
+            built(|| {
+                remove_container(
+                    client,
+                    index,
+                    progress,
+                    (machine_id, container_id, *purpose, *anonymous_volumes),
+                    shared,
+                    cancellation,
+                )
+            })
             .await
         }
         DeployOperation::ReplaceContainer(replacement) => {
@@ -1558,11 +1628,51 @@ async fn execute_operation<C: MachineOperations>(
                 Some(replacement.old_container_id),
             );
             let r#gen = shared.gens.r#gen()?;
+            if let Some(hand_over) = &replacement.hand_over {
+                let old = built(|| {
+                    shared.stop_first.inspect(
+                        client,
+                        (progress, slots),
+                        shared,
+                        index,
+                        cancellation,
+                    )
+                })
+                .await?;
+                let run = SlotRun {
+                    machine_id: &replacement.machine_id,
+                    slot,
+                    spec: &replacement.spec,
+                    deploy: Some(shared.plan.run()),
+                    r#gen,
+                    answer: answer_when(replacement.skip_health_monitor),
+                    replaces: None,
+                };
+                return built(|| {
+                    hand_over::replace(
+                        client,
+                        row,
+                        replacement,
+                        hand_over,
+                        old,
+                        run,
+                        shared,
+                        cancellation,
+                    )
+                })
+                .await;
+            }
             if replacement.spec.update.order.stops_first() {
-                let old = shared
-                    .stop_first
-                    .inspect(client, (progress, slots), shared, index, cancellation)
-                    .await?;
+                let old = built(|| {
+                    shared.stop_first.inspect(
+                        client,
+                        (progress, slots),
+                        shared,
+                        index,
+                        cancellation,
+                    )
+                })
+                .await?;
                 let run = SlotRun {
                     machine_id: &replacement.machine_id,
                     slot,
@@ -1572,15 +1682,9 @@ async fn execute_operation<C: MachineOperations>(
                     answer: answer_when(replacement.skip_health_monitor),
                     replaces: Some(replacement.old_container_id),
                 };
-                return replace_stop_first(
-                    client,
-                    row,
-                    replacement,
-                    old,
-                    run,
-                    shared,
-                    cancellation,
-                )
+                return built(|| {
+                    replace_stop_first(client, row, replacement, old, run, shared, cancellation)
+                })
                 .await;
             }
             // The old Container keeps serving until every new copy of the
@@ -1594,7 +1698,7 @@ async fn execute_operation<C: MachineOperations>(
                 answer: answer_when(replacement.skip_health_monitor),
                 replaces: Some(replacement.old_container_id),
             };
-            start(&attempt, run, FailedStart::Discard)
+            built(|| start(&attempt, run, FailedStart::Discard))
                 .await
                 .map(Ran::started)
                 .map_err(Into::into)
@@ -1630,7 +1734,7 @@ async fn execute_operation<C: MachineOperations>(
         DeployOperation::StopHook {
             machine_id,
             container_id,
-        } => stop(client, machine_id, container_id, Drain::NONE, None, None)
+        } => built(|| stop(client, machine_id, container_id, Drain::NONE, None, None))
             .await
             .map(|()| Ran::default())
             .map_err(Into::into),
@@ -1640,14 +1744,16 @@ async fn execute_operation<C: MachineOperations>(
             old_hook_containers,
         } => {
             let slot = slots.slot(ContainerKind::PreDeployHook, spec, index, None);
-            run_hook(
-                client,
-                row,
-                (machine_id, slot),
-                (spec, shared.plan.run()),
-                old_hook_containers,
-                cancellation,
-            )
+            built(|| {
+                run_hook(
+                    client,
+                    row,
+                    (machine_id, slot),
+                    (spec, shared.plan.run()),
+                    old_hook_containers,
+                    cancellation,
+                )
+            })
             .await
             .map(|()| Ran::default())
             .map_err(Into::into)
@@ -1684,6 +1790,31 @@ async fn stop<C: MachineOperations>(
             .map(|_| ()),
     )
     .map_err(|error| machine_error(MachineAction::StopContainer, error))
+}
+
+async fn stop_slot<C: MachineOperations>(
+    client: &C,
+    machine_id: &MachineId,
+    slot: &SlotKey,
+    run: &DeploymentLogId,
+) -> Result<(), RpcError> {
+    ignore_not_found(
+        client
+            .ensure_container(
+                machine_id,
+                ContainerWant::Stopped {
+                    container: ContainerLocator::Key(slot.clone()),
+                    drain: Drain::NONE,
+                    stop: StopOptions {
+                        signal: None,
+                        grace_period_seconds: None,
+                    },
+                    run: Some(run.clone()),
+                },
+            )
+            .await
+            .map(|_| ()),
+    )
 }
 
 /// Remove a Container by its id, keeping its anonymous Volumes: an old hook, or a new

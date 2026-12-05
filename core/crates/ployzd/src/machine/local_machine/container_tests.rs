@@ -1447,6 +1447,69 @@ esac
     }
 
     #[tokio::test]
+    async fn a_stop_by_slot_waits_for_the_create_that_fills_it() {
+        let Settling {
+            local,
+            fake: _,
+            data_dir,
+        } = settling().await;
+        let started = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let held = tokio::spawn({
+            let local = local.clone();
+            let (started, release) = (Arc::clone(&started), Arc::clone(&release));
+            async move { local.hold_mutation_for_test(started, release).await }
+        });
+        started.notified().await;
+        let create = tokio::spawn({
+            let local = local.clone();
+            async move {
+                local
+                    .ensure_full_access(run(new_container("started")))
+                    .await
+            }
+        });
+        eventually(|| local.create_lock_handles_for_test() == 2).await;
+        let new = new_container("started");
+        let stop = tokio::spawn({
+            let local = local.clone();
+            async move {
+                local
+                    .ensure_full_access(ContainerWant::Stopped {
+                        container: ployz_core::ContainerLocator::Key(new.slot),
+                        drain: ployz_core::Drain::NONE,
+                        stop: ployz_core::StopOptions {
+                            signal: None,
+                            grace_period_seconds: None,
+                        },
+                        run: None,
+                    })
+                    .await
+            }
+        });
+        let_requests_land().await;
+        assert!(
+            !stop.is_finished(),
+            "the stop answered before the create ran"
+        );
+
+        release.notify_one();
+        held.await.unwrap().unwrap();
+        create.await.unwrap().unwrap();
+        let reply = stop.await.unwrap().unwrap();
+
+        let EnsuredContainer::Ensured {
+            now: ContainerNow::Present(stopped),
+            ..
+        } = reply
+        else {
+            panic!("expected the slot's copy stopped, got {reply:?}");
+        };
+        assert!(!stopped.runtime.is_running(), "{:?}", stopped.runtime);
+        std::fs::remove_dir_all(data_dir).unwrap();
+    }
+
+    #[tokio::test]
     async fn removal_by_slot_finishes_after_its_caller_stops_waiting() {
         let Settling {
             local,

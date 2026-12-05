@@ -1,21 +1,29 @@
 ---
 title: Restore a volume
-description: Make a copy the volume again when its server is gone. Restoring a point into a new volume is turned off in this version.
+description: Restore a snapshot into a new volume, or make a copy the volume again when its server is gone.
 ---
 
 A volume's [mirror](mirror-a-volume.md) holds the volume's files as of its latest refresh, taken on
 each deploy and every 15 minutes. An old copy keeps the last point it held.
 
-## Restoring a point is turned off in this version
+## Restore a snapshot into a new volume
 
-In this version of Ployz you can't restore a point into a new volume. Under **Copies**, a point
-says "Restoring a point into a new volume is turned off in this version of Ployz." in place of
-**Restore**. A server puts one volume's data under another name only for a deploy that a device
-signed for it, and Ployz Cloud has no such signature to give yet.
+[Roll back](volumes.md#roll-back-to-a-snapshot) restores one of a volume's snapshots into a new
+volume on the server that writes it, and mounts it in the old one's place:
 
-To go back to a mirror's last point, [restore the volume in place](#restore-a-volume-in-place).
-To keep the current data too, dump it first. See
-[Back up a database](databases.md#back-up-a-database).
+```sh
+ployz volume rollback data --to manual-0193f0c2…
+ployz deploy
+```
+
+You confirm it with your device, and the old volume stays, not in use. If the command stops before
+the new volume is ready, run it again: it finishes that restore instead of making another volume.
+If it says the new volume already holds another copy, discard the restored volume and roll back
+again.
+
+A restore runs only on the server that writes the volume. A snapshot on another server is refused
+with `This Server doesn't write data, so it can't restore it.` Restore on the server that writes
+it, or move the service there first with `ployz service move`.
 
 ## Restore a volume in place
 
@@ -32,7 +40,9 @@ refused and names them. Remove them with `ployz volume mirror rm`, or remove the
 A mirror holds the data as of its last refresh, so restoring one loses the writes after it. The
 run says when that was: `data restored on web-2 from <time>; writes after that time are lost`.
 
-Restore doesn't start your service, so deploy it next. The [agent](../account/agent-sidebar.md)
+Restore doesn't start your service, so deploy it next. A service whose one container writes the
+volume doesn't start on a copy made the writer this way: the deploy is refused with
+`db doesn't start on …: its data was copied to this Server outside a move.` The [agent](../account/agent-sidebar.md)
 can run the same restore. In a
 [Protected environment](../environments/environments.md#protect-an-environment), a restore from a
 member, or from a token or an agent without `environments:protect`, waits for an owner or admin to

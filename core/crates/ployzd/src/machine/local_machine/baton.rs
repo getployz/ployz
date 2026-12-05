@@ -22,6 +22,8 @@ use ployz_decide::{
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
+
+mod hand;
 use crate::docker::{
     ContainerRuntime,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
@@ -70,6 +72,9 @@ fn start_refusal(governed: &Governed, refusal: &StartRefused<MachineIds>) -> Str
         StartRefused::Beside { running } => {
             format!("{running} still runs on the data Volumes of {service}; stop it first")
         }
+        StartRefused::Service { moved } => format!(
+            "{service} doesn't start on these Volumes: they came from another Server with {moved}'s data. A rename and a move go in separate deploys."
+        ),
     }
 }
 
@@ -108,12 +113,19 @@ impl LocalMachine {
             None if governed.may_begin => self.genesis(containers, &governed, &run).await?,
             None => return Ok(()),
         };
-        if let Some(held) = record.held()
-            && held.owner != run
-        {
-            record = self
-                .pass_itself(containers, &governed, (&birth, held.clone()), &run)
-                .await?;
+        if let Some(held) = record.held() {
+            let held_volumes: HashSet<VolumeOrigin> =
+                held.volumes.iter().map(|mount| mount.volume).collect();
+            let mounted: HashSet<VolumeOrigin> = governed.origins().into_iter().collect();
+            if held_volumes != mounted {
+                record = self
+                    .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
+                    .await?;
+            } else if held.owner != run {
+                record = self
+                    .pass_itself(containers, &governed, (&birth, held.clone()), &run)
+                    .await?;
+            }
         }
         let Some(held) = record.held() else {
             return Err(refused(start_refusal(&governed, &StartRefused::NotHeld)));
@@ -138,6 +150,7 @@ impl LocalMachine {
             volumes.push((*origin, newest));
         }
         let start = Start {
+            service: governed.service.clone(),
             by: Starter::Run {
                 number: held.number,
                 run,
@@ -168,18 +181,30 @@ impl LocalMachine {
             made_at: Timestamp::now(),
             nonce: BirthNonce::from_bytes(fastrand::u128(..).to_le_bytes()),
         };
+        let mut volumes = Vec::new();
+        for (origin, name) in &governed.volumes {
+            let arrived: bool = self
+                .plugin
+                .call(
+                    crate::volume_copy::ARRIVED_ROUTE,
+                    &crate::volume_copy::ArrivedRequest { name: name.clone() },
+                )
+                .await?;
+            if arrived {
+                return Err(refused(format!(
+                    "{service} doesn't start on {name}: its data was copied to this Server outside a move.",
+                    service = governed.service.name
+                )));
+            }
+            volumes.push((*origin, Fresh::Unnamed));
+        }
         let held = take(
             None,
             &Take {
-                proof: Proof::Genesis(
-                    governed
-                        .origins()
-                        .into_iter()
-                        .map(|origin| (origin, Fresh::Unnamed))
-                        .collect(),
-                ),
+                proof: Proof::Genesis(volumes),
                 run: run.clone(),
                 me: self.record().id(),
+                service: Some(governed.service.clone()),
             },
         )
         .map_err(|refusal| refused(format!("the Baton's genesis was refused: {refusal:?}")))?;
@@ -198,6 +223,7 @@ impl LocalMachine {
     ) -> Result<Record<MachineIds>, Error> {
         let lifecycle = containers.lifecycle();
         let pass = Pass {
+            signed: false,
             number: held.number,
             to: To::Itself,
             run: run.clone(),
@@ -229,6 +255,112 @@ impl LocalMachine {
         lifecycle.keep_baton(birth, &ended).await?;
         tracing::info!(service = %governed.service, ?steps, "passed the Baton to itself");
         Ok(ended)
+    }
+
+    async fn swap_volumes(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        (birth, held): (&ServiceBirth, Held<MachineIds>),
+        run: &DeploymentLogId,
+    ) -> Result<Record<MachineIds>, Error> {
+        let mounted = governed.origins();
+        let leaving: Vec<VolumeOrigin> = held
+            .volumes
+            .iter()
+            .map(|mount| mount.volume)
+            .filter(|volume| !mounted.contains(volume))
+            .collect();
+        let arriving: Vec<&(VolumeOrigin, ployz_core::DockerVolumeName)> = governed
+            .volumes
+            .iter()
+            .filter(|(origin, _)| !held.volumes.iter().any(|mount| mount.volume == *origin))
+            .collect();
+        let ([old], [(new, new_name)]) = (leaving.as_slice(), arriving.as_slice()) else {
+            return Err(refused(start_refusal(governed, &StartRefused::Volumes)));
+        };
+        let lifecycle = containers.lifecycle();
+        let old_name = lifecycle
+            .every_governed()
+            .await?
+            .into_iter()
+            .flat_map(|other| other.volumes)
+            .find(|(origin, _)| origin == old)
+            .map(|(_, name)| name);
+        let point = self
+            .take_and_prune(new_name, None, Vec::new())
+            .await?
+            .newest;
+        let pass = Pass {
+            signed: false,
+            number: held.number,
+            to: To::Itself,
+            run: run.clone(),
+            volumes: held
+                .volumes
+                .iter()
+                .map(|mount| match mount.volume == *old {
+                    true => Mount {
+                        volume: *new,
+                        point,
+                    },
+                    false => Mount {
+                        volume: mount.volume,
+                        point: None,
+                    },
+                })
+                .collect(),
+        };
+        let passing = match begin_pass(Some(&Record::Held(held.clone())), &pass) {
+            Ok(Begin::Passing(passing)) => passing,
+            Ok(Begin::Answer(answer)) => return Ok(answer),
+            Err(refusal) => {
+                return Err(refused(format!(
+                    "the Baton of {} couldn't pass: {refusal:?}",
+                    governed.service
+                )));
+            }
+        };
+        lifecycle
+            .keep_baton(birth, &Record::Passing(passing.clone()))
+            .await?;
+        let mut wide = governed.clone();
+        wide.volumes
+            .extend(old_name.clone().map(|name| (*old, name)));
+        let steps = match self.pass_steps(containers, &wide, birth, &passing).await {
+            Steps::Done { newest } => match &old_name {
+                Some(name) => match self.set_readonly(name, true).await {
+                    Ok(()) => Steps::Done { newest },
+                    Err(error) => {
+                        tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't set a leaving Volume read-only");
+                        Steps::Failed { stopped: true }
+                    }
+                },
+                None => Steps::Done { newest },
+            },
+            failed => failed,
+        };
+        let ended = end_pass(&passing, &steps);
+        lifecycle.keep_baton(birth, &ended).await?;
+        tracing::info!(service = %governed.service, ?steps, "passed the Baton to itself onto another Volume");
+        Ok(ended)
+    }
+
+    pub(super) async fn set_readonly(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+        readonly: bool,
+    ) -> Result<(), Error> {
+        self.plugin
+            .call::<()>(
+                crate::volume_copy::READONLY_ROUTE,
+                &crate::volume_copy::ReadonlyRequest {
+                    name: name.clone(),
+                    readonly,
+                },
+            )
+            .await?;
+        Ok(())
     }
 
     async fn pass_steps(
@@ -354,6 +486,7 @@ impl LocalMachine {
                 return Ok(());
             };
             let pass = Pass {
+                signed: false,
                 number: held.number,
                 to: To::Nobody,
                 run: person_run(),
@@ -376,73 +509,26 @@ impl LocalMachine {
         }
     }
 
-    /// A person's rollback of `request.name` to one of its snapshots, while nothing runs
-    /// on it. The Baton record that holds it passes to itself at the rolled-back point, so
-    /// the next start checks it.
+    /// Refuse a cut of the writer root of `name`, which carries `origin`, when a Baton record
+    /// here names it: a stateful Service's data changes Server only by a hand-over, which
+    /// `ployz service move` runs.
     ///
     /// # Errors
     ///
-    /// Refuses while a Container runs on the Volume, and answers the plugin's refusal: no
-    /// writer root here, no such snapshot, or no room for the clone.
-    pub(crate) async fn rollback_volume(
+    /// Refuses a cut of a root a Baton names, or returns Docker's error.
+    pub(super) async fn refuse_baton_cut(
         &self,
-        request: ployz_core::baton::RollbackVolumeRequest,
-    ) -> Result<ployz_core::baton::VolumeRolledBack, Error> {
-        let containers = self.docker()?;
-        let lifecycle = containers.lifecycle();
-        let _records = RECORDS.lock().await;
-        let name = request.name.clone();
-        if let Some((_, running)) = lifecycle
-            .active_on(std::slice::from_ref(&name), None)
-            .await?
-            .first()
-        {
-            return Err(refused(format!(
-                "{running} still runs on {name}; stop it first, then roll back"
-            )));
+        name: &ployz_core::DockerVolumeName,
+        origin: Option<VolumeOrigin>,
+    ) -> Result<(), Error> {
+        let origin = origin.unwrap_or_else(|| VolumeOrigin::legacy(name));
+        let batons = self.docker()?.lifecycle().batons().await?;
+        match naming(&batons, &[origin]) {
+            Some(_) => Err(refused(format!(
+                "{name} is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed."
+            ))),
+            None => Ok(()),
         }
-        let origin = self.root_origin(&name).await;
-        let rolled: crate::volume_copy::RolledBack = self
-            .plugin
-            .call(
-                crate::volume_copy::ROLLBACK_ROUTE,
-                &crate::volume_copy::RollbackRequest {
-                    name: name.clone(),
-                    snapshot: request.snapshot.clone(),
-                },
-            )
-            .await?;
-        let batons = lifecycle.batons().await?;
-        if let Some(origin) = origin
-            && let Some(KeptBaton { birth, record }) = naming(&batons, &[origin])
-            && let Some(held) = record.held()
-        {
-            let pass = Pass {
-                number: held.number,
-                to: To::Itself,
-                run: person_run(),
-                volumes: held
-                    .volumes
-                    .iter()
-                    .map(|mount| Mount {
-                        volume: mount.volume,
-                        point: (mount.volume == origin).then_some(rolled.point),
-                    })
-                    .collect(),
-            };
-            if let Ok(Begin::Passing(passing)) = begin_pass(Some(record), &pass) {
-                lifecycle
-                    .keep_baton(birth, &Record::Passing(passing.clone()))
-                    .await?;
-                let ended = end_pass(&passing, &Steps::Done { newest: Vec::new() });
-                lifecycle.keep_baton(birth, &ended).await?;
-                tracing::info!(volume = %name, ?birth, "rolled back a Volume and passed its Baton to itself");
-            }
-        }
-        Ok(ployz_core::baton::VolumeRolledBack {
-            snapshot: request.snapshot,
-            trash: rolled.trash,
-        })
     }
 
     /// A person's or a Deploy's snapshot of `request.name`, named by who asked, never
@@ -487,6 +573,21 @@ impl LocalMachine {
             ))
         })?;
         Ok(ployz_core::baton::VolumeSnapshotTaken { snapshot, guid })
+    }
+
+    /// The snapshots of `request.name` a person can roll back or restore from, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Refuses when the Volume has no writer root here.
+    pub(crate) async fn list_snapshots(
+        &self,
+        request: ployz_core::baton::ListSnapshotsRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshots, Error> {
+        Ok(self
+            .plugin
+            .call(crate::volume_copy::SNAPSHOT_LIST_ROUTE, &request)
+            .await?)
     }
 
     /// Once an hour until `shutdown`, the Volume loop: an Hourly snapshot of each Volume
@@ -748,6 +849,35 @@ impl LocalMachine {
         }
     }
 
+    pub(super) async fn mark_served(
+        &self,
+        containers: &ContainerRuntime,
+        id: &ContainerId,
+    ) -> Result<(), Error> {
+        let lifecycle = containers.lifecycle();
+        let Some(governed) = lifecycle.governed(id).await? else {
+            return Ok(());
+        };
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let Some(KeptBaton { birth, record }) = naming(&batons, &governed.origins()) else {
+            return Ok(());
+        };
+        match record.held() {
+            Some(held) if held.names(id) && !held.served => {
+                let served = Held {
+                    served: true,
+                    ..held.clone()
+                };
+                lifecycle
+                    .keep_baton(birth, &Record::Held(served))
+                    .await
+                    .map_err(Error::from)
+            }
+            Some(_) | None => Ok(()),
+        }
+    }
+
     async fn names_service_container(
         &self,
         containers: &ContainerRuntime,
@@ -790,6 +920,7 @@ impl LocalMachine {
                 .map(|(id, _)| id);
             let start = Start {
                 by: Starter::Supervisor,
+                service: now.service.clone(),
                 container: now.container,
                 kind: now.kind,
                 volumes: now.origins().into_iter().map(|origin| (origin, None)).collect(),

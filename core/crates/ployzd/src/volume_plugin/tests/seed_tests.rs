@@ -1780,6 +1780,27 @@ async fn a_copy_never_clears_an_empty_slot_parent_it_did_not_make() {
 /// A slot holding the point under another origin, and a root holding it under another
 /// origin, are other copies of `seed`: a copy refuses both and leaves them as they are.
 #[tokio::test]
+async fn a_restore_signed_again_lands_the_copy_its_first_signature_made() {
+    let test = fixture(&["seed-slot", "seed-fs"]);
+    let (socket, _server) = plugin(&test, None);
+    set_property(
+        &test,
+        "tank/ployz-mirror/seed/fs",
+        "snapshots",
+        "tank/ployz-mirror/seed/fs@w-1-1\t77\t1700000000",
+    );
+    let parent = "tank/ployz-mirror/seed";
+    set_property(&test, parent, "ployz:pull-origin", BIRTH);
+    set_property(&test, parent, "ployz:copy-step", &"3".repeat(64));
+    set_property(&test, parent, "ployz:pull", "w-1-1");
+
+    let landed = copy_settled(&socket, &copy(open(OPEN))).await;
+
+    assert_eq!(landed.pointer("/Ok/copy/kind").unwrap(), "root", "{landed}");
+    assert_copy_landed(&test);
+}
+
+#[tokio::test]
 async fn a_copy_never_adopts_another_copy_of_its_volume() {
     let slot = fixture(&["seed-slot", "seed-fs"]);
     let (socket, _server) = plugin(&slot, None);

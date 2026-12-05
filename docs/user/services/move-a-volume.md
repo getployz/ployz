@@ -3,7 +3,21 @@ title: Move a volume
 description: Move a volume and the service that mounts it to another server.
 ---
 
-A volume lives on one server. `ployz volume move` takes it, and the service that mounts it, to
+A volume lives on one server. To move a service whose one container writes a volume, move the
+service. Its data moves with it into a new volume on the other server, and the next deploy runs
+the move:
+
+```sh
+ployz service move db --to web-2
+ployz deploy
+```
+
+The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
+If the new copy fails before it serves, the deploy starts the old one again.
+
+For such a service, `ployz volume move` is refused with
+`… is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed.`
+For other volumes, `ployz volume move` takes the volume, and the service that mounts it, to
 another server:
 
 ```sh

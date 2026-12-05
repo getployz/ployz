@@ -97,6 +97,11 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::CommitApproval>();
     declarations.add::<ployz_core::authority::TrashApproval>();
     declarations.add::<ployz_core::authority::TrashTerms>();
+    declarations.add::<ployz_core::authority::MirrorStopStep>();
+    declarations.add::<ployz_core::authority::MirrorStopTerms>();
+    declarations.add::<ployz_core::authority::MirrorStopDraft>();
+    declarations.add::<ployz_core::authority::CopyTerms>();
+    declarations.add::<ployz_core::authority::CopyDraft>();
     declarations.add::<ployz_core::TrashList>();
     declarations.add::<ployz_core::TrashEmptied>();
     declarations.add::<super::TrashRestores>();
@@ -179,6 +184,13 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_store::OrganizationRemoved>();
     declarations.add::<ployz_store::AppliedVolume>();
     declarations.add::<super::CopyObservation>();
+    declarations.add::<super::PlacesQuery>();
+    declarations.add::<super::Places>();
+    declarations.add::<super::MirrorAdded>();
+    declarations.add::<super::MirrorRemoved>();
+    declarations.add::<ployz_core::baton::SnapshotVolumeRequest>();
+    declarations.add::<ployz_core::baton::VolumeSnapshotTaken>();
+    declarations.add::<ployz_core::baton::VolumeSnapshots>();
     declarations.add::<super::PreviewsSwept>();
     declarations.add::<super::PreviewHomes>();
     declarations.add::<ployz_store::OpenPreviewsQuery>();

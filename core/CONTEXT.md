@@ -487,6 +487,10 @@ _Avoid_: lease, lock, leader, owner
 A Provisioned Volume that a Baton record names. Only the Server holding the Baton starts a Container that mounts it, and Docker never restarts one on its own.
 _Avoid_: stateful volume, protected volume
 
+**Arrived Root**:
+A writer root that a Writer promote of a copy made, outside a hand-over and a Copy step, which its `ployz:arrived` mark records. A Baton's genesis refuses to start a Service on it. Roots promoted before the mark existed carry none.
+_Avoid_: imported volume, foreign copy
+
 **Birth Ledger**:
 Each Machine's record of every Volume birth it held and how that birth ended: Ready, being restored, failed, cancelled or trashed. An ended birth never takes data again on that Machine.
 _Avoid_: volume history, tombstone

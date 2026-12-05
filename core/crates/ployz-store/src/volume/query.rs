@@ -61,6 +61,52 @@ pub struct VolumeListing {
     pub recorded_storage: Option<ProvisionedVolumeMaximumBytes>,
     /// What the next Deploy does to it; none when it is deployed as it is.
     pub change: Option<ReviewLifecycleKind>,
+    /// The point its data comes from, when a restore or a move made it. Written only
+    /// when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restore: Option<RestoreListing>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreListing {
+    /// The source Volume's name; none once the source is gone from Working State.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<VolumeName>,
+    /// When the point was taken, in Unix seconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// A move's: the Deploy that starts its Service copies it, so a Deploy is never
+    /// refused for it.
+    pub moved: bool,
+    pub state: RestoreState,
+    /// The source Volume's physical name, which a pending restore's step names again
+    /// when it is retried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub source: Option<ployz_core::DockerVolumeName>,
+    /// The birth the source's points carry; none for data from before births.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_birth: Option<ployz_core::VolumeBirth>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub into: Option<ployz_core::DockerVolumeName>,
+    /// The birth every retry of the restore signs; none for a move's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub birth: Option<ployz_core::VolumeBirth>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreState {
+    /// No copy landed yet. A Deploy that starts a Service on it is refused, unless it is
+    /// a move's.
+    Pending,
+    /// Its data landed, or a Deploy applied it.
+    Ready,
 }
 
 /// Read one Volume by name, including a deployed one Working State dropped; the
@@ -208,6 +254,16 @@ fn listed(
     let review = review::review(tx, environment)?;
     let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let born = crate::volume::birth::born(tx, &environment.summary.id)?;
+    let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    let physical = |resource_id: &str| {
+        namespace
+            .as_ref()
+            .map(|namespace| {
+                crate::volume::birth::declared(resource_id)
+                    .map(|declared| namespace.volume_name(&declared))
+            })
+            .transpose()
+    };
     let working = &environment.working;
     let removed = review
         .head
@@ -248,7 +304,32 @@ fn listed(
                     .iter()
                     .find(|change| change.node.id == node.resource_id)
                     .map(|change| change.lifecycle),
+                restore: None,
             };
+            let restore = node
+                .restored_from
+                .as_ref()
+                .map(|from| {
+                    Ok::<_, RpcError>(RestoreListing {
+                        from: working
+                            .volumes
+                            .iter()
+                            .find(|source| source.resource_id == from.volume)
+                            .and_then(|source| VolumeName::parse(&source.name).ok()),
+                        at: from.at,
+                        moved: from.moved.is_some(),
+                        state: match listing.born || listing.deployed {
+                            true => RestoreState::Ready,
+                            false => RestoreState::Pending,
+                        },
+                        source: physical(&from.volume)?,
+                        source_birth: born.get(&from.volume).cloned(),
+                        into: physical(&node.resource_id)?,
+                        birth: from.birth.clone(),
+                    })
+                })
+                .transpose()?;
+            let listing = VolumeListing { restore, ..listing };
             Ok((listing, node))
         })
         .collect::<Result<Vec<_>, RpcError>>()?;

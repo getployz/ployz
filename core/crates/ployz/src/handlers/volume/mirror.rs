@@ -5,6 +5,7 @@ use clap::{ArgMatches, Command};
 use ployz_core::{
     DockerVolumeName, MachineId, MachineName, MachineTarget, RpcErrorCode, SlotId, SlotRole,
     VolumeCopy,
+    authority::{MirrorStopStep, Signed},
     baton::{MirrorAsk, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage},
     op,
 };
@@ -35,11 +36,14 @@ struct Servers {
 }
 
 impl Servers {
-    fn named(&self, name: &MachineName) -> Result<&Seen, Error> {
+    /// The Server `target` names: its Machine ID, else its name.
+    fn named(&self, target: &str) -> Result<&Seen, Error> {
+        let id = MachineId::parse(target).ok();
         self.seen
             .iter()
-            .find(|seen| seen.name == name.as_str())
-            .ok_or_else(|| Error::not_found(format!("No Server named {name} is in this Cluster.")))
+            .find(|seen| Some(seen.id) == id)
+            .or_else(|| self.seen.iter().find(|seen| seen.name == target))
+            .ok_or_else(|| Error::not_found(format!("No Server {target} is in this Cluster.")))
     }
 
     async fn ask(
@@ -48,7 +52,7 @@ impl Servers {
         docker: &DockerVolumeName,
         ask: MirrorAsk,
     ) -> Result<VolumeMirrors, Error> {
-        asked(&self.client, on, docker, ask).await
+        asked(&self.client, on, docker, ask, None).await
     }
 }
 
@@ -57,12 +61,14 @@ async fn asked(
     on: &MachineId,
     docker: &DockerVolumeName,
     ask: MirrorAsk,
+    approval: Option<&Signed<MirrorStopStep>>,
 ) -> Result<VolumeMirrors, Error> {
     Ok(client
         .call_shared::<op::MirrorVolume>(
             MirrorVolumeRequest {
                 name: docker.clone(),
                 ask,
+                approval: approval.cloned(),
             },
             Call::once()
                 .to(&MachineTarget::from(on))
@@ -78,6 +84,14 @@ async fn servers(
     docker: &DockerVolumeName,
 ) -> Result<Servers, Error> {
     let client = crate::handlers::route::connect(matches, context(matches)).await?;
+    servers_on(client, volume, docker).await
+}
+
+async fn servers_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+) -> Result<Servers, Error> {
     let rows = client.runtime_rows().await?;
     let seen = copies(&client, &rows, docker, false).await;
     let home = seen
@@ -144,46 +158,14 @@ pub(super) fn add(
     let matches = leaf_matches(root);
     let (volume, docker) = located(root)?;
     let wait = matches.get_flag("wait");
-    let request = uuid::Uuid::now_v7().simple().to_string();
     let runtime = crate::handlers::runtime()?;
     let (mirror, server) = runtime.block_on(async {
         let servers = servers(matches, &volume, &docker).await?;
-        let target = servers.named(to)?.id;
-        if target == servers.home.0 {
-            return Err(Error::usage(format!(
-                "{to} writes {volume}, so it can't also hold its Mirror; name another Server."
-            )));
-        }
-        let slot = match servers
-            .ask(
-                &target,
-                &docker,
-                MirrorAsk::Start {
-                    home: servers.home.0,
-                    request,
-                },
-            )
-            .await?
-        {
-            VolumeMirrors::Started { slot } => slot,
-            VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
-                return Err(Error::coded(
-                    RpcErrorCode::Conflict,
-                    format!("{to} stopped this Mirror of {volume} already; run the command again."),
-                ));
-            }
-        };
-        let mut mirror = mirrors(
-            servers
-                .ask(
-                    &servers.home.0,
-                    &docker,
-                    MirrorAsk::Pull { to: target, slot },
-                )
-                .await?,
-        )
-        .into_iter()
-        .next();
+        let Started {
+            target,
+            slot,
+            mut mirror,
+        } = start(&servers, &volume, &docker, to.as_str()).await?;
         if wait {
             let until = Instant::now() + WAIT_PATIENCE;
             while mirror.as_ref().is_none_or(|mirror| mirror.newest.is_none()) {
@@ -223,6 +205,127 @@ pub(super) fn add(
     )
 }
 
+pub(crate) struct Started {
+    target: MachineId,
+    pub(crate) slot: SlotId,
+    mirror: Option<VolumeMirror>,
+}
+
+async fn start(
+    servers: &Servers,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    to: &str,
+) -> Result<Started, Error> {
+    let request = uuid::Uuid::now_v7().simple().to_string();
+    let Seen {
+        id: target,
+        name: to,
+        ..
+    } = servers.named(to)?;
+    let target = *target;
+    if target == servers.home.0 {
+        return Err(Error::usage(format!(
+            "{to} writes {volume}, so it can't also hold its Mirror; name another Server."
+        )));
+    }
+    let slot = match servers
+        .ask(
+            &target,
+            docker,
+            MirrorAsk::Start {
+                home: servers.home.0,
+                request,
+            },
+        )
+        .await?
+    {
+        VolumeMirrors::Started { slot } => slot,
+        VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                format!("{to} stopped this Mirror of {volume} already; run the command again."),
+            ));
+        }
+    };
+    let mirror = mirrors(
+        servers
+            .ask(
+                &servers.home.0,
+                docker,
+                MirrorAsk::Pull { to: target, slot },
+            )
+            .await?,
+    )
+    .into_iter()
+    .next();
+    Ok(Started {
+        target,
+        slot,
+        mirror,
+    })
+}
+
+/// Start a Mirror of `volume` on `to` over `client`, as `volume mirror` does without
+/// waiting for its first copy.
+pub(crate) async fn add_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    to: &MachineTarget,
+) -> Result<Started, Error> {
+    let servers = servers_on(client, volume, docker).await?;
+    start(&servers, volume, docker, to.as_str()).await
+}
+
+/// Stop the Mirror of `volume` on `server` over `client`, as `volume mirror rm` does, with
+/// a person's approval an Operator's client needs. Whether the Volume's Server let go of
+/// the points it kept for it at once.
+pub(crate) async fn remove_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    server: &MachineTarget,
+    approval: Option<&Signed<MirrorStopStep>>,
+) -> Result<bool, Error> {
+    let servers = servers_on(client, volume, docker).await?;
+    stop(&servers, volume, docker, server.as_str(), approval).await
+}
+
+async fn stop(
+    servers: &Servers,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    server: &str,
+    approval: Option<&Signed<MirrorStopStep>>,
+) -> Result<bool, Error> {
+    let target = servers.named(server)?;
+    let server = &target.name;
+    let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
+        return Err(Error::not_found(format!(
+            "{server} holds no Mirror of {volume}."
+        )));
+    };
+    let (target, slot) = (target.id, *slot);
+    asked(
+        &servers.client,
+        &target,
+        docker,
+        MirrorAsk::Stop { slot },
+        approval,
+    )
+    .await?;
+    Ok(asked(
+        &servers.client,
+        &servers.home.0,
+        docker,
+        MirrorAsk::Forget { to: target, slot },
+        approval,
+    )
+    .await
+    .is_ok())
+}
+
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -232,7 +335,7 @@ pub(in crate::handlers) fn list(
     let places = crate::handlers::runtime()?.block_on(async {
         let client = crate::handlers::route::connect(matches, context(matches)).await?;
         let rows = client.runtime_rows().await?;
-        Ok::<_, Error>(places(&client, &rows, &volume, &docker).await)
+        Ok::<_, Error>(places(&client, &rows, &volume, (&docker, None)).await)
     })?;
     let mut table = Table::new(
         ["MIRROR", "SERVER", "STATE", "SIZE"],
@@ -249,10 +352,11 @@ pub(in crate::handlers) fn list(
     out.list(&json!({ "volume": volume, "places": places }), &table)
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Places {
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct Places {
     /// The Server that writes it; none while no Server says it does.
     pub(in crate::handlers) server: Option<String>,
+    pub(in crate::handlers) machine: Option<MachineId>,
     pub(in crate::handlers) in_use: Option<String>,
     pub(in crate::handlers) usage: Option<VolumeUsage>,
     /// Said once its data passes 90% of its size limit.
@@ -260,24 +364,51 @@ pub(in crate::handlers) struct Places {
     pub(in crate::handlers) mirrors: Vec<Placed>,
     pub(in crate::handlers) not_in_use: Vec<Kept>,
     pub(in crate::handlers) silent: Vec<Kept>,
+    /// While no Server says it writes the Volume: the Server its last Server handed it to.
+    pub(in crate::handlers) handed_to: Option<HandedTo>,
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Placed {
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct HandedTo {
+    pub(in crate::handlers) server: String,
+    pub(in crate::handlers) machine: MachineId,
+    pub(in crate::handlers) answering: bool,
+}
+
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct Placed {
     /// `VOLUME-SERVER`, as `volume mirror rm` takes it.
     pub(in crate::handlers) mirror: String,
     pub(in crate::handlers) server: String,
+    pub(in crate::handlers) machine: MachineId,
     pub(in crate::handlers) slot: SlotId,
+    /// When the newest point the Mirror holds was taken; writes after it are only on the
+    /// Volume's own Server.
+    pub(in crate::handlers) newest_unix_seconds: Option<i64>,
     pub(in crate::handlers) state: String,
-    #[serde(skip)]
+    #[ts(type = "\"good\" | \"change\" | \"bad\"")]
+    #[serde(serialize_with = "tone_word")]
     pub(in crate::handlers) tone: Tone,
     pub(in crate::handlers) size_bytes: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Kept {
+#[derive(Debug, Serialize, ts_rs::TS)]
+#[ts(rename = "PlaceNote")]
+pub struct Kept {
     pub(in crate::handlers) server: String,
     pub(in crate::handlers) why: String,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a serializer a reference"
+)]
+fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(match tone {
+        Tone::Good => "good",
+        Tone::Bad => "bad",
+        Tone::Change | Tone::Muted | Tone::Name | Tone::Link | Tone::Label => "change",
+    })
 }
 
 impl Places {
@@ -314,21 +445,23 @@ impl Places {
     }
 }
 
-pub(in crate::handlers) async fn places(
+pub(crate) async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
     volume: &ployz_store::VolumeName,
-    docker: &DockerVolumeName,
+    (docker, moved_from): (&DockerVolumeName, Option<&DockerVolumeName>),
 ) -> Places {
     let seen = copies(client, rows, docker, false).await;
     let mut places = Places {
         server: None,
+        machine: None,
         in_use: None,
         usage: None,
         warning: None,
         mirrors: Vec::new(),
         not_in_use: Vec::new(),
         silent: Vec::new(),
+        handed_to: None,
     };
     let home = seen.iter().find(|seen| {
         matches!(
@@ -342,7 +475,8 @@ pub(in crate::handlers) async fn places(
     let mut listed = Vec::new();
     if let Some(home) = home {
         places.server = Some(home.name.clone());
-        match asked(client, &home.id, docker, MirrorAsk::List).await {
+        places.machine = Some(home.id);
+        match asked(client, &home.id, docker, MirrorAsk::List, None).await {
             Ok(VolumeMirrors::Mirrors { mirrors, usage }) => {
                 places.in_use = usage.as_ref().and_then(|usage| usage.running.clone());
                 places.usage = usage;
@@ -399,6 +533,7 @@ pub(in crate::handlers) async fn places(
                             slot: *slot,
                             newest: newest.clone(),
                             copying: None,
+                            pulling: None,
                             failure: None,
                             silent: None,
                             size_bytes: None,
@@ -409,7 +544,12 @@ pub(in crate::handlers) async fn places(
                 places.mirrors.push(Placed {
                     mirror: format!("{volume}-{name}"),
                     server: name,
+                    machine: seen.id,
                     slot: *slot,
+                    newest_unix_seconds: tracked
+                        .and_then(|mirror| mirror.newest.as_ref())
+                        .or(newest.as_ref())
+                        .map(|point| point.created_unix_seconds),
                     state,
                     tone,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
@@ -439,13 +579,90 @@ pub(in crate::handlers) async fn places(
         places.mirrors.push(Placed {
             mirror: format!("{volume}-{name}"),
             server: name,
+            machine: mirror.to,
             slot: mirror.slot,
+            newest_unix_seconds: mirror
+                .newest
+                .as_ref()
+                .map(|point| point.created_unix_seconds),
             state,
             tone,
             size_bytes: mirror.size_bytes,
         });
     }
+    if places.server.is_none() {
+        let left = match moved_from {
+            Some(from) => copies(client, rows, from, false)
+                .await
+                .into_iter()
+                .map(|seen| (seen, from))
+                .collect(),
+            None => Vec::new(),
+        };
+        let roots = seen
+            .iter()
+            .map(|seen| (seen, docker))
+            .chain(left.iter().map(|(seen, from)| (seen, *from)));
+        places.handed_to = handed_to(client, roots).await.map(|to| {
+            let server = seen
+                .iter()
+                .find(|seen| seen.id == to)
+                .map_or_else(|| to.to_string(), |seen| seen.name.clone());
+            let answering = !places.silent.iter().any(|kept| kept.server == server);
+            HandedTo {
+                server,
+                machine: to,
+                answering,
+            }
+        });
+    }
     places
+}
+
+async fn handed_to<'a>(
+    client: &crate::connect::Client,
+    roots: impl Iterator<Item = (&'a Seen, &'a DockerVolumeName)>,
+) -> Option<MachineId> {
+    use ployz_core::baton::{BatonStatusRequest, Record, To};
+    for (seen, name) in roots {
+        let Ok(Some(VolumeCopy::Root {
+            readonly: true,
+            origin,
+            ..
+        })) = &seen.copy
+        else {
+            continue;
+        };
+        let Ok(status) = client
+            .call_shared::<op::BatonStatus>(
+                BatonStatusRequest {},
+                Call::once()
+                    .to(&MachineTarget::from(&seen.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+        else {
+            continue;
+        };
+        for kept in status.batons {
+            let (to, volumes) = match &kept.record {
+                Record::Passed(passed) => (passed.successor, &passed.volumes),
+                Record::Passing(passing) => match passing.pass.to {
+                    To::Machine(to) => (Some(to), &passing.pass.volumes),
+                    To::Itself | To::Nobody => (None, &passing.pass.volumes),
+                },
+                Record::Held(_) => (None, &Vec::new()),
+            };
+            let Some(to) = to.filter(|to| *to != seen.id) else {
+                continue;
+            };
+            let origin = origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
+            if volumes.iter().any(|mount| mount.volume == origin) {
+                return Some(to);
+            }
+        }
+    }
+    None
 }
 
 pub(super) fn remove(
@@ -472,25 +689,7 @@ pub(super) fn remove(
     let runtime = crate::handlers::runtime()?;
     let released = runtime.block_on(async {
         let servers = servers(matches, volume, &docker).await?;
-        let target = servers.named(server)?;
-        let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
-            return Err(Error::not_found(format!(
-                "{server} holds no Mirror of {volume}."
-            )));
-        };
-        let (target, slot) = (target.id, *slot);
-        servers
-            .ask(&target, &docker, MirrorAsk::Stop { slot })
-            .await?;
-        let released = servers
-            .ask(
-                &servers.home.0,
-                &docker,
-                MirrorAsk::Forget { to: target, slot },
-            )
-            .await
-            .is_ok();
-        Ok::<_, Error>(released)
+        stop(&servers, volume, &docker, server.as_str(), None).await
     })?;
     out.reply(
         &json!({ "volume": volume, "server": server, "released": released }),
@@ -541,7 +740,7 @@ pub(in crate::handlers) fn placed(
             .map_err(|error| error.to_string())?;
         let mut all = Vec::new();
         for (volume, docker) in volumes {
-            all.push(places(&client, &rows, volume, docker).await);
+            all.push(places(&client, &rows, volume, (docker, None)).await);
         }
         Ok(all)
     })

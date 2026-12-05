@@ -490,6 +490,8 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                 restored_from: Some(ployz_core::config::RestoredFrom {
                     volume: volume.to_owned(),
                     at: 1_790_000_000,
+                    moved: None,
+                    birth: None,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
@@ -2659,4 +2661,250 @@ fn the_first_deploy_to_place_a_volume_decides_where_it_starts() {
     let (again, lowered) = place_first_copy(&store, 3, 'a');
     assert_eq!(lowered, json!({ DOCKER_VOLUME: machine('a') }));
     assert_eq!(again.status, DeploymentStatus::Running);
+}
+
+#[test]
+fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
+    let (store, who) = shop();
+    let to = machine('b');
+    let staged = store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to,
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(staged.volume.name.as_str(), "data-moved");
+    let mounts = |name: &str| {
+        store
+            .read(
+                &who,
+                &VolumeQuery {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse(name).unwrap(),
+                },
+            )
+            .unwrap()
+            .volume
+            .mounts
+    };
+    assert_eq!(
+        mounts("data-moved"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert!(
+        mounts("data").is_empty(),
+        "the old volume stays, not in use"
+    );
+}
+
+#[test]
+fn a_staged_move_lowers_its_new_volume_under_another_reference_at_the_same_path() {
+    let (store, who) = shop();
+    let runner = RunnerId::parse("runner").unwrap();
+    let lowered = |n: u8| {
+        admit(&store, &who, n, &[], None).unwrap();
+        let claimed = store.claim(&id(n), &runner).unwrap();
+        store
+            .record(&id(n), &runner, RunEvidence::NotExecuted("Lost".into()))
+            .unwrap();
+        let graph = claimed.intent.target[0].volume_graph().clone();
+        let mount = graph.mounts()[0].clone();
+        (mount.volume, mount.target)
+    };
+    let (was, at) = lowered(1);
+    store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to: machine('b'),
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    let (is, still) = lowered(2);
+    assert_ne!(was, is);
+    assert_eq!(at, still);
+}
+
+#[test]
+fn a_move_of_a_service_with_two_volumes_names_the_one_it_takes() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateVolume {
+                shared_writes: false,
+                storage_locked: false,
+                restored_from: None,
+                storage: ployz_core::config::VolumeKind::Docker {},
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000008").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: VolumeName::parse("logs").unwrap(),
+                mounts: vec![Mount {
+                    service: ServiceName::parse("web").unwrap(),
+                    path: "/logs".into(),
+                }],
+            },
+        )
+        .unwrap();
+    let stage = |volume: Option<&str>| ployz_store::StageMove {
+        id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+        environment: EnvironmentRef::default(),
+        service: ServiceName::parse("web").unwrap(),
+        volume: volume.map(|name| VolumeName::parse(name).unwrap()),
+        to: machine('b'),
+        name: None,
+        max_downtime_secs: Some(60),
+        keep_mirror: false,
+    };
+    assert_eq!(
+        code(store.write(&who, &stage(None))),
+        RpcErrorCode::InvalidArgument
+    );
+    let staged = store.write(&who, &stage(Some("logs"))).unwrap();
+    assert_eq!(staged.volume.name.as_str(), "logs-moved");
+}
+
+fn restore(store: &ConfigStore, who: &Actor, keep_as_new: bool) -> ployz_store::RestoreStaged {
+    store
+        .write(
+            who,
+            &ployz_store::RestoreVolume {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data").unwrap(),
+                at: 1_700_000_000,
+                name: None,
+                keep_as_new,
+            },
+        )
+        .unwrap()
+}
+
+fn mounts_of(store: &ConfigStore, who: &Actor, name: &str) -> Vec<Mount> {
+    store
+        .read(
+            who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse(name).unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .mounts
+}
+
+#[test]
+fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, false);
+    assert_eq!(staged.volume.name.as_str(), "data-restored");
+    assert_eq!(
+        mounts_of(&store, &who, "data-restored"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert!(mounts_of(&store, &who, "data").is_empty());
+    let restore = store
+        .read(
+            &who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data-restored").unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .restore
+        .unwrap();
+    assert_eq!(
+        (&restore.source, &restore.source_birth, &restore.into),
+        (
+            &Some(staged.source.clone()),
+            &staged.source_birth,
+            &Some(staged.into.clone())
+        ),
+        "a pending restore's listing names what its step names, so it can be retried"
+    );
+    assert_eq!(
+        (
+            restore.from.unwrap().as_str(),
+            restore.at,
+            restore.moved,
+            restore.state
+        ),
+        (
+            "data",
+            1_700_000_000,
+            false,
+            ployz_store::RestoreState::Pending
+        )
+    );
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    let refused = store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "data-restored hasn't been restored yet. Restore it again, or discard it."
+    );
+}
+
+#[test]
+fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, false);
+    assert_eq!(
+        (staged.birth.namespace.clone(), staged.birth.name.as_str()),
+        (staged.namespace.clone(), "data-restored")
+    );
+    let listed = store
+        .read(
+            &who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data-restored").unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .restore
+        .unwrap()
+        .birth;
+    assert_eq!(listed, Some(staged.birth));
+}
+
+#[test]
+fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
+    let (store, who) = shop();
+    restore(&store, &who, true);
+    assert!(mounts_of(&store, &who, "data-restored").is_empty());
+    assert_eq!(mounts_of(&store, &who, "data").len(), 1);
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap();
 }

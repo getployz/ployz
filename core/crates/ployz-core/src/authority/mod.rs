@@ -17,6 +17,7 @@ pub mod deploy;
 pub mod join;
 pub mod key;
 pub mod keys;
+pub mod mirror_stop;
 mod open;
 pub mod preview_draft;
 pub mod private_access;
@@ -40,7 +41,7 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
-pub use copy::{CopyFacts, CopyStep, CopyVerified, CopyWindow};
+pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
 pub use key::{
@@ -50,6 +51,9 @@ pub use key::{
 pub use keys::{
     Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,
     Statement,
+};
+pub use mirror_stop::{
+    MirrorEnd, MirrorStopDraft, MirrorStopFacts, MirrorStopStep, MirrorStopTerms,
 };
 pub use preview_draft::{PreviewBasis, PreviewSummary};
 pub use private_access::{

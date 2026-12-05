@@ -660,6 +660,26 @@ pub struct RestoredFrom {
     /// not in the restored Volume.
     #[ts(type = "number")]
     pub at: u64,
+    /// A move's: the point is the source's newest once its Service stopped, and the
+    /// Volume starts on `to` from its Mirror there. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved: Option<Moved>,
+    /// A restore's: the birth its Copy step names, minted once when the restore is staged
+    /// so every retry signs the same one. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub birth: Option<crate::VolumeBirth>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Moved {
+    #[ts(type = "string")]
+    pub to: crate::MachineId,
+    /// The longest gap the move may estimate before it stops the Service.
+    pub max_downtime_secs: u32,
+    pub keep_mirror: bool,
 }
 
 /// Storage chosen for a Volume: ordinary Docker storage or bounded, provisioned storage.

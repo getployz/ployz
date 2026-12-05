@@ -200,6 +200,7 @@ const CALLS: &[Call] = &[
     call("volume runs", &["volume", "runs", "data"]),
     call("volume set", &["volume", "set", "data", "--size", "10GB"]),
     call("volume snapshot", &["volume", "snapshot", "data"]),
+    call("volume snapshots", &["volume", "snapshots", "data"]),
     call("volume sync", &["volume", "sync", "data"]),
     call("volume trash empty", &["volume", "trash", "empty"]),
     call("volume trash ls", &["volume", "trash", "ls"]),

@@ -610,6 +610,8 @@ async fn preview_includes_dns_warnings() {
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
             | DeployWarning::SnapshotMissed { .. }
+            | DeployWarning::Moved { .. }
+            | DeployWarning::WentBack { .. }
             | DeployWarning::Unrecognized => false,
         }),
         "DNS warning must match the CLI body: {:?}",

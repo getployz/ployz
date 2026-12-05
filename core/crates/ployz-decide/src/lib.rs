@@ -18,6 +18,7 @@ pub mod fenced_skip;
 pub mod github_build;
 pub mod handoff;
 pub mod issuance;
+pub mod move_budget;
 pub mod order;
 pub mod retired_fence;
 pub mod rotation;

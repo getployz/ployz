@@ -68,6 +68,7 @@ fn planned(name: &str, unborn: bool) -> PlannedVolumes {
         PlannedVolume {
             name: name.to_owned(),
             unborn,
+            moved: false,
         },
     )])
 }
@@ -216,6 +217,7 @@ fn two_legacy_volumes_cloud_names_alike_read_apart() {
             PlannedVolume {
                 name: "previews".to_owned(),
                 unborn: false,
+                moved: false,
             },
         )]);
         lines(&spec, &volumes, &Births::new())
