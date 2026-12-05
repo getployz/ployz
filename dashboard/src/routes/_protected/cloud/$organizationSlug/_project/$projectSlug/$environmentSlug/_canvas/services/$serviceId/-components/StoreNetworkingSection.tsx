@@ -16,7 +16,7 @@ import { Schema } from "effect";
 import { domainChanged } from "#/modules/config-store/store-services";
 import { envSetting } from "#/modules/config-store/setting-paths";
 import { domainsQuery, requireView, useStoreView } from "#/modules/config-store/store-view.queries";
-import { isRequested, showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
 import { DomainTitle, PendingLabel, PublicDomainRow, storeStatusView } from "./domain-row";
@@ -254,7 +254,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
             const write = add(hostname, targetPort);
             if (!edited) showRefusalInline(write);
             write.catch((error: Error) => {
-              if (!edited && !isRequested(error)) {
+              if (!edited) {
                 setEditor({ kind: "add", draft: { hostname, targetPort }, refusal: failureReason(error) });
               }
             });

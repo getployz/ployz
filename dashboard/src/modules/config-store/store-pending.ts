@@ -78,7 +78,7 @@ export function marksOf(command: ConfigCommand | BatchCommand): Mark[] {
     case "set_build_order":
     case "name_region":
     case "set_default_environment":
-    case "set_environment_protected":
+    case "set_environment_asks":
     case "remove":
     case "cancel_removal":
     case "deploy_preview":
@@ -147,7 +147,7 @@ const KEEPS_REVIEW = {
   set_build_order: false,
   name_region: false,
   set_default_environment: false,
-  set_environment_protected: false,
+  set_environment_asks: false,
   remove: false,
   cancel_removal: false,
   set_pr_plan: false,

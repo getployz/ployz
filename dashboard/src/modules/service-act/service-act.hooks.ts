@@ -11,8 +11,6 @@ type Subject = {
   readonly organizationSlug: string;
   readonly environmentId: string;
   readonly service: string;
-  /** The Environment is Protected and the person can't protect it: an owner or admin approves the stop or restart. */
-  readonly asks: boolean;
 };
 
 /**
@@ -32,11 +30,6 @@ export function useServiceAct(subject: Subject) {
     setRequested({ verb, id: requestId });
     actServiceServerFn({ data: { organizationSlug, environmentId, service, verb, requestId } }).then(
       (result) => {
-        if ("requested" in result) {
-          setRequested((current) => (current?.id === requestId ? null : current));
-          toast("Waiting on an owner or admin.", { action: { label: "Open", onClick: () => window.open(result.url, "_blank", "noopener") } });
-          return;
-        }
         setRequested((current) => (current?.id === requestId ? { verb, id: result.id } : current));
         void queryClient.invalidateQueries({ queryKey: serviceActKeys.all });
       },

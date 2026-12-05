@@ -6,7 +6,7 @@ import type { StoreResult } from "#/modules/config-store/store.contract";
 import { queryOf, storeViewOptions, storeViewPrefix } from "#/modules/config-store/store-view.queries";
 import { toast } from "sonner";
 import { isUnauthorized, toErrorMessage } from "#/lib/error-message";
-import { isRequested, useStoreWriter } from "#/modules/config-store/store-write";
+import { useStoreWriter } from "#/modules/config-store/store-write";
 import type { RegionOption } from "#/modules/machines/server-regions";
 import { firstServerRegion, regionLabels, regionOptions } from "#/modules/machines/server-region-rules";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
@@ -94,10 +94,10 @@ export function useNameRegion(organizationSlug: string) {
 
 /**
  * Says a region's name wasn't saved, when its Servers' label already was: the region then shows its key until someone
- * renames it. The writer says sign-in and approval requests itself.
+ * renames it. The writer says sign-in itself.
  */
 export function nameNotSaved<Cause>(region: NamedRegion, error: Cause) {
-  if (isUnauthorized(error) || (error instanceof Error && isRequested(error))) return;
+  if (isUnauthorized(error)) return;
   toast.error(`${region.name} is set, but its name wasn’t saved.`, {
     description: `${toErrorMessage(error, "Ployz Cloud couldn’t save it.")} It shows as ${region.key} until you rename it from Servers.`,
   });

@@ -43,7 +43,6 @@ import { CanvasContextMenu } from "../../../../-components/service-create/Canvas
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
 import { SyncButton } from "../sync/SyncButton";
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
 import { VolumeCreatorDialog } from "./VolumeCreatorDialog";
@@ -258,11 +257,10 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const asks = useProtectedAsk(params.organizationSlug, ref);
   const shipping = useRef(false);
   const deploy: typeof actions.deploy = (message, choice) => {
     const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
-      || asks || (deployments?.in_flight ?? []).length > 0;
+      || (deployments?.in_flight ?? []).length > 0;
     if (plain) return actions.deploy(message, choice);
     if (shipping.current) return;
     shipping.current = true;
@@ -301,7 +299,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         storage={storage}
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
-        asks={asks}
         busy={busy}
         discarding={discarding}
       />

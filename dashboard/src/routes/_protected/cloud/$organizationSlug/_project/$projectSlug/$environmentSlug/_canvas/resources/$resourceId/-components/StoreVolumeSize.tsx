@@ -7,7 +7,6 @@ import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { gigabytes, volumeStorage } from "#/modules/config-store/store-volumes";
 import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { type Bytes, gb } from "#/modules/volume-run/resize";
 import { checkResize, type CopyHolder, type ResizeVerdict } from "#/modules/volume-placement/resize-check";
 import { ACTIVE_VOLUME_RUN_STATES, type VolumeRunView } from "#/modules/volume-run/volume-run";
@@ -30,8 +29,6 @@ export function StoreVolumeSize({ organizationSlug, environment, volume, recorde
 }) {
   const writer = useStoreWriter(organizationSlug);
   const queryClient = useQueryClient();
-  // The Environment is Protected and you can't protect it, so an owner or admin changes its size.
-  const asks = useProtectedAsk(organizationSlug, environment);
   const working = volume.storage.kind === "provisioned" ? volume.storage.maximumBytes : recorded;
   const [growingTo, setGrowingTo] = useState<Bytes | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
@@ -70,9 +67,7 @@ export function StoreVolumeSize({ organizationSlug, environment, volume, recorde
     void queryClient.invalidateQueries({ queryKey: volumeRunKeys.all });
   }
 
-  const hint = asks
-    ? "An owner or admin does this."
-    : growing
+  const hint = growing
     ? resizing?.message ?? `${resizing ? runWords(resizing) : `Growing to ${gb(growingTo ?? recorded)}`}…`
     : other !== null
     ? `${runWords(other)}. Grow it once that finishes.`
@@ -83,7 +78,7 @@ export function StoreVolumeSize({ organizationSlug, environment, volume, recorde
   return (
     <>
       <SettingsRow label="Storage limit" hint={hint} commit="confirm" control={(
-        <ServiceSettingInput ariaLabel="Storage limit" inputMode="decimal" suffix="GB" disabled={asks || growing || other !== null}
+        <ServiceSettingInput ariaLabel="Storage limit" inputMode="decimal" suffix="GB" disabled={growing || other !== null}
           value={gigabytes(Math.min(working, recorded))} isChanged={restoredSmaller}
           validate={(raw) => {
             const next = verdict(raw);

@@ -44,7 +44,7 @@ import {
 import { DATABASE_PRESETS, type DatabasePreset } from "#/modules/config-store/database-presets";
 import { newProjectName, randomName, type NewServiceSource } from "#/modules/config-store/store-services";
 import { environmentsQuery, fetchStoreView, projectsQuery } from "#/modules/config-store/store-view.queries";
-import { isRequested, showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useNewEnvironmentRegion } from "#/modules/machines/server-regions.hooks";
 
 type Panel = { kind: CreatePanel };
@@ -298,8 +298,8 @@ function useServiceCreateActions({
       try {
         await created.persisted;
       } catch (error) {
-        // The writer still says these itself: Sign in, and an approval request.
-        if (!isUnauthorized(error) && !(error instanceof Error && isRequested(error))) {
+        // The writer still says Sign in itself.
+        if (!isUnauthorized(error)) {
           toast.error(`${target.projectSlug} was created, but its ${kind} wasn’t added. Add it from the canvas.`,
             { description: toErrorMessage(error, "Ployz Cloud couldn’t save it.") });
         }

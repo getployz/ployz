@@ -169,6 +169,7 @@ export const orgMemberRole = defineCommand({
     gate: "ask",
     asked: (caller, input) => roleTarget(caller, input).pipe(Effect.map((target) => ({
       subject: `member:${target.userId}`,
+      action: "member.role",
       verb: "set",
       name: target.email,
       preview: { email: target.email, from: target.role, to: input.role },
@@ -208,6 +209,7 @@ export const orgMemberRm = defineCommand({
     gate: "ask",
     asked: (caller, input) => rmTarget(caller, input.member).pipe(Effect.map((target) => ({
       subject: `member:${target.userId}`,
+      action: "member.remove",
       verb: "remove",
       name: target.email,
       preview: { email: target.email, role: target.role },
@@ -270,6 +272,7 @@ export const orgInviteRevoke = defineCommand({
       const name = invite.email ?? `${invite.role} link`;
       return {
         subject: `invite:${invite.id}`,
+        action: "invite.revoke",
         verb: "remove",
         name,
         preview: { id: invite.id, email: invite.email, role: invite.role },

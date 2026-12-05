@@ -1,28 +1,24 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { ConfigCommand, JsonValue, OperationVerb } from "@ployz/sdk";
+import type { ConfigCommand } from "@ployz/sdk";
 import { Effect } from "effect";
 import { canonicalJson } from "#/lib/json";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
-import { isProtectedAsk } from "#/modules/config-store/store.contract";
+import { environmentAsks } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
-import { decide, type Lands, type Operation, OWNER_OR_ADMIN } from "#/modules/policy/decide";
+import { type Asks, decide, destroys, inEnvironment, kindOf, type Lands } from "#/modules/policy/decide";
+import { serverRemovals } from "#/modules/policy/asks.server";
 import { type OperationAsked, operationAsked } from "#/modules/operations/asked";
 import { isOwnedOnlyByAgents } from "#/modules/sandbox/claim-required.server";
 import type { Database } from "#/server/database.server";
-
 
 /** Whether a person could say yes in this Organization: an Agent sandbox nobody claimed has only agents. */
 export const hasApprover = (organizationId: string) =>
   isOwnedOnlyByAgents(organizationId).pipe(Effect.map((agentsOnly) => !agentsOnly), Effect.orDie);
 
-/**
- * The digest a person says yes to: the verb and what it acts on, so it covers no other command or target. Protection is
- * part of it, so a yes doesn't survive the Environment being protected or unprotected.
- */
-export function operationDigest({ subject, verb, preview, effects, protected: guarded }: Pick<OperationAsked, "subject" | "verb" | "preview" | "effects" | "protected">) {
-  const reviewed: JsonValue = guarded === undefined ? { subject, preview, effects } : { subject, preview, effects, protected: guarded };
-  return `${verb}:${createHash("sha256").update(canonicalJson(reviewed)).digest("hex")}`;
+/** The digest a person says yes to: the verb and what it acts on, so it covers no other command or target. */
+export function operationDigest({ subject, verb, preview, effects }: Pick<OperationAsked, "subject" | "verb" | "preview" | "effects">) {
+  return `${verb}:${createHash("sha256").update(canonicalJson({ subject, preview, effects })).digest("hex")}`;
 }
 
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
@@ -48,14 +44,9 @@ const storeWriteWord = (command: ConfigCommand) => {
   }
 };
 
-/**
- * An agent's Store write the Store asked a person about, refused with where a person does it: an owner or admin, in a
- * Protected Environment the agent's member can't protect. No agent says yes.
- */
-export const needsPerson = (command: ConfigCommand, asked: StoreRefusal): StoreRefusal => {
-  if (isProtectedAsk(asked)) return refusal("forbidden", OWNER_OR_ADMIN, { protected: true });
-  return refusal("forbidden", `This ${storeWriteWord(command)} needs a person. Do it in Ployz Cloud (or with ployz).`);
-};
+/** An agent's Store write that needs a person and that no proposal could hold, refused with where a person does it. */
+export const needsPerson = (command: ConfigCommand): StoreRefusal =>
+  refusal("forbidden", `This ${storeWriteWord(command)} needs a person. Do it in Ployz Cloud (or with ployz).`);
 
 /**
  * Whether an operation runs now. `asksPerson`: an agent asked for it and a person must decide it, so a surface that can
@@ -91,43 +82,27 @@ const yoursToAnswer = (asked: OperationAsked, digest: string): StoreRefusal => {
 /** Why an approved proposal's operation didn't run: what it would do now is not what the person approved. */
 export const OPERATION_MOVED = "What this would do changed since it was approved, so it didn't run. Ask again.";
 
-/** The operation each asked verb is, as `decide` names it. */
-const OPERATION_OF = {
-  drain: "server.drain",
-  set: "server.set",
-  clean: "namespace.clean",
-  remove: "server.remove",
-  forget: "server.forget",
-  release: "volume.release",
-  mirror: "volume.mirror",
-  sync: "volume.sync",
-  remove_mirror: "volume.remove_mirror",
-  stop: "service.stop",
-  restart: "service.restart",
-  unprotect: "environment.unprotect",
-  move: "volume.move",
-  restore: "volume.restore",
-  resize: "volume.resize",
-  set_cluster_name: "cluster.rename",
-  set_ingress_doors: "ingress.use",
-  set_private_access: "private_access.use",
-} as const satisfies Record<OperationVerb, Operation>;
+/** The settings that decide whether an agent's `action` asks a person first where it `lands`. */
+const asksAt = Effect.fn("Operations.asksAt")(function* (organizationId: string, lands: Lands) {
+  if (inEnvironment(lands)) return (yield* environmentAsks(organizationId, lands.environment)) ?? {};
+  return { server_removals: yield* serverRemovals(organizationId) } satisfies Asks;
+}, Effect.orDie);
 
 /**
  * Whether `asked` runs now for `caller`, where it `lands`. A dashboard caller that carries `approved`, a digest, is an
- * approved proposal's step: it runs only the plan the person approved, Protected or not, since only someone who could
- * protect it approved it. Otherwise `decide` says: a protector-only ask is refused, and asks a person when an agent made
- * it; an agent's destructive ask asks a person; a person's own `ployz` runs a destructive one only carrying the digest of
- * exactly this plan, their yes; the dashboard confirms in its own dialog.
+ * approved proposal's step: it runs only the plan the person approved. Otherwise `decide` says: an agent's change that
+ * destroys something asks a person unless the setting where it lands allows it; whoever runs a destructive one outside
+ * the dashboard runs it only carrying the digest of exactly this plan, their yes; the dashboard confirms in its own dialog.
  */
 export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Caller, approved: string | null, asked: OperationAsked, lands: Lands = "organization") {
   if (caller.via === "dashboard" && approved !== null) {
     return approved === operationDigest(asked) ? { ok: true } satisfies Gated : { ok: false, refusal: refusal("conflict", OPERATION_MOVED) } satisfies Gated;
   }
-  const isProtected = asked.protected !== undefined;
-  const destroys = asked.effects.length > 0 || asked.alwaysAsks !== undefined;
-  const approver = caller.via === "agent" && (isProtected || destroys) && (yield* hasApprover(caller.organization.id));
-  const decision = decide(caller, OPERATION_OF[asked.verb], { lands, protected: isProtected, guarded: true, approver, destroys });
+  const destroying = destroys(asked);
+  const approver = kindOf(caller) === "agent" && destroying && (yield* hasApprover(caller.organization.id));
+  const asks = approver ? yield* asksAt(caller.organization.id, lands) : undefined;
+  const confirms = asked.effects.length > 0 || asked.alwaysAsks !== undefined;
+  const decision = decide(caller, asked.action, { lands, approver, destroys: destroying, confirms, asks });
   switch (decision.effect) {
     case "allow":
       return { ok: true } satisfies Gated;
@@ -136,11 +111,9 @@ export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Cal
         const digest = operationDigest(asked);
         return approved === digest ? { ok: true } satisfies Gated : { ok: false, refusal: yoursToAnswer(asked, digest) } satisfies Gated;
       }
-      return { ok: false, refusal: isProtected ? protectedRefusal(asked) : agentRefusal(asked), asksPerson: true } satisfies Gated;
+      return { ok: false, refusal: agentRefusal(asked), asksPerson: true } satisfies Gated;
     }
     case "deny":
-      return { ok: false, refusal: isProtected ? protectedRefusal(asked) : refusal("forbidden", decision.reason) } satisfies Gated;
+      return { ok: false, refusal: refusal("forbidden", decision.reason) } satisfies Gated;
   }
 });
-
-const protectedRefusal = (asked: OperationAsked) => refusal("forbidden", OWNER_OR_ADMIN, { protected: { environment: asked.protected ?? null } });

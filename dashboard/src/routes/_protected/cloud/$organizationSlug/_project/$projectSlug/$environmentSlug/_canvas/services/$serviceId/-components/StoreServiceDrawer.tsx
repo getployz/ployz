@@ -1,4 +1,3 @@
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
 import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
@@ -49,7 +48,7 @@ import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
-import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef, useSourceLock } from "./StoreGitFields";
+import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
@@ -144,9 +143,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
-  const asks = useProtectedAsk(organizationSlug, store);
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
-  const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "", asks });
+  const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === params.serviceId);
@@ -227,7 +225,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} asks={asks} />}>
+        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
         <div className="min-w-0"><CanvasInspectorNameEditor
           value={shownName}
           schema={nameSchema(service, services)}
@@ -629,7 +627,6 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
   // Its parts change as one row, so what was deployed is the whole source.
   const deployed = `Deployed: ${sourceText(state.changes.get("source")?.before ?? null) || "none"}`;
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
-  const locked = useSourceLock(state.organizationSlug, state.environment);
   const builders = services.filter((service) => service.source === "git" && service.id !== state.service.id);
 
   if (state.source === "uploaded") {
@@ -662,10 +659,10 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
           {removed.map((candidate) => <RemovedSource key={candidate} state={state} kind={candidate} />)}
         </SettingsList>
       ) : null}
-      <SettingsEmpty title="No source">A deploy without a source fails.{locked ? ` Connecting a repository: ${locked}` : null}</SettingsEmpty>
+      <SettingsEmpty title="No source">A deploy without a source fails.</SettingsEmpty>
       <SettingsFoot>
         {(["repository", "image"] as const).map((candidate) => (
-          <SettingsAddButton key={candidate} disabled={candidate === "repository" && locked !== undefined}
+          <SettingsAddButton key={candidate}
             onClick={() => setPicking({ kind: candidate, replacing: false })}>{SOURCES[candidate].label}</SettingsAddButton>
         ))}
         <DropdownMenu>
@@ -691,7 +688,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
         label={kind === "repository"
           ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={change ? deployed : undefined}>{value}</a>
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
-        hint={kind === "repository" && locked ? locked : connecting ? "Connects on your next deploy." : (
+        hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
             fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
         )}
@@ -709,7 +706,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
             </DropdownMenu>
           ) : (
             <Button type="button" variant="ghost" size="icon-sm" aria-label={`Change ${setting.title.toLowerCase()}`}
-              disabled={kind === "repository" && locked !== undefined} onClick={() => setPicking({ kind, replacing: false })}>
+              onClick={() => setPicking({ kind, replacing: false })}>
               <PencilIcon />
             </Button>
           )}
@@ -731,7 +728,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
               <DropdownMenuGroup>
                 {others.map((candidate) => candidate === "imageFrom" ? (
                   <DropdownMenuSub key={candidate}>
-                    <DropdownMenuSubTrigger disabled={builders.length === 0 || (kind === "repository" && locked !== undefined)}>
+                    <DropdownMenuSubTrigger disabled={builders.length === 0}>
                       Switch to {SOURCES.imageFrom.label.toLowerCase()}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent>
@@ -739,7 +736,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                 ) : (
-                  <DropdownMenuItem key={candidate} disabled={locked !== undefined && (candidate === "repository" || kind === "repository")}
+                  <DropdownMenuItem key={candidate}
                     onClick={() => setPicking({ kind: candidate, replacing: true })}>
                     Switch to {SOURCES[candidate].label.toLowerCase()}
                   </DropdownMenuItem>
@@ -748,7 +745,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" disabled={kind === "repository" && locked !== undefined} onClick={disconnect}>
+                <DropdownMenuItem variant="destructive" onClick={disconnect}>
                   Disconnect
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -762,7 +759,7 @@ export function StoreSourceSection({ state, services = [], consumers = [] }: {
     {kind === "repository" ? (
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
-          change={state.changes.get("branch")} locked={locked} onSet={(branch) => set("branch", branch)} />
+          change={state.changes.get("branch")} onSet={(branch) => set("branch", branch)} />
         <StoreOptionalField state={state} name="rootDir" addLabel="Root directory" unset="/" />
         <StoreAutoDeploy state={state} />
         {settingText(state.rows.get("autoDeploy")?.value ?? state.rows.get("autoDeploy")?.default) === "true" ? <StoreSettingField state={state} name="waitForCi" /> : null}

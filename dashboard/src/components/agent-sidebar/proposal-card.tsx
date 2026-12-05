@@ -129,8 +129,6 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
     setRefused(signed.problem);
   };
   const deny = () => begin() && decide(denial(reason));
-  // The one who asked, waiting on an owner or admin, can only take it back.
-  const withdraws = proposal.mine && !proposal.decides;
 
   return (
     <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal)} need approval`}>
@@ -167,15 +165,9 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         {reason !== null && (
           <DenyReason value={reason} onChange={setReason} />
         )}
-        {withdraws && <p className="text-xs text-muted-foreground">Waiting on an owner or admin.</p>}
         {refused && <p role="alert" className="text-xs text-destructive">{refused}</p>}
       </CardContent>
       <CardFooter className="gap-1.5">
-        {withdraws ? (
-          <Button size="sm" variant="outline" disabled={sending} onClick={() => void (begin() && decide({ reject: {} }))}>
-            Withdraw
-          </Button>
-        ) : <>
         {proposal.steps.some(isDeploy) ? (
           <Button size="sm" disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
             Review and approve
@@ -189,7 +181,6 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
           Deny
         </Button>
         {reason === null && <DenyWithReasonButton onClick={() => setReason("")} />}
-        </>}
       </CardFooter>
     </Card>
   );

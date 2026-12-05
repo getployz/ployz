@@ -47,9 +47,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const [busy, setBusy] = useState<"passkey" | "sending" | null>(null);
   const [round, setRound] = useState(0);
   const step = proposal?.steps[0];
-  // The one who asked, waiting on an owner or admin, plans nothing here: the card lets them withdraw it.
-  const withdrawOnly = proposal?.mine === true && !proposal.decides;
-  const waiting = proposal?.status === "presented" && step !== undefined && isDeploy(step) && !withdrawOnly;
+  const waiting = proposal?.status === "presented" && step !== undefined && isDeploy(step);
   const command = waiting ? step.deploy.command : null;
   const steps = waiting ? proposal.steps : null;
   const review = waiting ? step.deploy.review?.review : undefined;
@@ -150,7 +148,6 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
           {proposal.asker ? `Asked by ${proposal.asker}${proposal.connection === null ? "" : ` from ${proposal.connection}`}.` : ""}
           {summary === undefined ? "" : ` ${ruleApproves(summary)}.`}
           {stops.length === 0 ? "" : ` Takes services off ${stops.join(", ")}.`}
-          {review?.protected ? " Only an owner or admin can approve a deploy to a Protected Environment." : ""}
         </CardDescription>
       </CardHeader>
       <CardContent className="flex flex-col gap-4">

@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { and, eq, exists, gt, isNull, notExists, or, type SQL } from "drizzle-orm";
 import { Cause, Effect, Exit, Option, Schema } from "effect";
+import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
 import { Uuid } from "#/lib/schema";
 import { oauthClient, oauthConsent, oauthConsentSession } from "#/modules/identity/oauth-tables";
 import { organizationToken, session } from "#/modules/identity/tables";
@@ -76,7 +77,7 @@ const callerOf = Effect.fn("Identity.callerOf")(function* (headers: Headers) {
     credential: { kind: "session", id: session.session.id },
     role: bound.role,
     support: null,
-    via: "cli",
+    via: headers.has(AGENT_HEADER) ? "agent" : "cli",
   } satisfies Caller;
 });
 

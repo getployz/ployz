@@ -35,7 +35,7 @@ const LEAST_ROLE = [
   ["project:delete", "admin"],
   ["environment:create", "member"],
   ["environment:delete", "admin"],
-  ["environments:protect", "admin"],
+  ["environments:approvals", "admin"],
   ["changes:stage", "member"],
   ["changes:deploy", "member"],
   ["changes:destroy", "member"],
@@ -57,13 +57,19 @@ export type Permission = (typeof LEAST_ROLE)[number][0];
 
 export const PERMISSIONS: ReadonlyArray<Permission> = LEAST_ROLE.map(([permission]) => permission);
 
+/** The permissions only a person uses, never an agent: settings, keys, Devices, members and GitHub. */
+export const PERSON_ONLY: ReadonlyArray<Permission> = [
+  "org:settings", "org:billing", "org:delete", "members:manage", "tokens:create", "tokens:manage", "agents:manage",
+  "github:connect", "environments:approvals", "servers:add",
+];
+
 /** Whether `permission` only reads. */
 export const reads = (permission: Permission) => permission.endsWith(":read");
 
 const RANK = { member: 0, admin: 1, owner: 2 } satisfies Record<RankedRole, number>;
 
 /** Admin permissions support doesn't hold. Support keeps the manage set it had before these existed. */
-const WITHHELD_FROM_SUPPORT: ReadonlyArray<Permission> = ["environments:protect"];
+const WITHHELD_FROM_SUPPORT: ReadonlyArray<Permission> = ["environments:approvals"];
 
 export const ROLE_PERMISSIONS = {
   owner: holdings("owner"),

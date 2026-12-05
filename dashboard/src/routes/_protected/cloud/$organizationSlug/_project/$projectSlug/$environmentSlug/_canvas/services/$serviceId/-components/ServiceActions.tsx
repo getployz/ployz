@@ -13,14 +13,12 @@ import { MoveServiceDialog } from "./MoveServiceDialog";
 import type { StoreService } from "./StoreServiceDrawer";
 import { useServiceRuntime } from "./useServiceRuntime";
 
-/** `asks`: the Environment is Protected and you can't protect it, so a restart or stop asks an owner or admin first. */
-export function ServiceActions({ state, namespace, act, move, environmentId, asks }: {
+export function ServiceActions({ state, namespace, act, move, environmentId }: {
   state: StoreService;
   namespace: string | null;
   act: ServiceAct;
   move: ServiceMove;
   environmentId: string;
-  asks: boolean;
 }) {
   const [confirming, setConfirming] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -46,12 +44,12 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
           <DropdownMenuGroup>
             {stopped
               ? <DropdownMenuItem onClick={() => act.act("start")}>Start</DropdownMenuItem>
-              : <DropdownMenuItem onClick={() => act.act("restart")}>{asks ? "Request restart" : "Restart"}</DropdownMenuItem>}
+              : <DropdownMenuItem onClick={() => act.act("restart")}>Restart</DropdownMenuItem>}
             <DropdownMenuItem disabled={stopped} onClick={() => setMoving(true)}>Move to server…</DropdownMenuItem>
           </DropdownMenuGroup>
           <DropdownMenuSeparator />
           <DropdownMenuGroup>
-            <DropdownMenuItem variant="destructive" disabled={stopped} onClick={() => setConfirming(true)}>{asks ? "Request stop" : "Stop"}</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive" disabled={stopped} onClick={() => setConfirming(true)}>Stop</DropdownMenuItem>
           </DropdownMenuGroup>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -63,8 +61,8 @@ export function ServiceActions({ state, namespace, act, move, environmentId, ask
         open={confirming}
         onOpenChange={setConfirming}
         title={`Stop ${name}?`}
-        description={`${containers.length === 1 ? "Its container stops" : `All ${plural(containers.length, "container")} stop`} on ${servers === 1 ? "its server" : "every server"} until you start it or deploy.${asks ? " An owner or admin approves it first." : ""}`}
-        actionLabel={asks ? "Request stop" : "Stop"}
+        description={`${containers.length === 1 ? "Its container stops" : `All ${plural(containers.length, "container")} stop`} on ${servers === 1 ? "its server" : "every server"} until you start it or deploy.`}
+        actionLabel="Stop"
         variant="destructive"
         onConfirm={() => {
           setConfirming(false);

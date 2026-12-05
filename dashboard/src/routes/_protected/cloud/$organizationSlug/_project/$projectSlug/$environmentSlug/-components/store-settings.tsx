@@ -1,17 +1,17 @@
 import { refusalFor } from "#/modules/organization/permissions";
 import { useState } from "react";
+import type { EnvironmentAsks } from "@ployz/sdk";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
-import { Switch } from "#/components/ui/switch";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { environmentsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { useRefreshOrganizationRules } from "#/modules/policy/rules.queries";
+import { AskOrAllowRow } from "#/modules/policy/ask-or-allow";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
 import { StoreRegionSection } from "./store-region-section";
@@ -19,7 +19,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-/** An Environment's settings over the Config Store: what it was copied from, its protection, automatic deploys, and deleting it once it is neither the Default nor Protected. */
+/** An Environment's settings over the Config Store: what it was copied from, what agents ask first, automatic deploys, and deleting it once it is not the Default. */
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
@@ -30,7 +30,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   const defaultEnvironment = environments.find((row) => row.default)?.name;
   const disabledReason = environment?.default
     ? `${environmentSlug} is ${projectSlug}'s default environment. Make another the default to delete it, or delete the project.`
-    : environment?.protected ? `${environmentSlug} is Protected. Unprotect it first.` : undefined;
+    : undefined;
   const copiedFrom = environment?.copied_from ?? null;
   return (
     <>
@@ -42,8 +42,8 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
       </SettingsSection>
     ) : null}
     {environment ? (
-      <StoreProtection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
-        saved={environment.protected} />
+      <StoreApprovals organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
+        saved={environment.asks} />
     ) : null}
     <StoreRegionSection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
     <StoreAutomaticDeploys organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
@@ -67,29 +67,20 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   );
 }
 
-/** Whether only admins may change this Environment's source and protection, and whether it refuses deletion. Saved at once. */
-function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: boolean }) {
+/** What an agent asks a person before it deploys here. Saved at once. */
+function StoreApprovals({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: EnvironmentAsks }) {
   const writer = useStoreWriter(organizationSlug);
-  const [checked, hold] = useCommitHold(saved);
-  const gate = useRoleGate(organizationSlug, "environments:protect", refusalFor("environments:protect", "change this"));
-  const refreshRules = useRefreshOrganizationRules(organizationSlug);
+  const [agentDeploys, holdAgentDeploys] = useCommitHold(saved.agent_deploys);
+  const [destructiveDeploys, holdDestructiveDeploys] = useCommitHold(saved.destructive_deploys);
+  const gate = useRoleGate(organizationSlug, "environments:approvals", refusalFor("environments:approvals", "change this"));
+  const environment = { project: projectSlug, environment: environmentSlug };
   return (
-    <SettingsSection id="protected" title="Protected"
-      description="Only an owner or admin can change its repository, deploy branch or protection, and it can't be deleted.">
-      <SettingsRow
-        label="Protect this environment"
-        hint={gate.reason}
-        commit="change"
-        control={(
-          <Switch id="environment-protected" aria-label="Protected" checked={checked} disabled={!gate.allowed}
-            onCheckedChange={(next) => {
-              if (next !== checked) {
-                hold(next, writer.commit({ command: "set_environment_protected",
-                  environment: { project: projectSlug, environment: environmentSlug }, protected: next }).finally(refreshRules));
-              }
-            }} />
-        )}
-      />
+    <SettingsSection id="approvals" title="Approvals" description="For agents. Your own deploys never ask.">
+      <AskOrAllowRow id="agent-deploys" label="Agent deploys" hint="Any deploy an agent starts." value={agentDeploys} gate={gate}
+        onChange={(next) => holdAgentDeploys(next, writer.commit({ command: "set_environment_asks", environment, agent_deploys: next }))} />
+      <AskOrAllowRow id="destructive-deploys" label="Destructive deploys" hint="An agent's deploy or action that deletes a service or data."
+        value={destructiveDeploys} gate={gate}
+        onChange={(next) => holdDestructiveDeploys(next, writer.commit({ command: "set_environment_asks", environment, destructive_deploys: next }))} />
     </SettingsSection>
   );
 }
