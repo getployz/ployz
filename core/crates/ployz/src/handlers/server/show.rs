@@ -317,9 +317,10 @@ async fn inspect(
             } else {
                 (unshown(selector, None), false)
             };
-            let error = crate::connect::rpc_error(error);
+            let mut error = crate::connect::rpc_error(error);
             if let Some(message) = stopped(selector, &error, linked) {
-                return Err(Error::from(ployz_core::RpcError { message, ..error }));
+                error.message = message;
+                return Err(Error::from(error));
             }
             return Err(Error::from(error).context(message));
         }
