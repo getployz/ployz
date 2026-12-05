@@ -61,6 +61,37 @@ pub struct VolumeListing {
     pub recorded_storage: Option<ProvisionedVolumeMaximumBytes>,
     /// What the next Deploy does to it; none when it is deployed as it is.
     pub change: Option<ReviewLifecycleKind>,
+    /// The point its data comes from, when a restore or a move made it. Written only
+    /// when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub restore: Option<RestoreListing>,
+}
+
+/// Where a restored or moved Volume's data comes from, and whether it holds it yet.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreListing {
+    /// The source Volume's name; none once the source is gone from Working State.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub from: Option<VolumeName>,
+    /// When the point was taken, in Unix seconds.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// A move's: the Deploy that starts its Service copies it, so a Deploy is never
+    /// refused for it.
+    pub moved: bool,
+    pub state: RestoreState,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreState {
+    /// No copy landed yet. A Deploy that starts a Service on it is refused, unless it is
+    /// a move's.
+    Pending,
+    /// Its data landed, or a Deploy applied it.
+    Ready,
 }
 
 /// Read one Volume by name, including a deployed one Working State dropped; the
@@ -248,7 +279,22 @@ fn listed(
                     .iter()
                     .find(|change| change.node.id == node.resource_id)
                     .map(|change| change.lifecycle),
+                restore: None,
             };
+            let restore = node.restored_from.as_ref().map(|from| RestoreListing {
+                from: working
+                    .volumes
+                    .iter()
+                    .find(|source| source.resource_id == from.volume)
+                    .and_then(|source| VolumeName::parse(&source.name).ok()),
+                at: from.at,
+                moved: from.moved.is_some(),
+                state: match listing.born || listing.deployed {
+                    true => RestoreState::Ready,
+                    false => RestoreState::Pending,
+                },
+            });
+            let listing = VolumeListing { restore, ..listing };
             Ok((listing, node))
         })
         .collect::<Result<Vec<_>, RpcError>>()?;

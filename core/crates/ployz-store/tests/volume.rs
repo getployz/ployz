@@ -2792,6 +2792,32 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
         }]
     );
     assert!(mounts_of(&store, &who, "data").is_empty());
+    let restore = store
+        .read(
+            &who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data-restored").unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .restore
+        .unwrap();
+    assert_eq!(
+        (
+            restore.from.unwrap().as_str(),
+            restore.at,
+            restore.moved,
+            restore.state
+        ),
+        (
+            "data",
+            1_700_000_000,
+            false,
+            ployz_store::RestoreState::Pending
+        )
+    );
 
     admit(&store, &who, 1, &[], None).unwrap();
     let refused = store
