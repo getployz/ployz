@@ -54,7 +54,7 @@ const failure = (node: RunNode) => nodeRows(node).flatMap((row) => row.state ===
 
 /** A Server the run couldn't check, in the words its own row uses: the row already names the Server. */
 function gapText(warning: Extract<DeployWarning, { type: "observation_failed" | "observation_omitted" }>, planned: boolean) {
-  if (warning.gap?.reason === "down") return planned ? "Down, so this deployment couldn't check it or put anything new on it" : "Down, so this deployment couldn't check it";
+  if (warning.gap?.reason === "down" || warning.gap?.reason === "disk_full") return planned ? "Down, so this deployment couldn't check it or put anything new on it" : "Down, so this deployment couldn't check it";
   const why = warning.type === "observation_failed" ? `: ${warning.message.replace(/\.$/, "")}` : "";
   return planned ? `Didn't answer, so this deployment put nothing new on it${why}` : `Stopped answering while this deployment ran${why}`;
 }

@@ -1331,7 +1331,26 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
     None
 }
 
+fn corrosion_out_of_room(error: &crate::corrosion::Error) -> Option<ployz_core::DiskFull> {
+    if !matches!(error, crate::corrosion::Error::Http(http) if http.is_connect()) {
+        return None;
+    }
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let (_, free_bytes) = crate::host_capacity::filesystem_space(&data).ok()?;
+    (free_bytes < ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES).then(|| ployz_core::DiskFull {
+        dir: data.display().to_string(),
+        free_bytes,
+    })
+}
+
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
+    if let LocalMachineError::Cluster(corrosion) = error
+        && let Some(full) = corrosion_out_of_room(corrosion)
+    {
+        return Some(RpcError::caused(RpcErrorCode::Unavailable, error).with_evidence(&full));
+    }
     if let LocalMachineError::Departing { .. }
     | LocalMachineError::Docker(
         crate::docker::Error::DiskFull { .. }
@@ -1767,6 +1786,9 @@ fn store_error(error: StoreError) -> RpcError {
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
     if error.transient() && crate::docker::unix_socket_down() {
         return RpcError::docker_down();
+    }
+    if let Some(full) = corrosion_out_of_room(&error) {
+        return RpcError::caused(RpcErrorCode::Unavailable, &error).with_evidence(&full);
     }
     let code = if error.transient() {
         RpcErrorCode::Unavailable

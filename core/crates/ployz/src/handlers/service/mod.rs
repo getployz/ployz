@@ -34,7 +34,11 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
-            let live = client.observe_services(&machines).await?;
+            let (live, down_with_full_disk) = tokio::join!(
+                client.observe_services(&machines),
+                client.down_with_full_disk(&machines)
+            );
+            let live = live?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
@@ -56,6 +60,7 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
             sort_processes(&mut containers, sort);
             let gaps = Gaps::of(&live.containers)
                 .observed(&machines)
+                .down_with_full_disk(&down_with_full_disk)
                 .explained(crate::deploy::dead_links(&machines, client.entry_machine()));
             let stored = match gaps.is_complete() {
                 true => None,

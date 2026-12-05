@@ -30,8 +30,8 @@ pub(crate) use prompt::{
 };
 pub use result::json;
 pub(crate) use result::{
-    Gaps, Next, captured, emitted, hint, interactive, note, note_inline, printed, record,
-    record_warning, rows, stream, unanswered, warn, write_fields,
+    FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted, hint, interactive, note,
+    note_inline, printed, record, record_warning, rows, stream, unanswered, warn, write_fields,
 };
 use result::{emit, emit_committed, emit_line, event, finish, finish_fanout, show};
 pub use stream::mask_panics;

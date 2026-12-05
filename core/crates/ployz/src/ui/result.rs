@@ -355,8 +355,7 @@ pub(crate) struct Gaps {
     names: BTreeMap<MachineId, MachineName>,
     /// Why a Machine that didn't answer couldn't, as the entry's WireGuard sees it.
     dead_links: Vec<crate::deploy::DeadLink>,
-    /// The Machines the entry's membership reads Down, with the command that forgets each.
-    down: BTreeMap<MachineId, String>,
+    down_remedies: BTreeMap<MachineId, String>,
 }
 
 /// Why a Machine is in `omitted`, as JSON gives it.
@@ -381,7 +380,7 @@ impl Serialize for Gaps {
             .iter()
             .map(|machine_id| Omitted {
                 machine_id: *machine_id,
-                reason: match self.down.contains_key(machine_id) {
+                reason: match self.down_remedies.contains_key(machine_id) {
                     true => Omission::Down,
                     false => Omission::Unanswered,
                 },
@@ -408,7 +407,7 @@ impl Gaps {
             omitted,
             names: BTreeMap::new(),
             dead_links: Vec::new(),
-            down: BTreeMap::new(),
+            down_remedies: BTreeMap::new(),
         }
     }
 
@@ -422,14 +421,42 @@ impl Gaps {
             if observed.membership != MembershipObservation::Down {
                 continue;
             }
+            let reported_full = observed
+                .machine
+                .runtime
+                .docker_disk()
+                .is_some_and(|disk| disk.nearly_full);
             // One that never joined goes by id: a rerun of its add can reuse the name.
-            let forget = match observed.unarrived() {
-                true => crate::enrollment::output::forget_unarrived(id),
-                false => {
-                    shell_words::join(["ployz", "server", "forget", observed.machine.name.as_str()])
-                }
+            let remedy = match (reported_full, observed.unarrived()) {
+                (true, _) => REPORTED_FULL_REMEDY.to_owned(),
+                (false, true) => format!(
+                    "If it's gone: {}",
+                    crate::enrollment::output::forget_unarrived(id)
+                ),
+                (false, false) => format!(
+                    "If it's gone: {}",
+                    shell_words::join([
+                        "ployz",
+                        "server",
+                        "forget",
+                        observed.machine.name.as_str()
+                    ])
+                ),
             };
-            self.down.insert(id, forget);
+            self.down_remedies.insert(id, remedy);
+        }
+        self
+    }
+
+    #[must_use]
+    pub(crate) fn down_with_full_disk(
+        mut self,
+        full: &std::collections::BTreeSet<MachineId>,
+    ) -> Self {
+        for id in full {
+            if let Some(remedy) = self.down_remedies.get_mut(id) {
+                FULL_DISK_REMEDY.clone_into(remedy);
+            }
         }
         self
     }
@@ -521,8 +548,8 @@ impl Gaps {
     /// that forgets it, or silent.
     fn silence(&self, machine_id: &MachineId, missing: &str) -> String {
         let name = self.name(machine_id);
-        match self.down.get(machine_id) {
-            Some(forget) => format!("{name} is down. If it's gone: {forget}"),
+        match self.down_remedies.get(machine_id) {
+            Some(remedy) => format!("{name} is down. {remedy}"),
             None => unanswered_that(&name, missing),
         }
     }
@@ -561,7 +588,13 @@ impl Gaps {
                 ))),
             );
         }
-        if self.down.contains_key(&failure.machine_id) {
+        if let Some(full) = failure.error.disk_full() {
+            return (
+                format!("{}; {missing}.", full.on(&name)),
+                Some(Under::Next("free space there, then try again".to_owned())),
+            );
+        }
+        if self.down_remedies.contains_key(&failure.machine_id) {
             return (self.silence(&failure.machine_id, missing), None);
         }
         if failure.error.undialed() && self.dead_link(&failure.machine_id).is_none() {
@@ -665,6 +698,11 @@ impl Under {
 }
 
 const ROWS_MISSING: &str = "its rows are missing";
+
+pub(crate) const FULL_DISK_REMEDY: &str =
+    "Its disk is full. Free space there and it comes back on its own.";
+
+pub(crate) const REPORTED_FULL_REMEDY: &str = "Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own.";
 
 fn unanswered_that(server: &str, missing: &str) -> String {
     format!("{server} did not answer; {missing}.")
@@ -1006,6 +1044,45 @@ mod tests {
             (
                 "machine-4 refused: Only Cloud manages management slots.".to_owned(),
                 None
+            )
+        );
+    }
+
+    #[test]
+    fn a_server_down_on_a_full_disk_says_to_free_space_and_never_forget() {
+        let mut machine = crate::global_fixtures::machine('3', "q3");
+        machine.runtime.docker_disk_flags = Some(ployz_core::DockerDiskFlags {
+            nearly_full: true,
+            under_build_floor: false,
+        });
+        let down = ployz_core::MachineObservation::new(machine, MembershipObservation::Down);
+        let gaps = Gaps::from_parts(Vec::new(), vec![down.machine.id])
+            .observed(std::slice::from_ref(&down));
+
+        assert_eq!(
+            gaps.silence(&down.machine.id, ROWS_MISSING),
+            "q3 is down. Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own."
+        );
+        let gaps = gaps.down_with_full_disk(&[down.machine.id].into());
+        assert_eq!(
+            gaps.silence(&down.machine.id, ROWS_MISSING),
+            "q3 is down. Its disk is full. Free space there and it comes back on its own."
+        );
+        let failed = MachineFailure {
+            machine_id: down.machine.id,
+            error: RpcError::unavailable("database or disk is full".to_owned()).with_evidence(
+                &ployz_core::DiskFull {
+                    dir: "/var/lib/ployz".into(),
+                    free_bytes: 0,
+                },
+            ),
+        };
+        assert_eq!(
+            gaps.warning(&failed, ROWS_MISSING),
+            (
+                "q3's disk is full: 0 MB free under /var/lib/ployz; its rows are missing."
+                    .to_owned(),
+                Some(Under::Next("free space there, then try again".to_owned()))
             )
         );
     }

@@ -977,6 +977,32 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
+    pub(crate) async fn down_with_full_disk(
+        &self,
+        machines: &[MachineObservation],
+    ) -> std::collections::BTreeSet<MachineId> {
+        let probes = machines
+            .iter()
+            .filter(|observed| {
+                observed.membership == ployz_core::MembershipObservation::Down
+                    && !observed.unarrived()
+            })
+            .map(|observed| async move {
+                let target = MachineTarget::from(&observed.machine.id);
+                let asked = self.call_shared::<op::Inspect>(
+                    InspectRequest::default(),
+                    Call::once().to(&target),
+                );
+                let Ok(Err(error)) =
+                    tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, asked).await
+                else {
+                    return None;
+                };
+                (crate::connect::rpc_error(error).disk_full()).map(|_| observed.machine.id)
+            });
+        join_all(probes).await.into_iter().flatten().collect()
+    }
+
     pub(crate) async fn observe_machine_storage(
         &self,
         machines: impl IntoIterator<Item = &mut MachineObservation>,
@@ -1408,6 +1434,7 @@ pub(crate) fn snapshot_from_partial(
         unasked: BTreeSet::new(),
         census: None,
         prune_unread: BTreeMap::new(),
+        down_with_full_disk: BTreeSet::new(),
     })
 }
 

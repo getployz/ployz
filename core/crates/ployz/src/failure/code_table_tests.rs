@@ -426,6 +426,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::VolumeHolderUnknown {
                 name: "v".into(),
                 machine: machine_name(),
+                unheard: ployz_core::Unheard::NoAnswer,
             },
         ),
         row(

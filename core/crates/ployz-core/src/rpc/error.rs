@@ -484,6 +484,9 @@ pub enum Unheard {
     /// Its ployzd didn't take the connection while its link was up.
     DaemonSilent,
     DockerDown,
+    DiskFull,
+    /// It didn't answer, and its disk was nearly full when it last reported.
+    ReportedFull,
 }
 
 impl Unheard {
@@ -491,7 +494,9 @@ impl Unheard {
     /// to be down.
     #[must_use]
     pub fn of(error: &RpcError, link_down: bool) -> Self {
-        if error.is_docker_down() {
+        if error.disk_full().is_some() {
+            Self::DiskFull
+        } else if error.is_docker_down() {
             Self::DockerDown
         } else if error.undialed() && !link_down {
             Self::DaemonSilent
@@ -500,12 +505,25 @@ impl Unheard {
         }
     }
 
+    /// This reason, or [`Self::ReportedFull`] for no answer from a Server whose last report
+    /// said its disk was nearly full.
+    #[must_use]
+    pub fn or_reported_full(self, nearly_full: bool) -> Self {
+        if self == Self::NoAnswer && nearly_full {
+            Self::ReportedFull
+        } else {
+            self
+        }
+    }
+
     /// The reason among `reasons` that tells a person the most.
     pub fn most_telling(reasons: impl IntoIterator<Item = Self>) -> Option<Self> {
         reasons.into_iter().max_by_key(|reason| match reason {
             Self::NoAnswer => 0,
-            Self::DaemonSilent => 1,
-            Self::DockerDown => 2,
+            Self::ReportedFull => 1,
+            Self::DaemonSilent => 2,
+            Self::DockerDown => 3,
+            Self::DiskFull => 4,
         })
     }
 }

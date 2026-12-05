@@ -1390,21 +1390,35 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     let unlinked: BTreeSet<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
         .map(|link| link.machine)
         .collect();
+    let reported_full: BTreeSet<MachineId> = (machines.iter())
+        .filter(|seen| (seen.machine.runtime.docker_disk()).is_some_and(|disk| disk.nearly_full))
+        .map(|seen| seen.machine.id)
+        .collect();
     let listing = if decided.recv().unwrap_or(false) {
-        let live = runtime
-            .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
-            .ok()?
-            .containers;
+        let (live, down_with_full_disk) = runtime.block_on(async {
+            tokio::join!(
+                client.live_services_from(&machines, EnvironmentValues::Redacted),
+                client.down_with_full_disk(&machines)
+            )
+        });
+        let live = live.ok()?.containers;
         Some(Listing {
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
                 .collect(),
-            unheard: (live.failures.iter())
-                .map(|failure| {
+            unheard: (reported_full.iter())
+                .map(|id| (*id, ployz_core::Unheard::ReportedFull))
+                .chain(live.failures.iter().map(|failure| {
                     let link_down = unlinked.contains(&failure.machine_id);
-                    let why = ployz_core::Unheard::of(&failure.error, link_down);
+                    let why = ployz_core::Unheard::of(&failure.error, link_down)
+                        .or_reported_full(reported_full.contains(&failure.machine_id));
                     (failure.machine_id, why)
-                })
+                }))
+                .chain(
+                    down_with_full_disk
+                        .into_iter()
+                        .map(|id| (id, ployz_core::Unheard::DiskFull)),
+                )
                 .collect(),
             containers: (live.successes.into_iter())
                 .flat_map(|success| success.value)

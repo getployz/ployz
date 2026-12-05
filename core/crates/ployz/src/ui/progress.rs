@@ -1287,11 +1287,19 @@ fn observation_detail(warning: &DeployWarning) -> Option<(MachineId, String)> {
         Some((*machine_id, format!("{kind}s: {message}")))
     } else if let DeployWarning::ObservationOmitted {
         machine_id,
-        gap: Some(_),
+        gap: Some(gap),
         ..
     } = warning
     {
-        Some((*machine_id, "observed Down by this Entry".into()))
+        let detail = match gap.reason {
+            ployz_core::ObservationGapReason::DiskFull => {
+                "down because its disk is full. Free space there and it comes back on its own"
+            }
+            ployz_core::ObservationGapReason::Failed
+            | ployz_core::ObservationGapReason::Down
+            | ployz_core::ObservationGapReason::Unrecognized => "observed Down by this Entry",
+        };
+        Some((*machine_id, detail.into()))
     } else {
         None
     }
