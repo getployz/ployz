@@ -16,9 +16,9 @@ use super::{
 use crate::{
     dataset_layout::DatasetLayout,
     volume_copy::{
-        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorHold, MirrorHoldRequest, MirrorHoldsRequest,
-        MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest, MirrorStarted,
-        MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
+        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorBatonRequest, MirrorHold, MirrorHoldRequest,
+        MirrorHoldsRequest, MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest,
+        MirrorStarted, MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
     },
 };
 
@@ -62,6 +62,13 @@ pub(super) async fn land(
     Json(request): Json<ployz_core::baton::Landing>,
 ) -> Json<std::result::Result<(), RpcError>> {
     Json(storage.mirror_land(&request).await)
+}
+
+pub(super) async fn baton(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorBatonRequest>,
+) -> Json<std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError>> {
+    Json(storage.mirror_baton(&request.name).await)
 }
 
 pub(super) async fn usage(
@@ -237,6 +244,9 @@ impl VolumeStorage {
                 scope.name
             )));
         }
+        if let Some(stamp) = &request.stamp {
+            self.keep_stamp(&parent, stamp).await?;
+        }
         let Some(upto) = &request.upto else {
             return self.seen(&scope, &parent).await;
         };
@@ -367,6 +377,54 @@ impl VolumeStorage {
         self.zfs(&["inherit", "mountpoint", &root]).await?;
         self.zfs(&["set", "readonly=off", &root]).await?;
         Ok(())
+    }
+
+    async fn stamp_here(&self, parent: &str) -> Result<Option<ployz_core::baton::StampedBaton>> {
+        Ok(self
+            .marks(parent)
+            .local(Mark::MirrorBaton)
+            .await?
+            .and_then(|kept| serde_json::from_str(&kept).ok()))
+    }
+
+    async fn keep_stamp(
+        &self,
+        parent: &str,
+        stamp: &ployz_core::baton::StampedBaton,
+    ) -> std::result::Result<(), RpcError> {
+        if !replaces(self.stamp_here(parent).await?.as_ref(), stamp) {
+            return Ok(());
+        }
+        let value = serde_json::to_string(stamp)
+            .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
+        self.marks(parent)
+            .apply(&[Write::Set(Mark::MirrorBaton, value)])
+            .await?;
+        Ok(())
+    }
+
+    async fn mirror_baton(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError> {
+        let Some(scope) = self.scope(wire).await? else {
+            return Ok(None);
+        };
+        if scope.slot().is_none() {
+            return Ok(None);
+        }
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
+        let Some(stamped) = self.stamp_here(&parent).await? else {
+            return Ok(None);
+        };
+        let newest = match VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name) {
+            Some(fs) => {
+                let fs = fs.name.clone();
+                self.newest_snapshot(&fs).await?
+            }
+            None => None,
+        };
+        Ok(Some(ployz_core::baton::MirroredBaton { newest, stamped }))
     }
 
     async fn lagging(
@@ -630,5 +688,54 @@ impl VolumeStorage {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether `stamp` replaces the stamp `kept` on a slot: never with a lower number for the
+/// same birth, so a replayed older pull can't roll the slot's record back.
+fn replaces(
+    kept: Option<&ployz_core::baton::StampedBaton>,
+    stamp: &ployz_core::baton::StampedBaton,
+) -> bool {
+    kept.is_none_or(|kept| {
+        kept.baton.birth != stamp.baton.birth || kept.baton.number <= stamp.baton.number
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{
+        BirthNonce, DockerVolumeName, MachineId, Namespace, SlotId,
+        authority::Timestamp,
+        baton::{MirrorBaton, Number, ServiceBirth, StampedBaton},
+    };
+
+    use super::replaces;
+
+    fn stamp(nonce: u8, number: u64) -> StampedBaton {
+        StampedBaton {
+            baton: MirrorBaton {
+                home: MachineId::parse("a".repeat(32)).unwrap(),
+                volume: DockerVolumeName::parse("app_vol-data").unwrap(),
+                slot: SlotId::new(9),
+                birth: ServiceBirth {
+                    namespace: Namespace::parse("app").unwrap(),
+                    made_at: Timestamp::from_millis(1).unwrap(),
+                    nonce: BirthNonce::from_bytes([nonce; 16]),
+                },
+                number: Number(number),
+                skipped: Vec::new(),
+                passed: None,
+            },
+            mac: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_replayed_older_pull_never_lowers_a_slots_baton_number() {
+        assert!(!replaces(Some(&stamp(4, 7)), &stamp(4, 6)));
+        assert!(replaces(Some(&stamp(4, 7)), &stamp(4, 8)));
+        assert!(replaces(Some(&stamp(4, 7)), &stamp(5, 1)));
+        assert!(replaces(None, &stamp(4, 1)));
     }
 }

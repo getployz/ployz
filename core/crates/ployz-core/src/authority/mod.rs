@@ -11,6 +11,7 @@
 pub mod admission;
 pub mod birth;
 pub mod canonical;
+pub mod confirmation;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
@@ -23,6 +24,7 @@ pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;
 pub mod refusal;
+pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -41,6 +43,10 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
+pub use confirmation::{
+    ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
+    ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,
+};
 pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
@@ -62,6 +68,7 @@ pub use private_access::{
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind};
 pub use refusal::{AuthorityRefusal, MismatchField};
+pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,

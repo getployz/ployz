@@ -1452,6 +1452,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             &error,
             &Gate::new(ployz_core::KEY_STEP_CAPABILITY),
         )),
+        LocalMachineError::ConfirmationRefused(_) | LocalMachineError::RetireRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::BATON_HAND_CAPABILITY),
+        )),
         LocalMachineError::CopyRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,
             &error,

@@ -25,6 +25,7 @@ pub(crate) mod dns;
 pub mod drain;
 pub mod enrollment;
 pub mod env;
+pub mod failover;
 pub(crate) mod failure;
 mod first_key_line;
 mod global_catch_up;

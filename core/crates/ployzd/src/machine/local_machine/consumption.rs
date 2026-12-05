@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS copies (
     place TEXT PRIMARY KEY,
     digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS confirmations (
+    digest TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
@@ -1148,6 +1151,49 @@ impl ConsumptionLog {
                             params![key, digest],
                         )?;
                         Commit(())
+                    }
+                })
+            })
+        })
+        .await?
+    }
+
+    /// Take the confirmation whose step has `digest`, verified at the floored clock in
+    /// `window`. Answers whether it was taken here before: one taken before is answered
+    /// again whatever its window, so a resend finishes what it began; one not taken yet is
+    /// taken only while its window holds.
+    ///
+    /// # Errors
+    /// Returns [`Error::ConfirmationRefused`] for a confirmation past its window that was
+    /// never taken here, and [`Error::ApprovalRecord`] when the record cannot be read or
+    /// written.
+    pub(crate) async fn take_confirmation(
+        &self,
+        digest: ployz_core::authority::StepDigest,
+        window: ployz_core::authority::ConfirmationWindow,
+    ) -> Result<bool, Error> {
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let digest = json(&digest)?;
+                let taken = tx
+                    .query_row(
+                        "SELECT 1 FROM confirmations WHERE digest = ?1",
+                        [&digest],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                Ok(match (taken, window) {
+                    (true, _) => Commit(true),
+                    (false, ployz_core::authority::ConfirmationWindow::Closed) => {
+                        Refuse(Error::ConfirmationRefused(AuthorityRefusal::Expired))
+                    }
+                    (false, ployz_core::authority::ConfirmationWindow::Open) => {
+                        tx.execute(
+                            "INSERT INTO confirmations (digest) VALUES (?1)",
+                            params![digest],
+                        )?;
+                        Commit(false)
                     }
                 })
             })

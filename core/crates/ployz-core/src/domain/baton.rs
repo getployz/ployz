@@ -246,6 +246,13 @@ pub struct Confirmation<I: Ids> {
     pub branch: I::Branch,
     pub target: I::Machine,
     pub skipped: Skipped<I>,
+    /// Holders earlier confirmations went past, which the new holder keeps listing.
+    #[serde(default)]
+    pub before: Vec<Skipped<I>>,
+    /// The Server a running move was handing `skipped`'s copy to, which may hold the
+    /// number after it.
+    #[serde(default)]
+    pub handing_to: Option<Skipped<I>>,
     pub volumes: Vec<Mount<I>>,
 }
 
@@ -272,7 +279,7 @@ pub enum Fresh {
 /// One stateful Service's life, which its Baton records are kept by. It names no Service
 /// and no Server, so a rename or a move keeps it; a Service removed and made again is
 /// another.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceBirth {
     pub namespace: crate::Namespace,
@@ -353,6 +360,18 @@ pub enum BatonAsk {
         receipt: BatonReceipt,
         lands: Vec<Landing>,
     },
+    /// To a confirmation's target: take on the branch the confirmation begins, past the
+    /// holder it names, then land each Volume it names from its Mirror here. A resend
+    /// answers what the first did.
+    Confirm {
+        step: Box<crate::authority::Signed<crate::authority::ConfirmationStep>>,
+    },
+    /// To a Server a confirmation went past: pass the Baton number of the birth a person's
+    /// signed Retire names to nobody. Whatever runs on its Volumes stops, and they stay
+    /// here read-only, Not in use.
+    Retire {
+        step: Box<crate::authority::Signed<crate::authority::RetireStep>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -371,16 +390,74 @@ pub struct Landing {
 pub enum BatonHanded {
     Passed { receipt: BatonReceipt },
     Taken { number: Number },
+    Retired { number: Number },
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BatonStatusRequest {}
+pub struct BatonStatusRequest {
+    /// Volumes whose Mirror here to answer with the Baton its last pull stamped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<crate::DockerVolumeName>,
+}
 
 /// Every Baton record this Machine keeps, one per Service birth.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BatonStatus {
     pub batons: Vec<KeptBaton>,
+    /// Each Mirror the request asked about that is here and was stamped.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<MirroredBaton>,
+}
+
+/// The Baton a Volume's own Server held for it when it last asked its Mirror to pull, as
+/// the pull stamps it on the slot. A Server past a holder that can't answer reads the
+/// Service birth and the last number from it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorBaton {
+    /// The Volume's own Server.
+    pub home: crate::MachineId,
+    /// The Volume the Mirror copies.
+    pub volume: crate::DockerVolumeName,
+    pub slot: crate::SlotId,
+    pub birth: ServiceBirth,
+    pub number: Number,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<Skipped<MachineIds>>,
+    /// Where `home` passed `number`, once it did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed: Option<To<MachineIds>>,
+}
+
+/// A [`MirrorBaton`] as its home MACs it, with a key derived from the Cluster's Sealing
+/// Key, which only the Cluster's Servers hold.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StampedBaton {
+    pub baton: MirrorBaton,
+    /// HMAC-SHA256, 64 lowercase hex digits.
+    pub mac: String,
+}
+
+impl StampedBaton {
+    /// What the MAC covers.
+    ///
+    /// # Errors
+    /// The stamp doesn't serialize.
+    pub fn input(baton: &MirrorBaton) -> Result<Vec<u8>, serde_json::Error> {
+        let mut input = crate::separation::BATON_STAMP.to_vec();
+        input.extend(serde_json::to_vec(baton)?);
+        Ok(input)
+    }
+}
+
+/// A Mirror slot on this Server and the Baton its last pull stamped, its MAC checked.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MirroredBaton {
+    /// The newest whole point the slot holds.
+    pub newest: Option<crate::Snapshot>,
+    pub stamped: StampedBaton,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
