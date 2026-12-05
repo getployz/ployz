@@ -907,11 +907,9 @@ fn deployment_follow_watches_a_running_deployment_without_starting_it_again() {
     assert_eq!(result(&output).get("status"), Some(&json!("applied")));
 }
 
-/// A commit pushed to the repository a Service builds from.
 const PUSHED: &str = "4444444444444444444444444444444444444444";
 
-/// `view` as a push of [`PUSHED`] started it.
-fn pushed(number: u32, status: DeploymentStatus) -> DeploymentView {
+fn view_pushed(number: u32, status: DeploymentStatus) -> DeploymentView {
     let mut view = view(number, status);
     view.deployment.push = Some(
         serde_json::from_value(json!({ "repository_id": 11, "branch": "main", "head": PUSHED }))
@@ -923,13 +921,13 @@ fn pushed(number: u32, status: DeploymentStatus) -> DeploymentView {
 #[test]
 fn deployment_follow_commit_waits_for_the_deployment_its_push_starts_and_follows_it() {
     let root = tempfile::tempdir().unwrap();
-    let started = pushed(7, DeploymentStatus::Running);
+    let started = view_pushed(7, DeploymentStatus::Running);
     let Run { output, .. } = cli_run(
         vec![
             listed(&view(6, DeploymentStatus::Applied)),
             listed(&started),
             read(&started),
-            read(&pushed(7, DeploymentStatus::Applied)),
+            read(&view_pushed(7, DeploymentStatus::Applied)),
         ],
         root.path(),
         &[

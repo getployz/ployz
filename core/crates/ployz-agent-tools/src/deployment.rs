@@ -304,7 +304,7 @@ impl Tool for DeploymentShow {
             }
             let commit = CommitSha::parse(commit)
                 .map_err(|_| Refusal::invalid("Expected the commit's full SHA", "commit"))?;
-            return pushed(cx, scope, &commit, self.wait_seconds);
+            return show_by_commit(cx, scope, &commit, self.wait_seconds);
         }
         let (query, view) = find(cx, scope, self.deployment)?;
         let view = cx.follow(
@@ -336,14 +336,12 @@ impl Tool for DeploymentShow {
     }
 }
 
-/// Whether `deployment` may still run or deploy: in flight, or held for CI that hasn't failed.
-fn unsettled(deployment: &DeploymentSummary) -> bool {
+fn may_still_deploy(deployment: &DeploymentSummary) -> bool {
     deployment.in_flight
         || (deployment.status == DeploymentStatus::WaitingForCi
             && deployment.ci != Some(CiVerdict::Failed))
 }
 
-/// The newest Deployment on `page` that a push of `commit` started.
 fn started_by(
     cx: &mut Cx<'_>,
     page: &DeploymentsView,
@@ -365,9 +363,7 @@ fn started_by(
         .transpose()
 }
 
-/// `deployment_show` by `commit`: wait within `wait_seconds` for a push of it to start a
-/// Deployment among the Environment's newest, then follow that one to its end.
-fn pushed(
+fn show_by_commit(
     cx: &mut Cx<'_>,
     environment: EnvironmentRef,
     commit: &CommitSha,
@@ -385,7 +381,7 @@ fn pushed(
         found,
         |found| match found {
             None => store(&listed).map(Some),
-            Some(view) if unsettled(&view.deployment) => store(&DeploymentQuery {
+            Some(view) if may_still_deploy(&view.deployment) => store(&DeploymentQuery {
                 id: view.deployment.id.clone(),
             })
             .map(Some),
@@ -421,7 +417,7 @@ fn pushed(
         if view.deployment.in_flight {
             object.insert("progress".into(), progress(&view));
         }
-        if unsettled(&view.deployment) {
+        if may_still_deploy(&view.deployment) {
             object.insert("next".into(), json!([again]));
         } else if let Some(calls) = diagnose(&view, cx) {
             object.insert("next".into(), json!(calls));

@@ -2502,7 +2502,7 @@ pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
     let matches = leaf_matches(root);
     let store = store(root)?;
     let view = match matches.get_one::<String>("commit") {
-        Some(commit) => pushed(matches, &store, commit)?,
+        Some(commit) => wait_for_push_deployment(matches, &store, commit)?,
         None => {
             let given = required(matches, "id")?;
             if let Ok(number) = given.trim_start_matches('#').parse::<u64>() {
@@ -2528,15 +2528,14 @@ pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
     .finish(out.answer())
 }
 
-/// How long `deployment follow --commit` waits for a push of the commit to start a
-/// Deployment.
 const PUSH_START_WAIT: Duration = Duration::from_secs(300);
-/// How often `deployment follow --commit` looks for it meanwhile.
 const PUSH_POLL: Duration = Duration::from_secs(2);
 
-/// The newest Deployment a push of `commit` started here, read once it no longer waits
-/// for CI.
-fn pushed(matches: &ArgMatches, store: &Store, commit: &str) -> Result<DeploymentView, Error> {
+fn wait_for_push_deployment(
+    matches: &ArgMatches,
+    store: &Store,
+    commit: &str,
+) -> Result<DeploymentView, Error> {
     let commit = ployz_store::CommitSha::parse(commit.to_ascii_lowercase()).map_err(|_| {
         Error::usage("Expected the commit's full SHA, as `git rev-parse HEAD` prints it")
     })?;
