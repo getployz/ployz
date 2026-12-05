@@ -58,6 +58,8 @@ pub enum StepKind {
     /// A [`super::ConfirmationStep`]. One-shot: a Server takes it first only inside the
     /// bundle's window, and answers a resend after.
     Confirmation,
+    /// A [`super::RetireStep`]. One-shot: only inside the bundle's window.
+    Retire,
 }
 
 /// One step of a proposal: its place in the order, what it runs, and the digest of the

@@ -42,6 +42,11 @@ pub struct ConfirmationStep {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
     pub before: Vec<SkippedHolder>,
+    /// The Server a move that was running when this was drafted was handing `skipped`'s
+    /// copy to, which may hold the number after it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handing_to: Option<SkippedHolder>,
     /// The Server that starts the Service.
     pub target: MachineId,
     pub volumes: Vec<ConfirmedVolume>,
@@ -120,6 +125,9 @@ pub struct ConfirmationTerms {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
     pub before: Vec<SkippedHolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub handing_to: Option<SkippedHolder>,
     pub target: MachineId,
     pub volumes: Vec<ConfirmedVolume>,
     pub operation: OperationId,
@@ -155,6 +163,7 @@ impl ConfirmationStep {
             birth: terms.birth.clone(),
             skipped: terms.skipped.clone(),
             before: terms.before.clone(),
+            handing_to: terms.handing_to.clone(),
             target: terms.target,
             volumes: terms.volumes.clone(),
         };
@@ -200,6 +209,7 @@ impl ConfirmationStep {
             target: self.target,
             skipped: skipped(&self.skipped),
             before: self.before.iter().map(skipped).collect(),
+            handing_to: self.handing_to.as_ref().map(skipped),
             volumes: self
                 .volumes
                 .iter()
@@ -272,7 +282,9 @@ pub fn verify(
             .skip(at + 1)
             .all(|other| other.name != volume.name && other.origin != volume.origin)
     });
-    let past = std::iter::once(&body.skipped).chain(&body.before);
+    let past = std::iter::once(&body.skipped)
+        .chain(&body.before)
+        .chain(&body.handing_to);
     first_mismatch([
         (MismatchField::Cluster, body.cluster == cluster),
         (MismatchField::ThisMachine, body.target == facts.machine),

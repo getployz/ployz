@@ -53,7 +53,7 @@ impl LocalMachine {
             }
             BatonAsk::Take { receipt, lands } => self.hand_take(&key, receipt, lands).await,
             BatonAsk::Confirm { step } => self.hand_confirm(&key, &step).await,
-            BatonAsk::Retire { birth, number } => self.hand_retire(&birth, number).await,
+            BatonAsk::Retire { step } => self.hand_retire(&step).await,
         }
     }
 
