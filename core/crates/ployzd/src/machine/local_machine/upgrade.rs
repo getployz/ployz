@@ -87,19 +87,19 @@ impl LocalMachine {
             .collect();
         services.sort();
         services.dedup();
-        let named: Vec<String> = services
+        let names: Vec<String> = services
             .iter()
-            .map(|service| format!("{} ({})", service.name, service.namespace))
+            .map(|service| service.name.to_string())
             .collect();
-        let starts: std::collections::BTreeSet<String> = services
+        let starts: Vec<String> = services
             .iter()
-            .map(|service| format!("`ployz service start {}`", service.name))
+            .map(|service| format!("`ployz service start {service}`"))
             .collect();
         let error = format!(
-            "{named} did not start again after the upgrade: {cause}. Run {starts}",
-            named = named.join(", "),
+            "{names} did not start again after the upgrade: {cause}. Run {starts}",
+            names = names.join(", "),
             cause = first.error,
-            starts = starts.into_iter().collect::<Vec<_>>().join(", "),
+            starts = starts.join(", "),
         );
         Ok(crate::installer::upgrade::record_services_down(
             self.owner.data_dir(),
