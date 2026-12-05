@@ -465,11 +465,20 @@ impl ResolvedServiceMountGraph {
     }
 }
 
-// Linux destination keys are lexical: no filesystem or symlink resolution.
 fn admit_target(
     raw: &str,
     destinations: &mut BTreeSet<crate::ContainerPath>,
 ) -> Result<crate::ContainerPath, ServiceSpecGraphError> {
+    let target = clean_target(raw).ok_or(ServiceSpecGraphError::RootMountTarget)?;
+    if !destinations.insert(target.clone()) {
+        return Err(ServiceSpecGraphError::DuplicateMountTarget { target });
+    }
+    Ok(target)
+}
+
+/// `raw` as Docker keys a mount destination, `None` for the root.
+// Linux destination keys are lexical: no filesystem or symlink resolution.
+pub(crate) fn clean_target(raw: &str) -> Option<crate::ContainerPath> {
     let mut parts = Vec::new();
     for part in raw.split('/') {
         match part {
@@ -481,14 +490,12 @@ fn admit_target(
         }
     }
     if parts.is_empty() {
-        return Err(ServiceSpecGraphError::RootMountTarget);
+        return None;
     }
-    let target = crate::ContainerPath::parse(format!("/{}", parts.join("/")))
-        .expect("canonical target is absolute");
-    if !destinations.insert(target.clone()) {
-        return Err(ServiceSpecGraphError::DuplicateMountTarget { target });
-    }
-    Ok(target)
+    Some(
+        crate::ContainerPath::parse(format!("/{}", parts.join("/")))
+            .expect("canonical target is absolute"),
+    )
 }
 
 #[cfg(test)]

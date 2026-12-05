@@ -913,7 +913,7 @@ impl LocalMachine {
                     .prepare_preview_image(namespace, resolved_spec, (admitted.pin(), login))
                     .await?;
                 if let Some(image) = &admitted.preview_image {
-                    image.admit(namespace, resolved_spec)?;
+                    image.tmpfs_mounts(namespace, resolved_spec)?;
                 }
                 Some(admitted)
             }
@@ -986,7 +986,7 @@ impl Checked {
                                 image: resolved_spec.container.image.clone(),
                             })
                         })?
-                        .admit(namespace, resolved_spec)?;
+                        .tmpfs_mounts(namespace, resolved_spec)?;
                 }
                 (resolved_spec, versions, rule)
             }

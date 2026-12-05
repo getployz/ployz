@@ -215,7 +215,6 @@ const CALLS: &[Call] = &[
     call("logs", &["logs", "web"]),
     call("server logs", &["server", "logs"]),
     call("exec", &["exec", "web", "--", "true"]),
-    call("up", &["up"]),
 ];
 
 const SHOWS_JSON: &[&str] = &["schema"];

@@ -398,10 +398,6 @@ Ployz Cloud builds your code from GitHub. Connect a repository and turn on autom
 and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container
 image instead, set it on the service and run `ployz deploy`.
 
-Without Ployz Cloud, `ployz up` deploys the directory you run it in. The first time, it creates a
-project named after the directory and adds a service. In a Git checkout it uploads only the files
-Git keeps, so `.env` and other ignored files stay behind.
-
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github disconnect <login>` disconnects one from this organization only.
 
@@ -793,6 +789,14 @@ that one. If nothing is ahead of it, the CLI says no server has started it yet a
 If the CLI stops following, run `ployz deployment follow 37` to resume watching
 Deployment #37 without starting another deployment. Use `ployz deployment show 37`
 if you only want its current status.
+
+After a `git push`, `ployz deployment follow --commit $(git rev-parse HEAD)` waits for the
+deployment that push starts, then follows it like `ployz deploy`. A push held by
+[Wait for CI](../deploy/github.md#wait-for-ci) waits until its checks pass, and stops if one
+fails or they're still pending 30 minutes after it first sees the hold. If no matching deployment
+appears within 5 minutes, it
+stops with the usual reasons: no automatic deploy covers the branch or **Auto-deploy** is off,
+the push changed no watch path, or the deploy waits for a person's approval. Check `ployz deployment ls` to see what did run.
 
 `ployz deploy` prints **Live** when the last new copy is in rotation and listed by the
 proxies and the Store has recorded the switch. A start-first replacement keeps its
