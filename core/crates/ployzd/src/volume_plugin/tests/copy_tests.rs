@@ -568,8 +568,6 @@ async fn the_writer_route_promotes_a_pulled_slot() {
     server.abort();
 }
 
-/// A root a Writer promote made of a copy is Arrived. One an earlier Ployz promoted, with a
-/// generation but no `ployz:arrived`, is not, so its Service starts after the upgrade.
 #[tokio::test]
 async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
     let test = test_dir();

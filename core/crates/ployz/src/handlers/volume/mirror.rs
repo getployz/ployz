@@ -202,14 +202,12 @@ pub(super) fn add(
     )
 }
 
-/// A Mirror a Server just started, and what its first pull says.
 pub(crate) struct Started {
     target: MachineId,
     pub(crate) slot: SlotId,
     mirror: Option<VolumeMirror>,
 }
 
-/// Start a Mirror of `docker` on `to` and its first pull.
 async fn start(
     servers: &Servers,
     volume: &ployz_store::VolumeName,
@@ -349,7 +347,6 @@ pub(in crate::handlers) fn list(
 pub struct Places {
     /// The Server that writes it; none while no Server says it does.
     pub(in crate::handlers) server: Option<String>,
-    /// That Server's id, as a signed removal names it.
     pub(in crate::handlers) machine: Option<MachineId>,
     pub(in crate::handlers) in_use: Option<String>,
     pub(in crate::handlers) usage: Option<VolumeUsage>,
@@ -362,7 +359,6 @@ pub struct Places {
     pub(in crate::handlers) handed_to: Option<HandedTo>,
 }
 
-/// The Server a Volume was handed to, and whether it answers.
 #[derive(Debug, Serialize, ts_rs::TS)]
 pub struct HandedTo {
     pub(in crate::handlers) server: String,
@@ -375,7 +371,6 @@ pub struct Placed {
     /// `VOLUME-SERVER`, as `volume mirror rm` takes it.
     pub(in crate::handlers) mirror: String,
     pub(in crate::handlers) server: String,
-    /// The Mirror's Server's id, as a signed removal names it.
     pub(in crate::handlers) machine: MachineId,
     pub(in crate::handlers) slot: SlotId,
     /// When the newest point the Mirror holds was taken; writes after it are only on the
@@ -615,8 +610,6 @@ pub(crate) async fn places(
     places
 }
 
-/// The Server a read-only root among `seen` was handed to, as its Server's Baton record
-/// says.
 async fn handed_to<'a>(
     client: &crate::connect::Client,
     roots: impl Iterator<Item = (&'a Seen, &'a DockerVolumeName)>,

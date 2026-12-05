@@ -1,7 +1,3 @@
-//! Beside them: the first Deploy's genesis take and start, resent and landing late; the
-//! old move promoting C's Mirror slot into its writer outside the Baton, then a first
-//! start there;
-
 use std::fmt::Write as _;
 
 use ployz_core::baton::{
@@ -74,8 +70,6 @@ struct Host {
     newest: Option<Point>,
     landed: bool,
     slot: Option<Point>,
-    /// The root carries `ployz:arrived`: a Writer promote of a copy made it, outside a
-    /// hand-over and a Copy step.
     arrived: bool,
     running: bool,
     routed: bool,
@@ -114,7 +108,6 @@ struct State {
     late: Option<(Server, Request)>,
     late_kept: bool,
     genesis: u8,
-    /// The old move's steps on C still to come: promote the slot, genesis take, start.
     promoted: u8,
     confirmation: Option<Confirmation<Mesh>>,
     r3: u8,
@@ -180,7 +173,6 @@ enum Action {
     StartR2 { goal: Goal, beside: bool },
     LateRequest,
     LateGenesis,
-    /// The old move: promote C's slot into its writer, then a genesis take and a start.
     OldMove,
     Write(Server),
     Away(Server),
@@ -195,13 +187,10 @@ enum Mutation {
     TakeAnyReceipt,
     ConfirmationAnyTarget,
     SecondSuccessor,
-    /// The runner goes back after the new copy was In, and the Server takes the pass.
     BackAfterIn,
-    /// The Server takes a back pass after the new copy was In.
     ServerBackAfterIn,
     DropSkipped,
     GenesisAgain,
-    /// A genesis is admitted on a Volume whose data arrived outside a hand-over.
     GenesisOnArrived,
 }
 
@@ -210,7 +199,6 @@ enum Scenario {
     Move,
     TwoRunners,
     Away,
-    /// R1's move, the first Deploy's genesis landing late, and the old move to C.
     LateGenesis,
 }
 
@@ -274,9 +262,6 @@ impl BatonMesh {
             return take(receipt);
         }
         let held = state.held(holder)?;
-        // Deploy again first brings home a Baton an ended run passed on, unless its copy was
-        // In; a move to a Server whose slot already became a Volume needs a new Mirror
-        // first, so the old copy starts.
         let ended_run = state
             .passed(Server::A)
             .is_some_and(|passed| passed.run != run);
@@ -300,7 +285,6 @@ impl BatonMesh {
             let host = state.host(holder);
             return (target == Server::A && !host.routed).then_some((holder, Request::In));
         }
-        // Any run hands on a stopped copy's number, and passes back whatever started.
         let hands_on = holder != target;
         let back = hands_on && target == Server::A;
         let owned =
@@ -319,7 +303,6 @@ impl BatonMesh {
             return pass(holder, held.number, To::Itself, None);
         }
         if holder != Server::A {
-            // The way back: A's Volume at the point A's pass named, as it landed here.
             let point = state
                 .passed(Server::A)
                 .and_then(|passed| passed.volumes.first())
@@ -411,7 +394,6 @@ impl BatonMesh {
 
     fn pass(self, state: &mut State, server: Server, pass: &Pass<Mesh>) {
         state.passes += 1;
-        // A Server passes nothing back from a copy that went In, whichever run asks.
         let back = server != Server::A && pass.to == To::Machine(Server::A);
         if back
             && state.host(server).served
@@ -1048,8 +1030,6 @@ mod tests {
         breaks(mutated(Scenario::Move, Mutation::BackAfterIn), NOTHING_LOST);
     }
 
-    /// A dead run's go-back, landing after Deploy again set the new copy In, loses the
-    /// write it took.
     #[test]
     fn a_server_passes_nothing_back_once_in() {
         breaks(
@@ -1071,7 +1051,6 @@ mod tests {
         );
     }
 
-    /// The old move's first start on C's promoted slot runs a second copy beside A's.
     #[test]
     fn no_genesis_on_data_that_arrived_outside_a_hand_over() {
         breaks(

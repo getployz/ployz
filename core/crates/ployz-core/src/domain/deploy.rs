@@ -430,7 +430,6 @@ impl DeployIntent {
         self
     }
 
-    /// The staged moves this Deploy carries out.
     #[must_use]
     pub fn with_moves(mut self, moves: BTreeMap<DockerVolumeName, VolumeMove>) -> Self {
         self.moves = moves;
@@ -748,7 +747,6 @@ pub struct ReplacementOperation {
 }
 
 impl ReplacementOperation {
-    /// The Server the old Container runs on.
     #[must_use]
     pub fn old_machine(&self) -> MachineId {
         self.hand_over
@@ -760,15 +758,12 @@ impl ReplacementOperation {
 /// A stateful Service's move to the Server of its Mirror, stop-first.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct HandOver {
-    /// The Server the old Container runs on and the old Volume is written on.
     pub from: MachineId,
     /// The old Volume, which stays there Not in use.
     pub old_volume: DockerVolumeName,
-    /// The new Volume, which the Mirror lands as.
     pub new_volume: DockerVolumeName,
     /// The longest gap the move may estimate before it stops the old Container.
     pub max_downtime_secs: u32,
-    /// Keep a Mirror of the new Volume on the old Server once the move is done.
     pub keep_mirror: bool,
     /// The new copy's Volumes, prepared on `machine_id` once the new Volume landed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -776,10 +771,8 @@ pub struct HandOver {
     pub prepare: Option<crate::ServiceStorageSpec>,
 }
 
-/// A staged move of a stateful Service's data Volume to another Server.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct VolumeMove {
-    /// The Volume whose data moves.
     pub from: DockerVolumeName,
     pub to: MachineId,
     pub max_downtime_secs: u32,
@@ -1260,7 +1253,6 @@ pub enum DeployWarning {
     /// estimate the move went on, and whether a Mirror of its new Volume is starting.
     Moved {
         service: ServiceName,
-        /// The new Server, by name.
         to: String,
         down_ms: u64,
         estimated_ms: u64,
@@ -1273,9 +1265,7 @@ pub enum DeployWarning {
     /// The new copy's Volume stays on the new Server, not in use.
     WentBack {
         service: ServiceName,
-        /// The old Server, by name, serving again.
         on: String,
-        /// The new Server, by name, keeping the new copy's Volume.
         left_on: String,
         volume: String,
         /// What the new copy wrote after the move; none when its Server didn't say.
@@ -1706,7 +1696,6 @@ pub enum MachineAction {
     PullImage,
     ListContainers,
     ReadRoutes,
-    /// A step of a stateful Service's move between Servers.
     MoveVolume,
 }
 

@@ -1168,9 +1168,7 @@ pub enum PlanError {
         /// The Machine holding the Volume's writer.
         machine: MachineName,
     },
-    /// A stateful Service's Deploy adds or drops one of its data Volumes. Its Baton swaps one
-    /// data Volume for another, but never changes how many, so a Server would refuse the start
-    /// after the old copy stopped.
+    /// A stateful Service's Deploy adds or drops one of its data Volumes.
     #[error(
         "{service} keeps its data on {running} volume{} and this deploy mounts {wanted}. A stateful service can swap a volume for another, but not add or drop one yet. Nothing changed.",
         if *running == 1 { "" } else { "s" }
@@ -1180,7 +1178,6 @@ pub enum PlanError {
         running: usize,
         wanted: usize,
     },
-    /// A staged move of a stateful Service that a move can't carry out.
     #[error("{service} can't move to {to}: {why}. Nothing changed.")]
     CannotMove {
         service: ServiceName,

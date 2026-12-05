@@ -8,15 +8,17 @@ use std::time::Duration;
 /// What the stop, the landing and the start add to the last pull's time.
 pub const OVERHEAD: Duration = Duration::from_secs(5);
 
-/// What the catch-up does after the pulls it timed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Catch {
-    /// Pull again.
     Pull,
     /// Pull once more, then stop the old copy and move.
-    Go { estimated: Duration },
+    Go {
+        estimated: Duration,
+    },
     /// Change nothing and fail the Deploy.
-    Refuse { estimated: Duration },
+    Refuse {
+        estimated: Duration,
+    },
 }
 
 /// The next step after `pulls`, oldest first, against `budget`.

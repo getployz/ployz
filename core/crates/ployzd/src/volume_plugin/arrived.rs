@@ -1,8 +1,3 @@
-//! Whether a Volume's writer root holds data a Writer promote of a copy put here, outside a
-//! hand-over and a Copy step: a Baton's first start refuses such a root, so a stateful
-//! Service starts only on data a hand-over, a recorded restore or its own first Create put
-//! here.
-
 use axum::{Json, extract::State};
 use ployz_core::RpcError;
 

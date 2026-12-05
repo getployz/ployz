@@ -1,12 +1,3 @@
-//! A stateful Service's move to the Server of its Mirror. Before anything changes, the
-//! runner pulls the Mirror until its estimate of the gap fits the move's downtime budget,
-//! or fails the Deploy. Then it stops the old copy, pulls until the Volume's newest point
-//! has landed, passes the Baton to the new Server with a receipt, takes it there, lands the
-//! Mirror as the new Volume and starts the new copy. Until the new copy serves, a failure
-//! goes back: the new Server passes the Baton back, the old Server takes it, and the old
-//! copy starts again on its own data. A run that died partway is brought back the same way
-//! by the next one.
-
 use std::time::{Duration, Instant};
 
 use ployz_core::baton::{
@@ -27,10 +18,8 @@ use super::{OperationFailure, Ran, Shared, machine_error, remove_by_id};
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 
-/// How often the runner asks how a pull is going.
 const POLL: Duration = Duration::from_millis(500);
 
-/// A move's catch-up, done before anything changed.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct CaughtUp {
     pub(super) slot: SlotId,
@@ -175,7 +164,6 @@ impl Pulled {
     }
 }
 
-/// One pull of the Mirror, until the Volume's newest point has landed on it.
 async fn pull<C: MachineOperations>(
     client: &C,
     hand_over: &HandOver,
@@ -223,7 +211,6 @@ async fn pull<C: MachineOperations>(
     }
 }
 
-/// The Baton's point for `volume` in the Held record `machine_id` keeps, and its number.
 async fn record_of<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,
@@ -259,14 +246,12 @@ fn origin_of(
         .and_then(|birth| VolumeOrigin::of(birth).ok())
 }
 
-/// What the move did past the old copy's stop, for the way back.
 struct Handed {
     point: SnapshotGuid,
     old: VolumeOrigin,
     new: VolumeOrigin,
 }
 
-/// The move itself, from the old copy's stop to the new copy's start.
 #[expect(
     clippy::too_many_arguments,
     reason = "the replacement's inputs, as `replace_stop_first` takes them, and the hand-over"
@@ -304,7 +289,6 @@ pub(super) async fn replace<C: MachineOperations>(
         return Err(refuse(format!("{service} has no copy left to move from")));
     };
     let slot = caught_up.slot;
-    // One more pull right before the gap, so the final one carries little.
     if let Err(error) = pull(client, hand_over, (to, slot), cancellation).await {
         return Err(Unstarted::before(error.into_execution(&service, &to_name)).into());
     }
@@ -425,16 +409,11 @@ pub(super) async fn replace<C: MachineOperations>(
 }
 
 enum Carry {
-    /// Nothing left the old Server: the old copy starts again there.
     Before(ExecutionError),
-    /// The Baton passed to the new Server: the way back passes it back first.
     Handed(Handed, ExecutionError),
-    /// The old Server didn't say whether it passed the Baton on.
     Lost(ExecutionError),
 }
 
-/// After the stop: the point fixed, pulled, passed on with a receipt, taken and landed on
-/// the new Server, and the new copy's Volumes prepared there.
 async fn carry<C: MachineOperations>(
     client: &C,
     (operation, hand_over): (&ReplacementOperation, &HandOver),
@@ -538,7 +517,6 @@ async fn carry<C: MachineOperations>(
     Ok(handed)
 }
 
-/// What the new copy wrote to its Volume on `to` after the move landed it, as `to` says.
 async fn written<C: MachineOperations>(
     client: &C,
     to: MachineId,
@@ -561,8 +539,6 @@ async fn written<C: MachineOperations>(
     }
 }
 
-/// The way back once the Baton passed on: the new Server takes it if it hasn't, passes it
-/// back naming the old Volume at its point, and the old Server takes it.
 async fn go_back<C: MachineOperations>(
     client: &C,
     operation: &ReplacementOperation,
@@ -739,7 +715,6 @@ pub(super) async fn bring_home<C: MachineOperations>(
     Ok(())
 }
 
-/// The receipt the old Server made, which a resent pass answers again.
 async fn given<C: MachineOperations>(
     client: &C,
     (hand_over, to): (&HandOver, MachineId),
@@ -776,8 +751,6 @@ async fn given<C: MachineOperations>(
     }
 }
 
-/// A Mirror of the new Volume on the old Server, once the move is done. A failure only
-/// leaves the new Volume without one.
 async fn keep_mirror<C: MachineOperations>(
     client: &C,
     operation: &ReplacementOperation,

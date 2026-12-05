@@ -1284,7 +1284,6 @@ struct Shared<'a> {
     stop_first: StopFirstSteps<'a>,
     started: Started,
     asked: asked::AskedOnce,
-    /// Each move's catch-up, by its task.
     caught_up: std::sync::Mutex<BTreeMap<usize, hand_over::CaughtUp>>,
 }
 

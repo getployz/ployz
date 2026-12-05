@@ -470,7 +470,6 @@ pub(super) struct Unstarted {
 }
 
 impl Unstarted {
-    /// A failure before any new Container was made.
     pub(super) const fn before(error: ExecutionError) -> Self {
         Self {
             error,

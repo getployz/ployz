@@ -162,7 +162,6 @@ pub struct PlacesQuery {
     pub moved_from: Option<ployz_core::DockerVolumeName>,
 }
 
-/// The slot of a Mirror a Server just started.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct MirrorAdded {
     pub slot: ployz_core::SlotId,

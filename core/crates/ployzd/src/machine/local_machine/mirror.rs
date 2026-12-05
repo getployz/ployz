@@ -55,12 +55,6 @@ enum Answer {
 }
 
 impl LocalMachine {
-    /// Admit a stop or forget of a Mirror: always for a Full caller, and for an Operator
-    /// only with a person's approval naming this Machine at that end of that Mirror.
-    ///
-    /// # Errors
-    /// Returns [`Error::MirrorStopRefused`] for an Operator's removal its approval doesn't
-    /// admit.
     async fn admit_mirror_stop(
         &self,
         approval: Option<&Signed<MirrorStopStep>>,

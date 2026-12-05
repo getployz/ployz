@@ -2777,8 +2777,6 @@ fn mounts_of(store: &ConfigStore, who: &Actor, name: &str) -> Vec<Mount> {
         .mounts
 }
 
-/// A restore mounts its new Volume where the old one was, and a Deploy that would start on
-/// it before the restore lands ends at its claim, before anything stops.
 #[test]
 fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
     let (store, who) = shop();
@@ -2838,7 +2836,6 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
     );
 }
 
-/// A restore kept as new leaves every mount where it was, so a Deploy runs as before.
 #[test]
 fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
     let (store, who) = shop();
