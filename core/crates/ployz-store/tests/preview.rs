@@ -401,6 +401,12 @@ fn a_preview_rule_is_kept_only_when_it_fits_its_plan() {
         error.message
     };
 
+    let message = refused(SetPrPlan {
+        preview_rule: Some(rule(&store, &who, (2, "production"))),
+        ..plan("production")
+    });
+    assert!(message.contains("default Environment"), "{message}");
+
     // A Copy of staging stands alone, so it may be a start-from too.
     store
         .write(

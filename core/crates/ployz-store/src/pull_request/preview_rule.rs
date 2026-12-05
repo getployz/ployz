@@ -90,6 +90,12 @@ pub(crate) fn view(
         },
     )?;
     let id = &parent.summary.id;
+    if super::preview::production(tx, id)? {
+        return Err(error::invalid(
+            super::preview::PRODUCTION,
+            json!({ "start_from": q.start_from }),
+        ));
+    }
     if crate::pr_environment::of(tx, id)?.is_some() {
         return Err(error::invalid(
             "Previews never start from a preview",

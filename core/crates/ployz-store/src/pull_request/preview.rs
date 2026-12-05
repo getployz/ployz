@@ -156,6 +156,17 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
     Ok(())
 }
 
+pub(super) const PRODUCTION: &str = "Previews never start from the Project's default Environment";
+
+pub(super) fn production(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<bool, RpcError> {
+    Ok(!tx
+        .query(
+            "SELECT id FROM config_project WHERE default_environment_id = ?1",
+            &[environment.as_str().into()],
+        )?
+        .is_empty())
+}
+
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -183,6 +194,9 @@ pub(super) fn fit(
         return refuse(
             "The preview rule's Parent isn't the Environment previews start from: sign it again",
         );
+    }
+    if production(tx, parent)? {
+        return refuse(PRODUCTION);
     }
     if crate::pr_environment::of(tx, parent)?.is_some() {
         return refuse("Previews never start from a preview");
