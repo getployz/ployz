@@ -130,7 +130,7 @@ fn stage_move(
                 storage: view.volume.volume.storage,
                 mounts: Vec::new(),
                 shared_writes: false,
-                storage_locked: true,
+                storage_locked: false,
                 restored_from: Some(ployz_core::config::RestoredFrom {
                     volume: view.volume.volume.id.to_string(),
                     at,
