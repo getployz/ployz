@@ -507,7 +507,9 @@ fn reviewed(
     let held = Held::of(
         &APP,
         containers,
-        unanswered.iter().map(|name| (*name).to_owned()).collect(),
+        (unanswered.iter())
+            .map(|name| ((*name).to_owned(), ployz_core::Unheard::NoAnswer))
+            .collect(),
     );
     let before = BTreeMap::from([(spec.name.clone(), before)]);
     let mounts = Mounts {

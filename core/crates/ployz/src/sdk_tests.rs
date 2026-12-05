@@ -297,7 +297,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::CopiesUnknown {
             name: "app_data".into(),
             machine: machine(),
-            unread: crate::deploy::Unread::Silent,
+            unread: crate::deploy::Unread::Unheard(ployz_core::Unheard::NoAnswer),
         },
         PlanError::VolumeHolderUnknown {
             name: "app_data".into(),

@@ -560,22 +560,23 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
-    /// Whether `machine` answered a read of this snapshot that Docker isn't running on it.
-    pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
-        matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
-            || (self.container_failures.iter())
-                .chain(&self.volume_snapshot.machine_failures)
-                .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
-    }
-
-    /// Whether the router couldn't dial `machine`'s ployzd on a read of this snapshot,
-    /// while its WireGuard link was not known to be down.
-    pub(crate) fn daemon_silent_on(&self, machine: &MachineId) -> bool {
-        let undialed = matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.undialed())
-            || (self.container_failures.iter())
-                .chain(&self.volume_snapshot.machine_failures)
-                .any(|failure| failure.machine_id == *machine && failure.error.undialed());
-        undialed && !dead_links(&self.machines, None).iter().any(|link| link.machine == *machine)
+    /// Why `machine` went unheard on a read of this snapshot, or `None` when every read of
+    /// it came back.
+    pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
+        let link_down = dead_links(&self.machines, None)
+            .iter()
+            .any(|link| link.machine == *machine);
+        let storage = match self.storage_capacity.get(machine) {
+            Some(Err(error)) => Some(error),
+            Some(Ok(_)) | None => None,
+        };
+        let failures = (self.container_failures.iter())
+            .chain(&self.volume_snapshot.machine_failures)
+            .filter(|failure| failure.machine_id == *machine)
+            .map(|failure| &failure.error);
+        (storage.into_iter().chain(failures))
+            .map(|error| ployz_core::Unheard::of(error, link_down))
+            .max()
     }
 
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
@@ -1429,32 +1430,28 @@ impl fmt::Display for MachineNames<'_> {
 /// Why a Deploy could not read a Machine's storage.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unread {
-    /// The Machine did not answer.
-    Silent,
+    /// The Machine's reads didn't come back, for the reason given.
+    Unheard(ployz_core::Unheard),
     /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
     /// holds.
     PoolMissing,
-    /// The Machine answered that Docker isn't running on it.
-    DockerDown,
-    /// The Machine's ployzd didn't take the connection.
-    DaemonSilent,
 }
 
 impl Unread {
     fn copies_unknown(self, name: &str, machine: &MachineName) -> String {
         match self {
-            Self::Silent => format!(
+            Self::Unheard(ployz_core::Unheard::NoAnswer) => format!(
                 "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
             ),
             Self::PoolMissing => format!(
                 "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
                 reconnect_disk_advice(machine)
             ),
-            Self::DockerDown => format!(
+            Self::Unheard(ployz_core::Unheard::DockerDown) => format!(
                 "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_DOCKER
             ),
-            Self::DaemonSilent => format!(
+            Self::Unheard(ployz_core::Unheard::DaemonSilent) => format!(
                 "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_PLOYZD
             ),

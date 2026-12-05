@@ -266,19 +266,13 @@ pub(in crate::handlers) fn sign(
     );
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
-        let (docker_down, unanswered): (Vec<_>, Vec<_>) = unanswered(&enforcing, evidence, listing)
-            .into_iter()
-            .partition(|(id, _)| listing.docker_down.contains(id));
-        let (daemon_silent, unanswered): (Vec<_>, Vec<_>) = (unanswered.into_iter())
-            .partition(|(id, _)| listing.daemon_silent.contains(id));
-        let names = |servers: Vec<(&MachineId, String)>| {
-            servers.into_iter().map(|(_, name)| name).collect()
-        };
-        Some(
-            Held::of(&namespace, &listing.containers, names(unanswered))
-                .with_docker_down(names(docker_down))
-                .with_daemon_silent(names(daemon_silent)),
-        )
+        let unheard = (unanswered(&enforcing, evidence, listing).into_iter())
+            .map(|(id, name)| {
+                let why = listing.unheard.get(id).copied();
+                (name, why.unwrap_or(ployz_core::Unheard::NoAnswer))
+            })
+            .collect();
+        Some(Held::of(&namespace, &listing.containers, unheard))
     });
     let mounts = Mounts {
         namespace: &namespace,
@@ -1360,8 +1354,8 @@ struct Evidence {
 struct Listing {
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
-    docker_down: BTreeSet<MachineId>,
-    daemon_silent: BTreeSet<MachineId>,
+    /// Why each Server whose listing failed went unheard.
+    unheard: BTreeMap<MachineId, ployz_core::Unheard>,
     containers: Vec<ContainerObservation>,
 }
 
@@ -1406,13 +1400,12 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
                 .collect(),
-            docker_down: (live.failures.iter())
-                .filter(|failure| failure.error.is_docker_down())
-                .map(|failure| failure.machine_id)
-                .collect(),
-            daemon_silent: (live.failures.iter())
-                .filter(|failure| failure.error.undialed() && !unlinked.contains(&failure.machine_id))
-                .map(|failure| failure.machine_id)
+            unheard: (live.failures.iter())
+                .map(|failure| {
+                    let link_down = unlinked.contains(&failure.machine_id);
+                    let why = ployz_core::Unheard::of(&failure.error, link_down);
+                    (failure.machine_id, why)
+                })
                 .collect(),
             containers: (live.successes.into_iter())
                 .flat_map(|success| success.value)

@@ -1,6 +1,7 @@
 //! A Volume's birth as the approver's client mints it, and the line a person reads for
 //! each mount before signing.
 
+use crate::Unheard;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -244,22 +245,24 @@ pub struct Held {
 
 /// The Servers whose listing is missing, by name and by why.
 #[derive(Clone, Debug, Default)]
-pub struct Unlisted {
-    /// Each Server that failed or didn't answer.
-    unanswered: Vec<String>,
-    docker_down: Vec<String>,
-    daemon_silent: Vec<String>,
-}
+pub struct Unlisted(Vec<(String, Unheard)>);
 
 impl Unlisted {
     fn is_empty(&self) -> bool {
-        self.unanswered.is_empty() && self.docker_down.is_empty() && self.daemon_silent.is_empty()
+        self.0.is_empty()
+    }
+
+    fn named(&self, why: Unheard) -> Vec<&str> {
+        (self.0.iter())
+            .filter(|(_, unheard)| *unheard == why)
+            .map(|(name, _)| name.as_str())
+            .collect()
     }
 
     fn shown(&self) -> Shown {
-        missing(&self.unanswered)
-            .and(stopped(&self.docker_down))
-            .and(silent(&self.daemon_silent))
+        missing(&self.named(Unheard::NoAnswer))
+            .and(stopped(&self.named(Unheard::DockerDown)))
+            .and(silent(&self.named(Unheard::DaemonSilent)))
     }
 }
 
@@ -278,42 +281,31 @@ pub struct HeldContainer {
 }
 
 impl Held {
-    /// The Service Containers of `namespace` among `containers`, with the Servers in
-    /// `unanswered` that failed or didn't answer.
+    /// The Service Containers of `namespace` among `containers`, with each Server whose
+    /// listing is missing and why.
     #[must_use]
     pub fn of(
         namespace: &Namespace,
         containers: &[ContainerObservation],
-        unanswered: Vec<String>,
+        unheard: Vec<(String, Unheard)>,
     ) -> Self {
-        Self::relayed(HeldContainer::listed(namespace, containers), unanswered)
+        Self {
+            containers: HeldContainer::listed(namespace, containers),
+            unlisted: Unlisted(unheard),
+        }
     }
 
     /// The evidence [`HeldContainer::listed`] made, with the Servers in `unanswered`.
     #[must_use]
-    pub const fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
+    pub fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
         Self {
             containers,
-            unlisted: Unlisted {
-                unanswered,
-                docker_down: Vec::new(),
-                daemon_silent: Vec::new(),
-            },
+            unlisted: Unlisted(
+                (unanswered.into_iter())
+                    .map(|name| (name, Unheard::NoAnswer))
+                    .collect(),
+            ),
         }
-    }
-
-    /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
-    #[must_use]
-    pub fn with_docker_down(mut self, docker_down: Vec<String>) -> Self {
-        self.unlisted.docker_down = docker_down;
-        self
-    }
-
-    /// `self` with the Servers in `daemon_silent` whose ployzd didn't take the connection.
-    #[must_use]
-    pub fn with_daemon_silent(mut self, daemon_silent: Vec<String>) -> Self {
-        self.unlisted.daemon_silent = daemon_silent;
-        self
     }
 
     /// A Container that mounts `mounted`'s data, a running one when any runs.
@@ -851,7 +843,7 @@ fn unseen(held: Option<&Held>) -> Shown {
     }
 }
 
-fn stopped(names: &[String]) -> Shown {
+fn stopped(names: &[&str]) -> Shown {
     match names {
         [] => Shown::default(),
         names => Shown::words("; Docker isn't running on ")
@@ -861,7 +853,7 @@ fn stopped(names: &[String]) -> Shown {
     }
 }
 
-fn silent(names: &[String]) -> Shown {
+fn silent(names: &[&str]) -> Shown {
     match names {
         [] => Shown::default(),
         names => Shown::words("; ")
@@ -875,7 +867,7 @@ fn silent(names: &[String]) -> Shown {
 
 /// `; no answer from web-2. Try again when it answers, or remove it with `ployz server rm``,
 /// or nothing when every Server answered.
-fn missing(unanswered: &[String]) -> Shown {
+fn missing(unanswered: &[&str]) -> Shown {
     match unanswered {
         [] => Shown::default(),
         names => Shown::words("; no answer from ")

@@ -477,6 +477,33 @@ pub const START_DOCKER: &str = "sudo systemctl start docker";
 
 pub const START_PLOYZD: &str = "sudo systemctl start ployz.socket ployz";
 
+/// Why a Server's answer is missing, as the advice for it names it. A later variant says
+/// more, so the greatest of a Server's reasons is the one to name.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
+pub enum Unheard {
+    /// It didn't answer, for no reason it told.
+    NoAnswer,
+    /// Its ployzd didn't take the connection while its link was up.
+    DaemonSilent,
+    /// It answered that Docker isn't running.
+    DockerDown,
+}
+
+impl Unheard {
+    /// Why `error` left a Server unheard, with `link_down` when its WireGuard link is known
+    /// to be down.
+    #[must_use]
+    pub fn of(error: &RpcError, link_down: bool) -> Self {
+        if error.is_docker_down() {
+            Self::DockerDown
+        } else if error.undialed() && !link_down {
+            Self::DaemonSilent
+        } else {
+            Self::NoAnswer
+        }
+    }
+}
+
 /// [`caused_status`] as `Unavailable`, marked [`TARGET_UNANSWERED_KEY`].
 #[cfg(not(target_arch = "wasm32"))]
 #[must_use]
