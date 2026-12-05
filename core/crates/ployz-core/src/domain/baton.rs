@@ -488,3 +488,43 @@ pub struct MirrorCopying {
     pub sent: u64,
     pub total: Option<u64>,
 }
+
+/// List the snapshots a person can roll back or restore from, of a Volume this Server writes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct ListSnapshotsRequest {
+    pub name: crate::DockerVolumeName,
+}
+
+/// A Volume's snapshots on the Server that writes it, newest first.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct VolumeSnapshots {
+    pub snapshots: Vec<ListedSnapshot>,
+}
+
+/// One snapshot of a Volume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct ListedSnapshot {
+    /// The part after `@`, as `volume rollback` takes it.
+    pub snapshot: String,
+    pub guid: crate::SnapshotGuid,
+    pub kind: SnapshotKind,
+    pub created_unix_seconds: i64,
+    /// What deleting it would free.
+    #[ts(type = "number")]
+    pub used_bytes: u64,
+}
+
+/// Why a snapshot was taken.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotKind {
+    /// Once an hour, when the Volume was written since its newest.
+    Hourly,
+    /// When its Service stopped for a Deploy or a move.
+    BeforeDeploy,
+    /// Asked for by its Service before a Deploy started new Containers.
+    Asked,
+    /// A person's.
+    Manual,
+}

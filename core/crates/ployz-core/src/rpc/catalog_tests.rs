@@ -351,6 +351,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "ListSnapshots",
+        "list_snapshots",
+        "ployz.volume.snapshot.list.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "RollbackVolume",
         "rollback_volume",
         "ployz.volume.rollback.v1",
