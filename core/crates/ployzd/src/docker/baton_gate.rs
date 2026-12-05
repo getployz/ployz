@@ -1,11 +1,3 @@
-//! The Baton's start gate, observe only. Before Docker starts a Container that mounts a
-//! Volume a Baton record here names, this logs what the gate would decide, and refuses
-//! nothing.
-//!
-//! No start names a Baton number yet, so each reads as this Machine's own restart: the gate
-//! would admit only the Service Container the Held record names. The check beside a
-//! running holder is left to [`super::holder`], which already refuses one.
-
 use ployz_core::{
     ContainerId, ContainerKind, DockerVolumeName, MountOrigins, VolumeOrigin,
     baton::{KeptBaton, Kind, MachineIds, Mount, Record},
@@ -87,8 +79,6 @@ pub(super) async fn observe(specs: &MachineSpecStore, container: ContainerId, me
     }
 }
 
-/// The Volumes `record` names: those it holds, or the successor's, which are the same
-/// Volumes on another Machine.
 fn mounts(record: &Record<MachineIds>) -> &[Mount<MachineIds>] {
     match record {
         Record::Held(held) => &held.volumes,

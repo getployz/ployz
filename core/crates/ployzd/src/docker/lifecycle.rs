@@ -232,7 +232,6 @@ impl Lifecycle {
         Ok(self.specs.clear_floors().await?)
     }
 
-    /// Every Baton record this Machine keeps.
     pub async fn batons(&self) -> Result<Vec<ployz_core::baton::KeptBaton>, Error> {
         Ok(self.specs.batons().await?)
     }
