@@ -1256,8 +1256,56 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
+/// What SQLite prints when a write found no room on its disk.
+const SQLITE_FULL: &str = "database or disk is full";
+
+/// `error` as this Server's full disk, naming the fullest directory the failed write
+/// could have gone to, when what it printed says it ran out of room.
+fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
+    if let LocalMachineError::Docker(
+        crate::docker::Error::DiskFull { .. }
+        | crate::docker::Error::ImagePull(_)
+        | crate::docker::Error::PeerPull(_),
+    ) = error
+    {
+        return None;
+    }
+    let printed = ployz_core::error_chain::inline(error);
+    let layout = ployz_core::MachineLayout::production();
+    let dirs = if printed.contains(SQLITE_FULL) {
+        vec![layout.data_dir()]
+    } else if printed.contains(crate::docker::OUT_OF_SPACE) {
+        vec![
+            std::path::Path::new(crate::docker::CONTAINERD_ROOT),
+            std::path::Path::new("/var/lib/docker"),
+            layout.data_dir(),
+        ]
+    } else {
+        return None;
+    };
+    let (dir, free_bytes) = dirs
+        .into_iter()
+        .filter_map(|dir| {
+            let free_bytes = dir
+                .ancestors()
+                .find_map(|on| crate::host_capacity::filesystem_space(on).ok())?
+                .1;
+            Some((dir, free_bytes))
+        })
+        .min_by_key(|(_, free_bytes)| *free_bytes)?;
+    Some(
+        RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
+            docker_root: dir.display().to_string(),
+            free_bytes,
+        }),
+    )
+}
+
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
+    if let Some(full) = disk_full(&error) {
+        return Ok(full);
+    }
     match error {
         // A source that fails the call outright has no details to mark.
         LocalMachineError::Departing { server, source } => {

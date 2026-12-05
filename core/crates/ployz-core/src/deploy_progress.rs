@@ -158,6 +158,8 @@ pub enum FailedAt {
     Stop,
     Remove,
     Volume,
+    /// The Server's disk was full, whichever step ran out of room.
+    DiskFull,
     /// Sent by a newer Ployz than this one.
     #[serde(other)]
     Unrecognized,
@@ -178,6 +180,9 @@ impl FailedAt {
             | None => None,
         };
         match error {
+            ExecutionError::Machine { error, .. } if error.disk_full().is_some() => {
+                Some(Self::DiskFull)
+            }
             ExecutionError::Machine { action, error } => {
                 stalled_at(error).or_else(|| match action {
                     MachineAction::PrepareVolumes | MachineAction::RemoveVolume => {
@@ -621,14 +626,14 @@ impl Failure {
                 },
                 crate::error_chain::causes(error),
             ),
-            ExecutionError::Machine {
-                action: MachineAction::PullImage,
-                error,
-            } if let Some(full) = error.disk_full() => (
-                match machine {
-                    Some(id) => full.on(&server_of(&id.to_string(), operations)),
-                    None => full.to_string(),
-                },
+            ExecutionError::Machine { error, .. } if let Some(full) = error.disk_full() => (
+                format!(
+                    "{}. Free space there, then deploy again",
+                    match machine {
+                        Some(id) => full.on(&server_of(&id.to_string(), operations)),
+                        None => full.to_string(),
+                    }
+                ),
                 crate::error_chain::causes(error),
             ),
             ExecutionError::Machine {

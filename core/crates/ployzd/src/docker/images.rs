@@ -30,7 +30,7 @@ const HOLD_SECONDS: i64 = 60 * 60;
 /// Below this free share of the Docker root, keep only [`KEEP_UNDER_PRESSURE`].
 const PRESSURE_FREE_PERCENT: u64 = 20;
 /// ENOSPC, as Docker words it.
-const OUT_OF_SPACE: &str = "no space left on device";
+pub(crate) const OUT_OF_SPACE: &str = "no space left on device";
 /// The steps in which containerd writes a pulled layer to disk.
 const LAYER_WRITES: [&str; 3] = [
     "failed to extract layer",

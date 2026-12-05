@@ -1,6 +1,6 @@
 //! Tests for the Machine RPC boundary.
 
-use super::{MachineService, store_error, withhold_opened};
+use super::{MachineService, local_failure, store_error, withhold_opened};
 use crate::machine::local_machine::names_content;
 use crate::machine::{LocalMachineStore, RecordOwner, StoreError};
 use crate::progress::Answered as _;
@@ -7881,4 +7881,26 @@ mod cluster_doors {
         task.abort();
         std::fs::remove_dir_all(dir).ok();
     }
+}
+
+/// SQLite running out of room in the machine database names this Server's full disk, so a
+/// deploy says to free space there rather than printing SQLite's error code.
+#[test]
+fn a_machine_database_out_of_room_answers_as_the_full_disk() {
+    let full =
+        rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_FULL), None);
+    let error = crate::machine::LocalMachineError::Docker(crate::docker::Error::SpecStore(
+        crate::docker::SpecStoreError::Sqlite(full),
+    ));
+    let answered = local_failure(error).expect("a full disk answers the call");
+    let disk = answered
+        .disk_full()
+        .expect("the answer names the full disk");
+    assert_eq!(
+        disk.docker_root,
+        ployz_core::MachineLayout::production()
+            .data_dir()
+            .display()
+            .to_string()
+    );
 }
