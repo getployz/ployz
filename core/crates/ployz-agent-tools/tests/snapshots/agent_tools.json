@@ -833,6 +833,19 @@
                 "title": "Root directory",
                 "type": "string"
               },
+              "snapshotBeforeStart": {
+                "description": "Services whose Volumes a Deploy snapshots before this one's new replicas start.",
+                "examples": [
+                  [
+                    "db"
+                  ]
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "title": "Snapshot before start",
+                "type": "array"
+              },
               "startCommand": {
                 "description": "Overrides the image's command. Unset runs the image's own.",
                 "examples": [
@@ -974,6 +987,7 @@
                     "repository",
                     "restartPolicy",
                     "rootDir",
+                    "snapshotBeforeStart",
                     "startCommand",
                     "stopGracePeriod",
                     "stopSignal",

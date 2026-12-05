@@ -110,7 +110,7 @@ impl Compared {
 }
 /// In the order a Service's rows list them, but for managed hostnames, which list
 /// after its routes.
-const COMPARED: [Compared; 16] = [
+const COMPARED: [Compared; 17] = [
     Compared::of(ServiceSetting::PreDeployCommand),
     Compared::of(ServiceSetting::StartCommand),
     Compared::of(ServiceSetting::Healthcheck),
@@ -119,6 +119,7 @@ const COMPARED: [Compared; 16] = [
     Compared::of(ServiceSetting::UpdateOrder),
     Compared::of(ServiceSetting::StopSignal),
     Compared::of(ServiceSetting::StopGracePeriod),
+    Compared::of(ServiceSetting::SnapshotBeforeStart),
     Compared::of(ServiceSetting::Replicas),
     Compared::of(ServiceSetting::Placement),
     Compared::of(ServiceSetting::CpuLimit),
@@ -741,6 +742,7 @@ fn service_changes(
         update_order: _,
         stop_signal: _,
         stop_grace_period: _,
+        snapshot_before_start: _,
         replicas: _,
         placement: _,
         cpu_limit: _,
@@ -2758,6 +2760,7 @@ mod tests {
                 update_order: None,
                 stop_signal: None,
                 stop_grace_period: None,
+                snapshot_before_start: Vec::new(),
                 replicas: Replicas::Count(1),
                 placement: None,
                 cpu_limit: None,

@@ -65,6 +65,7 @@ pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
 /// A snapshot of a Volume's writer root taken when named and absent, its filesystem
 /// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
+pub const ROLLBACK_ROUTE: &str = "Ployz.Volume.Rollback";
 /// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
 /// then every Volume's snapshots pruned as the Pool's room calls for.
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
@@ -178,6 +179,21 @@ pub struct SnapshotTakeRequest {
     /// Points a Baton record names, which pruning never lets go.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keep: Vec<SnapshotGuid>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RollbackRequest {
+    pub name: DockerVolumeName,
+    /// The part after `@`.
+    pub snapshot: String,
+}
+
+/// The rolled-back root's newest snapshot, the chosen one, and the Trash entry the data
+/// it replaced went to; none when a rollback run again found that already done.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct RolledBack {
+    pub point: SnapshotGuid,
+    pub trash: Option<ployz_core::TrashId>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]

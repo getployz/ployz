@@ -1759,6 +1759,17 @@ impl CopyLifecycle for Scripted {
 }
 
 impl DeployOperations for Scripted {
+    async fn snapshot_volume(
+        &self,
+        _machine_id: &MachineId,
+        _request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        Err(RpcError::new(
+            ployz_core::RpcErrorCode::Unsupported,
+            "no snapshot in this script",
+        ))
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,

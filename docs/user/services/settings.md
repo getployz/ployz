@@ -325,6 +325,20 @@ Both apply from the next deploy. Replicas started before these settings existed 
 signal and 10 seconds until a deploy replaces them for another reason, or you change either one
 from its default.
 
+### Snapshot before start
+
+Services in this environment whose volumes a deploy snapshots before this service's first new
+replica, or its pre-deploy command, starts. Name the database an app migrates, so a bad
+migration can be undone from the snapshot. None by default.
+
+```sh
+ployz set api.snapshotBeforeStart=db
+```
+
+Each snapshot is named after the deployment and the service that asked for it, and the volume's
+server keeps the last 10. If one can't be taken, the deployment warns and goes on. See
+[Snapshots](volumes.md#snapshots).
+
 ## Storage
 
 Shown for a database without a volume. **No volume** warns that data is lost on redeploy.

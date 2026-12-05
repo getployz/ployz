@@ -475,6 +475,8 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
       // Only a Deploy with no_prune keeps it, so this one did.
       case "not_in_store":
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;
+      case "snapshot_missed":
+        return `${name ?? found.service} started without a snapshot of ${found.of} first: ${found.reason.replace(/\.$/, "")}`;
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":
         return "This deployment has a warning this version of Ployz Cloud can't show";

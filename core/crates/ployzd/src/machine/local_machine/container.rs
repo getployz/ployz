@@ -1141,11 +1141,15 @@ impl LocalMachine {
         force: bool,
     ) -> Result<VolumeRemoved, Error> {
         self.finish_mutation(move |local| async move {
+            let origin = local.root_origin(&name).await;
             local
                 .docker()?
                 .volumes()
                 .remove_volume(&name, force)
                 .await?;
+            if let Some(origin) = origin {
+                local.retire_deleted(origin).await;
+            }
             Ok(VolumeRemoved {})
         })
         .await
@@ -1182,7 +1186,11 @@ impl LocalMachine {
                 .with_details(serde_json::json!({ "reason": "volume_unreadable" }))
                 .into()),
                 VolumeDelete::Delete => {
+                    let origin = local.root_origin(&name).await;
                     volumes.remove_volume(&name, force).await?;
+                    if let Some(origin) = origin {
+                        local.retire_deleted(origin).await;
+                    }
                     Ok(VolumeRemoved {})
                 }
             }

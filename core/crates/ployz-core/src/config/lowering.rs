@@ -485,6 +485,7 @@ fn lower_snapshot(
         update: UpdateConfig {
             order: config.update_order.map(Into::into),
             monitor_millis: None,
+            snapshot_before_start: config.snapshot_before_start.clone(),
         },
     };
     spec.container.stop_signal = stop_signal
