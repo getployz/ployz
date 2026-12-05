@@ -22,7 +22,6 @@ pub struct MirrorAsk {
     pub upto: Option<SnapshotName>,
 }
 
-/// The URL on which a Mirror's Server at `address` answers [`MirrorAsk`].
 #[must_use]
 pub fn mirror_url(address: ManagementAddress, port: u16) -> String {
     format!("http://[{}]:{port}{MIRROR_PATH}", address.0)

@@ -61,7 +61,7 @@ impl Lifecycle {
     }
 
     /// Whether its Volume's storage refused `container_id`'s last start, whatever its restart
-    /// policy: the Baton's supervisor starts a governed Container Docker's policy never would.
+    /// policy.
     pub(crate) async fn storage_refused(
         &self,
         container_id: &ContainerId,

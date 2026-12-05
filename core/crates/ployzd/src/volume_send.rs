@@ -56,11 +56,8 @@ pub struct Sending {
     pub total: Option<u64>,
 }
 
-/// The sends in flight by Volume and the peer reading them. This process serves one send
-/// port, so one registry holds them all.
 static SENDS: Mutex<BTreeMap<(String, IpAddr), Sending>> = Mutex::new(BTreeMap::new());
 
-/// How far the send of `name` to `peer` has got, while one is in flight.
 pub fn sending(name: &DockerVolumeName, peer: IpAddr) -> Option<Sending> {
     SENDS
         .lock()
@@ -69,7 +66,6 @@ pub fn sending(name: &DockerVolumeName, peer: IpAddr) -> Option<Sending> {
         .copied()
 }
 
-/// A send's entry in [`SENDS`], gone when its body is.
 struct Counted((String, IpAddr));
 
 impl Counted {
@@ -207,7 +203,6 @@ async fn send<R: Recipients>(
         .unwrap_or_else(IntoResponse::into_response)
 }
 
-/// A Volume's Server asking this Server's slot of it what it holds, or to pull a point.
 async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Request) -> Response {
     if request.method() != axum::http::Method::POST {
         return StatusCode::METHOD_NOT_ALLOWED.into_response();
@@ -526,7 +521,6 @@ async fn stream_args(
     Ok(args)
 }
 
-/// What ZFS estimates a send with `args` writes, when it can say.
 async fn estimate(programs: &Programs, args: &[String]) -> Option<u64> {
     let output = Command::new(&programs.zfs)
         .args(["send", "-nP"])

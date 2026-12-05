@@ -576,7 +576,6 @@ impl VolumeStorage {
         self.pull_into(scope, request, fetched).await
     }
 
-    /// [`Self::copy_pull`] inside `scope`, with the bound already `fetched` from the writer.
     pub(super) async fn pull_into(
         &self,
         scope: Scope,

@@ -1,12 +1,3 @@
-//! Mirrors without Ployz Cloud. The Server that holds a Mirror owns its slot: a start makes
-//! it once per request id, marked with that request and the address of the Server that
-//! writes the Volume; only that Server may ask the slot to pull, and a stop sends the slot
-//! to the Trash, where a late start with the same request finds it and answers "stopped".
-//!
-//! The Volume's own Server owns the points: a ZFS hold per Mirror, tagged with the slot id
-//! and the Mirror's Server, pins the point the Mirror landed and the one it is pulling.
-//! Those holds are that Server's list of Mirrors.
-
 use std::collections::BTreeMap;
 
 use axum::{Json, extract::State};
@@ -165,8 +156,6 @@ impl VolumeStorage {
         })
     }
 
-    /// Whether a dataset other than the live slot `parent` carries `request`: the slot it
-    /// started, stopped and now in the Trash.
     async fn started_elsewhere(&self, scope: &Scope, parent: &str, request: &str) -> Result<bool> {
         let output = self
             .zfs(&[
@@ -187,7 +176,6 @@ impl VolumeStorage {
             .any(|(dataset, value)| value == request && dataset != parent))
     }
 
-    /// The slot of `wire` when it still has id `slot`.
     async fn mirror_scope(
         &self,
         wire: &DockerVolumeName,
@@ -274,7 +262,6 @@ impl VolumeStorage {
         self.seen(&scope, &parent).await
     }
 
-    /// Marks the slot as lagging behind the point it holds now, for `failure`.
     async fn lagging(
         &self,
         scope: &Scope,
@@ -359,7 +346,6 @@ impl VolumeStorage {
         })
     }
 
-    /// The writer root of `wire` on this Server.
     async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
         let scope = self.scope(wire).await?.ok_or_else(|| {
             RpcError::from(PluginError::from(
@@ -482,7 +468,6 @@ impl VolumeStorage {
         Ok(found)
     }
 
-    /// Every hold on `snapshots` of `dataset`, as the snapshot and the hold's tag.
     async fn holds_on(
         &self,
         dataset: &str,
