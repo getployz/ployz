@@ -5,7 +5,11 @@ import type { RestoreTerms } from "./restore";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
-import { addMirrorServerFn, readEnvironmentPlacesServerFn, readSnapshotsServerFn, removeMirrorServerFn, runRestoreServerFn, takeSnapshotServerFn } from "./volumes.functions";
+import { approvedRetire } from "./retire";
+import {
+  addMirrorServerFn, readEnvironmentPlacesServerFn, readFailoverChoicesServerFn, readSnapshotsServerFn, removeMirrorServerFn, retireOldCopyServerFn,
+  runRestoreServerFn, takeSnapshotServerFn,
+} from "./volumes.functions";
 
 const placesKey = (organizationSlug: string, environment: EnvironmentRef) => ["volume-places", organizationSlug, environment.project, environment.environment] as const;
 const snapshotsKey = (organizationSlug: string, volumeId: string) => ["volume-snapshots", organizationSlug, volumeId] as const;
@@ -24,6 +28,23 @@ export const snapshotsQuery = (organizationSlug: string, environment: Environmen
   staleTime: 30_000,
 });
 
+/** Read only while a Volume's writer is down, so the way out names the Mirror the Engine would start from. */
+export const failoverChoicesQuery = (organizationSlug: string, environment: EnvironmentRef, volumeId: string) => queryOptions({
+  queryKey: ["volume-failover-choices", organizationSlug, volumeId] as const,
+  queryFn: () => readFailoverChoicesServerFn({ data: { organizationSlug, environment, volumeId } }),
+  staleTime: 10_000,
+  refetchInterval: 15_000,
+});
+
+/** Retire an old copy a deploy found on a Server it went past, under the person's passkey approval of exactly that one. */
+export function useRetireOldCopy(organizationSlug: string) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (old: Parameters<typeof approvedRetire>[2]) =>
+      retireOldCopyServerFn({ data: { organizationSlug, approval: await approvedRetire(queryClient, organizationSlug, old) } }),
+  });
+}
+
 export function useVolumeActions(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
   const settled = () => Promise.all([
@@ -40,7 +61,7 @@ export function useVolumeActions(organizationSlug: string, environment: Environm
         if (read?.kind !== "read" || read.namespace === null || home === null) throw new Error("Waiting for your servers.");
         const approval = await approvedMirrorRemoval(queryClient, organizationSlug,
           { namespace: read.namespace, volumeMachine: home, volume: dockerVolumeName(read.namespace, volumeId), mirror });
-        return removeMirrorServerFn({ data: { ...data, server: mirror.server, approval } });
+        return removeMirrorServerFn({ data: { ...data, server: mirror.machine, approval } });
       },
       onSettled: settled,
     }),

@@ -84,7 +84,7 @@ export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMi
       <DropdownMenuContent align="start">
         <DropdownMenuGroup>
         <DropdownMenuLabel>Mirror {volumeName} on</DropdownMenuLabel>
-        {offered.map((server) => <DropdownMenuItem key={server.id} disabled={server.offline} onClick={() => run(addMirror.run(server.name))}>
+        {offered.map((server) => <DropdownMenuItem key={server.id} disabled={server.offline} onClick={() => run(addMirror.run(server.id))}>
           {server.name}{server.offline ? <span className="ml-auto text-muted-foreground">Offline</span> : null}
         </DropdownMenuItem>)}
         </DropdownMenuGroup>

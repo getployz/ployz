@@ -1,9 +1,11 @@
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import type { Places } from "@ployz/sdk";
+import type { EnvironmentRef, Places } from "@ployz/sdk";
 import { notYet } from "#/modules/volumes/engine";
+import { failoverChoicesQuery } from "#/modules/volumes/volumes.queries";
 import { lossTime } from "#/utils/relative-time";
 
 /**
@@ -12,7 +14,10 @@ import { lossTime } from "#/utils/relative-time";
  * had already handed the Service to the silent Server, it starts again on the Server the move left, losing what the
  * silent one wrote since the hand-over.
  */
-export function VolumeRecovery({ places, volumeName, service, place }: {
+export function VolumeRecovery({ organizationSlug, environment, volumeId, places, volumeName, service, place }: {
+  organizationSlug: string;
+  environment: EnvironmentRef;
+  volumeId: string;
   places: Places;
   volumeName: string;
   service: string | null;
@@ -22,19 +27,18 @@ export function VolumeRecovery({ places, volumeName, service, place }: {
   const [open, setOpen] = useState(false);
   const handedTo = places.handed_to !== null && !places.handed_to.answering ? places.handed_to.server : null;
   const down = handedTo ?? (places.server === null ? places.silent[0]?.server ?? null : null);
+  const { data: read } = useQuery({ ...failoverChoicesQuery(organizationSlug, environment, volumeId), enabled: down !== null && service !== null });
   if (down === null || service === null) return null;
-  // A hand-over to a silent Server leaves the old copy on the Server it came from.
+  // A hand-over to a silent Server leaves the old copy on the Server it came from, which starts again from its Mirror.
   const left = handedTo === null ? null : places.not_in_use[0]?.server ?? null;
-  const mirror = places.mirrors.find((candidate) => candidate.tone === "good") ?? null;
-  const way = left !== null
+  const choices = read?.kind === "read" ? read.choices : [];
+  const choice = left !== null ? choices.find((candidate) => candidate.server_name === left) : choices[0];
+  const lost = choice === undefined ? "" : `writes to ${volumeName} after ${lossTime(new Date(choice.taken_at))} may be lost.`;
+  const way = choice === undefined ? null : left !== null
     ? { label: `Start on ${left}…`, title: `Start on ${left} anyway`, confirm: "Start",
-      sentence: `${service} may already be running on ${down}, and writes to ${volumeName} since the move handed it over may be lost.` }
-    : mirror !== null
-      ? { label: `Restore from ${mirror.server}`, title: "Deploy with data loss", confirm: "Deploy",
-        sentence: `${service} may still be running on ${down}, and writes to ${volumeName} ${mirror.newest_unix_seconds === null
-          ? `since ${mirror.server}'s last copy`
-          : `after ${lossTime(new Date(mirror.newest_unix_seconds * 1000))}`} may be lost.` }
-      : null;
+      sentence: `${service} may already be running on ${down}, and ${lost}` }
+    : { label: `Restore from ${choice.server_name}`, title: "Deploy with data loss", confirm: "Deploy",
+      sentence: `${service} may still be running on ${down}, and ${lost}` };
   return <>
     <Alert variant="destructive">
       <AlertTitle>{left !== null ? `${service} is stopped: handed to ${down}, which isn't answering` : `${down} isn't answering · ${service} is stopped`}</AlertTitle>
