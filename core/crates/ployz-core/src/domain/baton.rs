@@ -168,8 +168,6 @@ pub struct Pass<I: Ids> {
     /// isn't this Server's own, as a go-back names the old Volume at its point; `None`
     /// takes the point this pass fixes, or for a pass to another Server, the one it holds.
     pub volumes: Vec<Mount<I>>,
-    /// A person signed the version that starts on `volumes`, or they are the Volumes the
-    /// successor handed this Machine.
     #[serde(default)]
     pub signed: bool,
 }
@@ -195,7 +193,6 @@ pub struct Passed<I: Ids> {
     /// The successor's Volumes, at the points it starts from.
     pub volumes: Vec<Mount<I>>,
     pub skipped: Vec<Skipped<I>>,
-    /// The Volumes this Machine held before the pass.
     #[serde(default)]
     pub gave: Vec<I::Volume>,
     #[serde(default)]

@@ -2709,9 +2709,6 @@ fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
     );
 }
 
-/// A staged move's Volume is another resource, so the spec the person signs for its new
-/// copy names it differently from the old one: the giver of the move can bind the two only
-/// by where the Service mounts them.
 #[test]
 fn a_staged_move_lowers_its_new_volume_under_another_reference_at_the_same_path() {
     let (store, who) = shop();

@@ -233,7 +233,6 @@ fn insert(
     Ok(())
 }
 
-/// A new birth for the Volume `name` in `namespace`, made now.
 pub(crate) fn mint(
     namespace: &Namespace,
     name: &crate::id::VolumeName,

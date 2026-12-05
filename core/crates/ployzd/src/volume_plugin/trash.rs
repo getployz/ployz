@@ -57,9 +57,6 @@ use crate::{
 
 const HOUR_SECONDS: i64 = 3600;
 
-/// How long a restore's slot that never landed waits before the sweep deletes it. A
-/// restore lands only on a resend of its own Copy step, and a restore approved again signs
-/// another step, which an older slot refuses.
 const UNLANDED_RESTORE_SECONDS: i64 = 24 * HOUR_SECONDS;
 
 /// The `refreservation` the Trash parent keeps for a rename on a full Pool.
@@ -1118,9 +1115,6 @@ impl VolumeStorage {
         Ok(swept)
     }
 
-    /// Deletes, as [`Self::discard_slot`] does, each slot a restore made that no root of
-    /// its Volume took up and no receive is making, once [`UNLANDED_RESTORE_SECONDS`] passed
-    /// since ZFS made it.
     async fn reap_unlanded_restores(&self, pool: &MachinePool, datasets: &[Dataset]) {
         let layout = DatasetLayout::of(pool);
         let now = self.now_seconds();

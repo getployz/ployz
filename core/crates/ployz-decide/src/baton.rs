@@ -409,7 +409,6 @@ pub struct Take<I: Ids> {
     pub proof: Proof<I>,
     pub run: I::Run,
     pub me: I::Machine,
-    /// The Service a genesis starts.
     pub service: Option<I::Service>,
 }
 

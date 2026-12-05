@@ -102,7 +102,7 @@ impl LocalMachine {
             )));
         }
         if !back {
-            self.signed_successor(signed, &passing.held, &pass.volumes)
+            self.refuse_unsigned_successor(signed, &passing.held, &pass.volumes)
                 .await?;
             passing.pass.signed = true;
         }
@@ -209,11 +209,7 @@ impl LocalMachine {
         Ok(BatonHanded::Passed { receipt })
     }
 
-    /// Refuses a pass to another Server unless a person signed the successor's new
-    /// Container: `signed` admits it as its create would, short of an Auto Deploy rule,
-    /// for the Service the Baton last started, and it mounts each Volume `successor`
-    /// names by birth at the paths where this Server's copy mounts the one it replaces.
-    async fn signed_successor(
+    async fn refuse_unsigned_successor(
         &self,
         signed: Option<&EnsureContainerRequest>,
         held: &ployz_core::baton::Held<MachineIds>,
