@@ -106,8 +106,9 @@ A preview is a copy of the environment you picked, as it was last saved:
   A folder the image keeps data in that no volume covers is in memory, and is gone when the
   container stops.
 - **One replica** of each service, and no custom domains.
-- **Its own address.** Each service with a generated address gets its own, named after the pull
-  request, like `web-3-pr-12.acme.ployz.app`. The comment and **Pull requests** link to it.
+- **Its own address.** Each service with a generated address gets its own, named after the
+  preview, like `web-staging-pv-1a2b3c4d5e6f7a8b-0c0ffee1-9d8e7f60.acme.ployz.app`. The comment
+  and **Pull requests** link to it.
 
 A preview runs code you approved, and it can reach your other services on the private network,
 like any other service.

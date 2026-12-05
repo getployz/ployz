@@ -1101,6 +1101,11 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
+    if let Some(parent) = review::latest_saved(tx, &start.summary.id)? {
+        let opening =
+            deployment::Opening::sample(start.summary.id.clone(), parent.intent, preview.clone());
+        environment.working = served_domains(environment.working, &opening);
+    }
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.
@@ -1180,6 +1185,21 @@ fn derive(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvir
             .config
             .replicas
             .in_first_largest_share(NonZeroU8::MIN);
+    }
+    intent
+}
+
+/// `intent` with each Service's generated domains named as `opening` deploys them, so the
+/// address Cloud shows is the one the Servers route.
+fn served_domains(
+    mut intent: SavedEnvironmentIntent,
+    opening: &deployment::Opening,
+) -> SavedEnvironmentIntent {
+    let opened = opening.intent(&intent);
+    for service in &mut intent.services {
+        let served = (opened.services.iter()).find(|theirs| theirs.lineage_id == service.lineage_id);
+        service.config.managed_hostnames =
+            served.map_or_else(Vec::new, |theirs| theirs.config.managed_hostnames.clone());
     }
     intent
 }
