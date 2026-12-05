@@ -25,6 +25,7 @@ pub mod private_access;
 pub mod proposal;
 pub mod refusal;
 pub mod removal;
+pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -69,6 +70,7 @@ pub use private_access::{
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind};
 pub use refusal::{AuthorityRefusal, MismatchField};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
+pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,

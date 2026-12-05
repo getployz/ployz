@@ -1,9 +1,12 @@
 use ployz_core::{
     DeploymentLogId, QualifiedService, VolumeOrigin,
-    authority::{ConfirmationFacts, ConfirmationStep, Signed, Timestamp, confirmation},
+    authority::{
+        ConfirmationFacts, ConfirmationStep, RetireFacts, RetireStep, Signed, Timestamp,
+        confirmation, retire,
+    },
     baton::{
         BatonHanded, BatonStatus, BatonStatusRequest, KeptBaton, Landing, MirroredBaton, Number,
-        Pass, Proof, Record, ServiceBirth, To,
+        Pass, Proof, Record, To,
     },
     error_chain::inline,
 };
@@ -238,9 +241,19 @@ impl LocalMachine {
     /// same.
     pub(super) async fn hand_retire(
         &self,
-        birth: &ServiceBirth,
-        number: Number,
+        step: &Signed<RetireStep>,
     ) -> Result<BatonHanded, Error> {
+        let record = self.record();
+        let trusted = record.trusted_keys();
+        let facts = RetireFacts {
+            trusted: &trusted,
+            cluster: self.cluster_key(record.phase()),
+            machine: record.id(),
+            now: self.approvals.observed_now(Timestamp::now).await?,
+        };
+        let (body, _) = retire::verify(step, &facts).map_err(Error::RetireRefused)?;
+        let birth = &body.birth;
+        let number = Number(body.number);
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
         let _records = RECORDS.lock().await;

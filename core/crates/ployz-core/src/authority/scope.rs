@@ -235,6 +235,8 @@ pub enum Ask<'a> {
     MirrorStop,
     /// A start past a Server that holds a Service's Baton and can't answer.
     Confirmation,
+    /// A Server's Baton for one Service passed to nobody, past which it never starts.
+    Retire,
 }
 
 impl Ask<'_> {
@@ -258,6 +260,7 @@ impl Ask<'_> {
             Self::Removal => "a Server's removal",
             Self::MirrorStop => "a mirror's removal",
             Self::Confirmation => "a start that may lose data",
+            Self::Retire => "stopping an old copy for good",
         }
     }
 
@@ -273,7 +276,8 @@ impl Ask<'_> {
             | Self::Copy
             | Self::Trash
             | Self::MirrorStop
-            | Self::Confirmation => CapSet::bit(Cap::Spec),
+            | Self::Confirmation
+            | Self::Retire => CapSet::bit(Cap::Spec),
             Self::Key => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess | Self::Removal => CapSet::bit(Cap::Join),
         })

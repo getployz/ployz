@@ -249,6 +249,10 @@ pub struct Confirmation<I: Ids> {
     /// Holders earlier confirmations went past, which the new holder keeps listing.
     #[serde(default)]
     pub before: Vec<Skipped<I>>,
+    /// The Server a running move was handing `skipped`'s copy to, which may hold the
+    /// number after it.
+    #[serde(default)]
+    pub handing_to: Option<Skipped<I>>,
     pub volumes: Vec<Mount<I>>,
 }
 
@@ -362,9 +366,12 @@ pub enum BatonAsk {
     Confirm {
         step: Box<crate::authority::Signed<crate::authority::ConfirmationStep>>,
     },
-    /// To a Server a confirmation went past: pass `number` of `birth`'s Baton to nobody.
-    /// Whatever runs on its Volumes stops, and they stay here read-only, Not in use.
-    Retire { birth: ServiceBirth, number: Number },
+    /// To a Server a confirmation went past: pass the Baton number of the birth a person's
+    /// signed Retire names to nobody. Whatever runs on its Volumes stops, and they stay
+    /// here read-only, Not in use.
+    Retire {
+        step: Box<crate::authority::Signed<crate::authority::RetireStep>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
