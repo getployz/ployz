@@ -645,8 +645,8 @@ impl Staged {
                 .map(|edit| edit.service.as_str())
                 .collect();
             ui::warn(format!(
-                "The new image of {} stays staged until the link is approved. Any deploy \
-                 of this environment before then ships it. ployz diff shows what is staged.",
+                "The new image of {0} stays staged until the link is approved. Another \
+                 deploy of {0} before then ships it. ployz diff shows what is staged.",
                 services.join(", ")
             ));
         }

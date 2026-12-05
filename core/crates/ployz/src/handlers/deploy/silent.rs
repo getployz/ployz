@@ -568,10 +568,14 @@ impl Refused {
                     .as_deref()
                     .map(|field| format!(" at {field}"))
                     .unwrap_or_default();
-                let path = field
+                let setting = field
                     .as_deref()
-                    .filter(|field| SettingPath::parse(field).is_ok())
-                    .unwrap_or(&node);
+                    .filter(|field| SettingPath::parse(field).is_ok());
+                let path = setting.unwrap_or(&node);
+                let discarded = match setting {
+                    Some(_) => "discard it".to_owned(),
+                    None => format!("discard every staged change to {node}"),
+                };
                 let discard = super::super::store::next_in(
                     &environment.project,
                     &environment.name,
@@ -581,7 +585,7 @@ impl Refused {
                     RpcErrorCode::ConfirmationRequired,
                     format!(
                         "{node} has a staged change{at}. CI and agent keys ship only the \
-                         images --image names, so deploy it from a Device or discard it first. \
+                         images --image names, so deploy it from a Device or {discarded} first. \
                          Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),

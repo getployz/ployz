@@ -409,7 +409,7 @@ even if the deploy is refused or fails, and the next deploy ships it.
 
 In a [Protected environment](../environments/environments.md#protect-an-environment), a CI key's
 deploy waits for an owner or admin to approve it at the link it prints, and warns that its image
-stays staged meanwhile. If someone deploys the environment first, their deploy ships the new
+stays staged meanwhile. If someone deploys that service first, their deploy ships the new
 image. The link then stops working, and `ployz approval wait` says it was denied.
 
 A server runs a CI key's version only when it builds on one a person approved, and only
