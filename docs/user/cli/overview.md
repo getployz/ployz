@@ -798,9 +798,9 @@ if you only want its current status.
 After a `git push`, `ployz deployment follow --commit $(git rev-parse HEAD)` waits for the
 deployment that push starts, then follows it like `ployz deploy`. A push held by
 [Wait for CI](../deploy/github.md#wait-for-ci) waits until its checks pass, and stops if one
-fails or they're still pending after 30 minutes. If no deployment starts within 5 minutes, it stops with the usual reasons: no automatic
-deploy covers the branch or **Auto-deploy** is off, the push changed no watch path, or the deploy
-waits for a person's approval. Check `ployz deployment ls` to see what did run.
+fails or they're still pending after 30 minutes. If no deployment starts within 5 minutes, it
+stops with the usual reasons: no automatic deploy covers the branch or **Auto-deploy** is off,
+the push changed no watch path, or the deploy waits for a person's approval. Check `ployz deployment ls` to see what did run.
 
 `ployz deploy` prints **Live** when the last new copy is in rotation and listed by the
 proxies and the Store has recorded the switch. A start-first replacement keeps its
