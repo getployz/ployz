@@ -9,8 +9,7 @@ pub const MANY_TARGETS_HEADER: &str = "machines";
 /// Marks a request that entered the mesh through the Ployz Cloud management tunnel.
 ///
 /// The entry Machine sets it and forwarding keeps it, so the target Machine can apply
-/// Cloud's restrictions even though it never sees the tunnel. It only ever restricts,
-/// so a caller gains nothing by setting it.
+/// Cloud's restrictions even though it never sees the tunnel. It grants no authority.
 pub const CLOUD_ROUTED_HEADER: &str = "ployz-cloud-routed";
 /// Marks a request from an `Operator` Management Client. The entry Machine sets it
 /// from the caller's slot and forwarding keeps it, so the target refuses what the
@@ -20,6 +19,13 @@ pub const OPERATOR_SCOPE_HEADER: &str = "ployz-operator-scope";
 /// as it forwards it over the mesh. A target takes it at Full scope only from a mesh peer
 /// and never with [`CLOUD_ROUTED_HEADER`]; every other ingress drops it.
 pub const LOCAL_RELAY_HEADER: &str = "ployz-local-relay";
+const CLIENT_USER_AGENT_PREFIX: &str = "ployz/";
+pub const CLIENT_USER_AGENT: &str = concat!("ployz/", env!("CARGO_PKG_VERSION"));
+
+#[must_use]
+pub fn is_ployz_client(user_agent: &str) -> bool {
+    user_agent.starts_with(CLIENT_USER_AGENT_PREFIX)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum RoutingRequest {

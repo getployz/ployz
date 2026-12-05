@@ -1,9 +1,8 @@
 //! Repair of the Ingress doors a scan finds stranded, and the holds that keep a requested
-//! stop from being undone by it. The Ingress doors are the only Service Containers the
-//! daemon starts unasked: it starts an existing holder or Caddy, or restarts a Caddy or
-//! connector left in its owner's old network, and never creates, replaces, moves or
-//! removes one. Docker's own restart policy covers a door that ran and died; this covers
-//! the ones it does not.
+//! stop from being undone by it. It starts an existing holder or Caddy, or restarts a Caddy or
+//! connector left in its owner's old network, and never creates, replaces, moves or removes
+//! one. Docker's own restart policy covers a door that ran and died; this covers the ones it
+//! does not.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -78,6 +77,35 @@ impl IngressRecovery {
         let mut stranded = self.stranded().await;
         stranded.held.forget(container_id);
         stranded.gates.remove(container_id);
+    }
+
+    /// Start `container_id` if `wanted` still agrees on a fresh inspect, unless a request
+    /// stopped it or is stopping it.
+    pub(super) async fn start_unasked(
+        &self,
+        runtime: &Lifecycle,
+        container_id: &ContainerId,
+        wanted: impl FnOnce(&super::inspect::Inspected) -> bool,
+    ) -> Result<bool, Error> {
+        let gate = self
+            .stranded()
+            .await
+            .gates
+            .entry(*container_id)
+            .or_default()
+            .clone();
+        let _gate = gate.lock().await;
+        if self.stranded().await.held.contains(container_id)
+            || runtime.standing.is_withdrawn(container_id)
+        {
+            return Ok(false);
+        }
+        let inspected = runtime.observation.ensure_managed(container_id).await?;
+        if !wanted(&inspected) {
+            return Ok(false);
+        }
+        runtime.start_inspected(container_id, &inspected).await?;
+        Ok(true)
     }
 
     #[cfg(test)]

@@ -194,9 +194,7 @@ pub enum RuleDraftError {
         service: ServiceName,
         repository: String,
     },
-    #[error(
-        "{service} runs {image}. Pin it to a digest, like image@sha256:…, then set up previews again."
-    )]
+    #[error("Couldn't look up the digest {image} runs as, for {service}. Try again.")]
     Unpinned { service: ServiceName, image: String },
     #[error("{0} doesn't build from this repository or run an image, so previews can't run it.")]
     Uncovered(ServiceName),

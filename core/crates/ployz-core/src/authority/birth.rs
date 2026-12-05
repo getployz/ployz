@@ -205,6 +205,7 @@ pub enum Before {
     /// No Deployment ran the Service.
     New,
     Unknown(Unknown),
+    Claimed(Unknown, Box<RequestedServiceSpec>),
 }
 
 /// Why a Service has no approved version to compare with.
@@ -214,7 +215,6 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys weren't read over a route that answers for itself.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -227,7 +227,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers' keys weren't read over a route that answers for itself",
+            Self::Unread => "your servers' keys weren't checked",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -333,7 +333,6 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when no route that answers for itself listed the Containers.
     pub held: Option<&'a Held>,
 }
 
@@ -527,7 +526,7 @@ impl Mounts<'_> {
             out.lines.insert(0, line);
         }
         let unknown = match self.against.map(|against| against.before.get(&spec.name)) {
-            Some(Some(Before::Unknown(why))) => Some(*why),
+            Some(Some(Before::Unknown(why) | Before::Claimed(why, _))) => Some(*why),
             Some(None) => Some(Unknown::Unsaid),
             _ => None,
         };
@@ -777,7 +776,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers weren't asked over a route that answers for itself";
+const UNASKED: &str = "your servers' containers weren't checked";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {
@@ -804,8 +803,6 @@ fn witness(holder: &HeldContainer) -> Shown {
     }
 }
 
-/// What the Container list left out: the Servers that didn't answer, or that no route
-/// that answers for itself listed them.
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),

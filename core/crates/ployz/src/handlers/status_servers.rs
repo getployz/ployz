@@ -312,6 +312,7 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
+    pool_missing: BTreeSet<MachineId>,
 }
 
 /// Each deployed Service by its authored name and the name its containers carry, and every
@@ -426,6 +427,11 @@ fn judge(
             .map(|observed| (observed.machine.id, observed.machine.name.clone()))
             .collect(),
         services: Names::new(deployed, authored),
+        pool_missing: machines
+            .iter()
+            .filter(|observed| observed.storage_pool_missing())
+            .map(|observed| observed.machine.id)
+            .collect(),
     };
     let (live, reads, routed) = match copies {
         Copies::RollingOut(deployment) => {
@@ -890,7 +896,16 @@ impl Check {
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let (serving, wanted, kept) = shortfall(&service, away, complete, now)?;
-        let states: Vec<String> = kept
+        let (waiting, others): (Vec<&ContainerObservation>, Vec<&ContainerObservation>) =
+            kept.iter().partition(|copy| {
+                copy.runtime.at_rest()
+                    && self.pool_missing.contains(&copy.machine_id)
+                    && copy
+                        .resolved_spec
+                        .volume_graph()
+                        .has_mounted_provisioned_volume()
+            });
+        let states: Vec<String> = others
             .iter()
             .map(|copy| {
                 let words = match copy.rotation() {
@@ -910,28 +925,43 @@ impl Check {
             })
             .collect();
         let name = service.identity.name.as_str();
-        let hint = if kept.iter().any(|copy| *copy.rotation() == CopyRotation::In) {
-            next(&["logs", name])
+        let hint = if others
+            .iter()
+            .any(|copy| *copy.rotation() == CopyRotation::In)
+        {
+            Some(next(&["logs", name]))
+        } else if waiting.is_empty() {
+            Some(next(&["deploy", name]))
         } else {
-            next(&["deploy", name])
+            None
         };
-        Some(
-            Attention::new(
-                Some(Subject::NotServing {
-                    service: service.identity.clone(),
-                    serving,
-                    wanted,
-                    copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
-                }),
-                "copies_not_serving",
-                format!(
-                    "Serving {serving} of {wanted} {}. {}.",
-                    if wanted == 1 { "copy" } else { "copies" },
-                    states.join(", ")
-                ),
-            )
-            .next(hint),
-        )
+        let mut message = format!(
+            "Serving {serving} of {wanted} {}.",
+            if wanted == 1 { "copy" } else { "copies" },
+        );
+        if !states.is_empty() {
+            message = format!("{message} {}.", states.join(", "));
+        }
+        if !waiting.is_empty() {
+            message = format!(
+                "{message} The storage pool on {} is missing; it starts again once the disk is back.",
+                self.names(waiting.iter().map(|copy| &copy.machine_id)),
+            );
+        }
+        let attention = Attention::new(
+            Some(Subject::NotServing {
+                service: service.identity.clone(),
+                serving,
+                wanted,
+                copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
+            }),
+            "copies_not_serving",
+            message,
+        );
+        Some(match hint {
+            Some(hint) => attention.next(hint),
+            None => attention,
+        })
     }
 
     fn partial(&self) -> bool {

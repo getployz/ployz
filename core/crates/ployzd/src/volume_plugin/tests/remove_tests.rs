@@ -622,3 +622,22 @@ async fn get_refuses_while_a_held_pool_is_not_imported() {
     assert_hangs_up(&socket, "/VolumeDriver.Get", br#"{"Name":"data"}"#).await;
     server.abort();
 }
+
+#[tokio::test]
+async fn storage_inspect_refuses_while_a_held_pool_is_not_imported() {
+    let test = test_dir();
+    let (zpool, zfs) = fake_zfs(&test.0, "");
+    fs::create_dir(test.0.join("ployz-volumes")).unwrap();
+    let socket = test.0.join("plugin.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(serve(listener, VolumeStorage::with_programs(zpool, zfs)));
+
+    let response = post(&socket, "/Storage.Inspect", json!(null)).await;
+
+    assert_eq!(
+        response.pointer("/Err/details/code"),
+        Some(&json!("pool_missing")),
+        "{response}"
+    );
+    server.abort();
+}

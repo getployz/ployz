@@ -1,6 +1,5 @@
 //! The order of Docker calls on the paths that stop, retire, create and repair the Ingress
-//! doors, recorded against the fake Docker. The Ingress Proxy is the only Container the
-//! daemon starts unasked, so these sequences are what a restructure must not change.
+//! doors, recorded against the fake Docker.
 
 use std::{
     collections::BTreeMap,
@@ -13,6 +12,7 @@ use super::{
     ContainerRuntime, Error,
     lifecycle::ContainerRequest,
     recovery::Repair,
+    refused::RefusedStarts,
     test_support::{FakeDocker, container_request, fake_runtime_with, machine},
 };
 use crate::images::DoorSpecs;
@@ -547,5 +547,141 @@ async fn creating_a_door_asks_docker_for_nothing_it_does_not_need() {
             "GET /containers/<new caddy>/json",
             "POST /containers/create",
         ])
+    );
+}
+
+const MOUNT_REFUSED: &str = "error while mounting volume '/var/lib/ployz-volumes/app-production_vol-1': a Ployz installation or upgrade is active";
+
+#[tokio::test]
+async fn a_container_an_upgrade_refused_starts_once_the_upgrade_is_over() {
+    let doors = Doors::new().await;
+    doors.set_state(
+        &doors.holder,
+        serde_json::json!({"Status": "exited", "ExitCode": 128, "Error": MOUNT_REFUSED}),
+    );
+    let dirs = tempfile::tempdir().unwrap();
+    let gate = crate::mutation::MutationGate::new(dirs.path(), dirs.path());
+    gate.mark_active("upgrade").unwrap();
+    doors.calls();
+
+    let during = doors
+        .runtime
+        .lifecycle()
+        .start_refused(&gate, &[doors.holder])
+        .await
+        .unwrap();
+    assert_eq!(during, RefusedStarts::InstallationActive);
+    assert!(doors.calls().is_empty());
+
+    gate.clear_active("upgrade").unwrap();
+    let after = doors
+        .runtime
+        .lifecycle()
+        .start_refused(&gate, &[doors.holder])
+        .await
+        .unwrap();
+    assert_eq!(after, RefusedStarts::Tried);
+    assert!(
+        doors
+            .calls()
+            .contains(&"POST /containers/holder/start".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_container_ployz_stopped_stays_down_after_an_upgrade() {
+    let doors = Doors::new().await;
+    doors
+        .runtime
+        .lifecycle()
+        .stop(&doors.holder, None, None)
+        .await
+        .unwrap();
+    doors.set_state(
+        &doors.holder,
+        serde_json::json!({"Status": "exited", "ExitCode": 128, "Error": MOUNT_REFUSED}),
+    );
+    let dirs = tempfile::tempdir().unwrap();
+    let gate = crate::mutation::MutationGate::new(dirs.path(), dirs.path());
+    doors.calls();
+
+    let after = doors
+        .runtime
+        .lifecycle()
+        .start_refused(&gate, &[doors.holder])
+        .await
+        .unwrap();
+
+    assert_eq!(after, RefusedStarts::Tried);
+    assert!(
+        !doors
+            .calls()
+            .contains(&"POST /containers/holder/start".to_owned())
+    );
+}
+
+#[tokio::test]
+async fn a_container_that_still_wont_start_after_an_upgrade_is_named() {
+    let doors = Doors::new().await;
+    doors.set_state(
+        &doors.holder,
+        serde_json::json!({"Status": "exited", "ExitCode": 128, "Error": MOUNT_REFUSED}),
+    );
+    doors.fake.refuse_start.store(true, Ordering::SeqCst);
+    let dirs = tempfile::tempdir().unwrap();
+    let gate = crate::mutation::MutationGate::new(dirs.path(), dirs.path());
+
+    let tried = doors
+        .runtime
+        .lifecycle()
+        .start_refused(&gate, &[doors.holder])
+        .await
+        .unwrap();
+    let failed = doors
+        .runtime
+        .lifecycle()
+        .failed_starts(&[doors.holder])
+        .await;
+
+    assert_eq!(tried, RefusedStarts::Tried);
+    let names: Vec<_> = failed
+        .iter()
+        .map(|failed| {
+            failed
+                .service
+                .as_ref()
+                .map(|service| service.name.to_string())
+        })
+        .collect();
+    assert_eq!(names, [Some("ingress-holder".to_owned())]);
+}
+
+#[tokio::test]
+async fn a_container_whose_pool_was_missing_at_boot_starts_once_storage_answers() {
+    let doors = Doors::new().await;
+    doors.set_state(
+        &doors.holder,
+        serde_json::json!({
+            "Status": "exited",
+            "ExitCode": 255,
+            "Error": "error while checking if volume \"app-production_vol-1\" exists in driver \"ployz\": Post \"http://plugin.moby.localhost/VolumeDriver.Get\": EOF",
+        }),
+    );
+    let dirs = tempfile::tempdir().unwrap();
+    let gate = crate::mutation::MutationGate::new(dirs.path(), dirs.path());
+    doors.calls();
+
+    let after = doors
+        .runtime
+        .lifecycle()
+        .start_refused(&gate, &[doors.holder])
+        .await
+        .unwrap();
+
+    assert_eq!(after, RefusedStarts::Tried);
+    assert!(
+        doors
+            .calls()
+            .contains(&"POST /containers/holder/start".to_owned())
     );
 }

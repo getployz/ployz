@@ -545,6 +545,36 @@ async fn a_refused_check_in_carries_the_reason_cloud_names() {
     assert_eq!(report.details.get("reason"), Some(&json!("no_build")));
 }
 
+#[tokio::test]
+async fn a_token_request_on_a_dropped_connection_is_sent_again() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stub = tokio::spawn(async move {
+        let mut request = [0; 4096];
+        let (mut dropped, _) = listener.accept().await.unwrap();
+        let _ = dropped.read(&mut request).await.unwrap();
+        drop(dropped);
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut request).await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"value\":\"jwt\"}")
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let oidc = Oidc {
+        url: format!("{origin}/token"),
+        token: "request".to_owned(),
+        client: client().unwrap(),
+    };
+    let token = oidc.token(&origin).await.unwrap();
+    stub.await.unwrap();
+
+    assert_eq!(token.as_str(), "jwt");
+}
+
 #[test]
 fn a_picked_commits_build_reads_and_writes_no_cache() {
     let rule = rule(golden_policy());

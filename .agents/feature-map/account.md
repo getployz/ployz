@@ -220,7 +220,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-25 A CI key's token is held to its Environment
 - **Surface:** CLI
-- **Reach:** with a staging CI key in `PLOYZ_KEY`: `ployz up --project shop --env production`, `ployz logs --env production`, `ployz env shutdown --env staging`, `ployz server ls`
+- **Reach:** with a staging CI key in `PLOYZ_KEY`: `ployz deploy --project shop --env production`, `ployz logs --env production`, `ployz env shutdown --env staging`, `ployz server ls`
 - **Proof:** production attempts fail with `This token can deploy only to staging.` and change nothing; `server ls` fails with `This token's grant doesn't include servers:shell.`; shutdown and pruning deploys need a person
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1

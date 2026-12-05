@@ -1019,8 +1019,7 @@ pub(crate) const UNSET: Verb = Verb::cloud(
     Run::Result(config::unset),
 )
 .docs("services/variables.md");
-pub(crate) const UP: Verb =
-    Verb::cloud("up", Depends, up::command, Run::Events(up::up)).docs("cli/overview.md");
+pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, Run::Events(up::up));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
     "volume add",
     Never,

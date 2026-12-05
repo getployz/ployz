@@ -14,7 +14,7 @@ working across from 0.3.0 on: [DESIGN.md](DESIGN.md#stable-promise).
 
 ## CLI
 
-Cloud holds the configuration, and `ployz deploy` and `ployz up` deploy through it. The CLI
+Cloud holds the configuration, and `ployz deploy` deploys through it. The CLI
 also operates a Cluster directly over SSH contexts. Run `ployz --help` for the command tree.
 
 `crates/ployz/tests/cli_shape.rs` checks that there are no aliases, that `--json` is the one

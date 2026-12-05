@@ -80,10 +80,11 @@ export function autoDeployRuleEndBody(view: RuleView, terms: Pick<RuleTerms, "is
  * The preview rule a passkey answers for the Store's `preview_rule` view: every Git Service of the repository builds under
  * it, every Service that runs an image runs it pinned by digest, and each preview opens the start-from's Sealed values.
  * The kept rule's next generation when it is for the same repository and start-from. `terms.machines` are the Servers
- * previews run on; `terms.new_rule` is 16 random bytes from this browser. Throws an Error naming a Service no preview
- * rule can cover, such as an image that names no digest.
+ * previews run on; `terms.new_rule` is 16 random bytes from this browser. `view.pins` holds the digest each tag the
+ * view runs pins to, as Cloud looked it up. Throws an Error naming a Service no preview rule can cover, such as a tag
+ * with no pin.
  */
-export function previewRuleBody(view: PreviewRuleView, terms: RuleTerms): RuleDraft;
+export function previewRuleBody(view: PreviewRuleView & { readonly pins?: Readonly<Record<string, string>> }, terms: RuleTerms): RuleDraft;
 
 /** The generation that turns `view`'s kept preview rule off. Throws when previews are off. */
 export function previewRuleEndBody(view: PreviewRuleView, terms: Pick<RuleTerms, "issued_at" | "signer">): RuleDraft;

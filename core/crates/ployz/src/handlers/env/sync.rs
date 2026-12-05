@@ -23,7 +23,11 @@ pub(super) fn ship(store: &Store<'_>, environment: EnvironmentRef) -> &'static s
                 .iter()
                 .any(|listing| listing.source == SourceKind::Empty && listing.change.is_some())
         });
-    if sourceless { "up" } else { "deploy" }
+    if sourceless && super::super::store::local_mode() {
+        "up"
+    } else {
+        "deploy"
+    }
 }
 
 /// `env sync --from ENV`: compare ENV with this Environment, show the rows it would

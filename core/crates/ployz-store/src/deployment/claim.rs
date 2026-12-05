@@ -250,6 +250,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         })
     })?;
     let verified = build::verified(tx, &id)?;
+    let authorities = build::authorities(tx, &id)?;
     intent.options.recreate = super::versions::recreates(tx, &id)?;
     let ran = super::versions::pinned(
         tx,
@@ -285,6 +286,7 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         rules,
         image_tokens,
         verified,
+        authorities,
         ran,
         tags,
         closes,

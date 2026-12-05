@@ -68,6 +68,7 @@ pub(crate) struct CheckedRuleBuild {
     pub(crate) service: ployz_core::ServiceName,
     pub(crate) policy: ployz_core::authority::PolicyDigest,
     pub(crate) commit: ployz_core::authority::CommitSha,
+    pub(crate) authority: ployz_core::authority::CommitAuthority,
 }
 
 pub(crate) fn start(
@@ -766,9 +767,9 @@ async fn still_approved(
     match caller {
         Caller::Rule(build) => local
             .check_rule_build(
-                &build.rule,
+                (&build.rule, &build.authority),
                 &build.namespace,
-                &build.service,
+                (&build.service, build.commit),
                 ployz_core::authority::Timestamp::now(),
             )
             .await

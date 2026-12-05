@@ -478,3 +478,11 @@ fn a_keyless_deploy_with_no_passkey_stops_at_once_and_names_device_approve() {
         "{json}"
     );
 }
+
+#[test]
+fn only_a_link_reads_as_waiting_on_a_person() {
+    assert!(links(&link_answer("https://cloud.test")));
+    let mut refused = RpcError::new(RpcErrorCode::Conflict, "Someone deployed first.");
+    refused.details = json!({ "version": "v2" });
+    assert!(!links(&StoreCallError::Refused(refused)));
+}

@@ -158,7 +158,6 @@ pub(super) fn deploy_command(command: Command) -> Command {
         ),
     )
     .arg(
-        // Hidden: `ployz up` is how users upload; tests upload any directory.
         value("upload", None)
             .value_name("DIR")
             .value_hint(ValueHint::DirPath)
@@ -249,7 +248,23 @@ pub(super) fn show_command(command: Command) -> Command {
 }
 
 pub(super) fn follow_command(command: Command) -> Command {
-    scoped(command.about("Follow an existing Deployment until it ends")).arg(id())
+    scoped(command.about(
+        "Follow an existing Deployment, or the one a push of a commit starts, until it ends",
+    ))
+    .arg(
+        positional("id", false)
+            .required_unless_present("commit")
+            .help("The Deployment's ID, or its number in the Environment"),
+    )
+    .arg(
+        value("commit", None)
+            .value_name("SHA")
+            .conflicts_with("id")
+            .help(
+                "Wait for the Deployment a push of this commit starts, by its full SHA, then \
+                 follow it",
+            ),
+    )
 }
 
 pub(super) fn redeploy_command(command: Command) -> Command {
@@ -297,6 +312,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         .transpose()?;
     let skip = matches.get_flag("skip-deploy");
     let no_prune = matches.get_flag("no-prune");
+    if !skip && !matches.get_flag("plan") {
+        silent::refuse_over_cluster(matches)?;
+    }
     let store = store(root)?;
     if skip {
         return save(matches, &store, out.answer());
@@ -538,9 +556,14 @@ pub(super) fn upload_and_ship(
                         .map(|device| device.selected.clone())
                         .unwrap_or_default(),
                 }))
-                .or_else(|refused| match keyless {
-                    true => linked::keyless(out, store, refused, &id, approval),
-                    false => linked::admitted(out, store, refused, &id, approval),
+                .or_else(|refused| {
+                    if linked::links(&refused) {
+                        staged.warn_while_awaiting_link();
+                    }
+                    match keyless {
+                        true => linked::keyless(out, store, refused, &id, approval),
+                        false => linked::admitted(out, store, refused, &id, approval),
+                    }
                 })
         })
         .map_err(|error| {
@@ -631,6 +654,21 @@ impl Staged {
         }
         error
     }
+
+    fn warn_while_awaiting_link(&self) {
+        if !self.edits.is_empty() {
+            let services: Vec<&str> = self
+                .edits
+                .iter()
+                .map(|edit| edit.service.as_str())
+                .collect();
+            ui::warn(format!(
+                "The new image of {0} stays staged until the link is approved. Another \
+                 deploy of {0} before then ships it. ployz diff shows what is staged.",
+                services.join(", ")
+            ));
+        }
+    }
 }
 
 /// Pin each `--image SERVICE=IMAGE`, then stage it as `ployz set SERVICE.image=IMAGE`
@@ -658,7 +696,11 @@ fn images(
         .iter()
         .find(|(service, _)| !services.is_empty() && !services.contains(service))
     {
-        return Err(silent::Refused::NotShipped(service.clone()).error(matches, store.again()));
+        return Err(silent::Refused::NotShipped(service.clone()).error(
+            matches,
+            store.again(),
+            None,
+        ));
     }
     let runtime: BTreeMap<ServiceName, ServiceName> = store
         .read(&ployz_store::ServicesQuery {
@@ -2328,6 +2370,7 @@ fn in_environment(
 pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let yes = matches.get_flag("yes");
+    silent::refuse_over_cluster(matches)?;
     let store = store(root)?;
     let source = deployment_id(matches, &store, "id")?;
     refuse_local_detach(matches, &store)?;
@@ -2485,16 +2528,21 @@ pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error
 pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
-    let given = required(matches, "id")?;
-    let view = if let Ok(number) = given.trim_start_matches('#').parse::<u64>() {
-        store.read(&ployz_store::NumberedDeploymentQuery {
-            environment: environment(matches)?,
-            number: Some(number),
-        })?
-    } else {
-        let id = DeploymentId::parse(given)
-            .map_err(|_| Error::usage("Expected a Deployment ID or number"))?;
-        store.read(&ployz_store::DeploymentQuery { id })?
+    let view = match matches.get_one::<String>("commit") {
+        Some(commit) => wait_for_push_deployment(matches, &store, commit)?,
+        None => {
+            let given = required(matches, "id")?;
+            if let Ok(number) = given.trim_start_matches('#').parse::<u64>() {
+                store.read(&ployz_store::NumberedDeploymentQuery {
+                    environment: environment(matches)?,
+                    number: Some(number),
+                })?
+            } else {
+                let id = DeploymentId::parse(given)
+                    .map_err(|_| Error::usage("Expected a Deployment ID or number"))?;
+                store.read(&ployz_store::DeploymentQuery { id })?
+            }
+        }
     };
     execute_deployment(
         matches,
@@ -2505,6 +2553,98 @@ pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
         &out,
     )?
     .finish(out.answer())
+}
+
+const PUSH_START_WAIT: Duration = Duration::from_secs(300);
+const PUSH_CI_WAIT: Duration = Duration::from_secs(30 * 60);
+const PUSH_POLL: Duration = Duration::from_secs(2);
+
+fn wait_for_push_deployment(
+    matches: &ArgMatches,
+    store: &Store,
+    commit: &str,
+) -> Result<DeploymentView, Error> {
+    let commit = ployz_store::CommitSha::parse(commit.to_ascii_lowercase()).map_err(|_| {
+        Error::usage("Expected the commit's full SHA, as `git rev-parse HEAD` prints it")
+    })?;
+    let listed = DeploymentsQuery {
+        environment: environment(matches)?,
+        limit: None,
+        cursor: None,
+    };
+    let wait = runtime()?;
+    let signal = crate::cancellation::interrupted()?;
+    let give_up = std::time::Instant::now() + PUSH_START_WAIT;
+    let mut ci_give_up = None;
+    loop {
+        let page = store.read(&listed)?;
+        let found = page.deployments.into_iter().find(|deployment| {
+            deployment
+                .push
+                .as_ref()
+                .is_some_and(|push| push.head == commit)
+        });
+        match found {
+            Some(held)
+                if held.status == DeploymentStatus::WaitingForCi
+                    && held.ci == Some(CiVerdict::Failed) =>
+            {
+                return Err(Error::conflict(format!(
+                    "CI failed for {}, so its Deployment waits; a re-run that passes deploys it.",
+                    commit.short()
+                ))
+                .hint(Hint::Inspect(next(
+                    matches,
+                    &["deployment", "show", held.id.as_str()],
+                ))));
+            }
+            Some(held) if held.status == DeploymentStatus::WaitingForCi => {
+                let deadline = *ci_give_up.get_or_insert_with(|| {
+                    ui::note(format_args!(
+                        "Deployment {} waits for CI to pass.",
+                        held.label()
+                    ));
+                    std::time::Instant::now() + PUSH_CI_WAIT
+                });
+                if std::time::Instant::now() >= deadline {
+                    return Err(Error::unavailable(format!(
+                        "CI checks on {} are still pending after {} minutes.",
+                        commit.short(),
+                        PUSH_CI_WAIT.as_secs() / 60
+                    ))
+                    .hint(Hint::Inspect(next(
+                        matches,
+                        &["deployment", "show", held.id.as_str()],
+                    ))));
+                }
+            }
+            Some(started) => {
+                return store.read(&ployz_store::DeploymentQuery { id: started.id });
+            }
+            None if std::time::Instant::now() >= give_up => {
+                return Err(Error::not_found(format!(
+                    "No deploy started for {} in {}/{} within {} minutes. A push deploys \
+                     nothing when no rule deploys its branch or Auto-deploy is off, when it \
+                     changed no watch path, or when the deploy waits for a person's approval.",
+                    commit.short(),
+                    page.environment.project,
+                    page.environment.name,
+                    PUSH_START_WAIT.as_secs() / 60
+                ))
+                .hint(Hint::Inspect(next(matches, &["deployment", "ls"]))));
+            }
+            None => {}
+        }
+        wait.block_on(async {
+            tokio::select! {
+                () = signal.cancelled() => {},
+                () = tokio::time::sleep(PUSH_POLL) => {},
+            }
+        });
+        if signal.is_cancelled() {
+            return Err(Error::cancelled());
+        }
+    }
 }
 
 /// A Deployment as human text.

@@ -162,7 +162,7 @@ pub enum PreviewRefusal {
         "A preview mounts only Volumes it made, and the one at {target} is a Volume this preview didn't make."
     )]
     NotItsOwn { target: ContainerPath },
-    #[error("The image keeps data at {target}, so a preview mounts its own Volume or tmpfs there.")]
+    #[error("The image keeps data at {target}, which isn't a path a preview can mount a tmpfs at.")]
     ImageVolume { target: String },
     #[error("Docker didn't say which image {image} is, so a preview doesn't run it.")]
     ImageUnidentified { image: String },
@@ -276,19 +276,18 @@ pub fn admit_preview(
     }
 }
 
-/// Refuse a preview's Container whose image declares a `VOLUME` that no mount of `spec`
-/// covers, since Docker would make an anonymous Volume there that no preview birth names.
-/// `declared` is the image's `VOLUME` paths. A Container in any other Namespace passes.
+/// The `VOLUME` paths a preview's image declares that no mount of `spec` covers.
+/// `declared` is the image's `VOLUME` paths. None outside a preview.
 ///
 /// # Errors
-/// Returns [`PreviewRefusal::ImageVolume`] for the first path no mount covers.
-pub fn admit_preview_image<'a>(
+/// Returns [`PreviewRefusal::ImageVolume`] for a declared path no tmpfs can mount at.
+pub fn uncovered_image_volumes<'a>(
     namespace: &Namespace,
     spec: &RequestedServiceSpec,
     declared: impl IntoIterator<Item = &'a str>,
-) -> Result<(), PreviewRefusal> {
+) -> Result<Vec<ContainerPath>, PreviewRefusal> {
     if PreviewNamespace::of(namespace).is_none() {
-        return Ok(());
+        return Ok(Vec::new());
     }
     let mounted = spec
         .mounts()
@@ -300,16 +299,19 @@ pub fn admit_preview_image<'a>(
                 .filter_map(|mount| mount.target.as_ref()),
         )
         .collect::<Vec<_>>();
+    let mut uncovered = Vec::new();
     for path in declared {
-        let covered = ContainerPath::parse(path.trim_end_matches('/'))
-            .is_ok_and(|path| mounted.contains(&&path));
-        if !covered {
-            return Err(PreviewRefusal::ImageVolume {
+        let parsed = ContainerPath::parse(path)
+            .ok()
+            .and_then(|path| super::service_graph::clean_target(path.as_str()))
+            .ok_or_else(|| PreviewRefusal::ImageVolume {
                 target: path.to_owned(),
-            });
+            })?;
+        if !mounted.contains(&&parsed) && !uncovered.contains(&parsed) {
+            uncovered.push(parsed);
         }
     }
-    Ok(())
+    Ok(uncovered)
 }
 
 /// Refuse data arriving into the Docker Volume `physical` when it belongs to a preview

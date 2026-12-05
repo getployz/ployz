@@ -877,6 +877,8 @@ async fn unary_at(
 ) -> Answer {
     let channel = tonic::transport::Endpoint::from_shared(address)
         .unwrap()
+        .user_agent(ployz_core::CLIENT_USER_AGENT)
+        .unwrap()
         .connect()
         .await
         .unwrap();

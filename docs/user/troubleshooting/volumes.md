@@ -202,6 +202,22 @@ data's writer was on web-2 (removed). Restore from web-1's copy: ployz volume re
 Run the `ployz volume restore` line it prints, then deploy. A removed server is owed no finish, so
 moves of the volume are open again.
 
+## A deploy says a server's storage pool is missing
+
+```
+db: not started (The storage pool on web-2 is missing, so whether it holds Volume data is unknown. Reconnect its disk, then deploy again. Services on web-2 start again on their own once the pool is back)
+```
+
+`web-2` is up, but its storage pool didn't come back, for example after a reboot with its disk
+detached. `ployz server ls` shows it with `Volume support unknown`. The volume's data is still on
+that disk, so don't remove the volume or add a new one with the same name: the new one would start
+empty. Until the pool is back, a deploy creates no new managed volume, since the pool may hold an
+earlier volume with the same name, and removes no volume, since the pool may hold its data.
+
+Reconnect the disk, then deploy again: Ployz imports the pool on its own. Services on `web-2` that
+use the volume start again on their own once the pool is back. To check the pool by hand, run
+`sudo zpool status` on `web-2`.
+
 ## A deploy says the volume finishes on a server that did not answer
 
 ```

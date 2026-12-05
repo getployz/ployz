@@ -1238,6 +1238,10 @@ pub enum DeployWarning {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[ts(optional)]
         machine_name: Option<MachineName>,
+        /// The Machine answered that its storage pool is missing.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        pool_missing: bool,
     },
     /// An Ingress Hostname misses this Cluster. `message` is the CLI warning body.
     IngressHostname { message: String },
@@ -1433,10 +1437,14 @@ impl Display for DeployWarning {
                 Some(gap) => write!(f, "Server {} was observed Down by this Entry; deployment observations are incomplete.", gap.machine_name),
                 None => write!(f, "{kind} observation omitted {machine_id}"),
             },
-            Self::StorageObservationUnknown { machine_id, machine_name } => match machine_name {
+            Self::StorageObservationUnknown { machine_id, machine_name, pool_missing } => match machine_name {
+                Some(name) if *pool_missing => write!(
+                    f,
+                    "The storage pool on {name} is missing, so this deploy placed no Managed volume on it. Reconnect its disk to place Managed volumes there again."
+                ),
                 Some(name) => write!(
                     f,
-                    "Server {name} did not report its storage, so this deploy placed no Managed volume on it. Bring {name} back to place Managed volumes there again."
+                    "Server {name} did not report its storage, so this deploy placed no Managed volume on it."
                 ),
                 None => write!(
                     f,
@@ -2307,6 +2315,7 @@ mod tests {
             DeployWarning::StorageObservationUnknown {
                 machine_id,
                 machine_name: None,
+                pool_missing: false,
             }
         );
         assert_eq!(serde_json::to_value(&warning).unwrap(), before);

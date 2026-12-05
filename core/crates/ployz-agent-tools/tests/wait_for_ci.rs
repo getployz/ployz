@@ -147,3 +147,43 @@ fn default_deployment_skips_a_newer_hold() {
     );
     assert_eq!(held(&store, &who), [hold]);
 }
+
+#[test]
+fn deployment_list_rows_carry_the_pushed_commit() {
+    let (store, who, _) = waiting();
+    let listed = ok(tool(&store, &who, "deployment_list", json!({})));
+    assert_eq!(listed["deployments"][0]["commit"], H2, "{listed}");
+}
+
+#[test]
+fn deployment_show_by_commit_finds_the_hold_its_push_started() {
+    let (store, who, _) = waiting();
+    let shown = ok(tool(
+        &store,
+        &who,
+        "deployment_show",
+        json!({ "commit": H2 }),
+    ));
+    assert_eq!(shown["commit"], H2, "{shown}");
+    assert_eq!(shown["status"], "waiting_for_ci");
+    assert_eq!(shown["next"][0]["tool"], "deployment_show");
+    assert_eq!(shown["next"][0]["input"]["commit"], H2);
+}
+
+#[test]
+fn deployment_show_by_an_unseen_commit_answers_not_started_with_a_retry() {
+    let (store, who, _) = waiting();
+    let unseen = ok(tool(
+        &store,
+        &who,
+        "deployment_show",
+        json!({ "commit": H3, "wait_seconds": 30 }),
+    ));
+    assert_eq!(unseen["started"], false, "{unseen}");
+    assert_eq!(unseen["deployment"], Value::Null);
+    assert_eq!(unseen["next"][0]["tool"], "deployment_show");
+    assert_eq!(
+        unseen["next"][0]["input"],
+        json!({ "commit": H3, "wait_seconds": 120 })
+    );
+}
