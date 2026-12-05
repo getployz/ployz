@@ -315,6 +315,11 @@ connection: with `--connect`, name every server. It prints
 `PLOYZ_KEY=...` once. Store it as a secret where the key deploys from; see
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key).
 
+A CI key deploys only through Ployz Cloud. `ployz key add --ci` refuses on a computer that isn't
+signed in to it, before any server trusts the key. A deploy with the key over `--connect` or
+`--context` refuses unless `PLOYZ_CLOUD_URL` or this computer's sign-in names its Cloud, so it
+never reaches one you didn't name.
+
 `ployz key ls` lists each key with its kind, name, where it can deploy, its volumes and the
 servers that trust it.
 
@@ -488,6 +493,9 @@ error: Server web-2 runs `shop-production/metrics` on every Server, and draining
 
 [Move that service off `deploy.mode: global`](../troubleshooting/servers.md#move-a-service-off-deploymode-global),
 then drain again.
+
+An agent's drain waits for you to approve it on a link, and so does an agent turning a server's
+services off.
 
 Ployz Cloud won't start a drain until it hears the server answer, since a server that doesn't
 answer may run a service it hasn't reported. It waits up to 20 seconds, both when you confirm and
@@ -759,6 +767,13 @@ SSH](#servers-on-02-or-030-beta6-and-earlier), upgrade every server back to back
 route traffic to apps on a server still on `0.3.0-beta.6` until it upgrades too
 ([#2892](https://github.com/getployz/ployz/issues/2892)). As each server restarts, its domains can
 answer `503` briefly, for about 6 seconds when the app runs on another server.
+
+An upgrade also brings a `ployz` CLI installed on the server, as the install line or
+`curl -fsSL https://ployz.sh | sh` puts it in `/usr/local/bin`, to the server's new release.
+
+A replica whose volume couldn't mount while the upgrade ran, say because Docker restarted then,
+starts again once the upgrade is over. If one still won't start, the upgrade reports it as failed
+and names the `ployz service start` command for each service still down.
 
 Containers already running keep starting and stopping after an upgrade. Redeploy each service that ran unsigned before it, so it's signed.
 See [After a server upgrade, deploy each unsigned service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once).
@@ -1167,12 +1182,6 @@ from then on, even if Ployz Cloud or a rerun of `ployz server add` asks for it a
 same host again, run `ployz server add --reset` with a new token; if it never finished joining,
 reinstall it first. A server cut off from the rest when you removed it learns of it once it
 reaches them again.
-
-If a standalone context has no Servers left, runtime commands say which context is empty
-and print `ployz server add --standalone '<DESTINATION>' --context NAME` as the next step.
-This starts a new standalone Cluster in that empty context without signing in to Cloud. Run it
-from your computer with the server's SSH destination, such as `root@HOST`. See
-[Add a standalone server](add-a-server.md#add-a-standalone-server).
 
 Your other servers also forget which replicas the removed server was sending requests to, so
 `ployz status` never names it as a server that hasn't picked up a service's new version.

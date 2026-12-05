@@ -16,6 +16,7 @@ mod zfs_route;
 
 pub use self::host::write_units;
 pub use self::prepare::{discard_zfs_build, prepare};
+pub use self::release::update_cli;
 
 use std::{
     io,

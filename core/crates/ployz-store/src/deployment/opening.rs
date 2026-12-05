@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ployz_core::authority::PinnedService;
 use ployz_core::config::SavedEnvironmentIntent;
 use ployz_core::{DockerVolumeName, MachineId, Namespace, PreviewNamespace, RpcError, VolumeBirth};
 use serde_json::json;
@@ -23,6 +24,7 @@ pub(crate) struct Opening {
     pub(crate) parent: EnvironmentId,
     parent_saved: SavedEnvironmentIntent,
     preview: PreviewNamespace,
+    pinned: Vec<PinnedService>,
 }
 
 /// A preview's Saved revision as its Parent's copy, and what [`super::lower`] reads beside
@@ -60,10 +62,16 @@ impl Opening {
                 )
             })?
             .intent;
+        let pinned = crate::pull_request::preview::rule(tx, environment)?
+            .and_then(|rule| rule.open().ok())
+            .and_then(|rule| rule.preview)
+            .map(|preview| preview.pinned)
+            .unwrap_or_default();
         Ok(Some(Self {
             parent,
             parent_saved,
             preview,
+            pinned,
         }))
     }
 
@@ -78,6 +86,7 @@ impl Opening {
             parent,
             parent_saved,
             preview,
+            pinned: Vec::new(),
         }
     }
 
@@ -108,6 +117,7 @@ impl Opening {
             service.config.source = ours.config.source.clone();
             true
         });
+        crate::auto_rule::pin_covered_images(&self.pinned, &mut intent);
         intent.volumes.retain(|volume| {
             let ours = (saved.volumes.iter())
                 .find(|ours| ours.resource_lineage_id == volume.resource_lineage_id);

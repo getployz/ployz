@@ -126,18 +126,19 @@ pub(in crate::handlers) fn sign(
             return Ok(None);
         }
         silent::refuse_forget(matches)?;
-        let widens = store
+        let view = store
             .read(&RuleQuery {
                 environment: environment.clone(),
                 staged: true,
             })
-            .ok()
-            .and_then(|view| view.signs())
+            .ok();
+        let widens = (view.as_ref())
+            .and_then(RuleView::signs)
             .is_some_and(RuleChange::widens);
         if widens {
             return Err(Error::detailed(
                 RpcErrorCode::ConfirmationRequired,
-                keyed_rule().reason,
+                keyed_rule(view.as_ref().is_some_and(|view| !pushed(view).is_empty())).reason,
                 json!({ "decision": "ask" }),
             ));
         }
@@ -248,12 +249,12 @@ pub(in crate::handlers) fn sign(
     let mounts = target.iter().any(named_mounts);
     let _ = decide.send(mounts);
     let evidence = (evidence.join().ok().flatten())
-        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
-    if evidence.is_none() && mounts {
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
+        .filter(|evidence| evidence.answers_for_itself || decided.is_none());
+    if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
-            "Couldn't read your servers' keys and containers over a route that answers for \
-             itself, so every volume shows in full and data from before births is refused. \
-             Retry with --connect ssh://<server> or a direct context.",
+            "Couldn't reach your servers to compare volumes with the version you approved, \
+             so every volume shows in full and asks for your yes. Try again when they answer.",
         );
     }
     let before = bases(
@@ -308,6 +309,7 @@ pub(in crate::handlers) fn sign(
     let Ruled {
         signed: kept_signed,
         drafted: source,
+        sources: built,
         ..
     } = ruled;
     let renewed_by_this_deploy = |pick: &Pick| {
@@ -341,8 +343,15 @@ pub(in crate::handlers) fn sign(
             selected: Vec::new(),
         }));
     }
+    let pushes = (source.as_ref())
+        .filter(|drafted| on_push(&drafted.summary, &built))
+        .map(|drafted| pushes(&drafted.summary));
     if let Some(drafted) = &source {
-        super::super::github_rule::show(plan.environment.name.as_str(), &drafted.summary);
+        super::super::github_rule::show(
+            plan.environment.name.as_str(),
+            &drafted.summary,
+            pushes.is_some(),
+        );
         for withdrawal in &drafted.withdrawals {
             super::super::github_rule::withdrawn(withdrawal);
         }
@@ -371,7 +380,11 @@ pub(in crate::handlers) fn sign(
     let signed_at = match decided.is_some() && !signs_picks {
         true => {
             let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
-            headless(chosen, (&approved, rule), store.again().switch("yes"))?;
+            headless(
+                chosen,
+                (&approved, rule, pushes.as_deref()),
+                store.again().switch("yes"),
+            )?;
             Timestamp::now()
         }
         false => consent(
@@ -381,6 +394,7 @@ pub(in crate::handlers) fn sign(
                 rule.map(|(summary, _)| summary),
                 &picked_services,
             ),
+            pushes.as_deref(),
             store.again().switch("yes"),
             |question, refusal, declined| {
                 if flag(matches, "yes") && !signs_picks {
@@ -835,6 +849,9 @@ pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
     for change in approved {
         let summary = &change.summary;
+        if summary.is_unchanged() && !exact {
+            continue;
+        }
         say(match summary.changes.is_empty() {
             true => summary.service.to_string(),
             false => format!("{}  {}", summary.service, summary.changes.join(", ")),
@@ -969,6 +986,9 @@ fn forgetting(approved: &[ApprovedChange]) -> String {
     )
 }
 
+const ONLY_A_PERSON_APPROVES_BUILDS: &str = "This approves builds from GitHub on your servers, \
+     and only a person can: they approve this deploy by link.";
+
 const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's key. You're \
      allowed to do this. Continue with --yes if that's what the user wants, or show this to the \
      user first. To deploy without asking, an owner or admin allows it: ployz permissions allow \
@@ -997,6 +1017,7 @@ impl Preview {
         }
         if let Some(change) = self.automatic_deploys
             && change.widens()
+            && !self.pushes.is_empty()
         {
             crate::ui::stream(format_args!(
                 "Turns on automatic deploys: every push to {} deploys.",
@@ -1018,24 +1039,14 @@ pub(super) fn preview(
         })
         .ok();
     let automatic_deploys = view.as_ref().and_then(RuleView::signs);
-    let pushes: Vec<String> = (view.iter().flat_map(|view| &view.sources))
-        .filter_map(|source| {
-            Some(format!(
-                "{} of {}",
-                source.branch.as_deref()?,
-                source.repository
-            ))
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let pushes = view.as_ref().map(pushed).unwrap_or_default();
     let mut decision = decision(store, &plan.environment, &plan.changes)?;
     let keyed = silent::key(matches)?.is_some();
     if keyed
         && automatic_deploys.is_some_and(RuleChange::widens)
         && decision.effect == Effect::Allow
     {
-        decision = keyed_rule();
+        decision = keyed_rule(!pushes.is_empty());
     }
     Ok(Preview {
         needs_yes: !keyed
@@ -1047,10 +1058,33 @@ pub(super) fn preview(
     })
 }
 
-fn keyed_rule() -> Decision {
+fn pushed(view: &RuleView) -> Vec<String> {
+    let live: Vec<(u64, String)> = (view.basis().kept().iter())
+        .filter(|kept| !kept.ended)
+        .filter_map(|kept| kept.source.github())
+        .map(|github| (github.repository_id, github.branch.clone()))
+        .collect();
+    (view.sources.iter())
+        .filter(|source| source.auto_deploy != Some(false))
+        .filter_map(|source| {
+            let branch = source.branch.as_deref()?;
+            let ruled =
+                live.is_empty() || live.contains(&(source.repository_id, branch.to_owned()));
+            ruled.then(|| format!("{branch} of {}", source.repository))
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect()
+}
+
+fn keyed_rule(on_push: bool) -> Decision {
     Decision {
         effect: Effect::Ask,
-        reason: ployz_store::ONLY_A_PERSON_SIGNS_RULES.to_owned(),
+        reason: match on_push {
+            true => ployz_store::ONLY_A_PERSON_SIGNS_RULES,
+            false => ONLY_A_PERSON_APPROVES_BUILDS,
+        }
+        .to_owned(),
         rule: None,
         organization_rule: None,
         chosen: false,
@@ -1105,7 +1139,11 @@ fn refused(decision: &Decision) -> Result<(), Error> {
 
 fn headless(
     chosen: bool,
-    (approved, rule): (&[ApprovedChange], Option<(&RuleSummary, RuleChange)>),
+    (approved, rule, pushes): (
+        &[ApprovedChange],
+        Option<(&RuleSummary, RuleChange)>,
+        Option<&str>,
+    ),
     yes: Rerun,
 ) -> Result<(), Error> {
     let marked = marked(approved, rule.map(|(summary, _)| summary));
@@ -1135,15 +1173,20 @@ fn headless(
         .map(|service| service.name.as_str())
         .collect();
     let services = services.join(", ");
-    let pushes = pushes(summary);
-    let what = if change == RuleChange::Creates {
-        format!(
+    let from = built_from(summary);
+    let what = match (pushes, change == RuleChange::Creates) {
+        (Some(pushes), true) => format!(
             "This turns on automatic deploys: {pushes} builds and runs {services} on your servers."
-        )
-    } else {
-        format!(
+        ),
+        (Some(pushes), false) => format!(
             "This changes automatic deploys: {pushes} builds and runs {services} on your servers."
-        )
+        ),
+        (None, true) => {
+            format!("This approves builds of {services} from {from} on your servers.")
+        }
+        (None, false) => {
+            format!("This changes the approved builds of {services} from {from} on your servers.")
+        }
     };
     Err(Error::detailed(
         RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
@@ -1205,6 +1248,25 @@ fn marked(approved: &[ApprovedChange], rule: Option<&RuleSummary>) -> Vec<String
     marked
 }
 
+fn on_push(rule: &RuleSummary, sources: &[RuleSourceView]) -> bool {
+    let built: Vec<&RuleSourceView> = (sources.iter())
+        .filter(|source| (rule.services.iter()).any(|service| service.name == source.service))
+        .collect();
+    match built.as_slice() {
+        [] => true,
+        built => built.iter().any(|source| source.auto_deploy != Some(false)),
+    }
+}
+
+fn built_from(rule: &RuleSummary) -> String {
+    match &rule.source {
+        ployz_core::authority::SourceSummary::Github {
+            repository, branch, ..
+        } => format!("{branch} of {repository}"),
+        ployz_core::authority::SourceSummary::Registry { repository } => repository.to_string(),
+    }
+}
+
 fn pushes(rule: &RuleSummary) -> String {
     match &rule.source {
         ployz_core::authority::SourceSummary::Github {
@@ -1230,6 +1292,7 @@ fn consent(
         Option<&RuleSummary>,
         &[ServiceName],
     ),
+    pushes: Option<&str>,
     yes: Rerun,
     mut confirm: impl FnMut(&str, &dyn Fn(Unasked) -> Error, &'static str) -> Result<(), Error>,
 ) -> Result<Timestamp, Error> {
@@ -1257,7 +1320,7 @@ fn consent(
         )
         .hint(answer.clone())
     };
-    let pushes = rule.map_or_else(String::new, |rule| format!(", then {}", pushes(rule)));
+    let pushes = pushes.map_or_else(String::new, |pushes| format!(", then {pushes}"));
     confirm(
         &format!("Deploy {} to {namespace}{pushes}?", services.join(", ")),
         &refusal,
@@ -1283,10 +1346,9 @@ pub(in crate::handlers) fn ask_data(
     confirm("Use the data marked above?", refusal, declined)
 }
 
-/// What this Device read over a Full route whose entry answers for itself: the keys and
-/// Cluster key the entry holds, and every Server's Containers when the deploy mounts one.
 struct Evidence {
     entry: Member,
+    answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
     listing: Option<Listing>,
@@ -1306,14 +1368,12 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (client, machines, details) = runtime.block_on(async {
+    let (client, machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
-            if !client.answers_for_itself(&entry) {
-                return None;
-            }
+            let answers_for_itself = client.answers_for_itself(&entry);
             let to = MachineTarget::from(&entry);
             let inspect = Call::once().to(&to);
             let details = client
@@ -1321,7 +1381,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
                 .await
                 .ok()?;
             let machines = client.machines().await.ok()?;
-            Some((client, machines, details))
+            Some((client, machines, details, answers_for_itself))
         })
         .await
         .ok()
@@ -1352,6 +1412,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     };
     Some(Evidence {
         entry: Member::of(details),
+        answers_for_itself,
         names,
         listing,
     })
@@ -1367,13 +1428,6 @@ fn bases(
     cluster: SealingPublicKey,
 ) -> BTreeMap<ServiceName, Before> {
     let services: Vec<ServiceName> = target.iter().map(|spec| spec.name.clone()).collect();
-    let Some(evidence) = evidence else {
-        let unread = || Before::Unknown(Unknown::Unread);
-        return services
-            .into_iter()
-            .map(|service| (service, unread()))
-            .collect();
-    };
     // A Config Store too old to answer leaves every Service unknown.
     let parents = store
         .read(&ParentQuery {
@@ -1390,13 +1444,16 @@ fn bases(
                 Parent::Missing { deployed: true } => Before::Unknown(Unknown::NoRecord),
                 Parent::Signed {
                     statement, spec, ..
-                } => Approved::verify(
-                    &statement,
-                    *spec,
-                    (&evidence.entry.trusted, cluster),
-                    (namespace, &service),
-                )
-                .map_or(Before::Unknown(Unknown::Unchecked), Before::Approved),
+                } => match evidence {
+                    None => Before::Claimed(Unknown::Unread, spec),
+                    Some(evidence) => Approved::verify(
+                        &statement,
+                        (*spec).clone(),
+                        (&evidence.entry.trusted, cluster),
+                        (namespace, &service),
+                    )
+                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
+                },
             };
             (service, before)
         })

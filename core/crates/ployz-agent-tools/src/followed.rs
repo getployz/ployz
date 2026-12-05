@@ -2,9 +2,10 @@
 //! answered: still going with what it does now, or ended with what it did.
 
 use ployz_store::{BuildStatus, DeploymentStatus, DeploymentView, RowState};
-use serde_json::Value;
+use serde_json::{Map, Value, json};
 
-use super::deployment::show;
+use super::Call;
+use super::deployment::{follow_call, show};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Followed {
@@ -47,6 +48,16 @@ pub fn deployment(view: &DeploymentView) -> Followed {
             _ => step(view),
         },
     })
+}
+
+/// The `deployment_show` call that follows `view` to its end; `None` before it has a number.
+#[must_use]
+pub fn show_call(view: &DeploymentView) -> Option<Call> {
+    let number = view.deployment.number?;
+    let mut place = Map::new();
+    place.insert("project".into(), json!(view.environment.project));
+    place.insert("environment".into(), json!(view.environment.name));
+    Some(follow_call(place, Some(number)))
 }
 
 fn step(view: &DeploymentView) -> String {

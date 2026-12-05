@@ -29,7 +29,9 @@ mod peer_pull;
 mod peer_sent;
 mod placement;
 mod recovery;
+mod refused;
 pub(crate) use peer_pull::ImageProxy;
+pub(crate) use refused::RefusedStarts;
 mod private_access;
 mod processes;
 mod spec_store;
@@ -269,6 +271,22 @@ impl LocalDocker {
             labels::NAMESPACE.to_owned(),
             labels::SERVICE_ID.to_owned(),
         ])
+        .await
+    }
+
+    pub(crate) async fn managed_at_rest(
+        &self,
+    ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
+        self.listed(
+            HashMap::from([
+                (
+                    "label",
+                    vec![labels::MANAGED.to_owned(), labels::SERVICE_ID.to_owned()],
+                ),
+                ("status", vec!["exited".to_owned(), "created".to_owned()]),
+            ]),
+            true,
+        )
         .await
     }
 

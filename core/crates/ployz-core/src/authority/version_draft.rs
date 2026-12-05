@@ -445,11 +445,11 @@ impl Relayed {
                     Parent::Missing { deployed: true } => Before::Unknown(Unknown::NoRecord),
                     Parent::Signed { statement, spec } => Approved::verify(
                         &statement,
-                        *spec,
+                        (*spec).clone(),
                         (&trusted, cluster),
                         (namespace, &service),
                     )
-                    .map_or(Before::Unknown(Unknown::Unchecked), Before::Approved),
+                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
                 };
                 (service, before)
             })
@@ -604,10 +604,7 @@ impl VersionsAsked {
                 .pins
                 .get(image)
                 .ok_or_else(|| DraftError::Unpinned(spec.name.clone()))?;
-            let names_tag = pin
-                .strip_prefix(image.as_str())
-                .is_some_and(|digest| digest.starts_with('@'));
-            if !names_tag || !content_addressed(pin) {
+            if !super::deploy::pins_tag(image, pin) {
                 return Err(DraftError::OtherImage(spec.name.clone()));
             }
             pins.insert(spec.name.clone(), pin.clone());

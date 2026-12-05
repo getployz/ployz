@@ -56,7 +56,9 @@ export async function runVolume(
   }
   // A resize reads the Deployments before it asks the Servers, so its record of a Volume no Server holds can name them.
   const deployments = run.kind === "resize" ? await step.run("01-deployments", () => runEffect(runDeploymentsSeen(run, runId))) : null;
-  const members = run.kind === "release" ? await observeRelease(steps) : await step.run("01-observe", () => runEffect(observeMembers(run, runId)));
+  const observed = run.kind === "release" ? await observeRelease(steps) : await step.run("01-observe", () => runEffect(observeMembers(run, runId)));
+  const members = observed.filter((member) => !silentUnstarted(run, member));
+  const unasked = observed.filter((member) => silentUnstarted(run, member)).map((member) => member.machine);
   if (run.kind === "deploy") throw new NonRetriableError(`run ${run.id} is a Deploy's lane, not a volume run`);
   const unconfirmed = unconfirmedDelete(run);
   if (unconfirmed !== null) {
@@ -91,7 +93,7 @@ export async function runVolume(
     case "demote":
       return demoteVolume(steps, phase, epoch);
     case "release":
-      return releaseVolume(steps, phase, epoch);
+      return releaseVolume(steps, phase, epoch, unasked);
     case "move":
       return moveVolume(steps, phase, epoch);
     case "mirror":
@@ -110,7 +112,7 @@ async function observeRelease(steps: RunSteps): Promise<Member[]> {
   for (let check = 0; ; check += 1) {
     const observed: Member[] = await step.run(check === 0 ? "01-observe" : `01-observe-${check}`, () => runEffect(observeMembers(run, runId)));
     const members = await floor(steps, observed, check);
-    const silent = members.filter((member) => !member.answered);
+    const silent = members.filter((member): member is Exclude<Member, AnsweredMember> => !member.answered && !silentUnstarted(run, member));
     const wait = FORWARD_WAITS[check];
     if (silent.length === 0 || silent.some((member) => member.lack !== undefined) || wait === undefined) return members;
     const servers = silent.map((member) => member.machine.name).join(" and ");
@@ -118,6 +120,10 @@ async function observeRelease(steps: RunSteps): Promise<Member[]> {
     await step.sleep(`01-wait-${check}`, `${wait}s`);
   }
 }
+
+const silentUnstarted = (run: RunContext, member: Member) =>
+  run.kind === "release" && !member.answered && member.lack === undefined && member.lastRoot !== true
+  && run.args.unstarted === member.machine.id;
 
 /**
  * A release raises every copy's floor to its own gen before it plans, so the run it took over can switch nothing more.
@@ -148,9 +154,9 @@ const fail = ({ step, runEffect, run, runId }: RunSteps, id: string, message: st
 class Stale extends NonRetriableError {}
 
 /** A failure past the rounds ends the run and releases what it left in flight; a Stale run has nothing left to release. */
-const release = ({ step, runEffect, run, runId }: RunSteps, id: string, error: Error): Promise<never> => {
+const release = ({ step, runEffect, run, runId }: RunSteps, id: string, error: Error, unstarted?: MachineId): Promise<never> => {
   if (error instanceof Stale) return Promise.reject(error);
-  return step.run(id, () => runEffect(failAndRelease(run, runId, error.message))).then(() => {
+  return step.run(id, () => runEffect(failAndRelease(run, runId, error.message, unstarted))).then(() => {
     throw new NonRetriableError(error.message);
   });
 };
@@ -538,9 +544,10 @@ async function demoteVolume(steps: RunSteps, phase: PhaseOf<"demote">, epoch: nu
  * cut's Container becomes the writer again once every other copy at its snapshot is gone, so a start B was sent earlier
  * refuses on its expect.
  */
-async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: number) {
+async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: number, unasked: readonly MachineRef[]) {
   const { run } = steps;
   const { from } = phase;
+  const silent = unasked.map((machine) => releaseUnasked(run.volumeName, machine.name, undefined, `${machine.name} didn't answer`));
   const kept = async (id: string, machines: readonly MachineRef[]) =>
     steps.step.run(id, () => steps.runEffect(findKept(run, steps.runId, machines)));
   // A refusal leaves the copy as it was. An error the Server answered past its planner is a start that failed after
@@ -585,7 +592,7 @@ async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: 
       const root = from.kind === "cut" ? from.root : from.writer;
       const holder = await kept("03-holder", [root.machine]);
       await resume("04-resume", root, holder?.containerId ?? null);
-      const stays: Array<string | null> = [];
+      const stays: Array<string | null> = [...silent];
       if (from.kind === "writer") {
         for (const slot of from.behind) {
           const old = await kept(`05-kept-${slot.machine.name}`, [slot.machine]);
@@ -631,7 +638,7 @@ async function releaseVolume(steps: RunSteps, phase: PhaseOf<"release">, epoch: 
     // No one chose these deletes, so a Server keeps a copy that may hold writes no other Server has, and one whose
     // Ployz would delete it whatever it holds is not asked. The release restarts the Service all the same: its floors
     // already keep any older run from making that copy a writer.
-    const stays: string[] = [];
+    const stays: string[] = [...silent];
     for (const { machine, expect, role } of doomed) {
       let forgot: CopyAnswer;
       try {
@@ -869,7 +876,8 @@ async function moveVolume(steps: RunSteps, phase: PhaseOf<"move">, epoch: number
       ? null
       : started.at === undefined ? `${service} was stopped about ${stopped} (its start was retried)` : `${service} was stopped ${stopped}`;
   } catch (error) {
-    return release(steps, "09-failed", error instanceof Error ? error : new Error(String(error)));
+    const targetHoldsRoot = phase.start === "start";
+    return release(steps, "09-failed", error instanceof Error ? error : new Error(String(error)), targetHoldsRoot ? undefined : B.id);
   }
   await finish(steps, "09-finish", doneMessage(downtime, stays));
   return { runId: run.id, moved: B.name };
