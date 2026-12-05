@@ -1,6 +1,12 @@
 import "@tanstack/react-start/server-only";
 import type {
   AccessChanged,
+  MirrorAdded,
+  MirrorRemoved,
+  Places,
+  PlacesQuery,
+  VolumeSnapshots,
+  VolumeSnapshotTaken,
   PrivateAccessOn,
   BackfillSealingKeyReport,
   BackfillSealingKeyRequest,
@@ -138,6 +144,15 @@ export interface PloyzSession {
   readonly setIngressDoors: (doors: readonly string[], token?: Redacted.Redacted<string>) => Effect.Effect<DoorsChanged, PloyzSdkError>;
   /** Turn Private Access on with `authKey`, sealed to the Cluster here and kept by it, not by Cloud, or off with null. */
   readonly setPrivateAccess: (on: PrivateAccessOn | null) => Effect.Effect<AccessChanged, PloyzSdkError>;
+  /** Where each Volume's data lives, as its Servers say. */
+  readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
+  /** Start a Mirror of `volume` on `to`. */
+  readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
+  /** Stop the Mirror of `volume` on `server` under the person's passkey `approval`; its copy goes to that Server's Trash. */
+  readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
+  /** Take a Manual snapshot of `dockerVolume` on `machine`, the Server that writes it; a resend with `request` answers the same one. */
+  readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
+  readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
   /** Restore each entry a person's passkey approved on `machine`; each refused entry is one of the result's failures. */
@@ -421,6 +436,12 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     setIngressDoors: (doors, token) =>
       sdkPromise("set ingress doors", () => client.setIngressDoors([...doors], token === undefined ? undefined : Redacted.value(token))),
     setPrivateAccess: (on) => sdkPromise("set private access", () => client.setPrivateAccess(on)),
+    volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
+    addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
+    removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
+    snapshotVolume: (machine, name, request) =>
+      sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
+    listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),
     restoreTrash: (machine, approval) => sdkPromise("restore trash", () => client.restoreTrash(machine, approval)),
     emptyTrash: (machine, approval) => sdkPromise("empty trash", () => client.emptyTrash(machine, approval)),

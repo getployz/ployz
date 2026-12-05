@@ -1,5 +1,8 @@
 import { Handle, Position } from "@xyflow/react";
-import { Link, useParams } from "@tanstack/react-router";
+import { Link, useLoaderData, useParams } from "@tanstack/react-router";
+import type { Places } from "@ployz/sdk";
+import { useRestoreProgress, useVolumePlaces } from "#/modules/volumes/volumes.queries";
+import { restoreSource } from "#/modules/volumes/places";
 import { HardDriveIcon } from "lucide-react";
 import type { VolumeListing } from "@ployz/sdk";
 import { Avatar, AvatarFallback } from "#/components/ui/avatar";
@@ -10,8 +13,17 @@ import { chipWord, NO_MOUNTS_CONFIGURED, nodeLabel, stagedChip, stagedSurface } 
 import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
-import type { VolumeCopies } from "#/modules/volume-copies/volume-copies";
-import { CopyHang } from "./MirrorNode";
+
+/** Where an unmounted Volume's data is, and whether a Container still runs on it. */
+const placedLine = (places: Places) => {
+  const server = places.server ?? places.not_in_use[0]?.server;
+  if (server === undefined) return null;
+  return {
+    word: places.in_use === null ? `Not in use · ${server}` : `In use by ${places.in_use} · ${server}`,
+    tone: places.in_use === null ? "idle" as const : "ok" as const,
+    since: null,
+  };
+};
 
 /** A Volume no Service here mounts, on the canvas and in its phone list: the one kind of Volume that is its own node. */
 export function StoreVolumeCard({ volume, selected, className }: { volume: VolumeListing; selected: boolean; className: string }) {
@@ -19,13 +31,19 @@ export function StoreVolumeCard({ volume, selected, className }: { volume: Volum
   const surface = stagedSurface(volume.change);
   const { name, leaving } = usePendingNode("volume", volume.name);
   const chip = volume.change === null ? null : stagedChip(volume.change, 0);
+  const places = useVolumePlaces(params.organizationSlug, useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store, volume.id);
+  const restoring = useRestoreProgress(params.organizationSlug, volume.id).running;
+  const pending = volume.restore?.state === "pending" && !volume.restore.moved ? volume.restore : null;
+  const status = pending !== null
+    ? { word: restoring ? `Restoring from ${restoreSource(pending)}` : `Not restored yet · from ${restoreSource(pending)}`, tone: "idle" as const, since: null }
+    : (places.status === "read" && places.places ? placedLine(places.places) : null) ?? NO_MOUNTS_CONFIGURED;
   return (
     <Link
       to={ENVIRONMENT_RESOURCE_ROUTE_TO}
       params={{ ...params, resourceId: volume.id }}
       search={(prev) => ({ ...prev, tab: selected ? prev.tab : undefined })}
       data-canvas-node={volume.id}
-      aria-label={nodeLabel(name, chipWord(chip), NO_MOUNTS_CONFIGURED.word)}
+      aria-label={nodeLabel(name, chipWord(chip), status.word)}
       aria-current={selected ? "page" : undefined}
       draggable={false}
       className={cn("rounded-xl", className)}
@@ -39,20 +57,19 @@ export function StoreVolumeCard({ volume, selected, className }: { volume: Volum
             <DeployChip chip={chip} />
           </div>
         </CardHeader>
-        <CardContent><StatusLine status={NO_MOUNTS_CONFIGURED} issues={null} /></CardContent>
+        <CardContent><StatusLine status={status} issues={null} /></CardContent>
       </Card>
     </Link>
   );
 }
 
-export function StoreVolumeNode({ data }: { data: { volume: VolumeListing; hang: readonly VolumeCopies[] } }) {
+export function StoreVolumeNode({ data }: { data: { volume: VolumeListing } }) {
   const { selectedNodeId } = useCanvasInspectorSelection();
   return (
     <>
       <Handle type="target" position={Position.Bottom} isConnectable={false} className="opacity-0" />
       <Handle type="source" position={Position.Top} isConnectable={false} className="opacity-0" />
       <StoreVolumeCard volume={data.volume} selected={selectedNodeId === data.volume.id} className="block h-36 w-72" />
-      <CopyHang hang={data.hang} />
     </>
   );
 }

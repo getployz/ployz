@@ -1,11 +1,10 @@
 import { describe, expect, it } from "vitest";
-import type { ConfigListing, DiffView, MachineId, ServiceListing, VolumeListing } from "@ployz/sdk";
+import type { ConfigListing, DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import { rowId } from "#/test/ids";
 import { configTrays } from "#/modules/config-store/store-configs";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
-import type { MirrorCopy, OldCopy, VolumeCopies } from "#/modules/volume-copies/volume-copies";
-import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, hangOverhang, volumeTrays } from "./nodes";
+import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, volumeTrays } from "./nodes";
 
 function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPosition {
   return {
@@ -187,64 +186,5 @@ describe("Config Store nodes", () => {
     const nodes = buildStoreNodes(store, [], "e");
     expect(canvasNodeOf(nodes, `shared~${"b2".padEnd(32, "0")}`)).toBe("s1");
     expect(canvasNodeOf(nodes, `loose~${"b3".padEnd(32, "0")}`)).toBe("loose");
-  });
-
-  describe("copies", () => {
-    const server = (name: string) => ({ id: name as MachineId, name });
-    const mirror = (name: string): MirrorCopy =>
-      ({ kind: "mirror", id: name, server: server(name), name, refreshedAt: null, failed: false, staged: null, busy: null });
-    const old: OldCopy = { kind: "old", id: "web-9", server: server("web-9"), name: "old", since: null, bytes: null, staged: null, busy: null };
-    const copiesOf = (id: string, elsewhere: VolumeCopies["elsewhere"]): VolumeCopies => ({
-      volume: { id, name: id }, live: { server: { ...server("web-1"), state: "live" }, restore: null, moveTo: null, busy: null }, elsewhere, unheard: [],
-    });
-    const copies = new Map([
-      ["shared", copiesOf("shared", [mirror("web-2")])], ["loose", copiesOf("loose", [mirror("web-3")])], ["own", copiesOf("own", [old])],
-    ]);
-    const withCopies = { ...store, copies };
-
-    it("hangs a mounted Volume's copies under the first Service that shows it, once, and grows that Service", () => {
-      const nodes = buildStoreNodes(withCopies, [], "e");
-      const s1 = nodes.find((node) => node.id === "s1");
-      const s2 = nodes.find((node) => node.id === "s2");
-      expect(s1?.data).toMatchObject({ hang: [{ volume: { id: "shared" } }] });
-      expect(s1?.height).toBe(144 + 2 * 40 + 80);
-      expect(s2?.data).toMatchObject({ hang: [] });
-      expect(s2?.height).toBe(144 + 2 * 40);
-    });
-
-    it("hangs an unmounted Volume's copies under its own node", () => {
-      const loose = buildStoreNodes(withCopies, [], "e").find((node) => node.id === "loose");
-      expect(loose?.data).toMatchObject({ hang: [{ volume: { id: "loose" } }] });
-      expect(loose?.height).toBe(144 + 80);
-    });
-
-    it("hangs nothing and adds no height for a Volume whose only other copy is old", () => {
-      const nodes = buildStoreNodes({ ...store, copies: new Map([["own", copiesOf("own", [old])]]) }, [], "e");
-      expect(nodes.find((node) => node.id === "s1")).toMatchObject({ height: 144 + 2 * 40, data: { hang: [] } });
-    });
-
-    it("places a new node clear of a Service's copies", () => {
-      const nodes = buildStoreNodes(withCopies, [createCanvasPosition({ resourceId: "s1", x: 0, y: 0 })], "e");
-      const { x, y } = nodes.find((node) => node.id === "s2")?.position ?? { x: 0, y: 0 };
-      const clear = y >= 144 + 2 * 40 + 80 || y + 144 + 2 * 40 <= 0 || x >= 288 || x + 288 <= 0;
-      expect(clear).toBe(true);
-    });
-
-    it("keeps a stored position as it is when a copy appears", () => {
-      const nodes = buildStoreNodes(withCopies, [createCanvasPosition({ resourceId: "s1", x: 480, y: 96 })], "e");
-      expect(nodes[0]?.position).toEqual({ x: 480, y: 96 });
-    });
-
-    it("gives each tray its Volume's copies, and none to a Volume without", () => {
-      const { trays: withTrays } = volumeTrays(listings, volumes, diff, () => 1, copies);
-      expect(withTrays.get("s1")?.map((tray) => [tray.volume.id, tray.copies?.elsewhere.length ?? null])).toEqual([["shared", 1], ["own", 1]]);
-      expect(volumeTrays(listings, volumes, diff).trays.get("s1")?.map((tray) => tray.copies)).toEqual([null, null]);
-    });
-
-    it("measures how far a row of cards reaches past its node on each side", () => {
-      expect(hangOverhang([copiesOf("a", [mirror("web-2")])])).toBe(0);
-      expect(hangOverhang([copiesOf("a", [mirror("web-2"), mirror("web-4"), old])])).toBe((2 * 176 + 12 - 288) / 2);
-      expect(hangOverhang([copiesOf("a", [mirror("web-2"), mirror("web-4")]), copiesOf("b", [mirror("web-3")])])).toBe((3 * 176 + 2 * 12 - 288) / 2);
-    });
   });
 });

@@ -9,7 +9,9 @@ import { STAGED_CLASSES, StagedBadge } from "./node-status-view";
 import { usePendingNode } from "./usePendingNode";
 import type { MountedVolume } from "./types";
 import { usePlacementStaged } from "#/modules/volume-placement/volume-placement.hooks";
-import { traySpeech } from "#/modules/volume-copies/volume-copies";
+import { useVolumePlaces } from "#/modules/volumes/volumes.queries";
+import type { Places } from "@ployz/sdk";
+import { DOT_CLASSES, placeLook, unprotected } from "#/modules/volumes/places";
 import { Spinner } from "#/components/ui/spinner";
 import type { MountedConfig } from "#/modules/config-store/store-configs";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
@@ -21,11 +23,12 @@ export function LitVolumeProvider({ children }: { children: ReactNode }) {
   return <LitVolume value={useState<string | null>(null)}>{children}</LitVolume>;
 }
 
-export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, copies }, selected }: { tray: MountedVolume; selected: boolean }) {
+export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }, selected }: { tray: MountedVolume; selected: boolean }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [litVolumeId, setLitVolumeId] = use(LitVolume);
-  const speech = copies === null ? null : traySpeech(copies);
-  const placed = usePlacementStaged(params.organizationSlug, useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store, volume);
+  const environment = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM }).store;
+  const placed = usePlacementStaged(params.organizationSlug, environment, volume);
+  const places = useVolumePlaces(params.organizationSlug, environment, volume.id);
   const change = volume.change ?? (mountChanged || placed ? "update" : null);
   const surface = stagedSurface(change);
   const { name, leaving } = usePendingNode("volume", volume.name);
@@ -42,12 +45,10 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, 
   const content = <>
     <HardDriveIcon className="size-3.5 shrink-0" />
     <span className={cn("min-w-0 flex-1 truncate", surface && STAGED_CLASSES[surface].name)}>{name}</span>
-    {surface === "changed" && change !== null && speech?.tone !== "staged" ? <StagedBadge change={change} /> : null}
+    {surface === "changed" && change !== null ? <StagedBadge change={change} /> : null}
     {surface === "destructive" ? <span>Removing</span>
-      : speech ? <span className={cn("flex shrink-0 items-center gap-1", speech.tone === "staged" && "text-changed-deep")}>
-        {speech.tone === "busy" && <Spinner className="size-3" aria-hidden />}{speech.words}
-      </span>
       : shared ? <span className="shrink-0 text-warning">shared · {writers} writers</span>
+      : places.status === "read" && places.places !== null ? <PlaceDots places={places.places} />
       : alsoMounted ? <LinkIcon className="size-3.5 shrink-0" aria-label={alsoMounted} /> : null}
   </>;
   const hover = { onMouseEnter: () => setLitVolumeId(volume.id), onMouseLeave: () => setLitVolumeId(null) };
@@ -60,6 +61,20 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers, 
       {content}
     </Link>
   );
+}
+
+/** One dot per place its data lives: its own Server, hollow until a Mirror holds a point, then each Mirror by its state. */
+function PlaceDots({ places }: { places: Places }) {
+  if (places.server === null) return null;
+  const label = [places.server, ...places.mirrors.map((mirror) => `${mirror.server}: ${mirror.state}`)].join(" · ");
+  return <span className="flex shrink-0 items-center gap-1" role="img" aria-label={label} title={label}>
+    <span className={cn("size-1.5 rounded-full", unprotected(places) ? "border border-muted-foreground" : "bg-muted-foreground")} />
+    {places.mirrors.map((mirror) => {
+      const look = placeLook(mirror);
+      return look.busy ? <Spinner key={mirror.slot} className="size-2.5" aria-hidden />
+        : <span key={mirror.slot} className={cn("size-1.5 rounded-full", DOT_CLASSES[look.dot])} />;
+    })}
+  </span>;
 }
 
 export function ConfigTray({ tray: { config, dir, mountChanged }, selected }: { tray: MountedConfig; selected: boolean }) {

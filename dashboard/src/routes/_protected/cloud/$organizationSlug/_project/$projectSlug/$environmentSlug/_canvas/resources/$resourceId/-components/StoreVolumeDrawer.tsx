@@ -1,6 +1,7 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreVolumeMounts } from "./StoreMounts";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
@@ -23,9 +24,21 @@ import { serviceSettingRows } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import { useVolumeCopies, type VolumeCopiesData, VolumeCopiesPanel } from "./StoreVolumeCopies";
+import { useVolumeCopies, type VolumeCopiesData } from "./StoreVolumeCopies";
+import { Badge } from "#/components/ui/badge";
+import { rustMachineIdSchema } from "#/lib/schema";
+import { cn } from "#/lib/utils";
+import type { ListedSnapshot, Places } from "@ployz/sdk";
+import { restoreVolumeCommand, stageMoveCommand } from "#/modules/volumes/move";
+import { notInUseOn, size, unprotected, usedText } from "#/modules/volumes/places";
+import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
+import { approvedRestore } from "#/modules/volumes/restore";
+import { VolumeRestore } from "./VolumeRestore";
+import { type MoveChoice, VolumeMove } from "./VolumeMove";
+import { VolumeMirrors, type VolumeServer } from "./VolumeMirrors";
+import { VolumeSnapshots } from "./VolumeSnapshots";
+import { VolumeRecovery } from "./VolumeRecovery";
 import { StoreVolumeSize } from "./StoreVolumeSize";
-import { mirrorResourceId } from "#/modules/volume-placement/volume-placement";
 import { useStagedPlacements } from "#/modules/volume-placement/volume-placement.hooks";
 import { VOLUME_PAGES, volumePageSchema } from "./volume-pages";
 import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
@@ -88,7 +101,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const data = useVolumeCopies(organizationSlug, environment, volume);
   // Staged counts count: a shared volume warns before the Deploy that would share it.
   const replicasOf = (service: string) => { const row = serviceSettingRows(settings, service).get("replicas"); return row?.value ?? row?.default ?? 1; };
-  const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
+  const { machines, volumeCopies, offline } = useRuntimeLens(organizationSlug);
   const split = (service: string) => mountSplit(service, volume, { home: settings.region ?? DEFAULT_REGION, copies: volumeCopies, servers: machines,
     services: services.map(({ name }) => ({ name, replicas: replicasOf(name) })) });
   const state: StoreVolume = { organizationSlug, environment, volume };
@@ -99,28 +112,64 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const nameSchema = Schema.String.check(Schema.makeFilter<string>((name) =>
     volumes.some((other) => other.id !== volume.id && other.name === name) ? `A volume here is already named ${name}.` : undefined));
   const managed = volume.deployed && volume.storage.kind === "provisioned" && !removing;
-  // A mirror shows only in Copies, whatever tab the address carried in.
-  const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "copies" : tab;
-  const open = (next: MachineId | null) => void navigate({
-    params: { ...params, resourceId: next === null ? volume.id : mirrorResourceId(volume.id, next) },
-    search: (prev) => ({ ...prev, tab: "copies" as const }),
-  });
+  const places = useVolumePlaces(organizationSlug, environment, volume.id);
+  const where = places.status === "read" ? places.places : null;
+  const home = where?.machine ?? null;
+  const actions = useVolumeActions(organizationSlug, environment, volume.id);
+  const restoreRun = useRestoreRun(organizationSlug, environment);
+  const queryClient = useQueryClient();
+  const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && home !== null });
+  const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
+    .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
+  const moveServers = storageServers.filter((server) => machines.some((machine) => machine.id === server.id && machine.acceptsServices));
+  // A move carries one Service with its own Volume; shared writes and Volumes mounted by several Services stay put.
+  const mover = volume.mounts.length === 1 && !volume.shared_writes ? volume.mounts[0]?.service ?? null : null;
+  // A mirror's own address opens on Mirrors, whatever tab it carried in.
+  const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
+
+  // The staged write moves the mount at once, so the dialog stays up on the Service it opened for until the Store answers.
+  const [moving, setMoving] = useState<string | null>(null);
+  async function move(choice: MoveChoice) {
+    if (mover === null) return;
+    setMoving(mover);
+    await writer.commit(stageMoveCommand({ environment, service: mover, volume, volumes, to: choice.to.id,
+      maxDowntimeSecs: choice.maxDowntimeSecs, keepMirror: choice.keepMirror })).finally(() => setMoving(null));
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+  }
+
+  // Staged, then approved with one passkey prompt; Cloud finishes the copy and records it.
+  async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
+    if (home === null) throw new Error("Waiting for your servers.");
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, volumes, at: snapshot.created_unix_seconds, keepAsNew }));
+    if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
+    const terms = {
+      namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
+      point: { guid: snapshot.guid, takenAtSeconds: snapshot.created_unix_seconds }, sourceBirth: staged.source_birth ?? null,
+    };
+    const step = await approvedRestore(queryClient, organizationSlug, terms);
+    restoreRun.mutate({ volumeId: staged.volume.id, terms, step });
+    void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
+  }
 
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <CanvasInspectorHeader params={params}>
+      <CanvasInspectorHeader params={params}
+        actions={managed && home !== null && where !== null && (mover !== null || moving !== null)
+          ? <VolumeMove service={mover ?? moving ?? ""} home={home} homeName={where.server ?? home} servers={moveServers} mirrors={where.mirrors} onMove={move} />
+          : null}>
         {removing ? <p className="truncate font-semibold">{volume.name}</p> : (
           <div className="min-w-0"><CanvasInspectorNameEditor value={shownName} schema={nameSchema} editTitle="Edit volume name"
             editDescription="Rename this volume. Its data and mounts stay." placeholder="Volume name"
             {...changedProps(renamed)}
             onRename={(name) => writer.commit({ command: "rename_volume", environment, volume: volume.name, name })} /></div>
         )}
+        {managed ? <VolumeSubtitle where={where} sharedWrites={volume.shared_writes} /> : null}
       </CanvasInspectorHeader>
       <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
         <Tabs value={page}
           onValueChange={(value) => {
             if (!Schema.is(volumePageSchema)(value)) return;
-            // Leaving Copies closes the mirror open there.
+            // Leaving Mirrors closes the mirror address it opened on.
             if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }) });
             else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
           }}
@@ -128,35 +177,71 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsList variant="line" className="-mx-4 max-w-none shrink-0 overflow-x-auto sm:mx-0 sm:max-w-full">
             {VOLUME_PAGES.map((page) => <TabsTrigger key={page.id} value={page.id}>{page.label}</TabsTrigger>)}
           </TabsList>
-          <TabsContent value="copies" className="mt-3 min-h-0 flex-1 overflow-clip">
-            <div className="h-full overflow-y-auto pr-1 pb-8">
-              <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-                {managed ? <VolumeCopiesPanel {...data} open={copy} onOpen={open} /> : (
-                  <Empty variant="placeholder">
-                    <EmptyDescription>{removing ? "Removed on next deploy." : volume.deployed ? "Managed volumes only." : "Deploy first."}</EmptyDescription>
-                  </Empty>
-                )}
-              </div>
-            </div>
+          <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
+            <TabBody>
+              <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} />
+              {managed && where !== null ? <VolumeRecovery places={where} volumeName={volume.name} service={mover}
+                place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
+              {managed ? <VolumeMirrors volumeName={volume.name} places={places} servers={storageServers}
+                addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
+                removeMirror={{ run: (mirror) => actions.removeMirror.mutateAsync(mirror).then(() => undefined), pending: actions.removeMirror.isPending }} />
+                : <Unmanaged removing={removing} deployed={volume.deployed} />}
+            </TabBody>
+          </TabsContent>
+          <TabsContent value="snapshots" className="mt-3 min-h-0 flex-1 overflow-clip">
+            <TabBody>
+              {managed ? <VolumeSnapshots volumeName={volume.name} restore={restore} service={volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null}
+                sharedWrites={volume.shared_writes} snapshots={home === null ? (places.status === "loading" ? undefined : null) : snapshots.data}
+                take={home === null ? null : {
+                  run: () => actions.takeSnapshot.mutateAsync({ server: home, request: crypto.randomUUID().replaceAll("-", "") }).then(() => undefined),
+                  pending: actions.takeSnapshot.isPending,
+                }} />
+                : <Unmanaged removing={removing} deployed={volume.deployed} />}
+            </TabBody>
           </TabsContent>
           <TabsContent value="settings" className="mt-3 min-h-0 flex-1 overflow-clip">
-            <div className="h-full overflow-y-auto pr-1 pb-8">
-              <div className="mx-auto flex w-full max-w-2xl flex-col gap-6">
-                <SettingsSection id="space" title="Space">
-                  <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} copies={data} />
-                </SettingsSection>
-                {removing ? <SettingsSection id="mounts" title="Mounts">
-                    <SettingsEmpty title="Removed on next deploy." />
-                  </SettingsSection> : <StoreVolumeMounts key={volume.id} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
-                    services={services} volumes={volumes} diff={diff} replicas={replicasOf} split={split} />}
-                <StoreVolumeDanger state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
-              </div>
-            </div>
+            <TabBody>
+              <SettingsSection id="space" title="Space">
+                {where?.usage ? <SettingsRow label="Used" hint={`Snapshots ${size(where.usage.snapshot_bytes)}`} commit="none"
+                  control={<span className={cn("text-sm", where.warning ? "text-warning" : "text-muted-foreground")}>{where.warning ?? usedText(where)}</span>} /> : null}
+                <StoreVolumeStorage key={`${volume.id}:${JSON.stringify(volume.storage)}`} state={state} removing={removing} copies={data} />
+              </SettingsSection>
+              {removing ? <SettingsSection id="mounts" title="Mounts">
+                  <SettingsEmpty title="Removed on next deploy." />
+                </SettingsSection> : <StoreVolumeMounts key={volume.id} resourceId={volume.id} organizationSlug={organizationSlug} environment={environment}
+                  services={services} volumes={volumes} diff={diff} replicas={replicasOf} split={split} />}
+              <StoreVolumeDanger state={state} params={params} version={diff.version} environmentId={diff.environment.id} volumes={volumes} />
+            </TabBody>
           </TabsContent>
         </Tabs>
       </div>
     </div>
   );
+}
+
+function TabBody({ children }: { children: ReactNode }) {
+  return <div className="h-full overflow-y-auto pr-1 pb-8"><div className="mx-auto flex w-full max-w-2xl flex-col gap-6">{children}</div></div>;
+}
+
+function Unmanaged({ removing, deployed }: { removing: boolean; deployed: boolean }) {
+  return <Empty variant="placeholder">
+    <EmptyDescription>{removing ? "Removed on next deploy." : deployed ? "Managed volumes only." : "Deploy first."}</EmptyDescription>
+  </Empty>;
+}
+
+/** Under the name: where its data is written, and the spec's one line for a Volume that can't move or restore. */
+function VolumeSubtitle({ where, sharedWrites }: { where: Places | null; sharedWrites: boolean }) {
+  const kept = where === null ? null : notInUseOn(where);
+  const parts = sharedWrites ? ["Shared writes · restore and move aren't available"]
+    : where === null ? []
+    : kept !== null ? ["Not in use", kept]
+    : [where.server, where.server === null ? null : where.in_use === null ? "Not in use" : `In use by ${where.in_use}`];
+  const line = parts.filter(Boolean).join(" · ");
+  const bare = where !== null && kept === null && unprotected(where);
+  if (line === "" && !bare) return null;
+  return <p className="flex min-w-0 items-center gap-2 truncate text-xs text-muted-foreground">
+    {line}{bare ? <Badge variant="warning">Not protected yet</Badge> : null}
+  </p>;
 }
 
 function StoreVolumeStorage({ state, removing, copies }: { state: StoreVolume; removing: boolean; copies: Pick<VolumeCopiesData, "holders" | "running"> }) {
