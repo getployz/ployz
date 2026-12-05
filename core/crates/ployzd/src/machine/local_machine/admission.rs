@@ -1048,6 +1048,9 @@ impl Checked {
                 return Err(Error::DeployRefused(refusal));
             }
         }
+        if containers.lifecycle().mounts_provisioned(id).await? {
+            self.refuse_without_pool().await?;
+        }
         containers.lifecycle().start(id).await?;
         Ok(())
     }

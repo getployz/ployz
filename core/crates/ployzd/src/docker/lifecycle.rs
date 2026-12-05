@@ -1219,6 +1219,14 @@ impl Lifecycle {
             .and_then(|namespace| Namespace::parse(namespace).ok()))
     }
 
+    pub(crate) async fn mounts_provisioned(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<bool, Error> {
+        Ok((self.observation.ensure_managed(container_id).await?)
+            .mounts_driver(ployz_core::PROVISIONED_VOLUME_DRIVER))
+    }
+
     pub async fn start(&self, container_id: &ContainerId) -> Result<(), Error> {
         let inspected = self.observation.ensure_managed(container_id).await?;
         self.recovery.release(container_id).await;

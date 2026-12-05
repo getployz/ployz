@@ -219,6 +219,10 @@ impl Inspected {
         self.start_error().is_some()
     }
 
+    pub(crate) fn mounts_driver(&self, driver: &str) -> bool {
+        (self.mounts.iter().flatten()).any(|mount| mount.driver.as_deref() == Some(driver))
+    }
+
     pub(crate) fn never_restarts(&self) -> bool {
         self.restart_policy() == Some(RestartPolicyNameEnum::NO)
     }
