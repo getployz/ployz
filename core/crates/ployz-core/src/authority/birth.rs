@@ -69,13 +69,11 @@ pub enum Unvouched {
     /// With the Servers that failed or didn't answer, then those whose Docker isn't
     /// running, then those whose ployzd didn't take the connection, by name.
     #[error(
-        "no version you approved mounts it and no server lists a container using it{}{}{}. Start \
+        "no version you approved mounts it and no server lists a container using it{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0),
-        stopped(.1),
-        silent(.2)
+        .0.shown()
     )]
-    Unused(Vec<String>, Vec<String>, Vec<String>),
+    Unused(Box<Unlisted>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -241,10 +239,28 @@ impl Unknown {
 #[derive(Clone, Debug, Default)]
 pub struct Held {
     containers: Vec<HeldContainer>,
-    /// Each Server that failed or didn't answer, by name.
+    unlisted: Unlisted,
+}
+
+/// The Servers whose listing is missing, by name and by why.
+#[derive(Clone, Debug, Default)]
+pub struct Unlisted {
+    /// Each Server that failed or didn't answer.
     unanswered: Vec<String>,
     docker_down: Vec<String>,
     daemon_silent: Vec<String>,
+}
+
+impl Unlisted {
+    fn is_empty(&self) -> bool {
+        self.unanswered.is_empty() && self.docker_down.is_empty() && self.daemon_silent.is_empty()
+    }
+
+    fn shown(&self) -> Shown {
+        missing(&self.unanswered)
+            .and(stopped(&self.docker_down))
+            .and(silent(&self.daemon_silent))
+    }
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -278,28 +294,26 @@ impl Held {
     pub const fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
         Self {
             containers,
-            unanswered,
-            docker_down: Vec::new(),
-            daemon_silent: Vec::new(),
+            unlisted: Unlisted {
+                unanswered,
+                docker_down: Vec::new(),
+                daemon_silent: Vec::new(),
+            },
         }
     }
 
     /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
     #[must_use]
-    pub fn with_docker_down(self, docker_down: Vec<String>) -> Self {
-        Self {
-            docker_down,
-            ..self
-        }
+    pub fn with_docker_down(mut self, docker_down: Vec<String>) -> Self {
+        self.unlisted.docker_down = docker_down;
+        self
     }
 
     /// `self` with the Servers in `daemon_silent` whose ployzd didn't take the connection.
     #[must_use]
-    pub fn with_daemon_silent(self, daemon_silent: Vec<String>) -> Self {
-        Self {
-            daemon_silent,
-            ..self
-        }
+    pub fn with_daemon_silent(mut self, daemon_silent: Vec<String>) -> Self {
+        self.unlisted.daemon_silent = daemon_silent;
+        self
     }
 
     /// A Container that mounts `mounted`'s data, a running one when any runs.
@@ -626,11 +640,7 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete = held.is_some_and(|held| {
-            held.unanswered.is_empty()
-                && held.docker_down.is_empty()
-                && held.daemon_silent.is_empty()
-        });
+        let complete = held.is_some_and(|held| held.unlisted.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -677,11 +687,9 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(
-                        held.unanswered.clone(),
-                        held.docker_down.clone(),
-                        held.daemon_silent.clone(),
-                    ))),
+                    (None, Some(held)) => {
+                        Err(refused(Unvouched::Unused(Box::new(held.unlisted.clone()))))
+                    }
                 };
             }
         }
@@ -839,9 +847,7 @@ fn witness(holder: &HeldContainer) -> Shown {
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered)
-            .and(stopped(&held.docker_down))
-            .and(silent(&held.daemon_silent)),
+        Some(held) => held.unlisted.shown(),
     }
 }
 
@@ -860,7 +866,9 @@ fn silent(names: &[String]) -> Shown {
         [] => Shown::default(),
         names => Shown::words("; ")
             .and(Shown::list(names.iter().map(|name| Shown::text(name))))
-            .and_words(" is up, but its ployzd isn't answering. If ployzd stopped, start it there with ")
+            .and_words(
+                " is up, but its ployzd isn't answering. If ployzd stopped, start it there with ",
+            )
             .and_text(crate::START_PLOYZD),
     }
 }
