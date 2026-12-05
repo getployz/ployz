@@ -935,7 +935,7 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  it.live("makes an agent's drain or services off a proposal, and refuses a CI key's drain that leaves a service nowhere to run", () =>
+  it.live("makes an agent's drain or services off a proposal, and runs a person's drain straight away", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller: agent, send } = yield* deployedWeb;
       const [owned] = yield* ownedNamespaces(ORGANIZATION).pipe(Effect.provide(services));
@@ -972,13 +972,8 @@ describe("callCloud", () => {
         .toEqual(expect.arrayContaining(["Drain fra-1", "Change fra-1"]));
       expect(yield* drizzle.select().from(serverDrainAttempt)).toEqual([]);
 
-      const ci: Caller = { ...agent, via: "cli", credential: { kind: "token", id: "t", grant: { permissions: null, environment: null }, made: "cli" } };
-      expect(yield* callCloud(ci, { act: drain("2") }).pipe(cluster(false), Effect.provide(services)))
-        .toEqual({ ok: false, refusal: expect.objectContaining({ code: "forbidden", message: expect.stringContaining("no other Server takes") }) });
-      expect(yield* drizzle.select().from(serverDrainAttempt)).toEqual([]);
-
       const person: Caller = { ...agent, via: "cli" };
-      expect(yield* callCloud(person, { act: drain("4") }).pipe(cluster(false), Effect.provide(services)))
+      expect(yield* callCloud(person, { act: drain("4") }).pipe(cluster(true), Effect.provide(services)))
         .toEqual({ ok: true, value: expect.objectContaining({ run: "drain fra-1", state: "accepted" }) });
       expect(send).toHaveBeenCalled();
     }));

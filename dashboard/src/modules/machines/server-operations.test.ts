@@ -48,7 +48,7 @@ const frame = (services: Record<string, Slot[]>, unanswered: string[] = [], answ
   });
   return asTestDouble<RuntimeView>()({
     machines: [here, there].map((id) => ({
-      machine: { id, name: id === here ? "fra-1" : "fra-2", accepts_services: true },
+      machine: { id, name: id === here ? "fra-1" : "fra-2" },
       heard: unanswered.includes(id) ? "unanswered" : answered.includes(id) ? "answered" : undefined,
     })),
     services: listed,
@@ -76,19 +76,10 @@ describe("drainPlan", () => {
       targets: ["shop/db", "shop/web"],
       moves: ["shop/web"],
       globals: [],
-      stranded: [],
       heard: "answered",
       data: { "shop/db": { kind: "stays", why: "it uses a folder or a Docker volume here" } },
     });
     expect(plan === null ? "no plan" : drainRefusal(plan)).toBeNull();
-  });
-
-  it("strands what it would move when no other Server that answers takes services", () => {
-    const observed = frame({ "shop/web": [{ machine: here }] });
-    const off = asTestDouble<RuntimeView>()({ ...observed, machines: observed.machines.map((row) => row.machine.id === there ? { ...row, machine: { ...row.machine, accepts_services: false } } : row) });
-    expect(drainPlan(off, new Set(["shop"]), here)?.stranded).toEqual(["shop/web"]);
-    expect(drainPlan(frame({ "shop/web": [{ machine: here }] }, [there]), new Set(["shop"]), here)?.stranded).toEqual(["shop/web"]);
-    expect(drainPlan(observed, new Set(["shop"]), here)?.stranded).toEqual([]);
   });
 
   // Catches a Global no Project owns slipping past Cloud's gate, which the Engine refuses, as it refuses every one.

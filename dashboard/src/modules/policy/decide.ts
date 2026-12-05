@@ -337,13 +337,13 @@ export const BUILT_IN: ReadonlyArray<Built> = [
   {
     id: "ci:destroys",
     effect: "deny",
-    action: "Store writes, and operations that ployz asks a person about, that destroy something, and a drain that leaves a service no Server to run on",
+    action: "Store writes, and operations that ployz asks a person about, that destroy something",
     who: "a token",
     place: null,
     source: "built-in",
-    covers: (action) => isStore(action) || asksYou(action) || action === "server.drain",
+    covers: (action) => isStore(action) || asksYou(action),
     holds: ({ who, place }) => kindsOf(who).includes("ci") && place.destroys === true,
-    reason: ({ action }) => `${action === "server.drain" ? "This drain leaves services no other Server takes" : "This destroys something"}, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.`,
+    reason: () => "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.",
   },
   {
     id: "you:operation",

@@ -2742,7 +2742,7 @@
             "type": "boolean"
           },
           "accepts_services": {
-            "description": "Whether Services are placed there. With false, what runs stays until a Drain or the next deploy moves it, and a human approves it first. Omit to keep it.",
+            "description": "Whether Services are placed there. With false, once a human approves it, what runs stays until a Drain or the next deploy moves it. Omit to keep it.",
             "type": "boolean"
           },
           "build_concurrency": {

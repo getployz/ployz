@@ -26,6 +26,7 @@ import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.se
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun, type VolumeRunPlan } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
+import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { Conflict, Forbidden, NotFound } from "#/server/public-error";
 
 export type OperationCall = {
@@ -115,8 +116,7 @@ export const drainServer = (caller: Caller, machineId: MachineId, call: Operatio
     const refusal = drainRefusal(plan);
     if (refusal !== null) return yield* refusal;
     return yield* admitOperation(caller.organization.id, request, Effect.gen(function* () {
-      const asksPerson = caller.via === "agent" || plan.stranded.length > 0;
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server drain ${plan.name}`, ...(asksPerson && { alwaysAsks: true as const }) });
+      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server drain ${plan.name}`, ...(caller.via === "agent" && { alwaysAsks: true as const }) });
       if (!gated.ok) return refused(gated.refusal);
       return (attemptId: string) => requestCliServerDrain(actor(caller), {
         attemptId, machineId, targets: plan.targets, planDigest: operationDigest(plan), approved: call.approved === operationDigest(plan), serverName: serverName || plan.name,
@@ -135,11 +135,12 @@ export const upgradeServer = (
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
   holding(caller, OPERATIONS["server.set"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
-    const agentTakesServicesOff = change.acceptsServices === false && caller.via === "agent";
-    const plan = change.acceptsIngress === false || agentTakesServicesOff ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
+    const servicesOff = change.acceptsServices === false;
+    const plan = change.acceptsIngress === false || servicesOff ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
+    if (plan === null && servicesOff) return refused({ code: "conflict", message: SERVERS_UNANSWERED_MESSAGE, details: null });
     if (plan !== null) {
       const off = [change.acceptsIngress === false && "--accepts-ingress=false", change.acceptsServices === false && "--accepts-services=false"].filter((flag) => flag !== false);
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} ${off.join(" ")}`, ...(agentTakesServicesOff && { alwaysAsks: true as const }) });
+      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} ${off.join(" ")}`, ...(servicesOff && caller.via === "agent" && { alwaysAsks: true as const }) });
       if (!gated.ok) return refused(gated.refusal);
     }
     return yield* planKeyedServerPolicyChange(caller, machineId, change);

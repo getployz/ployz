@@ -91,7 +91,6 @@ export type DrainPlan = OperationAsked & {
   readonly targets: QualifiedService[];
   readonly moves: QualifiedService[];
   readonly globals: QualifiedService[];
-  readonly stranded: QualifiedService[];
   readonly heard: Heard;
   readonly data: Readonly<Record<string, DataPlan>>;
 };
@@ -139,7 +138,6 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
     targets: [...moves, ...stays].sort(byName),
     moves,
     globals,
-    stranded: takesServicesElsewhere(frame, machineId) ? [] : [...moves, ...stays].sort(byName),
     heard: heardFrom(frame, machineId),
     data,
   };
@@ -163,9 +161,6 @@ export const drainRefusal = (plan: DrainPlan) => {
   if (plan.globals.length === 0) return null;
   return new Conflict({ userFacing: true, message: globalsStopDrain(plan.globals.map((service) => splitQualifiedService(service).name)) });
 };
-
-const takesServicesElsewhere = (frame: RuntimeView, machineId: string) =>
-  frame.machines.some(({ machine, membership, heard }) => machine.id !== machineId && machine.accepts_services && heard !== "unanswered" && membership !== "down");
 
 const servesWeb = ({ machine }: RuntimeView["machines"][number]) => machine.accepts_ingress && machine.public_ip !== null;
 const online = ({ machine, membership, heard }: RuntimeView["machines"][number]) =>

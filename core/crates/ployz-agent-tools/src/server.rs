@@ -366,7 +366,7 @@ tool_input! {
         /// Whether builds run there. Omit to keep it.
         #[serde(default)]
         accepts_builds: Option<bool>,
-        /// Whether Services are placed there. With false, what runs stays until a Drain or the next deploy moves it, and a human approves it first. Omit to keep it.
+        /// Whether Services are placed there. With false, once a human approves it, what runs stays until a Drain or the next deploy moves it. Omit to keep it.
         #[serde(default)]
         accepts_services: Option<bool>,
         /// false turns web traffic off there. true fails: a human turns it on from the dashboard or a terminal.

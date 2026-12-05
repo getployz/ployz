@@ -489,13 +489,8 @@ error: Server web-2 runs `shop-production/metrics` on every Server, and draining
 [Move that service off `deploy.mode: global`](../troubleshooting/servers.md#move-a-service-off-deploymode-global),
 then drain again.
 
-When no other server that answers takes services, draining leaves what runs there with nowhere to
-go, and the next deploy places it nowhere. Only a person does that: an agent's drain waits for you
-to approve it, like every drain an agent asks for, and a CI key's is refused:
-
-```text
-error: This drain leaves services no other Server takes, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.
-```
+An agent's drain waits for you to approve it on a link, and so does an agent turning a server's
+services off.
 
 Ployz Cloud won't start a drain until it hears the server answer, since a server that doesn't
 answer may run a service it hasn't reported. It waits up to 20 seconds, both when you confirm and
