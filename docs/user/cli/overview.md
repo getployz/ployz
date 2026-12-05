@@ -156,10 +156,10 @@ An agent login always counts as an agent, and never says yes for you. Its deploy
 person where the environment's **Agent deploys** is **Ask first**, and so does anything
 destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
 with your passkey, and without it the command stops with exit 4 and names `--approve link`. It
-refuses `--yes` and never prompts, even in a terminal. `ployz server rm`, `ployz server forget`,
-`ployz env rm` and `ployz project rm` take `--yes` from it to confirm what goes: where the settings
-ask first, they print a link a person approves and exit 4, and `ployz approval wait <id>` waits
-for the decision. It never reads this computer's
+refuses `--yes` and never prompts, even in a terminal. `ployz server rm`, `ployz server forget
+SERVER`, `ployz env rm` and `ployz project rm` take `--yes` from it to confirm what goes. Where the
+settings ask first, `server rm`, `server forget` and `env rm` print a link a person approves and
+exit 4, and `ployz approval wait <id>` waits for the decision; a person removes a project. It never reads this computer's
 [device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
 first line of stderr.
 
