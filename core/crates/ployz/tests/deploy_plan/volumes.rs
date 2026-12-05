@@ -557,6 +557,7 @@ fn missing_storage_evidence_reports_that_storage_could_not_be_checked() {
         explicitly_targeted_provisioned_deploy(None, Vec::new()),
         Err(PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![MachineName::parse("first").unwrap()],
+            pool_missing: None,
         })
     );
 }
@@ -869,6 +870,7 @@ fn automatic_provisioned_volume_reports_unknown_storage_guidance() {
         error,
         PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![MachineName::parse("unobserved").unwrap()],
+            pool_missing: None,
         }
     );
     let error = error.to_string();
