@@ -23,6 +23,27 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             first.entry(service).or_insert(index);
         }
     }
+    let this_run = shared.plan.run();
+    for (machine_id, service, volumes) in &shared.plan.facts.stranded {
+        let Some(operation) = first.get(&service.name).copied() else {
+            continue;
+        };
+        let ended = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
+            passed.run != *this_run
+        };
+        if let Err(why) = super::hand_over::bring_home(client, *machine_id, ended, volumes).await {
+            return Some(StopAt {
+                operation,
+                error: ExecutionError::Move {
+                    service: service.name.clone(),
+                    failure: format!(
+                        "{} is stopped: its data is still on the Server an earlier move handed it to, and it couldn't come back: {why}. Deploy again once that Server answers.",
+                        service.name
+                    ),
+                },
+            });
+        }
+    }
     let held = shared
         .plan
         .facts
