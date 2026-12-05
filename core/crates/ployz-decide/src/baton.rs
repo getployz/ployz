@@ -17,17 +17,12 @@ pub const fn docker_restarts(governed: bool) -> bool {
     !governed
 }
 
-/// Who asks for a start.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Starter<I: Ids> {
-    /// A run, naming the number it owns.
     Run { number: Number, run: I::Run },
-    /// This Machine's supervisor, restarting the Container the record names as Docker's
-    /// restart policy would.
     Supervisor,
 }
 
-/// A start of a Container that mounts governed Volumes, with the facts the gate reads.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Start<I: Ids> {
     pub by: Starter<I>,
@@ -39,7 +34,6 @@ pub struct Start<I: Ids> {
     pub beside: Option<I::Container>,
 }
 
-/// Why the gate refuses a start.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum StartRefused<I: Ids> {
     /// No Held record here: never held, passed on, or a pass is under way.
@@ -127,7 +121,6 @@ pub fn admit_start<I: Ids>(
     Ok(admitted)
 }
 
-/// What a pass request does here.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Begin<I: Ids> {
     /// Write this, then stop, list, set read-only and fix the point.
@@ -136,7 +129,6 @@ pub enum Begin<I: Ids> {
     Answer(Record<I>),
 }
 
-/// Why a pass is refused.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum PassRefused<I: Ids> {
     NotHeld,
@@ -266,7 +258,6 @@ pub const fn fixes_point<I: Ids>(passing: &Passing<I>) -> bool {
     !matches!(passing.pass.to, To::Machine(_))
 }
 
-/// How a pass's steps went.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Steps<I: Ids> {
     /// Every Container stopped, every leaving Volume is read-only, and each Volume the
@@ -278,7 +269,6 @@ pub enum Steps<I: Ids> {
     Failed { stopped: bool },
 }
 
-/// The record a pass ends in.
 #[must_use]
 pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
     let Passing { held, pass } = passing;
@@ -364,16 +354,13 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
     }
 }
 
-/// A take of the Baton here.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Take<I: Ids> {
     pub proof: Proof<I>,
     pub run: I::Run,
-    /// This Machine.
     pub me: I::Machine,
 }
 
-/// Why a take is refused.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum TakeRefused<I: Ids> {
     /// The receipt names another successor, or the confirmation another target.

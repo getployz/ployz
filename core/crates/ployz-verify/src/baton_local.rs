@@ -1,34 +1,3 @@
-//! One Server's Baton for one stateful Service on one governed Volume: the start gate, the
-//! pass, the supervisor and the daemon-start reconcile, against Docker's own starts, a
-//! crash or a reboot between any two steps, and two runs, one of them stale.
-//!
-//! Each gate decision calls `ployz_decide::baton` (`admit_start`, `begin_pass`, `end_pass`,
-//! `leaving`, `fixes_point`, `strays`, `docker_restarts`). The steps around them are the
-//! order `ployzd` must keep when it enforces the gate (`holder::start_inspected` for the
-//! gate, the pass in the Machine store, the supervisor):
-//!
-//! - A run's start of a Container under the number it names: the gate under the
-//!   Service's exclusive claim, then the record naming the Container, then Docker's start.
-//!   The Containers: C1, the Service Container started at the Service's genesis; C2, a new
-//!   one; and a pre-deploy hook.
-//! - A run's pass of a number, to itself or to Server B naming B's Volume W. Under the
-//!   claim: write Passing, stop every Container with `keep_down`, list until none runs,
-//!   set the Volume read-only if it leaves, fix the point as a snapshot, write the end.
-//!   The stop is bounded: a Container that won't stop ends the pass Held with "a copy may
-//!   still run".
-//! - Docker: a Container exits once stopped, dies (a crash or an OOM), and, only while its
-//!   restart policy is on, starts again by itself.
-//! - The supervisor, which restarts a Container that died through the gate.
-//! - A crash of `ployzd`, or a reboot of the host, once. Daemon start finishes a Passing
-//!   as failed, stops each running Container no Held record names, and starts the named
-//!   Service Container.
-//! - Writes: any running Container writes the Volume while it is writable.
-//!
-//! The runs send any number and any Container, so a late or stale request is any request.
-//!
-//! Out of scope: other Servers (`baton_mesh` checks them), Shared Writes, a second Volume,
-//! Docker's real timing, ZFS (a point is the count of writes it holds).
-
 use std::fmt::Write as _;
 
 use ployz_core::baton::{Held, Ids, Kind, Mount, Number, Pass, Record, Started, To};
@@ -46,7 +15,6 @@ enum Machine {
     B,
 }
 
-/// The governed Volume here, V, and the one a pass to B names there, W.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 enum Vol {
     V,
@@ -81,7 +49,6 @@ enum Run {
     R2,
 }
 
-/// A point is the count of writes the Volume held when it was fixed.
 type Point = u8;
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -105,16 +72,13 @@ const MAX_WRITES: u8 = 2;
 enum Docker {
     Exited,
     Running,
-    /// Asked to stop, still running.
     Stopping,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Box {
     docker: Docker,
-    /// Docker restarts it by itself: after it dies, and at Docker's own start.
     policy: bool,
-    /// It died, and neither Docker nor the supervisor started it since.
     died: bool,
 }
 
@@ -124,7 +88,6 @@ impl Box {
     }
 }
 
-/// How far a pass got, in daemon memory.
 #[derive(Clone, Copy, Debug, Default, Hash, PartialEq, Eq)]
 struct Progress {
     stopped: bool,
@@ -134,7 +97,6 @@ struct Progress {
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
-    /// Persisted in the Machine store.
     record: Record<Local>,
     pass: Option<Progress>,
     boxes: [Box; 3],
@@ -145,11 +107,8 @@ struct State {
     starts: u8,
     died: bool,
     crashed: bool,
-    /// Ghost: Docker started a Container while no Held record named it.
     started_unnamed: bool,
-    /// Ghost: a run's start passed the gate under a number another run owns.
     stale_started: bool,
-    /// Ghost: which refusals and outcomes were reached.
     seen: Seen,
 }
 
@@ -179,7 +138,6 @@ impl State {
         self.boxes.iter().filter(|b| b.runs()).count()
     }
 
-    /// A Container other than `me` that runs on the Volume.
     fn beside(&self, me: Container) -> Option<Container> {
         CONTAINERS
             .into_iter()
@@ -192,7 +150,6 @@ impl State {
             .is_some_and(|held| held.names(&container))
     }
 
-    /// Docker starts `container`, by the gate or on its own.
     fn docker_start(&mut self, container: Container) {
         if !self.named(container) {
             self.started_unnamed = true;
@@ -210,14 +167,10 @@ enum Action {
         number: u64,
         to_b: bool,
     },
-    /// The pass stops every Container with `keep_down`.
     Stop,
-    /// The pass lists until none runs.
     List,
-    /// The pass sets a leaving Volume read-only and fixes its point.
     Fix,
     End,
-    /// The bounded stop runs out.
     StopTimeout,
     Start {
         run: Run,
@@ -235,31 +188,21 @@ enum Action {
     },
 }
 
-/// One change to the rules, each a guard this model shows is needed.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Mutation {
-    /// The supervisor restarts any Service Container that died, without the gate.
     SupervisorAny,
-    /// The gate calls Docker's start before it writes the record.
     RecordAfterStart,
-    /// The pass fixes its point before the list shows none running.
     PointBeforeList,
-    /// A pass to another Server reuses the point though something started since.
     ReuseAfterStart,
-    /// The pass waits on its stops with no bound.
     NoStopBound,
-    /// Governed Containers keep Docker's restart policy.
     PolicyOn,
-    /// The gate checks the number but not the run that owns it.
     OwnerUnchecked,
-    /// The gate starts a Container beside one that still runs on the Volume.
     NoBeside,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct BatonLocal {
     variant: Variant<Mutation>,
-    /// C1 never stops once asked: a busy host reader, a Container in D state.
     stuck: bool,
 }
 
@@ -291,7 +234,6 @@ impl BatonLocal {
         }
     }
 
-    /// Admit `start`, write the record and call Docker, in the gate's order.
     fn start(self, state: &mut State, admitted: Held<Local>, container: Container) {
         state.readonly = false;
         if self.has(Mutation::RecordAfterStart) {
@@ -658,8 +600,6 @@ impl Model for BatonLocal {
     }
 }
 
-/// While nothing started under a number, the Volume holds exactly the point the record
-/// names: no write before the stop is missing from it, and none landed after.
 fn point_holds(state: &State) -> bool {
     match &state.record {
         Record::Held(held) => {
@@ -756,8 +696,6 @@ mod tests {
         }
     }
 
-    /// Every interleaving keeps L1 to L5, with C1 stopping and with C1 stuck, and every
-    /// `sometimes` is reached in the first.
     #[test]
     fn one_server_keeps_one_copy_and_its_point() {
         let checker = check(shipped(false));
@@ -779,7 +717,6 @@ mod tests {
         }
     }
 
-    /// A supervisor that restarts whatever died starts the old copy after a pass to itself.
     #[test]
     fn the_supervisor_restarts_only_the_named_container() {
         breaks(mutated(Mutation::SupervisorAny, false), NAMED_FIRST);
@@ -790,14 +727,11 @@ mod tests {
         breaks(mutated(Mutation::RecordAfterStart, false), NAMED_FIRST);
     }
 
-    /// A point fixed while a stopping Container still writes misses its last writes.
     #[test]
     fn the_pass_fixes_its_point_after_the_list() {
         breaks(mutated(Mutation::PointBeforeList, false), POINT_HOLDS);
     }
 
-    /// A pass to B that reuses the point after a start hands B a point without the
-    /// writes made since.
     #[test]
     fn a_pass_to_another_server_reuses_a_point_only_if_nothing_started() {
         breaks(mutated(Mutation::ReuseAfterStart, false), POINT_HOLDS);
@@ -808,13 +742,11 @@ mod tests {
         breaks(mutated(Mutation::NoStopBound, true), PASSING_ENDS);
     }
 
-    /// With Docker's restart policy on, Docker starts a Container the record doesn't name.
     #[test]
     fn docker_starts_no_governed_container() {
         breaks(mutated(Mutation::PolicyOn, false), NAMED_FIRST);
     }
 
-    /// Without the check beside, the owner starts a hook or a new copy while C1 runs.
     #[test]
     fn the_gate_starts_nothing_beside_a_running_container() {
         breaks(mutated(Mutation::NoBeside, false), ONE_RUNS);
