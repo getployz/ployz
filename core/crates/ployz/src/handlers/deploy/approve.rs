@@ -1406,13 +1406,14 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
                 .collect(),
-            unheard: (live.failures.iter())
-                .map(|failure| {
+            unheard: (reported_full.iter())
+                .map(|id| (*id, ployz_core::Unheard::ReportedFull))
+                .chain(live.failures.iter().map(|failure| {
                     let link_down = unlinked.contains(&failure.machine_id);
                     let why = ployz_core::Unheard::of(&failure.error, link_down)
                         .or_reported_full(reported_full.contains(&failure.machine_id));
                     (failure.machine_id, why)
-                })
+                }))
                 .chain(
                     down_with_full_disk
                         .into_iter()
