@@ -30,6 +30,7 @@ pub mod agent;
 mod build;
 mod deploy;
 mod failover;
+pub use failover::{FailoverTermsQuery, StartAnywayQuery, failover_terms_kept};
 mod github_build;
 mod logs;
 mod metrics;

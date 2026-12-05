@@ -541,7 +541,7 @@ async fn plan_gathered(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
-    let old = crate::failover::old_copies(client, &machines, &intent.namespace);
+    let old = crate::failover::old_copies(client, &machines, intent);
     let old = Box::pin(old).await;
     let (mut plan, tail) = Box::pin(planned(client, machines, intent)).await?;
     plan.prepend_warnings(old);

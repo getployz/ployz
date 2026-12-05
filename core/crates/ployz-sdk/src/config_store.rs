@@ -418,6 +418,32 @@ impl ConfigStore {
         )
     }
 
+    /// The terms a person signs to start a Service on the Mirror they chose
+    /// (`FailoverTermsQuery`), landing in the Volume a restore staged for it, read over
+    /// `connections`. When a Deployment of the Environment in flight here moves the Service
+    /// off the Server it goes past, the terms name that move's destination as a Server that
+    /// may be running it. Sign them with the config wasm's `confirmation_step`. Only
+    /// Cloud's worker calls this.
+    ///
+    /// # Errors
+    /// Returns `invalid_argument` for malformed input, the Store's error, the connection's
+    /// error when no Server can be reached, or the chosen Server's.
+    #[napi(ts_return_type = "Promise<ConfirmationTerms>")]
+    pub async fn failover_terms(
+        &self,
+        organization: String,
+        #[napi(ts_arg_type = "FailoverTermsQuery")] query: serde_json::Value,
+        #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
+        #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        let query: ployz::sdk::FailoverTermsQuery = from_js(query).map_err(invalid_argument)?;
+        let connections = parse_connections(connections)?;
+        let expect = parse_expect(expect)?;
+        let kept = (Arc::clone(&self.store), who.organization);
+        to_json(ployz::sdk::failover_terms_kept(connections, expect, kept, query).await)
+    }
+
     /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move,
     /// and for each, every Server with a short reason when the copy can't go there now, as
     /// a move checks it with the signed versions this Store keeps. Nothing moves. Only

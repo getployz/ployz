@@ -85,6 +85,13 @@ struct Host {
     routed: bool,
     served: bool,
     away: bool,
+    /// It came back from a reboot, and its supervisor waits for the boot pass.
+    rebooted: bool,
+    boot_passed: bool,
+    /// Another copy took traffic when its boot pass ran.
+    beside_at_boot: bool,
+    /// Its supervisor heard from a holder listing it as skipped, and keeps the copy stopped.
+    held_back: bool,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -134,6 +141,10 @@ struct State {
     lost: bool,
     other_ran: bool,
     retired: Option<Server>,
+    /// A rebooted Server restarted a copy that took traffic beside another branch's.
+    routed_beside: bool,
+    /// A rebooted Server restarted its copy after a holder told it a branch went past it.
+    ran_past_peer: bool,
 }
 
 impl State {
@@ -194,7 +205,9 @@ enum Action {
     Replay,
     OtherStart(Server),
     Retire(Server),
-    Restart(Server),
+    Restart(Server, bool),
+    Reboot(Server),
+    BootPass(Server),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -212,6 +225,8 @@ enum Mutation {
     ConfirmationKeepsLine,
     ConfirmationAnyService,
     ConfirmationForgetsTheMove,
+    RestartBeforeBootPass,
+    RestartIgnoresPeers,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -631,6 +646,10 @@ impl Model for BatonMesh {
             routed: server == Server::A,
             served: server == Server::A,
             away: false,
+            rebooted: false,
+            boot_passed: false,
+            beside_at_boot: false,
+            held_back: false,
         };
         vec![State {
             hosts: SERVERS.map(host),
@@ -659,6 +678,8 @@ impl Model for BatonMesh {
             lost: false,
             other_ran: false,
             retired: None,
+            routed_beside: false,
+            ran_past_peer: false,
         }]
     }
 
@@ -737,6 +758,10 @@ impl Model for BatonMesh {
                 }
                 if host.away {
                     actions.push(Action::Back(server));
+                    actions.push(Action::Reboot(server));
+                }
+                if host.rebooted && !host.boot_passed && !host.away {
+                    actions.push(Action::BootPass(server));
                 }
             }
         }
@@ -790,11 +815,15 @@ impl Model for BatonMesh {
                     actions.push(Action::Retire(server));
                 }
                 if !host.running
+                    && !host.held_back
                     && state
                         .held(server)
                         .is_some_and(|held| held.service_container() == Some(&server))
                 {
-                    actions.push(Action::Restart(server));
+                    actions.push(Action::Restart(server, false));
+                    if host.rebooted {
+                        actions.push(Action::Restart(server, true));
+                    }
                 }
             }
         }
@@ -881,6 +910,24 @@ impl Model for BatonMesh {
                 state.host_mut(server).away = true;
             }
             Action::Back(server) => state.host_mut(server).away = false,
+            Action::Reboot(server) => {
+                let host = state.host_mut(server);
+                host.away = false;
+                host.running = false;
+                host.rebooted = true;
+                host.boot_passed = false;
+            }
+            Action::BootPass(server) => {
+                let newer = SERVERS.into_iter().any(|other| {
+                    other != server && state.host(other).running && state.host(other).routed
+                });
+                let host = state.host_mut(server);
+                if newer {
+                    host.routed = false;
+                }
+                host.boot_passed = true;
+                host.beside_at_boot = newer;
+            }
             Action::Confirm(target) => {
                 let skipped = SERVERS.into_iter().find(|s| state.host(*s).away)?;
                 if state.host(target).away {
@@ -983,7 +1030,7 @@ impl Model for BatonMesh {
                 }
                 state.retired = Some(server);
             }
-            Action::Restart(server) => {
+            Action::Restart(server, reached) => {
                 let start = Start {
                     service: Svc::S,
                     by: Starter::Supervisor,
@@ -993,7 +1040,43 @@ impl Model for BatonMesh {
                     beside: None,
                 };
                 admit_start(state.record(server), &start).ok()?;
-                state.host_mut(server).running = true;
+                let host = state.host(server);
+                let rebooted = host.rebooted;
+                if rebooted && !host.boot_passed && !self.has(Mutation::RestartBeforeBootPass) {
+                    return None;
+                }
+                let branch = state.held(server).map(|held| held.branch);
+                let listed = rebooted
+                    && SERVERS.into_iter().any(|holder| {
+                        holder != server
+                            && !state.host(holder).away
+                            && state.held(holder).is_some_and(|held| {
+                                held.branch.is_some()
+                                    && Some(held.branch) != branch
+                                    && held.skipped.iter().any(|skipped| skipped.machine == server)
+                            })
+                    });
+                if reached && listed && !self.has(Mutation::RestartIgnoresPeers) {
+                    state.host_mut(server).held_back = true;
+                    return Some(state);
+                }
+                let beside = SERVERS.into_iter().any(|other| {
+                    other != server
+                        && state.host(other).running
+                        && state.host(other).routed
+                        && state.held(other).map(|held| held.branch) != branch
+                });
+                let host = state.host(server);
+                let known = !host.boot_passed || host.beside_at_boot || reached;
+                if rebooted && state.host(server).routed && beside && known {
+                    state.routed_beside = true;
+                }
+                if reached && listed {
+                    state.ran_past_peer = true;
+                }
+                let host = state.host_mut(server);
+                host.running = true;
+                host.rebooted = false;
             }
             Action::Replay => {
                 state.replayed = true;
@@ -1023,6 +1106,8 @@ impl Model for BatonMesh {
                     .retired
                     .is_none_or(|server| !state.host(server).running)
             }),
+            Property::always(PEERS_HOLD_BACK, |_, state: &State| !state.ran_past_peer),
+            Property::always(BOOT_PASS_FIRST, |_, state: &State| !state.routed_beside),
             Property::always(PROGRESS, |model: &Self, state: &State| {
                 let quiet = state.confirmation.is_none()
                     && !state.beside
@@ -1143,6 +1228,8 @@ const FORKS_SIGNED: &str =
 const POINT_CARRIED: &str = "M3: a number's first start holds every write before the previous stop, unless a signed version or a Confirmation names its data";
 const NOTHING_LOST: &str =
     "M4: no start loses a client's acknowledged write, short of a Confirmation";
+const PEERS_HOLD_BACK: &str = "M8: a Server back from a reboot that reaches a holder listing it as skipped never runs its copy";
+const BOOT_PASS_FIRST: &str = "M9: a Server back from a reboot never restarts a copy that takes traffic beside another branch's copy that took traffic at its boot pass, or whose holder answered";
 const PROGRESS: &str = "M5: with every Server answering, the runs end with one copy running";
 
 fn story(path: &[(State, Option<Action>)]) -> String {
@@ -1305,6 +1392,22 @@ mod tests {
         breaks(
             mutated(Scenario::Away, Mutation::ConfirmationForgetsTheMove),
             FORKS_SIGNED,
+        );
+    }
+
+    #[test]
+    fn a_rebooted_server_restarts_only_after_its_boot_pass() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RestartBeforeBootPass),
+            BOOT_PASS_FIRST,
+        );
+    }
+
+    #[test]
+    fn a_rebooted_server_keeps_its_copy_stopped_when_a_holder_lists_it() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RestartIgnoresPeers),
+            PEERS_HOLD_BACK,
         );
     }
 

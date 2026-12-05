@@ -60,14 +60,18 @@ fn passed_to(number: u64, successor: Option<char>) -> Record<MachineIds> {
     })
 }
 
-fn kept(record: Record<MachineIds>) -> Option<Vec<KeptBaton>> {
-    Some(vec![KeptBaton {
-        birth: birth(),
-        record,
-    }])
+fn kept(record: Record<MachineIds>) -> Option<BatonStatus> {
+    Some(BatonStatus {
+        batons: vec![ployz_core::baton::KeptBaton {
+            birth: birth(),
+            record,
+        }],
+        mirrors: Vec::new(),
+        held_back: Vec::new(),
+    })
 }
 
-fn found(seen: Vec<(char, Option<Vec<KeptBaton>>)>) -> Vec<(MachineId, u64, bool)> {
+fn found(seen: Vec<(char, Option<BatonStatus>)>) -> Vec<(MachineId, u64, bool)> {
     let seen = seen
         .into_iter()
         .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
@@ -115,4 +119,29 @@ fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
         ])
         .is_empty()
     );
+}
+
+fn spec(volumes: serde_json::Value, mounts: serde_json::Value) -> ployz_core::RequestedServiceSpec {
+    serde_json::from_value(serde_json::json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "postgres:16", "pull_policy": "missing"},
+        "volumes": volumes,
+        "mounts": mounts,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_plan_reads_batons_only_for_an_environment_with_a_managed_volume() {
+    let intent = |specs: &[ployz_core::RequestedServiceSpec]| {
+        DeployIntent::apply_all(app(), specs, ployz_core::PlanOptions::default())
+    };
+    let stateless = spec(serde_json::json!([]), serde_json::json!([]));
+    assert!(!holds_batons(&intent(std::slice::from_ref(&stateless))));
+    let stateful = spec(
+        serde_json::json!([{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824_u64}}]),
+        serde_json::json!([{"volume": "data", "target": "/data"}]),
+    );
+    assert!(holds_batons(&intent(&[stateless, stateful])));
 }

@@ -295,6 +295,8 @@ pub struct RestoreStaged {
     pub into: ployz_core::DockerVolumeName,
     /// The birth the restore's Copy step names, on every retry.
     pub birth: ployz_core::VolumeBirth,
+    /// The origin `birth` gives the new Volume, which a confirmation that lands it names.
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 pub(crate) fn stage_restore(
@@ -401,6 +403,8 @@ pub(crate) fn stage_restore(
         staged,
         namespace,
         source_birth,
+        origin: ployz_core::VolumeOrigin::of(&restore_birth)
+            .map_err(|error| error::internal(error.to_string()))?,
         birth: restore_birth,
     })
 }

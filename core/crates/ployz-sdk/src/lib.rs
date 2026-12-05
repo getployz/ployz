@@ -947,6 +947,30 @@ impl Client {
         to_json(&choices)
     }
 
+    /// The terms a person signs to start a Service again on the Server that handed it to
+    /// one that went silent (`StartAnywayQuery`), on its own Volumes at the points it gave
+    /// them at, read from that Server's record of the pass. Sign them with
+    /// the config wasm's `confirmation_step`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `query` is not a
+    /// `StartAnywayQuery`, the session is closed, the Server can't be asked, or it handed no
+    /// Service on exactly these Volumes to another Server.
+    #[napi(ts_return_type = "Promise<ConfirmationTerms>")]
+    pub async fn start_anyway_terms(
+        &self,
+        #[napi(ts_arg_type = "StartAnywayQuery")] query: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let query: sdk::StartAnywayQuery = from_js(query).map_err(invalid_argument)?;
+        let terms = self
+            .inner
+            .start_anyway_terms(query)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&terms)
+    }
+
     /// Hand a person's signed confirmation (`confirmationStep`, answered by a passkey) to
     /// the Server it names as its target: it takes the Service past the Server that isn't
     /// answering and lands each Volume from its Mirror. A Deploy then starts it there.

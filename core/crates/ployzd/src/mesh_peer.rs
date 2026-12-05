@@ -100,6 +100,39 @@ async fn inspect_on(
         .decode::<op::InspectContainer>()?)
 }
 
+/// The Baton records the Machine at `address` keeps, asked over the mesh within `bound`.
+/// `None` when it didn't answer.
+pub(crate) async fn baton_status(
+    address: ManagementAddress,
+    bound: Duration,
+) -> Option<ployz_core::baton::BatonStatus> {
+    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
+    match crate::progress::remote(tokio::time::timeout(bound, baton_status_on(address))).await {
+        Ok(Ok(status)) => Some(status),
+        Ok(Err(error)) => {
+            tracing::debug!(error = %ployz_core::error_chain::inline(&error), "could not read the Baton records at {address}");
+            None
+        }
+        Err(_) => None,
+    }
+}
+
+async fn baton_status_on(address: SocketAddr) -> Result<ployz_core::baton::BatonStatus, PeerError> {
+    let channel = Endpoint::from_shared(format!("http://{address}"))?
+        .connect()
+        .await?;
+    Ok(MachineRpcClient::new(channel)
+        .max_decoding_message_size(MACHINE_RPC_MESSAGE_SIZE_LIMIT)
+        .baton_status(
+            op::BatonStatus::into_request(ployz_core::baton::BatonStatusRequest::default())
+                .encode()?,
+        )
+        .await?
+        .into_inner()
+        .decode_response()?
+        .decode::<op::BatonStatus>()?)
+}
+
 /// `row`'s full spec as its owner `answer`s for it. `None` unless the answer
 /// comes from the row's owner, which still reports the copy In at the gen the
 /// row shows.
