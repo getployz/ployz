@@ -119,6 +119,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "not_in_store":
       case "moved_off":
       case "snapshot_missed":
+      case "moved":
         return onService(warning.service, text);
       case "skipped_dependency_health":
         return onService(warning.dependent, text);
