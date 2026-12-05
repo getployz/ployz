@@ -27,7 +27,8 @@ pub use crate::service::query::{
 };
 pub use crate::settings::query::{EnvironmentQuery, EnvironmentView, SettingRow};
 pub use crate::volume::query::{
-    RemovalsQuery, RemovalsView, VolumeListing, VolumeQuery, VolumeView, VolumesQuery, VolumesView,
+    RemovalsQuery, RemovalsView, RestoreListing, RestoreState, VolumeListing, VolumeQuery,
+    VolumeView, VolumesQuery, VolumesView,
 };
 
 use crate::Call;

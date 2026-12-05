@@ -673,6 +673,7 @@ mod tests {
             born: false,
             recorded_storage,
             change: None,
+            restore: None,
         };
         let managed = VolumeKind::Provisioned {
             maximum_bytes: gb("10"),
