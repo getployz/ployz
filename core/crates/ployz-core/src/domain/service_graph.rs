@@ -121,6 +121,45 @@ impl ServiceVolumeGraph {
             .expect("ServiceVolumeGraph::parse rejects dangling mounts")
     }
 
+    /// Each mount of the Volume born as `volume`.
+    pub fn mounts_of<'a>(
+        &'a self,
+        volume: &'a crate::VolumeOrigin,
+    ) -> impl Iterator<Item = &'a ServiceMount> {
+        self.mounts.iter().filter(move |mount| {
+            self.volume_for(mount)
+                .source
+                .birth()
+                .and_then(|birth| crate::VolumeOrigin::of(birth).ok())
+                .as_ref()
+                == Some(volume)
+        })
+    }
+
+    /// Whether `other` mounts the Volume born as `its` at the same paths, in the same way,
+    /// as this graph mounts the one born as `volume`, whatever each graph calls it.
+    #[must_use]
+    pub fn mounts_alike(
+        &self,
+        volume: &crate::VolumeOrigin,
+        other: &Self,
+        its: &crate::VolumeOrigin,
+    ) -> bool {
+        let theirs: Vec<&ServiceMount> = other.mounts_of(its).collect();
+        let mine: Vec<&ServiceMount> = self.mounts_of(volume).collect();
+        !mine.is_empty()
+            && mine.len() == theirs.len()
+            && mine.iter().all(|mount| {
+                theirs.iter().any(|their| {
+                    **their
+                        == ServiceMount {
+                            volume: their.volume.clone(),
+                            ..(*mount).clone()
+                        }
+                })
+            })
+    }
+
     /// Volume definitions used by mounts, including repeated mounts of one definition.
     pub fn mounted_volumes(&self) -> impl Iterator<Item = &ServiceVolume> {
         self.mounts.iter().map(|mount| self.volume_for(mount))
@@ -541,5 +580,49 @@ mod tests {
         spec.set_config_graph(config("/etc/app")).unwrap();
         assert_eq!(spec.config_mounts().len(), 1);
         assert_eq!(spec.volume_graph(), before.volume_graph());
+    }
+
+    #[test]
+    fn a_volume_mounted_at_the_same_paths_is_alike_whatever_each_spec_calls_it() {
+        let birth = |nonce: &str| {
+            json!({"namespace": "app", "name": "data", "made_at": 1_762_178_640_000_u64,
+                "nonce": nonce})
+        };
+        let spec = |reference: &str, nonce: &str, target: &str| -> RequestedServiceSpec {
+            serde_json::from_value(json!({
+                "name": "db",
+                "mode": { "mode": "replicated", "replicas": 1 },
+                "container": { "image": "postgres:17", "pull_policy": "missing" },
+                "volumes": [{ "reference": reference, "source": { "kind": "provisioned",
+                    "name": reference, "maximum_bytes": 1_073_741_824_u64,
+                    "birth": birth(nonce) } }],
+                "mounts": [{ "volume": reference, "target": target }],
+            }))
+            .unwrap()
+        };
+        let origin = |nonce: &str| {
+            crate::VolumeOrigin::of(&serde_json::from_value(birth(nonce)).unwrap()).unwrap()
+        };
+        let (a, b) = (
+            "00112233445566778899aabbccddeeff",
+            "ffeeddccbbaa99887766554433221100",
+        );
+        let (old, new) = (origin(a), origin(b));
+        let was = spec("data-1", a, "/var/lib/postgresql/data");
+        let moved = spec("data-2", b, "/var/lib/postgresql/data");
+        let elsewhere = spec("data-2", b, "/srv");
+
+        assert!(
+            was.volume_graph()
+                .mounts_alike(&old, moved.volume_graph(), &new)
+        );
+        assert!(
+            !was.volume_graph()
+                .mounts_alike(&old, elsewhere.volume_graph(), &new)
+        );
+        assert!(
+            !was.volume_graph()
+                .mounts_alike(&new, moved.volume_graph(), &new)
+        );
     }
 }

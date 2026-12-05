@@ -367,7 +367,7 @@ pub(super) async fn replace<C: MachineOperations>(
         Some(handed) => {
             // The pass back is the fence: once the new Server passed, the gate refuses a
             // create that lost its reply, so the slot is removed only after it.
-            let (mut stopped, mut went_back) = (false, Err(String::new()));
+            let (mut fenced, mut went_back) = (false, Err(String::new()));
             for _ in 0..2 {
                 if let Err(error) =
                     super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
@@ -375,13 +375,13 @@ pub(super) async fn replace<C: MachineOperations>(
                     went_back = Err(ployz_core::error_chain::row(&error));
                     break;
                 }
-                stopped = true;
-                went_back = go_back(client, operation, hand_over, &handed, shared).await;
-                if went_back.is_ok() {
+                let back = go_back(client, operation, hand_over, &handed, shared).await;
+                (fenced, went_back) = (back.0, back.1);
+                if fenced {
                     break;
                 }
             }
-            if stopped {
+            if fenced {
                 let _ = super::start::discard_attempt(client, &to, new_slot).await;
             }
             match went_back {
@@ -584,76 +584,82 @@ async fn go_back<C: MachineOperations>(
     hand_over: &HandOver,
     handed: &Handed,
     shared: &Shared<'_>,
-) -> Result<(), String> {
-    let to = operation.machine_id;
-    let run = shared.plan.run().clone();
-    let why = |error: RpcError| ployz_core::error_chain::row(&error);
-    let number = match record_of(client, &to, handed.new).await.map_err(why)? {
-        Some(Record::Held(held)) if held.owner == run && !held.served => held.number,
-        Some(Record::Held(_)) => {
-            return Err(format!(
-                "it ran on {} since this deploy moved it",
-                name_of(shared, to)
-            ));
-        }
-        Some(Record::Passing(_) | Record::Passed(_)) | None => {
-            let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
-                return Err("the old Server lost its receipt".to_owned());
-            };
-            match client
-                .baton_hand(
-                    &to,
-                    BatonHandRequest {
-                        ask: BatonAsk::Take {
-                            receipt,
-                            lands: Vec::new(),
-                        },
-                    },
-                )
-                .await
-                .map_err(why)?
-            {
-                BatonHanded::Taken { number } => number,
-                BatonHanded::Passed { .. } => return Err("a take answered a pass".to_owned()),
+) -> (bool, Result<(), String>) {
+    let mut fenced = false;
+    let went = async {
+        let to = operation.machine_id;
+        let run = shared.plan.run().clone();
+        let why = |error: RpcError| ployz_core::error_chain::row(&error);
+        let number = match record_of(client, &to, handed.new).await.map_err(why)? {
+            Some(Record::Held(held)) if held.owner == run && !held.served => held.number,
+            Some(Record::Held(_)) => {
+                return Err(format!(
+                    "it ran on {} since this deploy moved it",
+                    name_of(shared, to)
+                ));
             }
-        }
-    };
-    let back = client
-        .baton_hand(
-            &to,
-            BatonHandRequest {
-                ask: BatonAsk::Pass {
-                    volume: handed.new,
-                    number,
-                    to: hand_over.from,
-                    run,
-                    successor: vec![Mount {
-                        volume: handed.old,
-                        point: Some(handed.point),
-                    }],
-                    back: true,
-                    signed: None,
+            Some(Record::Passing(_) | Record::Passed(_)) | None => {
+                let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
+                    return Err("the old Server lost its receipt".to_owned());
+                };
+                match client
+                    .baton_hand(
+                        &to,
+                        BatonHandRequest {
+                            ask: BatonAsk::Take {
+                                receipt,
+                                lands: Vec::new(),
+                            },
+                        },
+                    )
+                    .await
+                    .map_err(why)?
+                {
+                    BatonHanded::Taken { number } => number,
+                    BatonHanded::Passed { .. } => return Err("a take answered a pass".to_owned()),
+                }
+            }
+        };
+        let back = client
+            .baton_hand(
+                &to,
+                BatonHandRequest {
+                    ask: BatonAsk::Pass {
+                        volume: handed.new,
+                        number,
+                        to: hand_over.from,
+                        run,
+                        successor: vec![Mount {
+                            volume: handed.old,
+                            point: Some(handed.point),
+                        }],
+                        back: true,
+                        signed: None,
+                    },
                 },
-            },
-        )
-        .await
-        .map_err(why)?;
-    let BatonHanded::Passed { receipt } = back else {
-        return Err("a pass answered a take".to_owned());
-    };
-    client
-        .baton_hand(
-            &hand_over.from,
-            BatonHandRequest {
-                ask: BatonAsk::Take {
-                    receipt,
-                    lands: Vec::new(),
+            )
+            .await
+            .map_err(why)?;
+        let BatonHanded::Passed { receipt } = back else {
+            return Err("a pass answered a take".to_owned());
+        };
+        fenced = true;
+        client
+            .baton_hand(
+                &hand_over.from,
+                BatonHandRequest {
+                    ask: BatonAsk::Take {
+                        receipt,
+                        lands: Vec::new(),
+                    },
                 },
-            },
-        )
-        .await
-        .map_err(why)?;
-    Ok(())
+            )
+            .await
+            .map_err(why)?;
+        Ok(())
+    }
+    .await;
+    (fenced, went)
 }
 
 /// Bring back the Baton a run that ended handed from `home` to another Server, the pass
