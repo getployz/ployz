@@ -121,7 +121,6 @@ impl ServiceVolumeGraph {
             .expect("ServiceVolumeGraph::parse rejects dangling mounts")
     }
 
-    /// Each mount of the Volume born as `volume`.
     pub fn mounts_of<'a>(
         &'a self,
         volume: &'a crate::VolumeOrigin,

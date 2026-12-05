@@ -435,7 +435,6 @@ async fn emptied<C: CopyLifecycle>(
 pub(super) enum FailedStart {
     Discard,
     Retain,
-    /// A move's start: the move stops what it left under its own run, then removes it.
     Leave,
 }
 
@@ -623,7 +622,6 @@ pub(super) async fn discard_attempt<C: MachineOperations>(
         .map(|_| ())
 }
 
-/// What `run`'s create asks of its Machine.
 pub(super) fn new_want(run: &SlotRun<'_>) -> ContainerWant {
     ContainerWant::Running {
         container: RunTarget::New(NewContainer {

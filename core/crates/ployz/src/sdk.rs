@@ -1227,16 +1227,16 @@ impl Session {
         .await
     }
 
-    /// Start a Mirror of `volume` on the Server named `to`, as `ployz volume mirror`
-    /// does, and answer its slot. The first copy goes on in the background.
+    /// Start a Mirror of `volume` on the Server `to` (a Machine ID, else a name), as
+    /// `ployz volume mirror` does, and answer its slot. The first copy goes on in the
+    /// background.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] when the session is closed, `to` names no Server
     /// or the one that writes the Volume, or either Server refuses.
     pub async fn add_mirror(&self, volume: PlacesQuery, to: &str) -> Result<MirrorAdded, RpcError> {
-        let to = ployz_core::MachineName::parse(to)
-            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+        let to = resolve_target(to)?;
         let client = self.client()?;
         self.until_closed(async {
             crate::handlers::volume::mirror::add_on(
@@ -1252,8 +1252,8 @@ impl Session {
         .await
     }
 
-    /// Stop the Mirror of `volume` on the Server named `server`, as `ployz volume mirror
-    /// rm` does; its copy goes to that Server's Trash.
+    /// Stop the Mirror of `volume` on the Server `server` (a Machine ID, else a name), as
+    /// `ployz volume mirror rm` does; its copy goes to that Server's Trash.
     ///
     /// # Errors
     ///
@@ -1265,8 +1265,7 @@ impl Session {
         server: &str,
         approval: Option<ployz_core::authority::Signed<ployz_core::authority::MirrorStopStep>>,
     ) -> Result<MirrorRemoved, RpcError> {
-        let server = ployz_core::MachineName::parse(server)
-            .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+        let server = resolve_target(server)?;
         let client = self.client()?;
         self.until_closed(async {
             crate::handlers::volume::mirror::remove_on(

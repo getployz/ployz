@@ -47,8 +47,6 @@ struct Point {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 struct Dlc;
 
-/// The Service the Baton is for, and another one whose signed version mounts a Volume
-/// a move could land the first one's data in.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 enum Svc {
     S,

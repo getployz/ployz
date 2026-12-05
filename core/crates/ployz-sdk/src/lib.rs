@@ -865,8 +865,8 @@ impl Client {
         to_json(&places)
     }
 
-    /// Start a Mirror of `volume` on the Server named `to`; its first copy goes on in the
-    /// background.
+    /// Start a Mirror of `volume` on the Server `to`, its Machine ID or else its name; its
+    /// first copy goes on in the background.
     ///
     /// # Errors
     ///
@@ -887,8 +887,8 @@ impl Client {
         to_json(&added)
     }
 
-    /// Stop the Mirror of `volume` on the Server named `server`; its copy goes to that
-    /// Server's Trash. `approval` is the person's signed removal step a Management Client
+    /// Stop the Mirror of `volume` on the Server `server`, its Machine ID or else its name;
+    /// its copy goes to that Server's Trash. `approval` is the person's signed removal step a Management Client
     /// needs; the Servers refuse a removal from one without it.
     ///
     /// # Errors

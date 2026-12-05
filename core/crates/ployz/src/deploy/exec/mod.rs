@@ -1792,8 +1792,6 @@ async fn stop<C: MachineOperations>(
     .map_err(|error| machine_error(MachineAction::StopContainer, error))
 }
 
-/// Stop whatever holds `slot` on `machine_id` for `run`, so a Baton it started under stays
-/// `run`'s.
 async fn stop_slot<C: MachineOperations>(
     client: &C,
     machine_id: &MachineId,

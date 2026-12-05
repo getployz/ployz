@@ -7,7 +7,7 @@ use ployz_core::baton::{
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
     ContainerObservation, DeployWarning, ExecutionError, HandOver, MachineAction, MachineId,
-    ReplacementOperation, RpcError, ServiceName, SlotId, SnapshotGuid, VolumeOrigin,
+    ReplacementOperation, RpcError, ServiceName, SlotId, SlotKey, SnapshotGuid, VolumeOrigin,
 };
 use ployz_decide::move_budget::{Catch, catch};
 use tokio_util::sync::CancellationToken;
@@ -305,6 +305,7 @@ pub(super) async fn replace<C: MachineOperations>(
         cancellation,
     )
     .await?;
+    let stopped_in = down.elapsed();
     let held_old = Some((old.resolved_spec.clone(), stopped));
     let handed = carry(
         client,
@@ -314,6 +315,7 @@ pub(super) async fn replace<C: MachineOperations>(
         cancellation,
     )
     .await;
+    let carried_in = down.elapsed();
     let new_slot = run.slot.clone();
     let attempt = Attempt {
         client,
@@ -326,6 +328,14 @@ pub(super) async fn replace<C: MachineOperations>(
             match start(&attempt, run, FailedStart::Leave).await {
                 Ok(new_copy) => {
                     let down = down.elapsed();
+                    tracing::info!(
+                        %service,
+                        stop_ms = stopped_in.as_millis(),
+                        carry_ms = carried_in.saturating_sub(stopped_in).as_millis(),
+                        start_ms = down.saturating_sub(carried_in).as_millis(),
+                        estimated_ms = caught_up.estimated.as_millis(),
+                        "moved"
+                    );
                     starting.done();
                     moving.done();
                     let mirror_on = keep_mirror(client, operation, hand_over, shared).await;
@@ -365,9 +375,7 @@ pub(super) async fn replace<C: MachineOperations>(
     let held_old = match handed {
         None => held_old,
         Some(handed) => {
-            // The pass back is the fence: once the new Server passed, the gate refuses a
-            // create that lost its reply, so the slot is removed only after it.
-            let (mut fenced, mut went_back) = (false, Err(String::new()));
+            let (mut fenced, mut went_back) = (None, Err(String::new()));
             for _ in 0..2 {
                 if let Err(error) =
                     super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
@@ -375,14 +383,13 @@ pub(super) async fn replace<C: MachineOperations>(
                     went_back = Err(ployz_core::error_chain::row(&error));
                     break;
                 }
-                let back = go_back(client, operation, hand_over, &handed, shared).await;
-                (fenced, went_back) = (back.0, back.1);
-                if fenced {
+                (fenced, went_back) = go_back(client, operation, hand_over, &handed, shared).await;
+                if fenced.is_some() {
                     break;
                 }
             }
-            if fenced {
-                let _ = super::start::discard_attempt(client, &to, new_slot).await;
+            if let Some(passed_back) = fenced {
+                passed_back.discard(client, &to, new_slot).await;
             }
             match went_back {
                 Ok(()) => {
@@ -578,14 +585,23 @@ async fn written<C: MachineOperations>(
     }
 }
 
+/// The new Server passed the Baton back, so its gate refuses any start in the move's slot.
+struct PassedBack(());
+
+impl PassedBack {
+    async fn discard<C: MachineOperations>(self, client: &C, to: &MachineId, slot: SlotKey) {
+        let _ = super::start::discard_attempt(client, to, slot).await;
+    }
+}
+
 async fn go_back<C: MachineOperations>(
     client: &C,
     operation: &ReplacementOperation,
     hand_over: &HandOver,
     handed: &Handed,
     shared: &Shared<'_>,
-) -> (bool, Result<(), String>) {
-    let mut fenced = false;
+) -> (Option<PassedBack>, Result<(), String>) {
+    let mut fenced = None;
     let went = async {
         let to = operation.machine_id;
         let run = shared.plan.run().clone();
@@ -643,7 +659,7 @@ async fn go_back<C: MachineOperations>(
         let BatonHanded::Passed { receipt } = back else {
             return Err("a pass answered a take".to_owned());
         };
-        fenced = true;
+        fenced = Some(PassedBack(()));
         client
             .baton_hand(
                 &hand_over.from,
