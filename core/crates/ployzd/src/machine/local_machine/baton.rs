@@ -188,8 +188,8 @@ impl LocalMachine {
                 .await?;
             if arrived {
                 return Err(refused(format!(
-                    "{name} was copied to this Server outside a move, so {} doesn't start on it. Move it with ployz service move, or restore {name} as a new volume.",
-                    governed.service.name
+                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. Restore it as a new volume with ployz volume rollback, or move {service} with ployz service move.",
+                    service = governed.service.name
                 )));
             }
             volumes.push((*origin, Fresh::Unnamed));
@@ -504,20 +504,18 @@ impl LocalMachine {
         }
     }
 
-    /// Refuse a cut of the writer root a Baton record here names: a stateful Service's data
-    /// changes Server only by a hand-over, which `ployz service move` runs.
+    /// Refuse a cut of the writer root of `name`, which carries `origin`, when a Baton record
+    /// here names it: a stateful Service's data changes Server only by a hand-over, which
+    /// `ployz service move` runs.
     ///
     /// # Errors
     ///
-    /// Refuses a cut of a root a Baton names, or returns the plugin's or Docker's error.
+    /// Refuses a cut of a root a Baton names, or returns Docker's error.
     pub(super) async fn refuse_baton_cut(
         &self,
         name: &ployz_core::DockerVolumeName,
+        origin: Option<VolumeOrigin>,
     ) -> Result<(), Error> {
-        let Some(ployz_core::VolumeCopy::Root { origin, .. }) = self.inspect_copy(name).await?
-        else {
-            return Ok(());
-        };
         let origin = origin.unwrap_or_else(|| VolumeOrigin::legacy(name));
         let batons = self.docker()?.lifecycle().batons().await?;
         match naming(&batons, &[origin]) {

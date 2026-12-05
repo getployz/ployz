@@ -380,8 +380,12 @@ impl VolumeStorage {
             .seed_progress(&held, &pool, &datasets, &into, (guid, copy), request.r#gen)
             .await?
         {
-            SeedProgress::Taken => Err(SwitchError::Precondition
-                .rpc_error(format!("Volume {into} already exists on this Machine"))),
+            SeedProgress::Taken => Err(SwitchError::Precondition.rpc_error(match copy {
+                Some(_) => format!(
+                    "Volume {into} already holds another copy, so this restore can't land on it. Discard the restored volume, then restore again."
+                ),
+                None => format!("Volume {into} already exists on this Machine"),
+            })),
             SeedProgress::Renamed(renamed) => {
                 renamed.finish_landing(self).await?;
                 self.seeded(&pool, &into).await
