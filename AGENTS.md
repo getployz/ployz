@@ -23,8 +23,9 @@
 
 # Cloud security bar
 
-- In scope: a breach of Ployz Cloud must not let the attacker mass-leak customer secrets or volume and database data, or add a Server or Device. Secrets and volume data reach only containers whose spec a user signed: with a passkey, the full-access CLI, or a verified branch build.
-- Accepted: a compromised Cloud that swaps or reorders what runs without getting data, a tampered approval page shown to people approving during the breach, and Sealed values that log masking misses on their way to Cloud's log history: encoded copies, values under 6 bytes, and values cut by Docker's 16 KiB line split. Name these once as residuals in the PR body and move on, without review rounds or fixes.
-- A security hole is a way to get secrets or volume data out, or to add a Server or Device, from Cloud alone. Point reviewers and swarm testers at this bar, and judge their findings by it.
+- Must hold: someone who takes over Ployz Cloud must not be able, from Cloud alone and at any moment, to get customer secrets (Sealed values) or volume and database data out, or to add a Server, Device or key. "From Cloud alone" means without waiting for a person to approve, sign or run anything. Waiting for a routine or automatic operation, such as a git push deploy under a rule, a CI key rollout or an auto-deploy, counts as no wait. A way to do this is a security hole and blocks landing. Secrets and volume data reach only containers whose spec a user signed: with a passkey, the full-access CLI, or a verified branch build.
+- Lower bar: an attack that only works if the attacker waits for a person to deliberately do something rare during the breach, such as a dashboard action, a Volume restore or a Server removal, then tampers with or repurposes it. Fix it when the fix is small. Otherwise name it once as a residual in the PR body. It doesn't block landing and gets no extra review rounds.
+- Accepted: a compromised Cloud that swaps or reorders what runs without getting data, a tampered approval page shown to people approving during the breach, and Sealed values that log masking misses on their way to Cloud's log history: encoded copies, values under 6 bytes, and values cut by Docker's 16 KiB line split. Name these once as residuals and move on.
+- Point reviewers and swarm testers at this bar, and judge their findings by it.
 
 Draw a diagram where one picture compresses many words: how systems relate, flows, forks. Show UI with screenshots or prototypes, never ASCII.
