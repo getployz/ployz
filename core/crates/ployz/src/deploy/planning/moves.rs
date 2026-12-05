@@ -34,10 +34,10 @@ pub(super) fn hand_over(
         || MachineName::parse(staged.to.to_string()).expect("a Machine ID is a name"),
         |machine| machine.machine.name.clone(),
     );
-    let refuse = |why: &str| PlanError::CannotMove {
+    let refuse = |why: &'static str| PlanError::CannotMove {
         service: spec.name.clone(),
         to: to.clone(),
-        why: why.to_owned(),
+        why,
     };
     let old: Vec<(usize, &ployz_core::ContainerObservation)> = operations
         .iter()
@@ -82,10 +82,7 @@ pub(super) fn hand_over(
         .count();
     let [(remove, old)] = old.as_slice() else {
         return Err(if old.is_empty() {
-            refuse(&format!(
-                "no running copy of it writes {}, so there's nothing to move from",
-                staged.from
-            ))
+            refuse("no running copy of it holds the volume, so there's nothing to move from")
         } else {
             refuse("it runs more than one replica")
         });

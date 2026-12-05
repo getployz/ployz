@@ -1185,7 +1185,7 @@ pub enum PlanError {
     CannotMove {
         service: ServiceName,
         to: MachineName,
-        why: String,
+        why: &'static str,
     },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
     #[error(
