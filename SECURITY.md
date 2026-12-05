@@ -47,7 +47,7 @@ How serious a report is depends on which of these lines it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token), gets a Server to run any workload without a trusted signature for it.** This is the one we most want to hear about.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.
@@ -61,6 +61,7 @@ We'd still like these, and we fix them. They rate low because the attacker alrea
 
 - An attack that needs someone already logged into a Server (root or the `ployz` group), an approved computer, or an owner or admin role.
 - An attack that needs a malicious repository, Dockerfile or image that someone with deploy rights chose to deploy.
+- An attack from Ployz Cloud that only works if it waits for a person to deliberately do something rare, such as a Volume restore or a Server removal, then tampers with it. Waiting for routine operations, such as git push deploys or CI rollouts, doesn't count: report those as in scope.
 
 If you can reach one of these with less privilege, it's in scope at a higher severity.
 
