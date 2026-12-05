@@ -2,10 +2,9 @@
 
 use std::fmt::Display;
 
-use super::{Error, IngressRouteAck, IngressRouteRow, ReplicatedObservations};
+use super::{Error, ReplicatedObservations};
 use ployz_core::{
     ContainerId, ContainerObservation, DockerVolume, DockerVolumeId, Machine, MachineId,
-    QualifiedService,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -142,56 +141,6 @@ pub(super) fn decode_observations<T, Id: Display, Doc>(
     })
 }
 
-/// An ingress route row a reader left out, named by what its key columns held.
-#[derive(Debug, Eq, PartialEq)]
-pub(super) struct Skipped {
-    table: &'static str,
-    key: String,
-}
-
-impl Skipped {
-    pub(super) fn log(&self) {
-        tracing::warn!(key = %self.key, "skipping {} row", self.table);
-    }
-}
-
-/// One `ingress_routes` row. A key that is not a Machine and a Service leaves the row
-/// out; a `containers` column that is not a set of containers is a partial row.
-pub(super) fn decode_ingress_route(
-    machine_id: &Value,
-    service_id: &Value,
-    containers: &Value,
-) -> Result<((MachineId, QualifiedService), IngressRouteRow), Skipped> {
-    let key = || {
-        let part = |value: &Value| {
-            value
-                .as_str()
-                .map_or_else(|| value.to_string(), str::to_owned)
-        };
-        format!("{}/{}", part(machine_id), part(service_id))
-    };
-    let skipped = || Skipped {
-        table: "ingress route",
-        key: key(),
-    };
-    let machine_id = machine_id
-        .as_str()
-        .and_then(|machine_id| MachineId::parse(machine_id).ok())
-        .ok_or_else(skipped)?;
-    let service = service_id
-        .as_str()
-        .and_then(|service| QualifiedService::parse(service).ok())
-        .ok_or_else(skipped)?;
-    let row = match containers
-        .as_str()
-        .and_then(|containers| serde_json::from_str(containers).ok())
-    {
-        Some(containers) => IngressRouteRow::Acked(IngressRouteAck { containers }),
-        None => IngressRouteRow::UnknownContainers,
-    };
-    Ok(((machine_id, service), row))
-}
-
 pub(super) fn text<'row>(value: &'row Value, field: &str) -> Result<&'row str, Error> {
     value
         .as_str()
@@ -218,8 +167,6 @@ pub(super) fn actor_id(value: &Value) -> Result<String, Error> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
 
     fn decode(id: &u8, encoded: &&str) -> Result<Option<String>, Error> {
@@ -246,43 +193,5 @@ mod tests {
         let read = decode_observations(rows, RowPolicy::Skip { table: "test" }, decode).unwrap();
         assert_eq!(read.observations, ["1:a", "4:d"]);
         assert_eq!(read.incomplete_ids, [3]);
-    }
-
-    #[test]
-    fn an_ingress_route_is_acked_partial_or_skipped_by_name() {
-        let machine = "a".repeat(32);
-        let container = "c".repeat(64);
-        let acked = decode_ingress_route(
-            &json!(machine),
-            &json!("app/api"),
-            &json!(format!("[\"{container}\"]")),
-        )
-        .unwrap();
-        assert_eq!(
-            acked.1,
-            IngressRouteRow::Acked(IngressRouteAck {
-                containers: [ContainerId::parse(container).unwrap()].into()
-            })
-        );
-        let partial =
-            decode_ingress_route(&json!(machine), &json!("app/api"), &json!("\"partial\""))
-                .unwrap();
-        assert_eq!(partial.1, IngressRouteRow::UnknownContainers);
-        let null = decode_ingress_route(&json!(machine), &json!("app/api"), &Value::Null).unwrap();
-        assert_eq!(null.1, IngressRouteRow::UnknownContainers);
-        assert_eq!(
-            decode_ingress_route(&json!("not-an-id"), &json!("app/api"), &json!("[]")),
-            Err(Skipped {
-                table: "ingress route",
-                key: "not-an-id/app/api".to_owned()
-            })
-        );
-        assert_eq!(
-            decode_ingress_route(&json!(machine), &json!(7), &json!("[]")),
-            Err(Skipped {
-                table: "ingress route",
-                key: format!("{machine}/7")
-            })
-        );
     }
 }

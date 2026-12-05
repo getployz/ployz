@@ -142,5 +142,6 @@ fn refuse(reason: ContainerRefusalReason, message: impl Into<String>) -> Contain
         reason,
         message: message.into(),
         capability: None,
+        last_in: None,
     }
 }

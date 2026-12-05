@@ -3049,6 +3049,38 @@ async fn a_proxy_silent_after_the_others_confirm_becomes_a_gap_within_its_bound(
     client.assert_done();
 }
 
+/// A Down proxy is no confirmation, so it never starts the straggler bound for the
+/// others.
+#[tokio::test(start_paused = true)]
+async fn a_down_proxy_does_not_start_the_straggler_bound() {
+    let (machine, down) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted {
+        acks: BTreeMap::from([(machine, Ack::Never), (down, Ack::Prompt)]),
+        down: BTreeSet::from([down]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let began = tokio::time::Instant::now();
+
+    let (outcome, _) =
+        execute_reported(&plan, &[machine, down], &client, &CancellationToken::new()).await;
+
+    let took = began.elapsed();
+    assert!(
+        took >= cleanup::ACK_WAIT,
+        "only a proxy that routes the new copy starts the straggler bound: {took:?}"
+    );
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)])
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_undialed_server_whose_proxy_confirms_with_the_others_retires_the_old_copy() {
     let (machine, undialed) = (machine('1'), machine('2'));
@@ -3652,7 +3684,7 @@ async fn global_with_no_matching_machine_keeps_last_copy_serving() {
         [left_running(
             &last,
             "machine-1",
-            "no other In copy is acked by every live proxy"
+            "no other In copy is routed by every live proxy"
         )]
     );
     client.assert_done();
@@ -6147,6 +6179,63 @@ async fn a_fenced_replace_waits_on_an_old_copy_it_found_out() {
     client.assert_done();
 }
 
+#[test]
+fn a_proxy_that_may_still_route_a_copy_keeps_the_proxy_wait() {
+    let (machine, copy) = (machine('1'), container('a'));
+    let planned = cleanup::PlannedCopies {
+        planned_in: BTreeSet::from([copy]),
+        retiring: BTreeSet::new(),
+        in_snapshot: BTreeSet::from([copy]),
+    };
+    let read = |routed| ployz_core::RoutesRead {
+        routes: BTreeMap::from([(machine, Some(BTreeMap::from([(copy, routed)])))]),
+        complete: true,
+        ..ployz_core::RoutesRead::default()
+    };
+
+    assert!(cleanup::fenced_retry_has_nothing_stale(
+        &read(ployz_core::Routed::In),
+        &planned,
+        &BTreeSet::new()
+    ));
+    assert!(
+        !cleanup::fenced_retry_has_nothing_stale(
+            &read(ployz_core::Routed::PossiblyIn),
+            &planned,
+            &BTreeSet::new()
+        ),
+        "a load in doubt may route a copy the plan never saw"
+    );
+}
+
+#[test]
+fn a_down_proxy_does_not_keep_the_proxy_wait() {
+    let (machine, down, copy) = (machine('1'), machine('2'), container('a'));
+    let planned = cleanup::PlannedCopies {
+        planned_in: BTreeSet::from([copy]),
+        retiring: BTreeSet::new(),
+        in_snapshot: BTreeSet::from([copy]),
+    };
+    let read = ployz_core::RoutesRead {
+        routes: BTreeMap::from([
+            (
+                machine,
+                Some(BTreeMap::from([(copy, ployz_core::Routed::In)])),
+            ),
+            (down, None),
+        ]),
+        complete: true,
+        down: BTreeSet::from([down]),
+        token: None,
+    };
+
+    assert!(cleanup::fenced_retry_has_nothing_stale(
+        &read,
+        &planned,
+        &BTreeSet::new()
+    ));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_fenced_service_removal_still_waits_for_proxies() {
     let machine = machine('1');
@@ -6196,4 +6285,46 @@ async fn a_gap_servers_proxy_never_keeps_a_copy_without_a_hostname() {
 
     assert_eq!(internal, None);
     assert_eq!(public.map(|routing| routing.machines), Some(vec![gap]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_down_gap_still_counts_as_routing() {
+    let (owner, listed, omitted) = (machine('1'), machine('2'), machine('3'));
+    let old = container('a');
+    let client = Scripted {
+        down: BTreeSet::from([listed, omitted]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &old, CopyRotation::In)
+    .with_copy(&listed, &container('b'), CopyRotation::In);
+    let copy = cleanup::Copy {
+        machine_id: owner,
+        service: api(),
+        container_id: old,
+        rotation: CopyRotation::In,
+        publishes_hostname: true,
+    };
+
+    let routing = super::publish::gaps_still_routing(&client, &copy, [listed, omitted]).await;
+
+    assert_eq!(
+        routing.map(|routing| routing.machines),
+        Some(vec![listed, omitted])
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_down_proxy_that_did_not_answer_never_shows_a_copy_unrouted() {
+    let (owner, proxy) = (machine('1'), machine('2'));
+    let client = Scripted {
+        down: BTreeSet::from([proxy]),
+        ..Scripted::new(Vec::new())
+    }
+    .with_copy(&owner, &container('b'), CopyRotation::In)
+    .with_copy(&proxy, &container('c'), CopyRotation::In);
+
+    assert!(
+        !super::publish::owner_sees_no_proxy_routing(&client, &owner, &api(), &container('a'))
+            .await
+    );
 }

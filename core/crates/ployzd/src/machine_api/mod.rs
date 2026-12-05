@@ -201,6 +201,9 @@ impl Service<http::Request<Body>> for MachineApi {
     }
 
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
+        if request.uri().path() == op::ReadRoutedCopies::PATH {
+            return self.serve(request);
+        }
         let span = crate::trace::rpc(request.headers(), request.uri().path(), self.machine_id);
         Box::pin(self.serve(request).instrument(span))
     }

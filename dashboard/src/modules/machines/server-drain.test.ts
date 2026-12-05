@@ -153,7 +153,7 @@ describe("Drain result", () => {
     const held: ServiceDrain = { service: "shop/worker", result: "held" };
     expect(drainRow(held, web2.id)).toMatchObject({ tone: "stayed", label: "Stayed", reason: "You stopped it. Start or remove it first." });
     expect(drainRow({ service: "shop/web", result: "stays", reason: { kind: "last_in" } }, web2.id).reason)
-      .toBe("It's the last copy serving. Deploy it to another server first.");
+      .toBe("Couldn't confirm the new copy is serving");
     expect(drainSummary(report([moved, held, { service: "shop/web", result: "old_copies", ends: [{ kind: "stopped" }] }]), "web-2"))
       .toBe("1 moved, 1 stopped, 1 stayed");
   });

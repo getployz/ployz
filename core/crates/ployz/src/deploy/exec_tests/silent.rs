@@ -410,7 +410,7 @@ async fn live_and_second(
                 RpcRequestBody::ListContainers(_) => RpcResponse::from(ployz_core::ContainerList {
                     containers: pair.listed,
                 }),
-                RpcRequestBody::ReadRoutesBatch(asked) => {
+                RpcRequestBody::ReadLiveRoutes(asked) => {
                     let read = {
                         let mut reads = reads.lock().unwrap();
                         *reads += 1;
@@ -427,18 +427,12 @@ async fn live_and_second(
                             .into_iter()
                             .chain(stale.map(|stale| (machine('2'), stale)))
                             .collect();
-                    RpcResponse::from(ployz_core::RoutesBatch {
-                        services: asked
-                            .services
-                            .into_iter()
-                            .map(|service| ployz_core::ServiceRoutes {
-                                service,
-                                routes: routes.clone(),
-                            })
-                            .collect(),
-                        complete: true,
+                    RpcResponse::from(ployz_testkit::fake_machine::live_routes(
+                        &asked.questions,
+                        true,
                         down,
-                    })
+                        |_| routes.clone(),
+                    ))
                 }
                 RpcRequestBody::EnsureContainer(request) => {
                     let mut copy = copy.lock().unwrap();

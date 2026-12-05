@@ -1,9 +1,4 @@
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    net::TcpListener,
-    sync::Arc,
-    time::SystemTime,
-};
+use std::{collections::BTreeMap, net::TcpListener, sync::Arc, time::SystemTime};
 
 use ployz_core::{
     CertificateHost, ContainerId, DockerVolume, DockerVolumeId, DockerVolumeName, IngressHost,
@@ -15,8 +10,8 @@ use super::fake_cluster::{
     QueryHold, corrosion_db, crsql_stand_ins, held_identity_store, identity_store,
 };
 use super::{
-    IngressRouteAck, IngressRouteChange, IngressRouteRow, ReplicatedStore,
-    store::{RuntimeOverlay, SERVICES_INGRESS_ROUTES, publishable_machine},
+    ReplicatedStore,
+    store::{RuntimeOverlay, publishable_machine},
 };
 use crate::corrosion::{ApiClient, Statement};
 use crate::machine::{
@@ -1263,105 +1258,6 @@ async fn machine_reads_reject_document_identity_different_from_row_key() {
     let (store, task) = identity_store(db).await;
     assert!(store.machine(key.as_str()).await.is_err());
     assert!(store.machines().await.is_err());
-    task.abort();
-}
-
-#[tokio::test]
-async fn ingress_route_acks_upsert_and_delete_against_the_schema() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("schema.sql")).unwrap();
-    let (store, task) = identity_store(db).await;
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let api = QualifiedService::parse("app/api").unwrap();
-    let web = QualifiedService::parse("app/web").unwrap();
-    let ack = |containers: &[&str]| IngressRouteAck {
-        containers: containers
-            .iter()
-            .map(|id| ContainerId::parse(id.repeat(64)).unwrap())
-            .collect(),
-    };
-    let rows = || async {
-        store
-            .api()
-            .query(Statement::new(
-                "SELECT machine_id, service_id, containers FROM ingress_routes ORDER BY service_id",
-                [],
-            ))
-            .await
-            .unwrap()
-            .rows(["machine_id", "service_id", "containers"])
-            .unwrap()
-            .into_iter()
-            .map(|row| row.map(|value| value.as_str().unwrap().to_owned()))
-            .collect::<Vec<_>>()
-    };
-
-    store
-        .publish_ingress_routes(
-            &machine,
-            &BTreeMap::from([
-                (api.clone(), IngressRouteChange::Upsert(ack(&["b", "a"]))),
-                (web.clone(), IngressRouteChange::Upsert(ack(&[]))),
-            ]),
-        )
-        .await
-        .unwrap();
-    store
-        .publish_ingress_routes(
-            &machine,
-            &BTreeMap::from([
-                (api, IngressRouteChange::Upsert(ack(&["c"]))),
-                (web, IngressRouteChange::Delete),
-            ]),
-        )
-        .await
-        .unwrap();
-
-    assert_eq!(
-        rows().await,
-        vec![[
-            machine.to_string(),
-            "app/api".to_owned(),
-            format!("[\"{}\"]", "c".repeat(64)),
-        ]]
-    );
-    assert_eq!(
-        store.ingress_routes().await.unwrap(),
-        BTreeMap::from([(
-            (machine, QualifiedService::parse("app/api").unwrap()),
-            IngressRouteRow::Acked(ack(&["c"]))
-        )])
-    );
-    task.abort();
-}
-
-#[tokio::test]
-async fn remove_machine_deletes_route_ack() {
-    let db = rusqlite::Connection::open_in_memory().unwrap();
-    db.execute_batch(include_str!("schema.sql")).unwrap();
-    let (store, task) = identity_store(db).await;
-    let gone = MachineId::parse("a".repeat(32)).unwrap();
-    let kept = MachineId::parse("b".repeat(32)).unwrap();
-    let api = QualifiedService::parse("app/api").unwrap();
-    let ack = IngressRouteAck {
-        containers: [ContainerId::parse("c".repeat(64)).unwrap()].into(),
-    };
-    for machine in [&gone, &kept] {
-        store
-            .publish_ingress_routes(
-                machine,
-                &BTreeMap::from([(api.clone(), IngressRouteChange::Upsert(ack.clone()))]),
-            )
-            .await
-            .unwrap();
-    }
-
-    store.remove_machine(&gone).await.unwrap();
-
-    assert_eq!(
-        store.ingress_routes().await.unwrap(),
-        BTreeMap::from([((kept, api), IngressRouteRow::Acked(ack))])
-    );
     task.abort();
 }
 
@@ -3244,121 +3140,6 @@ async fn certificate_reads_name_an_incomplete_body_and_skip_what_will_not_decode
         Some("policy refused")
     );
     task.abort();
-}
-
-#[tokio::test]
-async fn ingress_route_reads_name_a_partial_row_and_drop_one_with_a_bad_key() {
-    let (store, task) = identity_store(corrosion_db()).await;
-    let machine = MachineId::parse("a".repeat(32)).unwrap();
-    let container = ContainerId::parse("c".repeat(64)).unwrap();
-    store
-        .api()
-        .execute([
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'app/api', ?)",
-                [json!(machine), json!(format!("[\"{container}\"]"))],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'app/web', '\"partial\"')",
-                [json!(machine)],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES ('not-an-id', 'app/gone', '[]')",
-                [],
-            ),
-            Statement::new(
-                "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, 'bad service', '[]')",
-                [json!(machine)],
-            ),
-        ])
-        .await
-        .unwrap();
-    let expected = BTreeMap::from([
-        (
-            (machine, QualifiedService::parse("app/api").unwrap()),
-            IngressRouteRow::Acked(IngressRouteAck {
-                containers: [container].into(),
-            }),
-        ),
-        (
-            (machine, QualifiedService::parse("app/web").unwrap()),
-            IngressRouteRow::UnknownContainers,
-        ),
-    ]);
-    assert_eq!(store.ingress_routes().await.unwrap(), expected);
-    let web = QualifiedService::parse("app/web").unwrap();
-    assert_eq!(
-        store.service_ingress_routes(&web).await.unwrap(),
-        BTreeMap::from([((machine, web), IngressRouteRow::UnknownContainers,)])
-    );
-    task.abort();
-}
-
-#[tokio::test]
-async fn a_batched_route_read_answers_only_the_asked_services() {
-    let (store, task) = identity_store(corrosion_db()).await;
-    let first = MachineId::parse("a".repeat(32)).unwrap();
-    let second = MachineId::parse("b".repeat(32)).unwrap();
-    let [api, web, db] =
-        ["app/api", "app/web", "app/db"].map(|name| QualifiedService::parse(name).unwrap());
-    let ack = IngressRouteAck {
-        containers: [ContainerId::parse("c".repeat(64)).unwrap()].into(),
-    };
-    for machine in [&first, &second] {
-        store
-            .publish_ingress_routes(
-                machine,
-                &[&api, &web, &db]
-                    .into_iter()
-                    .map(|service| (service.clone(), IngressRouteChange::Upsert(ack.clone())))
-                    .collect(),
-            )
-            .await
-            .unwrap();
-    }
-
-    let read = store
-        .services_ingress_routes(&[api.clone(), db.clone()].into())
-        .await
-        .unwrap();
-
-    assert_eq!(
-        read,
-        [(first, &api), (first, &db), (second, &api), (second, &db)]
-            .into_iter()
-            .map(|(machine, service)| (
-                (machine, service.clone()),
-                IngressRouteRow::Acked(ack.clone())
-            ))
-            .collect()
-    );
-    assert!(
-        store
-            .services_ingress_routes(&BTreeSet::new())
-            .await
-            .unwrap()
-            .is_empty()
-    );
-    task.abort();
-}
-
-#[test]
-fn route_reads_by_service_search_the_service_index() {
-    let db = corrosion_db();
-    let mut plan = db
-        .prepare(&format!("EXPLAIN QUERY PLAN {SERVICES_INGRESS_ROUTES}"))
-        .unwrap();
-    let details = plan
-        .query_map(["[]"], |row| row.get::<_, String>(3))
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert!(
-        details
-            .iter()
-            .any(|detail| detail.contains("USING INDEX idx_ingress_routes_service_id")),
-        "{details:?}"
-    );
 }
 
 #[tokio::test]

@@ -4,12 +4,12 @@ use std::time::Duration;
 
 use futures_util::FutureExt;
 use ployz_core::{
-    ContainerId, MachineId, Namespace, QualifiedService, RoutesBatch, RpcError, ServiceName,
-    ServiceRoutes,
+    Asked, ContainerId, LiveRoutesRead, MachineId, Namespace, QualifiedService, RouteQuestion,
+    RpcError, ServiceName,
 };
 use tokio::time::Instant;
 
-use super::RouteWatch;
+use super::{Observer, RouteWatch};
 
 fn service(name: &str) -> QualifiedService {
     QualifiedService::new(
@@ -27,22 +27,21 @@ struct Machine {
 }
 
 impl Machine {
-    async fn read(&self, services: BTreeSet<QualifiedService>) -> Result<RoutesBatch, RpcError> {
+    async fn read(&self, questions: Vec<RouteQuestion>) -> Result<LiveRoutesRead, RpcError> {
         let sent = Instant::now();
-        self.sent.lock().unwrap().push((sent, services.clone()));
+        let services = questions
+            .iter()
+            .map(|question| question.service.clone())
+            .collect();
+        self.sent.lock().unwrap().push((sent, services));
         tokio::time::sleep(self.latency).await;
         let machine = machine_id('1');
-        Ok(RoutesBatch {
-            services: services
-                .into_iter()
-                .map(|service| ServiceRoutes {
-                    routes: [(machine, Some(BTreeSet::from([copy_of(&service)])))].into(),
-                    service,
-                })
-                .collect(),
-            complete: true,
-            down: BTreeSet::new(),
-        })
+        Ok(ployz_testkit::fake_machine::live_routes(
+            &questions,
+            true,
+            BTreeSet::new(),
+            |service| [(machine, Some(BTreeSet::from([copy_of(service)])))].into(),
+        ))
     }
 
     fn sent(&self) -> Vec<(Instant, BTreeSet<QualifiedService>)> {
@@ -59,6 +58,17 @@ fn copy_of(service: &QualifiedService) -> ContainerId {
         .map(|byte| format!("{byte:02x}"))
         .collect();
     ContainerId::parse(format!("{digits:0<64}")).unwrap()
+}
+
+fn question(service: &QualifiedService) -> RouteQuestion {
+    RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Every,
+        satisfied: BTreeSet::new(),
+        budget_ms: 0,
+        proxies: BTreeSet::new(),
+    }
 }
 
 fn machine_id(hex: char) -> MachineId {
@@ -78,7 +88,13 @@ async fn waiters_on_one_observer_share_each_read_and_each_gets_its_own_service()
         let mut answers = Vec::new();
         for _ in 0..3 {
             let asked = Instant::now();
-            answers.push(watch.read(None, wanted, |names| machine.read(names)).await);
+            answers.push(
+                watch
+                    .read(Observer::Entry, &question(wanted), |names| {
+                        machine.read(names)
+                    })
+                    .await,
+            );
             tokio::time::sleep_until(asked + crate::deploy::cleanup::ACK_POLL).await;
         }
         (wanted, answers)
@@ -87,9 +103,10 @@ async fn waiters_on_one_observer_share_each_read_and_each_gets_its_own_service()
     for (wanted, answers) in reads {
         for answer in answers {
             let read = answer.unwrap();
+            let routed = read.routes.values().next().unwrap().as_ref().unwrap();
             assert_eq!(
-                read.routes.values().next().unwrap().as_ref().unwrap(),
-                &BTreeSet::from([copy_of(wanted)])
+                routed.keys().copied().collect::<BTreeSet<_>>(),
+                BTreeSet::from([copy_of(wanted)])
             );
         }
     }
@@ -108,12 +125,13 @@ async fn a_waiter_that_asks_while_a_read_is_out_gets_a_later_one() {
     };
     let watch = RouteWatch::default();
     let api = service("api");
-    let first = watch.read(None, &api, |names| machine.read(names));
+    let asks_api = question(&api);
+    let first = watch.read(Observer::Entry, &asks_api, |names| machine.read(names));
     let later = async {
         tokio::time::sleep(Duration::from_millis(10)).await;
         let asked = Instant::now();
         watch
-            .read(None, &api, |names| machine.read(names))
+            .read(Observer::Entry, &asks_api, |names| machine.read(names))
             .await
             .unwrap();
         asked
@@ -138,8 +156,13 @@ async fn a_leader_dropped_mid_read_hands_its_waiters_to_a_later_read() {
     };
     let watch = RouteWatch::default();
     let (api, web) = (service("api"), service("web"));
-    let mut leader = Box::pin(watch.read(None, &api, |names| machine.read(names)).fuse());
-    let follower = watch.read(None, &web, |names| machine.read(names));
+    let (asks_api, asks_web) = (question(&api), question(&web));
+    let mut leader = Box::pin(
+        watch
+            .read(Observer::Entry, &asks_api, |names| machine.read(names))
+            .fuse(),
+    );
+    let follower = watch.read(Observer::Entry, &asks_web, |names| machine.read(names));
     let mut follower = std::pin::pin!(follower.fuse());
     tokio::select! {
         biased;
@@ -159,7 +182,7 @@ async fn a_leader_dropped_mid_read_hands_its_waiters_to_a_later_read() {
             .unwrap()
             .as_ref()
             .unwrap()
-            .contains(&copy_of(&web))
+            .contains_key(&copy_of(&web))
     );
     let sent = machine.sent();
     let [_, (_, again)] = sent.as_slice() else {
@@ -173,13 +196,14 @@ async fn a_leader_dropped_before_its_read_goes_out_hands_the_round_on() {
     let machine = Machine::default();
     let watch = RouteWatch::default();
     let (api, web) = (service("api"), service("web"));
+    let (asks_api, asks_web) = (question(&api), question(&web));
     // A first read sets the next round's earliest start one poll ahead.
     watch
-        .read(None, &api, |names| machine.read(names))
+        .read(Observer::Entry, &asks_api, |names| machine.read(names))
         .await
         .unwrap();
-    let leader = Box::pin(watch.read(None, &api, |names| machine.read(names)));
-    let follower = watch.read(None, &web, |names| machine.read(names));
+    let leader = Box::pin(watch.read(Observer::Entry, &asks_api, |names| machine.read(names)));
+    let follower = watch.read(Observer::Entry, &asks_web, |names| machine.read(names));
     let mut follower = std::pin::pin!(follower);
     let mut leader = Some(leader);
     tokio::select! {
@@ -201,10 +225,12 @@ async fn observers_read_apart() {
     let machine = Machine::default();
     let watch = RouteWatch::default();
     let api = service("api");
-    let (owner, entry) = (machine_id('7'), None);
+    let asks_api = question(&api);
+    let (owner, entry) = (machine_id('7'), Observer::Entry);
     let (from_owner, from_entry) = tokio::join!(
-        watch.read(Some(&owner), &api, |names| machine.read(names)),
-        watch.read(entry, &api, |names| machine.read(names)),
+        watch.read(Observer::Machine(owner), &asks_api, |names| machine
+            .read(names)),
+        watch.read(entry, &asks_api, |names| machine.read(names)),
     );
     from_owner.unwrap();
     from_entry.unwrap();

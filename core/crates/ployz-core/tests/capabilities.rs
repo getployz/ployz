@@ -35,7 +35,6 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.machine.update.v1",
     "ployz.machine.upgrade.request.v1",
     "ployz.rpc.describe-contract.v1",
-    "ployz.serving.routes.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",
     "ployz.volume.copy.floor.v1",
@@ -225,16 +224,16 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
     ),
     (
-        "ployz.serving.routes.batch.v1",
-        "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
-    ),
-    (
-        "ployz.ingress.disable.v1",
-        "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
+        "ployz.serving.routes.live.v1",
+        "refused legibly: a Deploy, Drain or status that reads routes through a daemon lacking it fails, naming that Server's refusal",
     ),
     (
         "ployz.serving.routed-addresses.v1",
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
+    ),
+    (
+        "ployz.serving.routed.v1",
+        "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
     ),
     (
         "ployz.ingress.doors.v1",

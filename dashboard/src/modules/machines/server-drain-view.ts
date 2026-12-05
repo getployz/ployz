@@ -282,7 +282,7 @@ export function stayWords(reason: StayReason, drained: string): string {
         ? `Upgrade ${listNames(reason.upgrade.map((server) => server.name))} to move it`
         : "No other server can run it";
     case "last_in":
-      return "It's the last copy serving. Deploy it to another server first.";
+      return "Couldn't confirm the new copy is serving";
     default:
       return "It stays here";
   }

@@ -36,7 +36,6 @@ export const DESTINATION_REFUSED = {
   here: "Runs here",
   unanswered: "A server didn't answer",
   unfinished: "Another move isn't finished",
-  source_needs_upgrade: "Source needs upgrade",
   role_off: "Not taking services",
   down: "Down",
   unreached: "Unreachable",

@@ -10,7 +10,6 @@ use ployz_core::{
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use tracing::Instrument as _;
 
 use super::{
     LocalMachineRecord, RecordOwner, RecordOwnerStopped, StoreError, has_cluster_identity,
@@ -56,6 +55,7 @@ pub struct LocalMachine {
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
     published_routes: Option<tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
+    route_waits: Option<crate::live_routes::Waits>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
     #[cfg(test)]
@@ -358,6 +358,7 @@ impl LocalMachine {
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),
             published_routes: None,
+            route_waits: None,
             #[cfg(test)]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
@@ -423,8 +424,25 @@ impl LocalMachine {
         mut self,
         published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     ) -> Self {
+        let live = crate::live_routes::LiveRoutes::new(
+            self.record().id(),
+            published.clone(),
+            std::sync::Arc::new(crate::live_routes::Pool::default()),
+        );
+        self.route_waits = Some(crate::live_routes::Waits::new(live));
         self.published_routes = Some(published);
         self
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_route_waits(mut self, waits: crate::live_routes::Waits) -> Self {
+        self.route_waits = Some(waits);
+        self
+    }
+
+    pub(crate) fn route_waits(&self) -> Option<&crate::live_routes::Waits> {
+        self.route_waits.as_ref()
     }
 
     #[must_use]
@@ -609,24 +627,13 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        let disabled = cluster
-            .replicated
-            .disabled_proxies()
-            .instrument(tracing::info_span!(
-                target: crate::trace::TARGET,
-                "routes.disabled_proxies"
-            ))
-            .await?;
+        let disabled = cluster.replicated.disabled_proxies().await?;
         Ok(crate::route_acks::sample_ackers(
             &viewed,
             &disabled,
             &self.record().id(),
             &cluster.admin,
         )
-        .instrument(tracing::info_span!(
-            target: crate::trace::TARGET,
-            "routes.sample_membership"
-        ))
         .await)
     }
 

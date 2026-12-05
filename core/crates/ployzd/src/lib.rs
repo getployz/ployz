@@ -50,6 +50,7 @@ pub mod host_facts;
 pub(crate) mod images;
 pub(crate) mod ingress;
 pub mod installer;
+pub(crate) mod live_routes;
 pub mod logs;
 pub mod machine;
 pub mod machine_api;

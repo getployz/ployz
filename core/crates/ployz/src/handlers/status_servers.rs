@@ -4,14 +4,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
 use clap::ArgMatches;
-use futures_util::{StreamExt, stream};
+use futures_util::future::join_all;
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices, MachineId,
-    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
-    RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
-    ServingContainer, Unacked, is_route_acked, op, serving_containers,
+    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
+    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
+    RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
+    ServiceName, ServiceObservation, ServingContainer, Unacked, op, publishes_hostname_anywhere,
+    routes_all, routes_none, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -21,11 +22,11 @@ use super::status::model::{Attention, NotServingCopy, Subject};
 use super::{Error, leaf_matches};
 use crate::cloud::login::LoginError;
 use crate::context::ContextError;
+use crate::deploy::cleanup::ROUTE_WITHIN;
 
 pub(super) const UNCHECKED: &str =
     "Could not check which copies serve or which Servers picked up the new copies";
 
-const READS_AT_ONCE: usize = 8;
 /// A routed-address read answers from memory. A slow one warns rather than holding up the listing.
 const ROUTED_READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// Docker's restart policy counts a run shorter than this as a failed start, so a copy it
@@ -206,22 +207,21 @@ async fn observe(
             .iter()
             .filter(|observed| observed.invites_rpc())
             .map(|observed| observed.machine.id);
-        stream::iter(up)
-            .map(|machine| async move {
-                let routed = client
-                    .call_shared::<op::ReadRoutedAddresses>(
-                        ReadRoutedAddressesRequest {},
-                        Call::once()
-                            .to(&MachineTarget::from(&machine))
-                            .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
-                    )
-                    .await
-                    .map_err(crate::connect::rpc_error);
-                (machine, routed)
-            })
-            .buffer_unordered(READS_AT_ONCE)
-            .collect()
-            .await
+        join_all(up.map(|machine| async move {
+            let routed = client
+                .call_shared::<op::ReadRoutedAddresses>(
+                    ReadRoutedAddressesRequest {},
+                    Call::once()
+                        .to(&MachineTarget::from(&machine))
+                        .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            (machine, routed)
+        }))
+        .await
+        .into_iter()
+        .collect::<BTreeMap<_, _>>()
     };
     let live = match client.observe_services(&machines).await {
         Ok(live) => live,
@@ -240,7 +240,7 @@ async fn observe(
     let services = live.services().into_iter().filter(|service| {
         service.identity.namespace == *namespace
             && !serving_containers(&service.containers).is_empty()
-            && is_route_acked(
+            && publishes_hostname_anywhere(
                 service
                     .containers
                     .iter()
@@ -248,26 +248,51 @@ async fn observe(
                 &service.identity,
             )
     });
+    let services: Vec<ServiceObservation> = services.collect();
     let reads = match reader {
         Some(reader) => {
-            stream::iter(services)
-                .map(|service| async move {
-                    let read = client
-                        .call_shared::<op::ReadRoutes>(
-                            ReadRoutesRequest {
-                                service: service.identity.clone(),
-                            },
-                            Call::once()
-                                .to(&MachineTarget::from(&reader))
-                                .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
-                        )
-                        .await
-                        .map_err(crate::connect::rpc_error);
+            let questions: Vec<RouteQuestion> = services
+                .iter()
+                .map(|service| RouteQuestion {
+                    token: None,
+                    service: service.identity.clone(),
+                    asked: Asked::Copies(
+                        service
+                            .containers
+                            .iter()
+                            .map(ServiceContainer::as_observation)
+                            .filter(|copy| copy.resolved_spec.publishes_hostname())
+                            .map(|copy| copy.container_id)
+                            .collect(),
+                    ),
+                    satisfied: BTreeSet::new(),
+                    budget_ms: crate::deploy::cleanup::budget(ROUTE_WITHIN),
+                    proxies: BTreeSet::new(),
+                })
+                .collect();
+            let read = client
+                .call_shared::<op::ReadLiveRoutes>(
+                    ReadLiveRoutesRequest {
+                        questions,
+                        within_ms: u32::try_from(ROUTE_WITHIN.as_millis()).unwrap_or(u32::MAX),
+                    },
+                    Call::once()
+                        .to(&MachineTarget::from(&reader))
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            services
+                .into_iter()
+                .enumerate()
+                .map(|(index, service)| {
+                    let read = read
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(|read| crate::deploy::answer_of(read, index));
                     (service, read)
                 })
-                .buffered(READS_AT_ONCE)
                 .collect()
-                .await
         }
         None => Vec::new(),
     };
@@ -580,7 +605,10 @@ fn judge(
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
             .iter()
             .map(|observed| observed.machine.id)
-            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
+            .filter(|machine| {
+                !away.contains(machine)
+                    && (read.down.contains(machine) || !read.routes.contains_key(machine))
+            })
             .partition(|machine| read.down.contains(machine));
         if !reader_down.is_empty() {
             down_to_reader.add(reader_down, service.identity.clone());
@@ -598,7 +626,7 @@ fn judge(
         }
         let mut waiting = Vec::new();
         for unacked in read
-            .unacked(|routed| serving.is_subset(routed) && routed.is_disjoint(&retired))
+            .unacked(|routed| routes_all(routed, &serving) && routes_none(routed, &retired))
             .filter(|unacked| !away.contains(&unacked.machine()))
         {
             match unacked {

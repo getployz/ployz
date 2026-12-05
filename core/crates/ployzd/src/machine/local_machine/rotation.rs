@@ -12,15 +12,12 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use futures_util::{
-    TryFutureExt,
-    future::{join_all, try_join_all},
-};
+use futures_util::{TryFutureExt, future::join_all};
 
 use ployz_core::{
-    ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
+    Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerRefusal, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, MachineId,
+    CopyRotation, DeploymentLogId, EnsuredContainer, Gen, HealthVerdict, LastInRefused, MachineId,
     QualifiedService, ResolvedServiceSpec, RunRotation, RunTarget, SlotKey,
 };
 use ployz_decide::handoff::{self, RunEffect};
@@ -28,8 +25,9 @@ use ployz_decide::rotation::{Checked, RotationWant, decide};
 
 use super::{AdmittedSpec, Error, LocalMachine, ServiceTurn, not_found_refusal, redacted, refuse};
 use crate::docker::{Handoff, published_spec};
+use crate::live_routes::Heard;
 use crate::mesh_peer::{confirmed_row, supersedes};
-use crate::route_acks::{Membership, routed};
+use crate::route_acks::Membership;
 
 /// A copy not created yet has no id.
 #[derive(Clone, Debug)]
@@ -64,8 +62,8 @@ enum HandoffWrite {
     },
 }
 
-struct Routed {
-    routes: BTreeMap<MachineId, BTreeSet<ContainerId>>,
+struct RouteReads {
+    heard: BTreeMap<MachineId, Heard>,
     membership: Membership,
     named: Vec<ContainerObservation>,
 }
@@ -80,7 +78,7 @@ enum GuardReads {
         Vec<ContainerObservation>,
         BTreeMap<ContainerId, ResolvedServiceSpec>,
     ),
-    LastIn(Routed),
+    LastIn(RouteReads),
     /// The LastIn guard as decided before the turn, with the copy marked.
     Decided(LastInDecision),
 }
@@ -661,63 +659,86 @@ impl LocalMachine {
         .collect()
     }
 
-    async fn routed(&self, copy: &CopyState) -> Result<Routed, Error> {
+    async fn routed(&self, copy: &CopyState) -> Result<RouteReads, Error> {
         let replicated = self.replicated()?;
-        let (rows, membership) = tokio::try_join!(
+        let (observed, membership) = tokio::try_join!(
             replicated
-                .service_ingress_routes(&copy.service)
+                .service_containers(&copy.service)
                 .map_err(Error::from),
             self.route_membership()
         )?;
-        let routes = routed(rows, &copy.service);
-        let named = if !membership.ackers.must_ack(&copy.spec) {
-            replicated
-                .service_containers(&copy.service)
-                .await?
-                .observations
-                .into_iter()
+        let observed = observed.observations.into_iter();
+        if !membership.ackers.must_ack(&copy.spec) {
+            let named = observed
                 .filter(|candidate| {
                     Some(candidate.container_id) != copy.id
                         && candidate.runtime.may_serve()
                         && candidate.address.is_some()
                 })
-                .collect()
-        } else {
-            let named = routes
-                .values()
-                .flatten()
-                .filter(|routed| Some(**routed) != copy.id)
-                .collect::<BTreeSet<_>>();
-            try_join_all(
-                named
-                    .into_iter()
-                    .map(|candidate| replicated.container(candidate)),
-            )
-            .await?
-            .into_iter()
-            .flatten()
-            .collect()
+                .collect();
+            return Ok(RouteReads {
+                heard: BTreeMap::new(),
+                membership,
+                named,
+            });
+        }
+        let machine_id = self.record().id();
+        let named = observed
+            .filter(|candidate| {
+                is_sibling(copy, candidate)
+                    && !membership.down.contains(&candidate.machine_id)
+                    && (candidate.machine_id == machine_id
+                        || *candidate.rotation() == CopyRotation::In)
+            })
+            .collect::<Vec<ContainerObservation>>();
+        let heard = match (self.route_waits(), copy.id) {
+            (Some(waits), Some(_)) if membership.ackers.complete() && !named.is_empty() => {
+                let candidates = named
+                    .iter()
+                    .map(|candidate| candidate.container_id)
+                    .collect::<BTreeSet<_>>();
+                waits
+                    .read_out(
+                        copy.service.clone(),
+                        Asked::Copies(candidates.clone()),
+                        &membership.proxies(),
+                        |heard| {
+                            candidates
+                                .iter()
+                                .any(|candidate| heard.routes_in(&copy.service, candidate))
+                        },
+                        |heard| {
+                            candidates.iter().any(|candidate| {
+                                membership
+                                    .ackers
+                                    .unacked(|proxy| {
+                                        heard.get(proxy).is_some_and(|heard| {
+                                            heard.routes_in(&copy.service, candidate)
+                                        })
+                                    })
+                                    .is_empty()
+                            })
+                        },
+                    )
+                    .await
+            }
+            _ => BTreeMap::new(),
         };
-        Ok(Routed {
-            routes,
+        Ok(RouteReads {
+            heard,
             membership,
             named,
         })
     }
 
-    /// Refuse In to Out unless another In copy of the Service is acked by every live
-    /// proxy. A Machine list that is only partly replicated never passes, and a copy
-    /// on a Down Machine serves no one. A copy on another Machine counts only if its
-    /// owner answers that it is In and not leaving; one that doesn't answer counts as
-    /// gone, so the copy stays In.
     async fn last_in(
         &self,
         copy: &CopyState,
-        Routed {
-            routes,
+        RouteReads {
+            heard,
             membership,
             named,
-        }: Routed,
+        }: RouteReads,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let machine_id = self.record().id();
         let none_must_ack = !membership.ackers.must_ack(&copy.spec);
@@ -765,13 +786,15 @@ impl LocalMachine {
             format!(" ({})", doubts.join("; "))
         };
         if siblings.is_empty() {
-            return Ok(Some(refuse(
+            let mut refusal = refuse(
                 ContainerRefusalReason::LastIn,
                 format!(
                     "no other copy of {} is In and routed{why}; send allow_empty to empty the Service",
                     copy.service
                 ),
-            )));
+            );
+            refusal.last_in = Some(LastInRefused::SiblingOwners);
+            return Ok(Some(refusal));
         }
         if none_must_ack {
             return Ok(None);
@@ -779,10 +802,10 @@ impl LocalMachine {
         let unacked = siblings
             .iter()
             .map(|sibling| {
-                membership.ackers.unacked(|machine| {
-                    routes
-                        .get(machine)
-                        .is_some_and(|routed| routed.contains(sibling))
+                membership.ackers.unacked(|proxy| {
+                    heard
+                        .get(proxy)
+                        .is_some_and(|heard| heard.routes_in(&copy.service, sibling))
                 })
             })
             .min_by_key(Vec::len)
@@ -794,15 +817,19 @@ impl LocalMachine {
         let waiting = if unacked.is_empty() {
             "no proxy Machine is known".to_owned()
         } else {
-            format!("not acked by {}", unacked.join(", "))
+            format!("not confirmed by {}", unacked.join(", "))
         };
-        Ok(Some(refuse(
+        let mut refusal = refuse(
             ContainerRefusalReason::LastIn,
             format!(
-                "no other In copy of {} is acked by every live proxy: {waiting}{why}",
+                "no other In copy of {} is routed by every live proxy: {waiting}{why}",
                 copy.service
             ),
-        )))
+        );
+        refusal.last_in = Some(LastInRefused::Routes {
+            siblings: siblings.into_iter().collect(),
+        });
+        Ok(Some(refusal))
     }
 
     async fn serves_here(&self, container: ContainerId) -> bool {

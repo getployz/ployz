@@ -466,14 +466,11 @@ error: Couldn't reach your servers, so this device can't sign the deploy. Nothin
 inspect: ployz status
 ```
 
-A deploy also confirms its routes with one read per server that covers every service it waits
-on, which a server advertises as `ployz.serving.routes.batch.v1`. Before it changes anything, a
-deploy or `ployz server drain` checks each server it changes and the server it connects through.
-When one runs an older `ployz`, it changes nothing and names the server to upgrade:
-
-```text
-error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
-```
+A deploy also confirms its routes by asking each server's web proxy what it sends requests to,
+with one read per server that covers every service it waits on. A server advertises that read
+as `ployz.serving.routes.live.v1`. A server that runs an older `ployz` refuses it, so the deploy
+or `ployz server drain` can't confirm a route through that server and stops there, naming its
+refusal. Upgrade every server together, then deploy again.
 
 ### After a server upgrade, deploy each unsigned service once
 

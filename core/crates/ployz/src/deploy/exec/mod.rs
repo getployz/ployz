@@ -36,7 +36,7 @@ mod start;
 mod stop_first;
 
 use super::machine_calls::{
-    DeployOperations, MachineOperations, RestartTolerant, SlotPolicy, naming_machine,
+    DeployOperations, MachineOperations, Observer, RestartTolerant, SlotPolicy, naming_machine,
 };
 use gens::Gens;
 pub(crate) use gens::Start;
@@ -1374,15 +1374,23 @@ impl<'a> PlanFacts<'a> {
     async fn proxy_wait<C: super::machine_calls::CopyLifecycle>(
         &self,
         client: &C,
-        observer: Option<&MachineId>,
+        observer: Observer,
         service: &QualifiedService,
         brought_in: &BTreeSet<ContainerId>,
     ) -> cleanup::ProxyWait {
         let Some(planned) = self.facts.skips_proxy_wait.get(service) else {
             return cleanup::ProxyWait::UntilUnlisted;
         };
-        match client.read_routes(observer, service).await {
-            Ok(read) if cleanup::retries_cover(&read, planned, brought_in) => {
+        let question = ployz_core::RouteQuestion {
+            token: None,
+            service: service.clone(),
+            asked: ployz_core::Asked::Every,
+            satisfied: BTreeSet::new(),
+            budget_ms: cleanup::budget(cleanup::ROUTE_WITHIN),
+            proxies: BTreeSet::new(),
+        };
+        match client.read_routes(observer, &question).await {
+            Ok(read) if cleanup::fenced_retry_has_nothing_stale(&read, planned, brought_in) => {
                 cleanup::ProxyWait::Skip
             }
             Ok(_) | Err(_) => cleanup::ProxyWait::UntilUnlisted,

@@ -35,7 +35,7 @@ use crate::{
     },
     dns::DnsService,
     docker::{ContainerRuntime, ImageIngest, LocalDocker, MachineSpecStore, SpecStoreError},
-    ingress,
+    ingress::{self, caddy::CaddyHost},
     machine::{
         InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
         RecordOwnerStopped, StoreError,
@@ -520,7 +520,13 @@ impl Daemon {
                             link,
                             ingress_data_dir,
                             ingress_runtime_dir,
-                            containers.as_ref().map(ContainerRuntime::local_docker),
+                            match (config.containers, containers.as_ref()) {
+                                (ContainerMode::Absent, _) => CaddyHost::NoContainers,
+                                (ContainerMode::Auto, Some(runtime)) => {
+                                    CaddyHost::Docker(runtime.local_docker())
+                                }
+                                (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
+                            },
                             route_publishes,
                             shutdown.clone(),
                         )

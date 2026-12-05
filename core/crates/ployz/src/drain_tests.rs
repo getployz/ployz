@@ -821,7 +821,7 @@ async fn an_old_copy_refused_out_keeps_its_move_and_stays() {
                             old: OldCopyEnd::In {
                                 unconfirmed: Unconfirmed::Failed {
                                     detail: format!(
-                                        "{} still counted it as the last copy serving",
+                                        "{} couldn't confirm the new copy is serving",
                                         step.from.name
                                     ),
                                 },
@@ -854,7 +854,7 @@ async fn a_service_s_rows_follow_from_its_convergence_its_leftovers_and_a_refuse
                 old: OldCopyEnd::In {
                     unconfirmed: Unconfirmed::Failed {
                         detail: format!(
-                            "{} still counted it as the last copy serving",
+                            "{} couldn't confirm the new copy is serving",
                             step.from.name
                         ),
                     },
@@ -1251,19 +1251,11 @@ async fn drain_reading_only(
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use tonic::{Request, Response};
 
-    let reads_routes = ployz_core::MachineRuntime {
-        capabilities: [ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned()].into(),
-        ..Default::default()
-    };
     let drained = Machine {
         accepts_services,
-        runtime: reads_routes.clone(),
         ..machine('1', "web-2")
     };
-    let peer = Machine {
-        runtime: reads_routes,
-        ..machine('2', "web-1")
-    };
+    let peer = machine('2', "web-1");
     let on = |server: &Machine, hex| {
         global_service(
             qualified("app", "metrics"),

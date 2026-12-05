@@ -33,9 +33,8 @@ pub use service::{
     remove_retained,
 };
 pub(crate) use store::{
-    AcmeWrite, ClusterSealing, DeclaredDoors, IngressRouteAck, IngressRouteChange, IngressRouteRow,
-    LocalContainerSnapshot, LocalVolumeSnapshot, MachinePublicationGuard, ProxyState, RowTable,
-    TableChange, TableRows, decode_machine_row,
+    AcmeWrite, ClusterSealing, DeclaredDoors, LocalContainerSnapshot, LocalVolumeSnapshot,
+    MachinePublicationGuard, ProxyState, RowTable, TableChange, TableRows, decode_machine_row,
 };
 pub use store::{ReplicatedObservations, ReplicatedStore};
 pub(crate) use watch::{ChangeWatch, Debounce, Wake, WatchPolicy};

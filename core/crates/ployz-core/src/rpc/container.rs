@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 use super::error::{RpcError, RpcErrorCode};
@@ -121,7 +121,7 @@ pub enum ContainerWant {
     Out {
         container: ContainerLocator,
         /// Allow the Service to lose its last routed copy. Without it, an In copy
-        /// goes Out only while another In copy is acked by every live proxy.
+        /// goes Out only while every live proxy routes another In copy.
         allow_empty: bool,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
@@ -554,6 +554,20 @@ pub struct ContainerRefusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capability: Option<String>,
+    /// Which check a [`ContainerRefusalReason::LastIn`] refusal failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_in: Option<LastInRefused>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "check")]
+pub enum LastInRefused {
+    /// Each of these siblings is In on its owner, but no proxy roster confirmed one of
+    /// them routed everywhere.
+    Routes { siblings: BTreeSet<ContainerId> },
+    /// No sibling's owner confirmed it In, serving and not leaving.
+    SiblingOwners,
 }
 
 impl ContainerRefusal {
@@ -600,7 +614,7 @@ pub enum ContainerRefusalReason {
     ImagePullFailed,
     VolumesNotPrepared,
     NotFound,
-    /// No other In copy of the Service is acked by every live proxy.
+    /// No other In copy of the Service is routed by every live proxy.
     LastIn,
     /// A newer copy of the Service is already In.
     OlderThanIn,

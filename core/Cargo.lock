@@ -4062,6 +4062,7 @@ dependencies = [
  "console",
  "crossterm",
  "dialoguer",
+ "fastrand",
  "flate2",
  "futures-util",
  "getrandom 0.4.3",
