@@ -64,7 +64,7 @@ is destructive, like `ployz service rm`:
 - Where destructive actions ask first, and for an agent's deploy that asks a person, what you
   review before you say yes lists each service the prune removes, such as **Removes service extra2**.
 - A [CI key](../account/permissions.md#give-ci-one-job) can't remove one. Its deploy is refused with
-  `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
+  `You can't destroy anything here, and this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
   When nothing else runs, it deploys as usual.
 - When Cloud can't ask every server that should answer, a CI key's deploy is refused the same
   way. Any other deploy asks first where destructive actions do, and what it shows says it also

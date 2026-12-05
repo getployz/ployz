@@ -381,7 +381,7 @@ pub(in crate::handlers) fn sign(
         true => {
             let chosen = decided.as_ref().is_some_and(|decided| decided.chosen);
             headless(
-                chosen,
+                (chosen, crate::ui::unattended()),
                 (&approved, rule, pushes.as_deref()),
                 store.again().switch("yes"),
             )?;
@@ -985,6 +985,9 @@ const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's
      user first. To deploy without asking, an owner or admin sets the Environment's Agent \
      deploys to Allow: ployz env asks --agent-deploys allow. Nothing deployed.";
 
+const DEFAULT_YES: &str = "This deploy signs your changes with this computer's key. Without a \
+     terminal, run it again with --yes. Nothing deployed.";
+
 #[derive(Serialize)]
 pub(super) struct Preview {
     #[serde(flatten)]
@@ -1001,7 +1004,7 @@ impl Preview {
         crate::ui::stream(format_args!(
             "Decision: {}. {}",
             self.decision.effect.as_str(),
-            self.decision.said()
+            self.decision.reason
         ));
         if self.needs_yes && self.decision.effect == Effect::Allow {
             crate::ui::stream("Without a terminal it stops for --yes.");
@@ -1108,19 +1111,20 @@ fn refused(decision: &Decision) -> Result<(), Error> {
         Effect::Allow => Ok(()),
         Effect::Ask => Err(Error::detailed(
             RpcErrorCode::ConfirmationRequired,
-            format!("{} A person approves it by link.", decision.said()),
+            format!("{} A person approves it by link.", decision.reason),
             json!({ "decision": "ask" }),
         )),
         Effect::Deny => Err(Error::detailed(
             RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
-            format!("{} Nothing deployed.", decision.said()),
+            format!("{} Nothing deployed.", decision.reason),
             json!({ "decision": "deny" }),
         )),
     }
 }
 
+/// `agent` when a coding agent or the agent login runs this, whose words differ from a person's.
 fn headless(
-    chosen: bool,
+    (chosen, agent): (bool, bool),
     (approved, rule, pushes): (
         &[ApprovedChange],
         Option<(&RuleSummary, RuleChange)>,
@@ -1145,7 +1149,7 @@ fn headless(
             true => Ok(()),
             false => Err(Error::detailed(
                 RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
-                DEFAULT_ALLOW,
+                if agent { DEFAULT_ALLOW } else { DEFAULT_YES },
                 json!({ "decision": "allow" }),
             )
             .hint(Hint::from(yes))),
@@ -1172,10 +1176,15 @@ fn headless(
     };
     Err(Error::detailed(
         RpcErrorCode::from(crate::ui::ALLOWED_NEEDS_CONFIRM),
-        format!(
-            "{what} You're allowed to do this. Continue with --yes if that's what the user \
-             wants, or show this to the user first. Nothing deployed."
-        ),
+        match agent {
+            true => format!(
+                "{what} You're allowed to do this. Continue with --yes if that's what the user \
+                 wants, or show this to the user first. Nothing deployed."
+            ),
+            false => {
+                format!("{what} Without a terminal, run it again with --yes. Nothing deployed.")
+            }
+        },
         json!({
             "decision": "allow",
             "automatic_deploys": change,

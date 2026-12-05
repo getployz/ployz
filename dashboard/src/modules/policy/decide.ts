@@ -75,7 +75,7 @@ export type Rule = {
 
 export type Decision =
   | { readonly effect: "allow"; readonly rule: Rule }
-  | { readonly effect: "ask"; readonly who: Answerer; readonly destroys?: true; readonly rule: Rule }
+  | { readonly effect: "ask"; readonly who: Answerer; readonly destroys?: true; readonly reason?: string; readonly rule: Rule }
   | { readonly effect: "deny"; readonly reason: string; readonly rule: Rule };
 
 export const PERSON_ONLY_REFUSAL = "Only a person does this, signed in as themselves.";
@@ -190,12 +190,13 @@ const setting = (spec: {
   readonly covers: (action: Action) => boolean;
   readonly applies: (facts: Facts) => boolean;
   readonly destroying?: true;
+  readonly asks: string;
 }): ReadonlyArray<Built> => {
-  const { setting: key, applies, destroying, ...shown } = spec;
+  const { setting: key, applies, destroying, asks, ...shown } = spec;
   const asked = (facts: Facts) => kindOf(facts.who) === "agent" && facts.place.approver === true && applies(facts);
   const allows = (facts: Facts) => facts.place.asks?.[key] === "allow";
   return [
-    { ...shown, effect: "ask", who: "an agent", source: "built-in", answers: "person", ...(destroying && { destroying }), holds: (facts) => asked(facts) && !allows(facts) },
+    { ...shown, effect: "ask", who: "an agent", source: "built-in", answers: "person", ...(destroying && { destroying }), holds: (facts) => asked(facts) && !allows(facts), reason: () => asks },
     { ...shown, effect: "allow", who: "an agent", source: "setting", holds: (facts) => asked(facts) && allows(facts) },
   ];
 };
@@ -267,6 +268,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     source: "built-in",
     covers: (action) => action === "deploy",
     holds: ({ place }) => place.unsigned === true,
+    reason: () => "Nothing here can sign this deploy, so a person signs it.",
   },
   ...setting({
     id: "agent:deploys",
@@ -275,6 +277,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     place: "an Environment's Agent deploys",
     covers: deploys,
     applies: () => true,
+    asks: "This Environment asks a person before an agent deploys.",
   }),
   ...setting({
     id: "agent:destroys",
@@ -284,6 +287,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     covers: (action) => DESTROYING_CHANGES.includes(action) || inEnvironmentOperation(action),
     applies: ({ action, place }) => isStore(action) ? place.destroys !== false : place.destroys === true,
     destroying: true,
+    asks: "This Environment asks a person before an agent destroys something.",
   }),
   ...setting({
     id: "agent:server_removals",
@@ -292,6 +296,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     place: "the Organization's Server removals",
     covers: (action) => SERVER_REMOVALS.includes(action),
     applies: ({ place }) => place.destroys === true,
+    asks: "This Organization asks a person before an agent removes a Server.",
   }),
   {
     id: "you:destroys",
@@ -325,9 +330,12 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   if (asked !== undefined) {
     const rule = shown(asked);
     const answerer = asked.answers ?? "person";
-    return asked.destroying === true && place.destroys === undefined
-      ? { effect: "ask", who: answerer, destroys: true, rule }
-      : { effect: "ask", who: answerer, rule };
+    const reason = asked.reason?.(facts);
+    return {
+      effect: "ask", who: answerer, rule,
+      ...(asked.destroying === true && place.destroys === undefined && { destroys: true as const }),
+      ...(reason !== undefined && { reason }),
+    };
   }
   const chosen = holding.find((rule) => rule.effect === "allow" && rule.source === "setting");
   return { effect: "allow", rule: shown(chosen ?? allowed ?? CHANGE_DEFAULT) };

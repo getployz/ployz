@@ -237,13 +237,6 @@ impl Decision {
             chosen: true,
         }
     }
-
-    pub(super) fn said(&self) -> String {
-        match &self.rule {
-            Some(rule) => format!("{} Rule: {rule}.", self.reason),
-            None => self.reason.clone(),
-        }
-    }
 }
 
 pub(super) async fn deploy_decision(

@@ -249,7 +249,7 @@ as the `docs` tool from `ployz mcp`.
 Many commands' `--help` ends with the page that shows them: `ployz config put --help` ends
 with `Docs: ployz docs services/configs.md`. A command that needs a role's permission names it
 there too: `ployz deploy --help` ends with `Needs changes:deploy`, and a member of the wrong role
-who runs it gets `Needs changes:deploy` and exit code 5. See
+who runs it gets "You can't deploy here." and exit code 5. See
 [Invite people](../account/organizations.md#invite-people) for what each role can do.
 
 ## Commands from Ployz Cloud
@@ -677,7 +677,7 @@ Scripts can tell failures apart by exit code:
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old replica that may still get requests or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1, unless it went live first and left an old replica running, which exits 3. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
 | 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required`, `secret_required`, `approval_required` or `allowed_needs_confirm`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
-| 5 | You aren't allowed to: your role or your token refuses it, or only a person can do it. The error says what's needed, such as `Needs changes:deploy`. |
+| 5 | You aren't allowed to: your role or your token refuses it, or only a person can do it. The error says what you can't do, such as "You can't deploy here." |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
 If `ployz exec -T db -- true` finds no running container on the servers that answered,

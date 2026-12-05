@@ -280,7 +280,7 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
   const decision = destroys && row.destroying !== null ? row.destroying : row;
   const reason = decision.effect === "deny" ? decision.reason ?? "This deploy is refused."
     : decision.effect === "allow" ? "This deploy is allowed."
-    : "This deploy waits for a person to approve it by link.";
+    : decision.reason ?? "This deploy waits for a person to approve it by link.";
   return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 

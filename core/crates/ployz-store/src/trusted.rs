@@ -286,7 +286,7 @@ impl Trusted {
     pub(crate) fn admit(&self, permission: Permission) -> Result<(), RpcError> {
         match &self.permissions {
             Some(held) if !held.contains(&permission) => Err(crate::error::forbidden(
-                format!("Needs {permission}"),
+                format!("You can't {} here.", permission.action()),
                 serde_json::json!({ "permission": permission }),
             )),
             _ => Ok(()),

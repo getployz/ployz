@@ -143,7 +143,11 @@ fn revision(store: &ConfigStore, who: &Actor) -> u64 {
 
 fn needs(refused: &RpcError, permission: &str) {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
-    assert_eq!(refused.message, format!("Needs {permission}"));
+    let named: Permission = serde_json::from_value(json!(permission)).unwrap();
+    assert_eq!(
+        refused.message,
+        format!("You can't {} here.", named.action())
+    );
     assert_eq!(refused.details, json!({ "permission": permission }));
 }
 
@@ -286,7 +290,7 @@ fn deploying_a_staged_destroy_needs_changes_destroy() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: this deploy would remove Service web. \
+        "You can't destroy anything here, and this deploy would remove Service web. \
          Have a member, owner or admin deploy it."
     );
     assert_eq!(refused.details, json!({ "permission": "changes:destroy" }));

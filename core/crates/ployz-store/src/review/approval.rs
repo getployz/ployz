@@ -450,7 +450,10 @@ fn refuse_destroying(
         .collect::<Vec<_>>()
         .join(", ");
     Err(error::forbidden(
-        format!("Needs {destroy}: {what} would {destroys}. Have a member, owner or admin {then}."),
+        format!(
+            "You can't destroy anything here, and {what} would {destroys}. Have a member, owner \
+             or admin {then}."
+        ),
         json!({ "permission": destroy }),
     ))
 }
@@ -700,7 +703,10 @@ impl Pruning {
         };
         let Some(number) = redeploy else {
             return Err(error::forbidden(
-                format!("Needs {destroy}: {removes}. Deploy with --no-prune to keep them."),
+                format!(
+                    "You can't destroy anything here, and {removes}. Deploy with --no-prune to \
+                     keep them."
+                ),
                 FollowUp::Deploy { no_prune: true }.within(json!({ "permission": destroy })),
             ));
         };
@@ -714,7 +720,7 @@ impl Pruning {
             false => format!("Have an owner or admin redeploy #{number}"),
         };
         Err(error::forbidden(
-            format!("Needs {destroy}: {removes}. {way_out}."),
+            format!("You can't destroy anything here, and {removes}. {way_out}."),
             json!({ "permission": destroy }),
         ))
     }

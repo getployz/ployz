@@ -754,6 +754,7 @@ it.live(
         assert.strictEqual(fake.servers.get(first)?.slots.get(serverAccessLabel(device)), deviceKey);
         // Held, not re-provisioned; stored only encrypted.
         assert.deepStrictEqual((yield* cli("POST", "server-access", alice)).json.connections, access.connections);
+        assert.deepStrictEqual((yield* cli("POST", "server-access", { ...alice, agent: true })).json.connections, access.connections);
         assert.strictEqual(fake.sets(), 1);
         assert.notInclude(JSON.stringify(yield* database.drizzle.select().from(serverAccess)), deviceKey);
 

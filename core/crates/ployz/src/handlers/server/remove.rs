@@ -202,8 +202,9 @@ fn leave(
             .await?
             .machine_id;
         // Another Server forgets this one. The CLI asks it as a Device, so only the last
-        // Server goes through Cloud.
-        let by_device = machines.len() > 1;
+        // Server goes through Cloud. A coding agent's removal always goes through Cloud,
+        // whose Server removals setting decides whether a person says yes first.
+        let by_device = machines.len() > 1 && !crate::ui::unattended();
         let mut switched = false;
         if by_device {
             (client, current, switched) = super::super::route::connect_full_avoiding(
@@ -232,6 +233,18 @@ fn leave(
         return already_forgotten(&chosen.selected, out);
     }
     let surveyed = runtime.block_on(survey(removal, matches, &mut client, &chosen))?;
+    if crate::ui::unattended() && surveyed.cloud.is_none() {
+        return Err(Error::detailed(
+            RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            format!(
+                "{} Server {} needs a person here, since Ployz Cloud doesn't manage this \
+                 cluster to ask one. A person runs this. No changes made.",
+                removal.doing(),
+                chosen.selected.name
+            ),
+            json!({ "server": { "id": chosen.selected.id, "name": chosen.selected.name } }),
+        ));
+    }
     warn_before(matches, &chosen, &surveyed);
     // The Store reads block on their own runtime, so they run between the two.
     let confirmed = confirm(removal, root, &client, &chosen, &surveyed)?;

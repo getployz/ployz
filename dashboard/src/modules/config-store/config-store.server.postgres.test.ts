@@ -1311,7 +1311,7 @@ it.live(
         // The Store refuses a member what their role lacks, and lands an owner's.
         const refused = yield* callStoreBy(organizationId, by(memberId, "member"), buildOrder);
         assert.isFalse(refused.ok);
-        if (!refused.ok) assert.deepInclude(refused.refusal, { code: "forbidden", message: "Needs org:settings" });
+        if (!refused.ok) assert.deepInclude(refused.refusal, { code: "forbidden", message: "You can't change this organization's settings here." });
         assert.isTrue((yield* callStoreBy(organizationId, by(owner, "owner"), buildOrder)).ok);
       }).pipe(Effect.provide(cloud));
     }),

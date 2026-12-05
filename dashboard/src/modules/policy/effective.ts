@@ -46,7 +46,7 @@ type Row = Outcome & { readonly action: Inspected; readonly destroying: Outcome 
 const outcome = (decision: Decision): Outcome => ({
   effect: decision.effect,
   answers: decision.effect === "ask" ? decision.who : null,
-  reason: decision.effect === "deny" ? decision.reason : null,
+  reason: decision.effect === "allow" ? null : decision.reason ?? null,
   rule: decision.rule,
 });
 

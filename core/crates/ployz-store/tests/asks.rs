@@ -155,7 +155,10 @@ fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
         .write_trusted(&who, &allow_agents, &member())
         .unwrap_err();
     assert_eq!(refused.code, RpcErrorCode::from("forbidden"), "{refused:?}");
-    assert_eq!(refused.message, "Needs environments:approvals");
+    assert_eq!(
+        refused.message,
+        "You can't change when agents ask first here."
+    );
     assert_eq!(asks(&store, &who)[0].1, ASK_FIRST);
 
     let Written::EnvironmentAsks(view) = store

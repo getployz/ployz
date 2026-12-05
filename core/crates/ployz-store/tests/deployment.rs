@@ -6282,7 +6282,9 @@ fn a_deploy_token_cant_prune_what_its_environment_never_held() {
         deploy_trusted(&store, &who, 2, &token(running(&["web", "api", "extra2"]))).unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert!(
-        refused.message.starts_with("Needs changes:destroy"),
+        refused
+            .message
+            .starts_with("You can't destroy anything here"),
         "{}",
         refused.message
     );
@@ -8839,7 +8841,7 @@ fn a_deploy_tokens_rollback_that_destroys_names_what_and_who_can() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: rolling back to #1 would remove Service extra. \
+        "You can't destroy anything here, and rolling back to #1 would remove Service extra. \
          Have a member, owner or admin redeploy #1."
     );
 }
@@ -8863,7 +8865,7 @@ fn a_deploy_tokens_destroying_deploy_names_any_member() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: this deploy would remove Service web. \
+        "You can't destroy anything here, and this deploy would remove Service web. \
          Have a member, owner or admin deploy it."
     );
 }
