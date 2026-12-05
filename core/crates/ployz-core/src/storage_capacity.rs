@@ -231,7 +231,6 @@ pub enum StorageCapacityError {
 }
 
 impl StorageCapacityError {
-    /// Whether `error` says its Machine's storage pool is missing.
     #[must_use]
     pub fn pool_missing(error: &RpcError) -> bool {
         error.evidence::<Self>() == Some(Self::PoolMissing)

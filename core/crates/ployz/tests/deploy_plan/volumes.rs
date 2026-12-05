@@ -2422,8 +2422,6 @@ fn a_new_volume_is_not_created_while_a_pool_is_missing() {
     );
 }
 
-/// Server `hex` answers that its storage pool is missing, as its daemon does when it has
-/// held a pool that isn't imported.
 fn pool_missing(snapshot: &mut DeploySnapshot, hex: char) {
     snapshot.storage_capacity.insert(
         machine_id(hex),
@@ -2436,8 +2434,6 @@ fn pool_missing(snapshot: &mut DeploySnapshot, hex: char) {
     }
 }
 
-/// The refusal a runner plan gives `snapshot`, whether it fails the plan or blocks one
-/// Service.
 fn refusal(intent: &DeployIntent, snapshot: &DeploySnapshot) -> String {
     match runner_preview(intent, snapshot) {
         Ok(preview) => only_blocked(&preview).message,

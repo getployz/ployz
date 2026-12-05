@@ -59,8 +59,7 @@ pub(super) struct DeployService {
     /// Containers created per creation key, so a resent run answers the same Container.
     slots: Arc<Mutex<BTreeMap<String, ContainerId>>>,
     inspect_error: Option<RpcError>,
-    /// What `InspectStorage` answers instead of the Machine's storage.
-    storage_error: Option<RpcError>,
+    inspect_storage_error: Option<RpcError>,
     exec_exit: Option<i32>,
     runtime: ContainerRuntimeObservation,
     /// Docker OOM-killed a process of each Container, as its inspect reports.
@@ -184,7 +183,7 @@ impl DeployService {
             mutating_rpcs: Arc::new(AtomicUsize::new(0)),
             slots: Arc::new(Mutex::new(BTreeMap::new())),
             inspect_error: None,
-            storage_error: None,
+            inspect_storage_error: None,
             exec_exit: None,
             runtime: ContainerRuntimeObservation::Running {
                 health: HealthObservation::Healthy,
@@ -582,9 +581,9 @@ impl DeployService {
         machines
     }
 
-    /// The Machine has held a storage pool that isn't imported.
     pub(super) fn lose_pool(mut self) -> Self {
-        self.storage_error = Some(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error());
+        self.inspect_storage_error =
+            Some(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error());
         self
     }
 
@@ -880,7 +879,7 @@ impl FakeMachine for DeployService {
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        if let Some(error) = &self.storage_error {
+        if let Some(error) = &self.inspect_storage_error {
             return reply(error.clone());
         }
         reply(ployz_core::StorageCapacity {

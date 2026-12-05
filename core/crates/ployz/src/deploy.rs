@@ -689,8 +689,6 @@ impl DeploySnapshot {
         failed.chain(omitted)
     }
 
-    /// Whether `machine` answered this snapshot's storage read that its storage pool is
-    /// missing.
     pub(crate) fn pool_missing(&self, machine: MachineId) -> bool {
         matches!(
             self.storage_capacity.get(&machine),
@@ -1428,7 +1426,7 @@ impl Unread {
             ),
             Self::PoolMissing => format!(
                 "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
-                pool_back(machine)
+                reconnect_disk_advice(machine)
             ),
         }
     }
@@ -1438,7 +1436,7 @@ fn storage_unknown(names: &[MachineName], pool_missing: Option<&MachineName>) ->
     match pool_missing {
         Some(machine) => format!(
             "The storage pool on {machine} is missing. {}",
-            pool_back(machine)
+            reconnect_disk_advice(machine)
         ),
         None => format!(
             "storage could not be checked on {}; retry after those Machines can report storage capability",
@@ -1447,8 +1445,7 @@ fn storage_unknown(names: &[MachineName], pool_missing: Option<&MachineName>) ->
     }
 }
 
-/// What brings a missing storage pool back: the daemon imports it again on its own.
-fn pool_back(machine: &MachineName) -> String {
+fn reconnect_disk_advice(machine: &MachineName) -> String {
     format!(
         "Reconnect its disk, then deploy again. Services on {machine} start again on their own once the pool is back"
     )
