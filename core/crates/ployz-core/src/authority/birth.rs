@@ -205,8 +205,6 @@ pub enum Before {
     /// No Deployment ran the Service.
     New,
     Unknown(Unknown),
-    /// The version Ployz Cloud names, which couldn't be checked: the summary compares
-    /// with it, and no mount trusts it.
     Claimed(Unknown, Box<RequestedServiceSpec>),
 }
 
@@ -217,7 +215,6 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys weren't read over the person's own connection.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -230,7 +227,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers' keys weren't read over your own connection",
+            Self::Unread => "your servers' keys weren't checked",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -336,7 +333,6 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when the Containers weren't listed over the person's own connection.
     pub held: Option<&'a Held>,
 }
 
@@ -780,7 +776,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers weren't asked over your own connection";
+const UNASKED: &str = "your servers' containers weren't checked";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {

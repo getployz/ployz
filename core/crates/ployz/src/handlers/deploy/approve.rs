@@ -1280,8 +1280,7 @@ pub(in crate::handlers) fn ask_data(
 
 struct Evidence {
     entry: Member,
-    /// Read over a route the person chose, not one Ployz Cloud handed over.
-    direct: bool,
+    answers_for_itself: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
     listing: Option<Listing>,
@@ -1300,12 +1299,12 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (client, machines, details, direct) = runtime.block_on(async {
+    let (client, machines, details, answers_for_itself) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
-            let direct = client.answers_for_itself(&entry);
+            let answers_for_itself = client.answers_for_itself(&entry);
             let to = MachineTarget::from(&entry);
             let inspect = Call::once().to(&to);
             let details = client
@@ -1313,7 +1312,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
                 .await
                 .ok()?;
             let machines = client.machines().await.ok()?;
-            Some((client, machines, details, direct))
+            Some((client, machines, details, answers_for_itself))
         })
         .await
         .ok()

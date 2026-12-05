@@ -120,7 +120,6 @@ pub enum VariableChange {
 }
 
 impl ChangeSummary {
-    /// The version approved before, as it stands: nothing for a person to read.
     #[must_use]
     pub fn is_unchanged(&self) -> bool {
         self.base == SummaryBase::Update && self.changes == [NO_CHANGES] && self.host.is_empty()
