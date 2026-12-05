@@ -1694,7 +1694,7 @@ fn removed_but_unswept() -> ConfigStore {
     use ployz_store::{
         Admit, CreateEnvironment, CreateService, Deploy, DeploymentId, EnvironmentName,
         EnvironmentRef, Removal, Remove, RunEvidence, RunnerId, ServiceLineageId,
-        SetDefaultEnvironment, SetEnvironmentProtected, Trusted, VolumeObservation,
+        SetDefaultEnvironment, Trusted, VolumeObservation,
     };
 
     let store = shop();
@@ -1788,16 +1788,6 @@ fn removed_but_unswept() -> ConfigStore {
                     project: None,
                     environment: Some(EnvironmentName::parse("staging").unwrap()),
                 },
-            },
-        )
-        .unwrap();
-    store
-        .write(
-            &who,
-            &SetEnvironmentProtected {
-                environment: production(),
-                protected: false,
-                seen: None,
             },
         )
         .unwrap();
@@ -2659,7 +2649,6 @@ mod tool_facts {
         "deployment_start",
         "deployment_cancel",
         "environment_create",
-        "environment_protect",
         "environment_region",
         "environment_setup",
         "github_ls",

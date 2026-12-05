@@ -8,9 +8,8 @@ use std::collections::BTreeMap;
 use ployz_agent_tools::{Accept, Confirmation};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentView, DestructiveEffect, DestructiveKind,
-    EnvironmentName, EnvironmentRef, EnvironmentSummary, EnvironmentsQuery, GoesFirst, Left,
-    ProjectName, ProjectsQuery, Removal, Remove, RemovedQuery, ServicesQuery, VolumeName,
-    VolumesQuery, Waiting,
+    EnvironmentName, EnvironmentRef, EnvironmentSummary, EnvironmentsQuery, Left, ProjectName,
+    ProjectsQuery, Removal, Remove, RemovedQuery, ServicesQuery, VolumeName, VolumesQuery, Waiting,
 };
 use serde_json::json;
 
@@ -517,7 +516,6 @@ impl Listed {
             | DestructiveKind::RevokesInvite
             | DestructiveKind::StopsService
             | DestructiveKind::RestartsService
-            | DestructiveKind::UnprotectsEnvironment
             | DestructiveKind::RemovesOrganization => true,
         }
     }
@@ -717,8 +715,8 @@ fn swept_by_cloud(
 /// How long `swept_by_cloud` waits before saying Cloud is still at it.
 const SLOW: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What goes before an Environment of `project` the Store won't remove alone: its
-/// its protection, or for a Default Environment another Default.
+/// What goes before an Environment of `project` the Store won't remove alone: for a
+/// Default Environment, another Default.
 fn goes_first(error: &StoreCallError, project: &ProjectName) -> Option<String> {
     let StoreCallError::Refused(refusal) = error else {
         return None;
@@ -726,18 +724,14 @@ fn goes_first(error: &StoreCallError, project: &ProjectName) -> Option<String> {
     if refusal.code != RpcErrorCode::Unsupported {
         return None;
     }
-    let first = GoesFirst::of(&refusal.details);
-    let words: &[&str] = match &first {
-        Some(GoesFirst::Protection(protected)) => &["env", "protect", protected.as_str(), "--off"],
-        None => &["env", "default", "ENV"],
-    };
-    let project = ["--project", project.as_str()];
-    Some(shell_words::join(
-        ["ployz"]
-            .into_iter()
-            .chain(words.iter().copied())
-            .chain(project),
-    ))
+    Some(shell_words::join([
+        "ployz",
+        "env",
+        "default",
+        "ENV",
+        "--project",
+        project.as_str(),
+    ]))
 }
 
 /// Whether the Store deleted `environment` of `project`, or the whole Project.
