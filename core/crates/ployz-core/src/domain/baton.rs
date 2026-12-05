@@ -235,7 +235,7 @@ pub struct Receipt<I: Ids> {
     #[serde(default)]
     pub service: Option<I::Service>,
     /// A person signed the version that starts on `volumes`. Without it the successor
-    /// takes only Volumes it handed the giver itself.
+    /// takes back only the exact hand-over it made to the giver, and lands no Mirror.
     #[serde(default)]
     pub signed: bool,
 }

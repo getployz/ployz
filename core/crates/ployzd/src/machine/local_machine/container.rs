@@ -2056,9 +2056,12 @@ impl LocalMachine {
             ContainerWant::Gone {
                 container: ContainerLocator::Key(_),
                 ..
+            } | ContainerWant::Stopped {
+                container: ContainerLocator::Key(_),
+                ..
             }
         ) {
-            // Detached so a caller that stops waiting still removes what the
+            // Detached so a caller that stops waiting still stops or removes what the
             // admitted create puts in the slot.
             let local = self.clone();
             return tokio::spawn(
