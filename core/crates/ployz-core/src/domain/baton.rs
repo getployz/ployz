@@ -325,7 +325,6 @@ pub struct VolumeRolledBack {
     pub trash: Option<crate::TrashId>,
 }
 
-/// A person's ask about a Volume's Mirrors, sent to the Server the ask names.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MirrorVolumeRequest {
@@ -375,7 +374,6 @@ pub enum VolumeMirrors {
     },
 }
 
-/// What a Volume takes on the Server that writes it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VolumeUsage {
     /// The data, as its size limit counts it.
@@ -383,26 +381,21 @@ pub struct VolumeUsage {
     /// What its snapshots hold on top.
     pub snapshot_bytes: u64,
     pub limit_bytes: Option<u64>,
-    /// The Container that runs on it, while one does.
     #[serde(default)]
     pub running: Option<String>,
 }
 
-/// One Mirror of a Volume, as its own Server holds points for it and the Mirror's Server
-/// answers.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VolumeMirror {
     pub to: crate::MachineId,
     pub slot: crate::SlotId,
     /// The newest whole point the Mirror holds; none until its first pull lands.
     pub newest: Option<crate::Snapshot>,
-    /// The send in flight to it.
     pub copying: Option<MirrorCopying>,
     /// Why its last pull failed, until one lands.
     pub failure: Option<String>,
     /// Why the Mirror's Server didn't answer.
     pub silent: Option<String>,
-    /// What the Mirror's copy takes on its Server.
     #[serde(default)]
     pub size_bytes: Option<u64>,
 }

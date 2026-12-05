@@ -318,7 +318,6 @@ fn storage_word(storage: VolumeKind) -> String {
     }
 }
 
-/// The Docker names of the deployed Managed volumes among `listings`, by their place in it.
 fn deployed_managed<'a>(
     store: &store::Store<'_>,
     environment: &ployz_store::EnvironmentSummary,
@@ -342,8 +341,6 @@ fn deployed_managed<'a>(
         .unzip()
 }
 
-/// Where each deployed Managed volume of `listings` lives, by its place in them. A Cluster
-/// that can't be reached leaves them out and says why.
 fn runtime_places(
     root: &ArgMatches,
     store: &store::Store<'_>,

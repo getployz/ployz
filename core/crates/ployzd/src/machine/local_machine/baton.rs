@@ -737,10 +737,10 @@ impl LocalMachine {
                 continue;
             }
             match self.restart_named(&governed).await {
-                Ok(Some(())) => {
+                Ok(Restart::Done) => {
                     tracing::info!(container = %governed.container, "the Baton's supervisor started a Service Container its storage had refused")
                 }
-                Ok(None) => {}
+                Ok(Restart::Skipped) => {}
                 Err(error) => {
                     tracing::warn!(container = %governed.container, error = %inline(&error), "the Baton's supervisor couldn't start a Service Container its storage had refused")
                 }

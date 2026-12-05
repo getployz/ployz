@@ -1,6 +1,3 @@
-//!   Service Container. Its Volume's storage may refuse that start (an upgrade still
-//!   active, the pool not back), and the supervisor starts it again once storage is back.
-
 use std::fmt::Write as _;
 
 use ployz_core::baton::{Held, Ids, Kind, Mount, Number, Pass, Record, Started, To};
@@ -83,7 +80,6 @@ struct Box {
     docker: Docker,
     policy: bool,
     died: bool,
-    /// Its Volume's storage refused its last start, and nothing started it since.
     refused: bool,
 }
 
@@ -190,11 +186,9 @@ enum Action {
     HookDone,
     DockerRestart(Container),
     Supervise(Container),
-    /// Storage is back, and the supervisor starts a Container whose start it refused.
     Retry(Container),
     Crash {
         reboot: bool,
-        /// Storage refuses the daemon start's start of the named Service Container.
         refused: bool,
     },
 }

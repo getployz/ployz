@@ -271,7 +271,6 @@ pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
 /// On the Volume's own Server: what its writer root takes, against its size limit.
 pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
 
-/// Start a Mirror slot of `name` for the Server at `home`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MirrorStartRequest {
     pub name: DockerVolumeName,
@@ -307,7 +306,6 @@ pub struct MirrorPullRequest {
     pub upto: Option<SnapshotName>,
 }
 
-/// What a Mirror's Server says of one slot.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum MirrorSeen {
@@ -317,11 +315,9 @@ pub enum MirrorSeen {
     Here {
         /// The newest whole point the slot holds.
         newest: Option<Snapshot>,
-        /// The point a receive is pulling now.
         pulling: Option<SnapshotName>,
         /// Why the last pull failed, until one lands.
         failure: Option<String>,
-        /// What the slot's copy takes.
         #[serde(default)]
         size_bytes: Option<u64>,
     },
@@ -330,7 +326,6 @@ pub enum MirrorSeen {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct MirrorPointRequest {
     pub name: DockerVolumeName,
-    /// The hold tag of the Mirror the point is sent to.
     pub tag: String,
 }
 

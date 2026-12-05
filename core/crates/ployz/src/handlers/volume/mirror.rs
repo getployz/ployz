@@ -1,8 +1,3 @@
-//! `ployz volume mirror` on a Cluster with no Cloud: the Server that will hold the Mirror
-//! makes its slot, then the Volume's own Server takes a point and has it pulled, again
-//! every 15 minutes. `mirror ls` asks the Volume's Server, whose holds are its Mirrors, and
-//! `mirror rm` stops the slot on the Mirror's Server, then has the Volume's Server let go.
-
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -33,7 +28,6 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
         .arg(positional("volume", true).help("Volume name"))
 }
 
-/// Every Server's copy of the Volume, the Server that writes it, and the client.
 struct Servers {
     client: crate::connect::Client,
     seen: Vec<Seen>,
@@ -113,7 +107,6 @@ fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
     }
 }
 
-/// How a Mirror stands, in a person's words.
 fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
     if mirror.silent.is_some() {
         return ("Not answering".to_owned(), Tone::Bad);
@@ -143,7 +136,6 @@ fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
     }
 }
 
-/// `volume mirror VOLUME --to SERVER` without Cloud.
 pub(super) fn add(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -231,7 +223,6 @@ pub(super) fn add(
     )
 }
 
-/// `volume mirror ls VOLUME`.
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -258,19 +249,16 @@ pub(in crate::handlers) fn list(
     out.list(&json!({ "volume": volume, "places": places }), &table)
 }
 
-/// Where a deployed Volume's data lives, as its Servers say.
 #[derive(Debug, Serialize)]
 pub(in crate::handlers) struct Places {
     /// The Server that writes it; none while no Server says it does.
     pub(in crate::handlers) server: Option<String>,
-    /// The Container running on it, while one does.
     pub(in crate::handlers) in_use: Option<String>,
     pub(in crate::handlers) usage: Option<VolumeUsage>,
     /// Said once its data passes 90% of its size limit.
     pub(in crate::handlers) warning: Option<String>,
     pub(in crate::handlers) mirrors: Vec<Placed>,
     pub(in crate::handlers) not_in_use: Vec<Kept>,
-    /// Servers that didn't say what they hold, and why.
     pub(in crate::handlers) silent: Vec<Kept>,
 }
 
@@ -293,7 +281,6 @@ pub(in crate::handlers) struct Kept {
 }
 
 impl Places {
-    /// `3.5 GB of 8 GB · snapshots 1.1 GB`.
     pub(in crate::handlers) fn used(&self) -> Option<String> {
         let usage = self.usage.as_ref()?;
         let of = usage
@@ -306,7 +293,6 @@ impl Places {
         ))
     }
 
-    /// The worst a Mirror reads, or that there is none.
     pub(in crate::handlers) fn protection(&self) -> (String, Tone) {
         if self
             .mirrors
@@ -328,8 +314,6 @@ impl Places {
     }
 }
 
-/// What every Server says of `docker`, and what the Server that writes it says of its
-/// Mirrors and its space.
 pub(in crate::handlers) async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
@@ -464,7 +448,6 @@ pub(in crate::handlers) async fn places(
     places
 }
 
-/// `volume mirror rm VOLUME-SERVER` without Cloud.
 pub(super) fn remove(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -539,8 +522,6 @@ fn located_named(
     Ok((volume.clone(), docker))
 }
 
-/// [`places`] of each of `volumes`, over one connection; why not, when the Cluster can't be
-/// reached.
 pub(in crate::handlers) fn placed(
     root: &ArgMatches,
     volumes: &[(ployz_store::VolumeName, DockerVolumeName)],

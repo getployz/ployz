@@ -1,12 +1,3 @@
-//! A Volume's Mirrors without Ployz Cloud, as each Server's daemon drives them.
-//!
-//! The Server that writes a Volume keeps its Mirrors as ZFS holds on the Volume's points,
-//! one tag per Mirror naming the slot and the Mirror's Server. Every 15 minutes, and when a
-//! person adds a Mirror, it takes a point when the Volume was written since its newest,
-//! holds it, and asks the Mirror's Server over the mesh to pull it. Once the Mirror names a
-//! point as landed, the older ones are let go. A Mirror's Server answering that it has no
-//! such slot is the only thing that releases a Mirror's holds; silence never does.
-
 use std::{net::IpAddr, time::Duration};
 
 use ployz_core::{
@@ -31,13 +22,10 @@ use crate::{
 
 const PULL_EVERY: Duration = Duration::from_secs(15 * 60);
 
-/// Inside the CLI's wait for the Volume's Server, so a Mirror's Server that is down reads
-/// as not answering rather than failing the whole list.
 const ASK_TIMEOUT: Duration = Duration::from_secs(6);
 
 const ASK_CONNECT: Duration = Duration::from_secs(3);
 
-/// One Mirror's work at a time on this Server: the loop's or a person's.
 static MIRRORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn tag(slot: SlotId, to: &MachineId) -> String {
@@ -52,7 +40,6 @@ fn parse_tag(tag: &str) -> Option<(SlotId, MachineId)> {
     ))
 }
 
-/// What a Mirror's Server answered, or why it didn't.
 enum Answer {
     Seen(MirrorSeen),
     Silent(String),
@@ -194,9 +181,6 @@ impl LocalMachine {
         }
     }
 
-    /// One pull for the Mirror `slot` on `to`: the point it is pulling again when one is
-    /// held past what it landed, else a new point when the Volume was written since its
-    /// newest. `None` once `to` answers it has no such slot, its holds let go.
     async fn pull_mirror(
         &self,
         name: &DockerVolumeName,
@@ -284,7 +268,6 @@ impl LocalMachine {
         }))
     }
 
-    /// This Server's Mirrors of `name`, as each Mirror's Server answers.
     async fn mirrors(&self, name: &DockerVolumeName) -> Result<Vec<VolumeMirror>, Error> {
         let asks = self
             .mirror_holds(Some(name))
@@ -369,8 +352,6 @@ impl LocalMachine {
             .await?)
     }
 
-    /// Asks `to` over the mesh what its slot `slot` of `name` holds, and to pull `upto`
-    /// from this Server when named.
     async fn ask_mirror(
         &self,
         to: &MachineId,
@@ -406,7 +387,6 @@ impl LocalMachine {
         }
     }
 
-    /// The management address of the Server `id` in this Cluster.
     pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
         self.replicated()?
             .machines()
