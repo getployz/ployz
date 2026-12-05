@@ -74,8 +74,8 @@ struct Host {
     newest: Option<Point>,
     landed: bool,
     slot: Option<Point>,
-    /// The Volume's data arrived by a seed or a promote of a copy, with no hand-over or
-    /// recorded restore: the plugin's Arrived answer.
+    /// The root carries `ployz:arrived`: a Writer promote of a copy made it, outside a
+    /// hand-over and a Copy step.
     arrived: bool,
     running: bool,
     routed: bool,

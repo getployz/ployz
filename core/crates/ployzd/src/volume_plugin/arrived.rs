@@ -1,7 +1,7 @@
-//! Whether a Volume's writer root holds data that arrived here by a seed or a promote of a
-//! copy, with no Copy step a person signed: a Baton's first start refuses such a root, so a
-//! stateful Service starts only on data a hand-over, a recorded restore or its own first
-//! Create put here.
+//! Whether a Volume's writer root holds data a Writer promote of a copy put here, outside a
+//! hand-over and a Copy step: a Baton's first start refuses such a root, so a stateful
+//! Service starts only on data a hand-over, a recorded restore or its own first Create put
+//! here.
 
 use axum::{Json, extract::State};
 use ployz_core::RpcError;
@@ -26,7 +26,6 @@ impl VolumeStorage {
         let Some(root) = Self::dataset(&datasets, &pool, &name)? else {
             return Ok(false);
         };
-        let marks = self.marks(&root.name);
-        Ok(marks.generation().await? > 0 && marks.local(Mark::CopyStep).await?.is_none())
+        Ok(self.marks(&root.name).local(Mark::Arrived).await?.is_some())
     }
 }

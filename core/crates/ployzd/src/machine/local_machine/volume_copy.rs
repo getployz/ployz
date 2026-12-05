@@ -137,10 +137,6 @@ impl LocalMachine {
         if request.want == WantedCopy::Floor {
             return self.floor_copy(&request.name, request.r#gen).await;
         }
-        if matches!(request.want, WantedCopy::Mirror { .. }) {
-            self.require_joined()?;
-            self.refuse_baton_cut(&request.name).await?;
-        }
         self.admit_gen(&request.name, request.r#gen).await?;
         let switch = self.lock_switch().await?;
         crate::faults::apply(
@@ -462,6 +458,9 @@ impl SwitchGuard {
         // while the request queued behind a cut.
         self.admit_gen(&name, r#gen).await?;
         let copy = self.inspect_copy(&name).await?;
+        if let (WantedCopy::Mirror { .. }, Some(VolumeCopy::Root { origin, .. })) = (&want, &copy) {
+            self.refuse_baton_cut(&name, *origin).await?;
+        }
         let start = match &want {
             WantedCopy::Writer {
                 start: Some(start), ..
@@ -758,7 +757,7 @@ impl LocalMachine {
         Ok(turn)
     }
 
-    pub(super) async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
+    async fn inspect_copy(&self, name: &DockerVolumeName) -> Result<Copy, Error> {
         self.plugin_copy(INSPECT_ROUTE, &CopyRequest { name: name.clone() })
             .await
     }
