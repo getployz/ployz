@@ -180,7 +180,9 @@ impl FailedAt {
             | None => None,
         };
         match error {
-            ExecutionError::Machine { error, .. } if error.disk_full().is_some() => {
+            ExecutionError::Machine { error, .. }
+                if error.disk_full().is_some() && error.departure().is_none() =>
+            {
                 Some(Self::DiskFull)
             }
             ExecutionError::Machine { action, error } => {
@@ -626,7 +628,10 @@ impl Failure {
                 },
                 crate::error_chain::causes(error),
             ),
-            ExecutionError::Machine { error, .. } if let Some(full) = error.disk_full() => (
+            ExecutionError::Machine { error, .. }
+                if let Some(full) = error.disk_full()
+                    && error.departure().is_none() =>
+            (
                 format!(
                     "{}. Free space there, then deploy again",
                     match machine {
