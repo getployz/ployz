@@ -477,6 +477,11 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${runtimeName(found.service)} runs here but isn't in this Environment. A full deploy without --no-prune removes it`;
       case "snapshot_missed":
         return `${name ?? found.service} started without a snapshot of ${found.of} first: ${found.reason.replace(/\.$/, "")}`;
+      case "moved": {
+        const secs = (ms: number) => Math.ceil(ms / 1000);
+        const mirror = found.mirror_on ? `${found.mirror_on} is starting a mirror of it` : "add a mirror to protect it";
+        return `${name ?? found.service} moved to ${found.to}: down ${secs(found.down_ms)} s, estimated ${secs(found.estimated_ms)} s. Its new volume isn't protected yet: ${mirror}`;
+      }
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":
         return "This deployment has a warning this version of Ployz Cloud can't show";
