@@ -77,11 +77,13 @@ impl AdmittedBy {
 }
 
 /// Whether an admission keeps what it decided: a floor a forget raised, a rule's newer
-/// generation and a hook's place. A check answers the same and keeps none of them.
+/// generation and a hook's place. A check answers the same and keeps none of them. A probe
+/// is a check that also places nothing, so a registry rule's image is not pulled.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Admit {
     Record,
     Check,
+    Probe,
 }
 
 /// A key that admitted a Container.

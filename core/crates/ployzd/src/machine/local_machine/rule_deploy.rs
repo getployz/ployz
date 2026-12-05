@@ -363,6 +363,14 @@ impl LocalMachine {
                 let pin = rule
                     .verify_registry_creation(&facts, creation)
                     .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+                if admit == Admit::Probe {
+                    return Ok(RuleAdmitted {
+                        by,
+                        verified: None,
+                        hook: None,
+                        pin: None,
+                    });
+                }
                 let pulled = registry
                     .pull(&pin, new.registry_login.as_ref())
                     .await
