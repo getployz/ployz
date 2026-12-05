@@ -109,5 +109,6 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
 
 export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, project: string, environmentId: string) {
   const { environments } = yield* readStore(organizationId, { query: "environments", project });
-  return resolveAsks(yield* organizationAsksOf(organizationId), environments.find(({ id }) => id === environmentId)?.asks);
+  const listed = environments.find(({ id }) => id === environmentId);
+  return listed === undefined ? null : resolveAsks(yield* organizationAsksOf(organizationId), listed.asks);
 });

@@ -34,7 +34,7 @@ export const setOrganizationAsks = Effect.fn("Policy.setOrganizationAsks")(funct
   return yield* organizationAsksOf(caller.organization.id);
 });
 
-export const resolveAsks = (organization: OrganizationAsks, environment: EnvironmentAsks | null | undefined): Asks => ({
+export const resolveAsks = (organization: OrganizationAsks, environment: EnvironmentAsks | undefined): Asks => ({
   agent_deploys: environment?.agent_deploys ?? organization.agentDeploys,
   destructive_deploys: environment?.destructive_deploys ?? organization.destructiveDeploys,
 });
