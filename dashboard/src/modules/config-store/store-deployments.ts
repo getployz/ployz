@@ -488,6 +488,10 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         if (found.written_bytes === undefined) return `${kept}. ${found.left_on} didn't say whether that copy wrote anything after the move`;
         return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
       }
+      case "old_copy":
+        return found.unanswered
+          ? `An old ${name ?? found.service} may still be running on ${found.on} (Baton ${found.number}). Retire it there once ${found.on} answers`
+          : `In use by an old ${name ?? found.service} on ${found.on} (Baton ${found.number}). Retire it there to stop it for good`;
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":
         return "This deployment has a warning this version of Ployz Cloud can't show";
