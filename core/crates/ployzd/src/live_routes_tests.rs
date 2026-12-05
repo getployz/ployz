@@ -68,6 +68,8 @@ enum Mode {
     Unreached,
     Hangs,
     Gated(Arc<Semaphore>),
+    UnreachedAfter(Arc<Semaphore>),
+    Slow(Duration),
 }
 
 #[derive(Clone)]
@@ -194,9 +196,15 @@ impl Transport for Fake {
                     guard.finished = true;
                     return Err(AskError::Unreached);
                 }
+                Mode::UnreachedAfter(gate) if via.is_none() => {
+                    gate.acquire().await.unwrap().forget();
+                    guard.finished = true;
+                    return Err(AskError::Unreached);
+                }
                 Mode::Hangs => std::future::pending().await,
                 Mode::Gated(gate) => gate.acquire().await.unwrap().forget(),
-                Mode::Answers | Mode::Unreached => {}
+                Mode::Slow(took) => tokio::time::sleep(took).await,
+                Mode::Answers | Mode::Unreached | Mode::UnreachedAfter(_) => {}
             }
             guard.finished = true;
             Ok(RoutedCopies {
@@ -235,6 +243,10 @@ fn question(copies: &[u8]) -> Question {
         api(),
         Asked::Copies(copies.iter().map(|n| copy(*n)).collect()),
     )])
+}
+
+fn another_service() -> Question {
+    BTreeMap::from([(QualifiedService::parse("app/web").unwrap(), Asked::Every)])
 }
 
 fn routes(copies: &[u8]) -> Answer {
@@ -773,4 +785,124 @@ async fn the_pool_closes_a_connection_idle_for_thirty_seconds() {
     tokio::time::sleep(Duration::from_secs(32)).await;
     assert_eq!(pool.open(), 0);
     assert!(!pool.inner.lock().unwrap().sweeping);
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_idle_reader_of_another_service_does_not_keep_a_cancelled_read() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Hangs);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let idle = live.watch([proxy], another_service(), deadline);
+    let cancelled = polling(live.watch([proxy], question(&[1]), deadline));
+    fake.asked(1).await;
+
+    drop(cancelled);
+    tokio::task::yield_now().await;
+
+    assert_eq!(
+        fake.state.lock().unwrap().dropped,
+        [Instant::now()],
+        "no reader left can count the read"
+    );
+    drop(idle);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_poll_that_cannot_count_a_read_does_not_relay_it() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let reached = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let gate = Arc::new(Semaphore::new(0));
+    let cut_off = fake.add(
+        MachineId::random(),
+        2,
+        Some(routes(&[1])),
+        Mode::UnreachedAfter(Arc::clone(&gate)),
+    );
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut asked = polling(live.watch([reached, cut_off], question(&[1]), deadline));
+    fake.asked(2).await;
+    asked.polled(false);
+    let unrelated = polling(live.watch([reached, cut_off], another_service(), deadline));
+
+    gate.add_permits(1);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+
+    assert!(
+        fake.sent().iter().all(|sent| sent.via.is_none()),
+        "{:?}",
+        fake.sent()
+    );
+    drop((asked, unrelated));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reused_token_keeps_its_earlier_expiry() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(MachineId::random(), 1, Some(routes(&[1])), Mode::Answers);
+    let waits = Waits::new(live);
+    let asking = |token, budget_ms| RouteQuestion {
+        token,
+        service: api(),
+        asked: Asked::Copies(BTreeSet::from([copy(1)])),
+        satisfied: BTreeSet::new(),
+        budget_ms,
+        proxies: BTreeSet::new(),
+    };
+    let start = Instant::now();
+
+    let [(token, _)] = waits
+        .read(vec![asking(None, 10_000)], &[proxy], Duration::from_secs(1))
+        .await
+        .try_into()
+        .unwrap();
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    let [(again, _)] = waits
+        .read(
+            vec![asking(Some(token), 60_000)],
+            &[proxy],
+            Duration::from_secs(1),
+        )
+        .await
+        .try_into()
+        .unwrap();
+
+    assert_eq!(again, token);
+    let until = waits.kept.lock().unwrap().waits[&token.reader].until;
+    assert_eq!(until, start + Duration::from_secs(10));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_out_behind_a_read_it_cannot_count_still_hears_a_slow_proxy() {
+    let fake = Fake::new();
+    let (live, _, _published) = lanes(&fake);
+    let proxy = fake.add(
+        MachineId::random(),
+        1,
+        Some(routes(&[1])),
+        Mode::Slow(Duration::from_secs(3)),
+    );
+    let waits = Waits::new(live.clone());
+    let deploy = polling(live.watch(
+        [proxy],
+        question(&[1]),
+        Instant::now() + Duration::from_secs(60),
+    ));
+    fake.asked(1).await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+
+    let heard = waits
+        .read_out(
+            api(),
+            Asked::Copies(BTreeSet::from([copy(1)])),
+            &[proxy],
+            |heard| heard.routes_in(&api(), &copy(1)),
+            |heard| heard.values().all(Heard::answered),
+        )
+        .await;
+
+    assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
+    drop(deploy);
 }

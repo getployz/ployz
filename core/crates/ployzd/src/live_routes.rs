@@ -239,7 +239,23 @@ impl Watch {
         }
     }
 
-    pub(crate) fn extend(&mut self, deadline: Instant) {
+    /// When the reads already in flight on this watch's lanes, which it can't count, are
+    /// over at the latest.
+    fn behind(&self) -> Option<Instant> {
+        self.lanes
+            .values()
+            .filter_map(|lane| {
+                let state = lock(&lane.state);
+                let floor = state.readers.get(&self.id)?.floor;
+                let sent = state.sent.filter(|sent| {
+                    *sent < floor && state.newest.as_ref().is_none_or(|read| read.sent < *sent)
+                })?;
+                Some(sent + READ_BOUND)
+            })
+            .max()
+    }
+
+    fn end_at(&mut self, deadline: Instant) {
         self.deadline = deadline;
         for lane in self.lanes.values() {
             if let Some(reader) = lock(&lane.state).readers.get_mut(&self.id) {
@@ -332,21 +348,27 @@ impl Drop for Watch {
     }
 }
 
+impl Reader {
+    fn counts(&self, sent: Instant, asked: &Question, now: Instant) -> bool {
+        now < self.deadline && self.floor <= sent && covers(asked, &self.question)
+    }
+}
+
 impl Lane {
-    fn alive(&self) -> bool {
+    fn wanted(&self, sent: Instant, asked: &Question) -> bool {
         let now = Instant::now();
         lock(&self.state)
             .readers
             .values()
-            .any(|reader| now < reader.deadline)
+            .any(|reader| reader.counts(sent, asked, now))
     }
 
-    fn polled(&self) -> bool {
+    fn polled(&self, sent: Instant, asked: &Question) -> bool {
         let now = Instant::now();
         lock(&self.state)
             .readers
             .values()
-            .any(|reader| reader.polls > 0 && now < reader.deadline)
+            .any(|reader| reader.polls > 0 && reader.counts(sent, asked, now))
     }
 
     fn heard(&self, reader: u64) -> Heard {
@@ -404,14 +426,21 @@ async fn drive(shared: Arc<Shared>, lane: Arc<Lane>) {
         }
         lock(&lane.state).sent = Some(now);
         let finished = {
-            let read = read(&shared, &lane, next.address, &next.question, now + bound);
+            let read = read(
+                &shared,
+                &lane,
+                next.address,
+                &next.question,
+                now,
+                now + bound,
+            );
             let mut read = std::pin::pin!(read);
             loop {
                 let wake = lane.wake.notified();
                 tokio::select! {
                     finished = &mut read => break Some(finished),
                     () = wake => {
-                        if !lane.alive() {
+                        if !lane.wanted(now, &next.question) {
                             break None;
                         }
                     }
@@ -489,6 +518,7 @@ async fn read(
     lane: &Lane,
     address: SocketAddr,
     question: &Question,
+    sent: Instant,
     deadline: Instant,
 ) -> (Heard, bool) {
     let proxy = lane.proxy;
@@ -496,7 +526,9 @@ async fn read(
     let relayed = match tokio::time::timeout_at(deadline, direct).await {
         Ok(Ok(answer)) => return (identified(proxy, answer), true),
         Ok(Err(AskError::Unanswered)) | Err(_) => return (Heard::Failed, false),
-        Ok(Err(AskError::Unreached)) if !lane.polled() => return (Heard::Failed, false),
+        Ok(Err(AskError::Unreached)) if !lane.polled(sent, question) => {
+            return (Heard::Failed, false);
+        }
         Ok(Err(AskError::Unreached)) => match relay(shared, proxy) {
             None => return (Heard::Failed, false),
             Some(relay) => {
@@ -659,12 +691,29 @@ impl Waits {
             service,
             asked,
             satisfied: BTreeSet::new(),
-            budget_ms: millis(READ_BOUND),
+            budget_ms: millis(READ_BOUND + POLL + READ_BOUND),
             proxies: BTreeSet::new(),
         };
         let readers = self.start(vec![question], proxies);
         let _polling = self.polling(&readers);
-        let end = Instant::now() + READ_BOUND;
+        let now = Instant::now();
+        let end = {
+            let mut kept = lock(&self.kept);
+            let Some(wait) = readers
+                .first()
+                .and_then(|reader| kept.waits.get_mut(reader))
+            else {
+                return BTreeMap::new();
+            };
+            let end = wait
+                .watch
+                .behind()
+                .map_or(now, |behind| behind.max(now) + POLL)
+                + READ_BOUND;
+            wait.watch.end_at(end);
+            wait.until = end;
+            end
+        };
         loop {
             let (heard, changed) = {
                 let kept = lock(&self.kept);
@@ -821,8 +870,9 @@ impl Waits {
             reader
         });
         if let Some(wait) = kept.waits.get_mut(&reader) {
+            let until = until.min(wait.until);
             wait.watch.proxies(proxies.iter().copied());
-            wait.watch.extend(until);
+            wait.watch.end_at(until);
             wait.until = until;
             for proxy in proxies {
                 wait.watch
