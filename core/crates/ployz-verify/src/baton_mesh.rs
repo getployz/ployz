@@ -130,6 +130,7 @@ struct State {
     started_short: bool,
     lost: bool,
     other_ran: bool,
+    retired: Option<Server>,
 }
 
 impl State {
@@ -189,6 +190,8 @@ enum Action {
     R3,
     Replay,
     OtherStart(Server),
+    Retire(Server),
+    Restart(Server),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -202,6 +205,7 @@ enum Mutation {
     GenesisAgain,
     GenesisOnArrived,
     AnyService,
+    RetireStopsOnly,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -636,6 +640,7 @@ impl Model for BatonMesh {
             started_short: false,
             lost: false,
             other_ran: false,
+            retired: None,
         }]
     }
 
@@ -731,6 +736,29 @@ impl Model for BatonMesh {
                         .is_some_and(|held| held.started.is_empty())
                 {
                     actions.push(Action::OtherStart(server));
+                }
+            }
+        }
+        if scenario == Scenario::Away {
+            for server in SERVERS {
+                let host = state.host(server);
+                if host.away {
+                    continue;
+                }
+                let skipped = SERVERS.into_iter().any(|holder| {
+                    state.held(holder).is_some_and(|held| {
+                        held.skipped.iter().any(|skipped| skipped.machine == server)
+                    })
+                });
+                if skipped && state.retired != Some(server) && state.held(server).is_some() {
+                    actions.push(Action::Retire(server));
+                }
+                if !host.running
+                    && state
+                        .held(server)
+                        .is_some_and(|held| held.service_container() == Some(&server))
+                {
+                    actions.push(Action::Restart(server));
                 }
             }
         }
@@ -864,6 +892,40 @@ impl Model for BatonMesh {
                 admit_start(state.record(server), &start).ok()?;
                 state.other_ran = true;
             }
+            Action::Retire(server) => {
+                let held = state.held(server)?.clone();
+                if self.has(Mutation::RetireStopsOnly) {
+                    let host = state.host_mut(server);
+                    host.running = false;
+                    host.routed = false;
+                } else {
+                    self.deliver(
+                        &mut state,
+                        server,
+                        &Request::Pass(Pass {
+                            number: held.number,
+                            to: To::Nobody,
+                            run: Run::R3,
+                            volumes: Vec::new(),
+                            signed: false,
+                        }),
+                    );
+                    state.held(server).is_none().then_some(())?;
+                }
+                state.retired = Some(server);
+            }
+            Action::Restart(server) => {
+                let start = Start {
+                    service: Svc::S,
+                    by: Starter::Supervisor,
+                    container: server,
+                    kind: Kind::Service,
+                    volumes: vec![(server, state.host(server).newest)],
+                    beside: None,
+                };
+                admit_start(state.record(server), &start).ok()?;
+                state.host_mut(server).running = true;
+            }
             Action::Replay => {
                 state.replayed = true;
                 let confirmation = state.confirmation.clone()?;
@@ -884,6 +946,11 @@ impl Model for BatonMesh {
             Property::always(POINT_CARRIED, |_, state: &State| !state.started_short),
             Property::always(NOTHING_LOST, |_, state: &State| !state.lost),
             Property::always(ONE_SERVICE, |_, state: &State| !state.other_ran),
+            Property::always(RETIRED_STAYS_DOWN, |_, state: &State| {
+                state
+                    .retired
+                    .is_none_or(|server| !state.host(server).running)
+            }),
             Property::always(PROGRESS, |model: &Self, state: &State| {
                 let quiet = state.confirmation.is_none()
                     && !state.beside
@@ -934,6 +1001,19 @@ impl Model for BatonMesh {
                 })
             }
         });
+        if self.scenario == Scenario::Away {
+            properties.push(Property::sometimes(
+                "a returning skipped Server is retired while the new branch runs",
+                |_, state: &State| {
+                    state.retired.is_some()
+                        && SERVERS
+                            .into_iter()
+                            .filter(|s| state.host(*s).running)
+                            .count()
+                            == 1
+                },
+            ));
+        }
         properties
     }
 }
@@ -970,6 +1050,8 @@ fn forks_signed(state: &State) -> bool {
 }
 
 const ONE_HOLDER: &str = "M1: each number is Held on at most one Server per branch";
+const RETIRED_STAYS_DOWN: &str =
+    "M7: a Server a Confirmation skipped runs no copy once Retire reached it";
 const ONE_SERVICE: &str =
     "M6: no other Service's Container makes the first start on Volumes a move brought";
 const FORKS_SIGNED: &str =
@@ -1096,6 +1178,14 @@ mod tests {
     #[test]
     fn every_pass_carries_the_skipped_holders() {
         breaks(mutated(Scenario::Away, Mutation::DropSkipped), FORKS_SIGNED);
+    }
+
+    #[test]
+    fn retire_keeps_a_returning_skipped_server_down() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RetireStopsOnly),
+            RETIRED_STAYS_DOWN,
+        );
     }
 
     #[test]
