@@ -32,6 +32,11 @@ pub struct PlannedVolume {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub unborn: bool,
+    /// A move fills it with the data of the Volume it replaces, so the Service moves with
+    /// its data.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub moved: bool,
 }
 
 /// Each Volume a plan mounts, by the name its specs declare it under.
@@ -645,7 +650,17 @@ impl Mounts<'_> {
                 || mine
                     .iter()
                     .any(|container| container.mounts.contains_key(target));
+            let moved = self
+                .volumes
+                .get(mounted.volume.name)
+                .is_some_and(|planned| planned.moved);
             return Ok(match (replaced, complete) {
+                (true, _) if moved => Said::Asked(
+                    Shown::text(service.as_str())
+                        .and_words(" moves with its data at ")
+                        .and_text(target)
+                        .and_words(", in a new volume."),
+                ),
                 (true, _) => Said::Asked(
                     Shown::words("a new volume in place of the data at ")
                         .and_text(target)

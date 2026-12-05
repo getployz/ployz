@@ -46,6 +46,10 @@ pub(crate) fn planned(
                 PlannedVolume {
                     name: volume.name.clone(),
                     unborn: held.unborn(&volume.resource_id),
+                    moved: volume
+                        .restored_from
+                        .as_ref()
+                        .is_some_and(|from| from.moved.is_some()),
                 },
             ))
         })
