@@ -140,7 +140,6 @@ pub(crate) enum ServiceSetting {
     UpdateOrder,
     StopSignal,
     StopGracePeriod,
-    /// Services whose Volumes a Deploy snapshots before this one's new Containers start.
     SnapshotBeforeStart,
     /// A Git-backed Service's source and build.
     Git(GitSetting),
@@ -502,7 +501,6 @@ impl ServiceSetting {
                 label: "Snapshot before start",
                 description: "Services whose Volumes a Deploy snapshots before this one's new replicas start.",
                 field: "snapshotBeforeStart",
-                // None is stored as unset, so a document without it reads as one that never had it.
                 access: Some(Access {
                     read: |config| match config.snapshot_before_start.as_slice() {
                         [] => Value::Null,
@@ -1039,7 +1037,6 @@ impl ServiceSetting {
         }
     }
 
-    /// Service names as a list, from a list or from text that names them apart by commas.
     fn service_names(value: Value) -> Value {
         match value.as_str() {
             Some(text) if text.trim_start().starts_with('[') => {

@@ -1,7 +1,3 @@
-//! Snapshot before start: before a Service's first new Container or hook of a Deploy
-//! starts, each Server running a Service it names snapshots that Service's Volumes. A
-//! snapshot that can't be taken warns, and the Deploy goes on.
-
 use std::collections::BTreeSet;
 
 use ployz_core::{
@@ -13,7 +9,6 @@ use super::Shared;
 use crate::deploy::machine_calls::MachineOperations;
 use crate::deploy::progress::Progress;
 
-/// The Services whose asked-for snapshots this Deploy has taken, or is taking.
 #[derive(Default)]
 pub(super) struct AskedOnce(tokio::sync::Mutex<BTreeSet<ServiceName>>);
 
