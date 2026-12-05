@@ -1434,6 +1434,7 @@ pub(crate) fn snapshot_from_partial(
         unasked: BTreeSet::new(),
         census: None,
         prune_unread: BTreeMap::new(),
+        full_disks: BTreeSet::new(),
     })
 }
 

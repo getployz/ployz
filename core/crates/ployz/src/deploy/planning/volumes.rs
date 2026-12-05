@@ -296,6 +296,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             return Err(PlanError::VolumeHolderUnknown {
                 name: self.authored(name).to_owned(),
                 machine: away.machine.name.clone(),
+                unheard: self.unheard_on(away),
             });
         }
         Ok(VolumeLocality::Absent)
@@ -309,6 +310,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             })
         };
         unread(Unread::PoolMissing)
+            .or_else(|| unread(Unread::Unheard(Unheard::DiskFull)))
             .or_else(|| unread(Unread::Unheard(Unheard::DockerDown)))
             .or_else(|| unread(Unread::Unheard(Unheard::DaemonSilent)))
             .or_else(|| unread(Unread::Unheard(Unheard::NoAnswer)))
@@ -359,6 +361,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             PlanError::VolumeHolderUnknown {
                 name,
                 machine: machine.machine.name.clone(),
+                unheard: self.unheard_on(machine),
             }
         }
     }

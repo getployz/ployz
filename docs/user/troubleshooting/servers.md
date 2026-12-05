@@ -1022,6 +1022,19 @@ Without Cloud, use `df -h /` and `sudo docker system df` on the server.
   `/var/lib/ployz/observe`, and stays small. Cloud keeps the history. The server keeps no logs of
   its own beyond Docker's: a container's output ends with the container.
 
+## A server is down because its disk is full
+
+When a server's disk fills up, its cluster store stops and the other servers read it as down.
+Its apps keep running. `ployz status`, `ps` and `server show` ask that server directly and say
+`web-2 is down. Its disk is full. Free space there and it comes back on its own.` instead of
+suggesting `server forget`, and a deploy says `Server web-2 is down because its disk is full`. A
+server that can't answer at all, but last reported a nearly full disk, reads
+`Its disk was nearly full when it last reported`.
+
+Free space with the steps in [The server's disk is filling up](#the-servers-disk-is-filling-up).
+Ployz starts the cluster store again by itself, pulling its image again if it's gone, and the
+server reads `up` within seconds. Nothing needs restarting.
+
 ## A deploy says there isn't enough disk space
 
 You'll see `Not enough disk space: about ... more free space is needed`.

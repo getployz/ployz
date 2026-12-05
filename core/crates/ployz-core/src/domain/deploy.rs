@@ -1189,6 +1189,8 @@ pub struct ObservationGap {
 pub enum ObservationGapReason {
     Failed,
     Down,
+    /// Down, and its own ployzd answered that its disk is full.
+    DiskFull,
     /// Sent by a newer Ployz than this one.
     #[serde(other)]
     Unrecognized,
@@ -1434,6 +1436,7 @@ impl Display for DeployWarning {
                 (None, None) => write!(f, "{kind} observation failed on {machine_id}: {message}"),
             },
             Self::ObservationOmitted { kind, machine_id, gap } => match gap {
+                Some(gap) if gap.reason == ObservationGapReason::DiskFull => write!(f, "Server {} is down because its disk is full; deployment observations are incomplete. Free space there and it comes back on its own.", gap.machine_name),
                 Some(gap) => write!(f, "Server {} was observed Down by this Entry; deployment observations are incomplete.", gap.machine_name),
                 None => write!(f, "{kind} observation omitted {machine_id}"),
             },

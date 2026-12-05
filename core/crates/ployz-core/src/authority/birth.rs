@@ -260,6 +260,7 @@ impl Unlisted {
         missing(&self.named(Unheard::NoAnswer))
             .and(stopped(&self.named(Unheard::DockerDown)))
             .and(silent(&self.named(Unheard::DaemonSilent)))
+            .and(full(&self.named(Unheard::DiskFull)))
     }
 }
 
@@ -859,6 +860,15 @@ fn silent(names: &[&str]) -> Shown {
                 " is up, but its ployzd isn't answering. If ployzd stopped, start it there with ",
             )
             .and_text(crate::START_PLOYZD),
+    }
+}
+
+fn full(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; the disk is full on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Free space there, then deploy again"),
     }
 }
 

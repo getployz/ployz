@@ -302,6 +302,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::VolumeHolderUnknown {
             name: "app_data".into(),
             machine: machine(),
+            unheard: ployz_core::Unheard::NoAnswer,
         },
     ];
     let through_preparation =

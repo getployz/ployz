@@ -545,6 +545,8 @@ pub struct DeploySnapshot {
     /// Servers the entry's rows say take calls that this full snapshot's listing didn't
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
+    /// Down Servers whose ployzd answered that their disk is full.
+    pub full_disks: BTreeSet<MachineId>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -561,6 +563,9 @@ pub struct Census {
 
 impl DeploySnapshot {
     pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
+        if self.full_disks.contains(machine) {
+            return Some(ployz_core::Unheard::DiskFull);
+        }
         let link_down = dead_links(&self.machines, None)
             .iter()
             .any(|link| link.machine == *machine);
@@ -594,6 +599,7 @@ impl DeploySnapshot {
         self.container_failures.extend(read.container_failures);
         self.container_omissions.extend(read.container_omissions);
         self.volume_snapshot.take_in(read.volume_snapshot);
+        self.full_disks.extend(read.full_disks);
         if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
             capacity.extend(read);
         }
@@ -1250,13 +1256,12 @@ pub enum PlanError {
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
-    #[error(
-        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    #[error("{}", holder_unknown(.name, .machine, *.unheard))]
     VolumeHolderUnknown {
         /// The Volume, as its owner named it.
         name: String,
         machine: MachineName,
+        unheard: ployz_core::Unheard,
     },
     /// The selected Machine has no usable ZFS storage preparation.
     #[error(
@@ -1439,11 +1444,35 @@ impl Unread {
                 "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_DOCKER
             ),
+            Self::Unheard(ployz_core::Unheard::DiskFull) => format!(
+                "{machine}'s disk is full, so Volume {name}'s copies are unknown. Free space there, then deploy again. Until then, deploy the other services by name"
+            ),
             Self::Unheard(ployz_core::Unheard::DaemonSilent) => format!(
                 "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_PLOYZD
             ),
         }
+    }
+}
+
+fn holder_unknown(name: &str, machine: &MachineName, unheard: ployz_core::Unheard) -> String {
+    let unknown = format!("whether it holds Docker volume {name} is unknown");
+    let until = "Until then, deploy the other services by name";
+    match unheard {
+        ployz_core::Unheard::NoAnswer => format!(
+            "{machine} did not answer, so {unknown}. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. {until}"
+        ),
+        ployz_core::Unheard::DockerDown => format!(
+            "Docker isn't running on {machine}, so {unknown}. Start it there with {}, then deploy again. {until}",
+            ployz_core::START_DOCKER
+        ),
+        ployz_core::Unheard::DaemonSilent => format!(
+            "{machine} is up, but its ployzd isn't answering, so {unknown}. If ployzd stopped, start it there with {}, then deploy again. {until}",
+            ployz_core::START_PLOYZD
+        ),
+        ployz_core::Unheard::DiskFull => format!(
+            "{machine}'s disk is full, so {unknown}. Free space there, then deploy again. {until}"
+        ),
     }
 }
 

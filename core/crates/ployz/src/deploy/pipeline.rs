@@ -1102,8 +1102,10 @@ async fn read_live(
         }
         client.observe_machine_storage(&mut machines).await;
     }
+    let full_disks = client.full_disks(&machines).await;
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
+    snapshot.full_disks = full_disks;
     Ok(snapshot)
 }
 

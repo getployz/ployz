@@ -151,6 +151,8 @@ pub(super) fn warnings(
                 machine_name: machine.machine.name.clone(),
                 reason: if failed {
                     ObservationGapReason::Failed
+                } else if snapshot.full_disks.contains(&machine_id) {
+                    ObservationGapReason::DiskFull
                 } else {
                     ObservationGapReason::Down
                 },
@@ -244,7 +246,14 @@ pub(super) fn release_unpicked(
                 kind,
                 machine_id,
                 gap: Some(gap),
-            } => (*kind, *machine_id, gap.reason == ObservationGapReason::Down),
+            } => (
+                *kind,
+                *machine_id,
+                matches!(
+                    gap.reason,
+                    ObservationGapReason::Down | ObservationGapReason::DiskFull
+                ),
+            ),
             DeployWarning::ObservationFailed { gap: None, .. }
             | DeployWarning::ObservationOmitted { gap: None, .. }
             | DeployWarning::StorageHeadroom { .. }

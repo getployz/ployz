@@ -1391,10 +1391,13 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .map(|link| link.machine)
         .collect();
     let listing = if decided.recv().unwrap_or(false) {
-        let live = runtime
-            .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
-            .ok()?
-            .containers;
+        let (live, full_disks) = runtime.block_on(async {
+            tokio::join!(
+                client.live_services_from(&machines, EnvironmentValues::Redacted),
+                client.full_disks(&machines)
+            )
+        });
+        let live = live.ok()?.containers;
         Some(Listing {
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
@@ -1405,6 +1408,11 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
                     let why = ployz_core::Unheard::of(&failure.error, link_down);
                     (failure.machine_id, why)
                 })
+                .chain(
+                    full_disks
+                        .into_iter()
+                        .map(|id| (id, ployz_core::Unheard::DiskFull)),
+                )
                 .collect(),
             containers: (live.successes.into_iter())
                 .flat_map(|success| success.value)
