@@ -9,7 +9,7 @@ The model in `core/crates/ployz-verify/src/baton_mesh.rs` explores one Service b
 
 Four scenarios check four slices, which share no state:
 
-- `Move`: R1 moves to B and may die at any step or leave one request to land late. Afterwards R2 runs Deploy again or Discard and Deploy. Writes happen, and a health check fails before In.
+- `Move`: R1 moves to B and may die at any step or leave one request to land late. Afterwards R2 runs Deploy again, which first brings home a Baton the dead run passed on unless its copy was In, or Discard and Deploy. Any run hands on a stopped copy's number and passes back a started one, naming the point A's pass named. Writes happen, and a health check fails before In.
 - `TwoRunners`: R1 moves to B, and a second runner moves to C beside it. Either run may leave one request to land late.
 - `Away`: A or B goes away and comes back with its copy still running. A person's Confirmation goes past it. R3 takes on the Confirmation's target, lands, starts and later Deploys again, and the Confirmation is replayed at C.
 - `LateGenesis`: the first Deploy's genesis take and start land after the move.
@@ -30,12 +30,13 @@ Each scenario's `sometimes` is reached. In `Move`, a move lands on B and goes In
 cd core && cargo test -p ployz-verify baton_mesh -- --nocapture
 ```
 
-Green means every scenario keeps M1 to M5 (`Move` about 9,900 states, `TwoRunners` about 1,400, `Away` about 730, `LateGenesis` 24) and reaches its `sometimes`, and each mutation test breaks its property:
+Green means every scenario keeps M1 to M5 (`Move` about 7,700 states, `TwoRunners` about 2,200, `Away` about 730, `LateGenesis` 24) and reaches its `sometimes`, and each mutation test breaks its property:
 
 - `a_take_needs_a_receipt_naming_its_server` (M1, `TwoRunners`): C takes with a receipt for B.
 - `a_number_has_one_successor` (M1, `TwoRunners`): a second pass of a passed number names a second successor.
 - `a_confirmation_binds_its_target` (M1, `Away`): a Confirmation for A or B is taken at C.
-- `nothing_goes_back_once_in` (M4, `Move`): the run goes back after the new copy was In.
+- `nothing_goes_back_once_in` (M4, `Move`): the run goes back after the new copy was In, and the Server takes the pass.
+- `a_server_passes_nothing_back_once_in` (M4, `Move`): the Server takes a back pass from a copy that went In, as a dead run's late go-back after Deploy again set it In.
 - `every_pass_carries_the_skipped_holders` (M2, `Away`): a pass drops the Servers the Confirmation went past.
 - `no_genesis_where_the_service_was_held` (M2, `LateGenesis`): a genesis take is admitted on a Server whose Volume a record names.
 
