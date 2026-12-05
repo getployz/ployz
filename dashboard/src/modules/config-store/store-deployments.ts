@@ -482,6 +482,12 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         const mirror = found.mirror_on ? `${found.mirror_on} is starting a mirror of it` : "add a mirror to protect it";
         return `${name ?? found.service} moved to ${found.to}: down ${secs(found.down_ms)} s, estimated ${secs(found.estimated_ms)} s. Its new volume isn't protected yet: ${mirror}`;
       }
+      case "went_back": {
+        const kept = `${name ?? found.service} went back to ${found.on}. Its copy on ${found.left_on} never took traffic, and its data stays there as ${found.volume}, not in use`;
+        if (found.written_bytes === 0) return kept;
+        if (found.written_bytes === undefined) return `${kept}. ${found.left_on} didn't say whether that copy wrote anything after the move`;
+        return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
+      }
       // A newer Ployz reported a kind this build doesn't know.
       case "unrecognized":
         return "This deployment has a warning this version of Ployz Cloud can't show";
