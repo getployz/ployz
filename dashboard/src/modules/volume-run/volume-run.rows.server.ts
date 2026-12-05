@@ -1115,7 +1115,7 @@ export const releaseOfMove = (moveId: string) => uuidFrom(`ployz.move-release:${
  * Ends the running row `owned` picks. A Move it ended hands the Volume to a release run: back to A while warm, forward
  * to B once committed. A release never starts another. A Deploy it ended requests the move it took over again.
  */
-const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL | undefined, closing: Closing) {
+const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL | undefined, closing: Closing, unstarted?: MachineId) {
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
@@ -1132,7 +1132,7 @@ const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL
         refquotaBytes: row.refquotaBytes,
         recordedBytes: row.recordedBytes,
         kind: "release",
-        args: {},
+        args: unstarted === undefined || row.phase === "committed" ? {} : { unstarted },
         phase: row.phase,
         current: row.current,
         at: row.phase === "committed" ? row.at : null,
@@ -1145,8 +1145,8 @@ const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL
 });
 
 /** A failure after the rounds: the run ends its row and releases what it left in flight. */
-export const failAndRelease = (ctx: Pick<RunContext, "id">, inngestRunId: string, message: string) =>
-  endAndRelease(and(eq(volumeRun.id, ctx.id), eq(volumeRun.inngestRunId, inngestRunId)), ended("failed", message)).pipe(
+export const failAndRelease = (ctx: Pick<RunContext, "id">, inngestRunId: string, message: string, unstarted?: MachineId) =>
+  endAndRelease(and(eq(volumeRun.id, ctx.id), eq(volumeRun.inngestRunId, inngestRunId)), ended("failed", message), unstarted).pipe(
     Effect.andThen(Effect.fail(new NonRetriableError(clip(message)))),
   );
 

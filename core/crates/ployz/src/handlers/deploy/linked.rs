@@ -127,6 +127,11 @@ impl Stand {
     }
 }
 
+/// Whether Cloud answered `refused` with a link a person approves.
+pub(super) fn links(refused: &StoreCallError) -> bool {
+    Linked::of(refused).is_some()
+}
+
 /// The Deployment `id` once someone approves the proposal Cloud answered `refused` with.
 /// Any other refusal comes back as it came; a link `approval` doesn't wait for comes back
 /// as the command's failure, whose next step follows the link.

@@ -367,7 +367,14 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   const row = yield* readRow(caller.organization.id, id);
   if (row === undefined) return refused("not_found", `No proposal is named ${id}.`);
   const { steps: _steps, halt: _halt, progress, ...view } = proposalView(row, yield* actsOf(row));
-  return { ok: true as const, value: { ...view, steps: progress } };
+  return { ok: true as const, value: { ...view, steps: progress, deployment: yield* shippedNumber(row) } };
+});
+
+const shippedNumber = Effect.fn("Proposals.shippedNumber")(function* (row: ProposalRow) {
+  const id = row.status === "approved" ? row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined) : undefined;
+  if (id === undefined) return null;
+  const deployment = yield* readStore(row.organizationId, { query: "deployment", id }).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
+  return deployment?.number ?? null;
 });
 
 export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (caller: Caller, id: string) {

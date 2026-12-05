@@ -507,7 +507,7 @@ it.live("an agent's Deploy becomes one proposal with one link, and one person's 
     yield* cluster(sweepProposals());
     expect(yield* admitted(id)).toBe(1);
     // The proposal reads as its Deployment: not done until it lands.
-    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: expect.stringMatching(/^(accepted|running)$/) }] } });
+    expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: expect.stringMatching(/^(accepted|running)$/) }], deployment: expect.any(Number) } });
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(sql`update config_deployment set status = 'applied' where organization_id = ${ORGANIZATION} and id <> ${DEPLOYMENT}`)));
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "done" }] } });
   }));

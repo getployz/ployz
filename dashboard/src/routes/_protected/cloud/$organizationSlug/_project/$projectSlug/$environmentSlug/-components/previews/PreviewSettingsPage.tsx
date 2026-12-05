@@ -21,7 +21,7 @@ import { listNames, plural } from "#/lib/plural";
 import { environmentsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useOrganizationName } from "#/modules/organization/organization-state.queries";
-import { invalidatePreviews, usePreviewRule, usePreviews } from "#/modules/previews/previews.queries";
+import { invalidatePreviews, usePreviewRule, usePreviewRuleDraft, usePreviews } from "#/modules/previews/previews.queries";
 import { PreviewSignRefused, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
 import { writeFailure } from "#/modules/previews/preview-writes";
 import { PreviewsRefused, useServerName } from "./preview-parts";
@@ -292,15 +292,19 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
   const names = servers.map(name);
   const built = ruleView.sources.map((source) => source.service);
   const images = ruleView.images.map((image) => image.service);
+  const draft = usePreviewRuleDraft({
+    organizationSlug: params.organizationSlug, queryClient, view: ruleView, repositoryId, servers,
+    query: { project: params.projectSlug, repository: view.repository, start_from: startFrom },
+  });
+  const refused = draft.error === null ? null : draft.error instanceof PreviewSignRefused ? draft.error.message : writeFailure(draft.error);
+  const shownFailure = failed ?? refused;
 
   const sign = async () => {
-    if (busy) return;
+    if (busy || draft.data === undefined) return;
     setBusy(true);
     setFailed(null);
     try {
-      const rule = await signPreviewRule({
-        organizationSlug: params.organizationSlug, queryClient, view: ruleView, repository: view.repository, repositoryId, servers,
-      });
+      const rule = await signPreviewRule(draft.data);
       await save(rule);
       toast.success(turningOn ? "Previews are on" : "Saved", { description: turningOn ? "Each pull request now has a Deploy as a preview link." : "Live previews pick it up at their next deploy." });
       onSigned();
@@ -340,11 +344,11 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
           <Term label="Databases">Start empty</Term>
           <Term label="Not covered">Anyone else's pull request</Term>
         </div>
-        {failed !== null ? <p role="alert" className="text-sm text-destructive">{failed}</p> : null}
+        {shownFailure !== null ? <p role="alert" className="text-sm text-destructive">{shownFailure}</p> : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-          <Button disabled={busy} onClick={() => void sign()}>
-            {busy ? <Spinner data-icon="inline-start" /> : null}
+          <Button disabled={busy || draft.data === undefined} onClick={() => void sign()}>
+            {busy || draft.isPending ? <Spinner data-icon="inline-start" /> : null}
             Authenticate
           </Button>
         </DialogFooter>

@@ -2742,7 +2742,7 @@
             "type": "boolean"
           },
           "accepts_services": {
-            "description": "Whether Services are placed there. With false, what runs stays until a Drain or the next deploy moves it. Omit to keep it.",
+            "description": "Whether Services are placed there. With false, once a human approves it, what runs stays until a Drain or the next deploy moves it. Omit to keep it.",
             "type": "boolean"
           },
           "build_concurrency": {
@@ -2823,7 +2823,7 @@
       "title": "Rename a region"
     },
     {
-      "description": "Move Services off a Server right away and stop it accepting new ones. A Service with a Volume there stays. A Service that runs on every Server stops running there, which asks a human to approve when no other Server runs it. Returns the run and what stayed. May need a person.",
+      "description": "Move Services off a Server and stop it accepting new ones, once a human approves it. A Service with a Volume there stays. Returns the run and what stayed. May need a person.",
       "destructive": true,
       "gate": "cloud",
       "idempotent": true,

@@ -96,7 +96,9 @@ comment on GitHub. Read the new commits, then approve the latest one with your p
 A preview is a copy of the environment you picked, as it was last saved:
 
 - **Your repository's services run the pull request's code.** Every other service runs as the
-  environment you copied does, from the same image.
+  environment you copied does, from the same image. An image named by a tag, like `postgres:18`,
+  runs the exact version that tag pointed to when you last confirmed Preview settings with your
+  passkey, so a new push to the tag doesn't change your previews.
 - **The copied environment's secrets.** Each service gets the same variables and secret values as
   in staging, as they were when you set up previews.
 - **Empty databases.** Each volume starts new and empty, and nothing is copied or seeded into it.

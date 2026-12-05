@@ -383,7 +383,7 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     id: "agent:operation",
     effect: "ask",
     answers: "person",
-    action: "operations that destroy or interrupt something",
+    action: "operations that destroy or interrupt something, a drain, and turning a Server's services off",
     who: "an agent",
     place: null,
     source: "built-in",

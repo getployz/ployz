@@ -437,8 +437,23 @@ impl PreviewTerms {
 #[serde(deny_unknown_fields)]
 pub struct PinnedService {
     pub name: ServiceName,
-    /// The [`preview_template`] of its spec with the image kept, a content digest.
+    /// The image each preview runs, by digest, such as `postgres:18@sha256:…` for a
+    /// Parent that names the tag `postgres:18`.
+    pub image: String,
+    /// The [`preview_template`] of its spec with `image`, a content digest.
     pub template: PayloadDigest,
+}
+
+impl PinnedService {
+    /// The image a Service saved as `image` runs in a preview: this pin, when `image` is
+    /// it or the tag it pins, else none.
+    #[must_use]
+    pub fn runs(&self, image: &str) -> Option<String> {
+        if super::deploy::content_addressed(image) {
+            return (image == self.image).then(|| image.to_owned());
+        }
+        super::deploy::pins_tag(image, &self.image).then(|| self.image.clone())
+    }
 }
 
 /// A person's standing approval of every push to one branch: built by one pinned builder,
