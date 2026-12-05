@@ -7,6 +7,7 @@ use ployz_core::{
 
 use super::Shared;
 use crate::deploy::machine_calls::MachineOperations;
+use crate::deploy::planning::AskedVolume;
 use crate::deploy::progress::Progress;
 
 #[derive(Default)]
@@ -32,7 +33,12 @@ pub(super) async fn before_start<C: MachineOperations>(
             reason: "this Environment has no such Service".to_owned(),
         });
     }
-    for (of, machine_id, volume) in &asked.volumes {
+    for AskedVolume {
+        service: of,
+        server: machine_id,
+        volume,
+    } in &asked.volumes
+    {
         let request = SnapshotVolumeRequest {
             name: volume.clone(),
             ask: SnapshotAsk::Asked {
