@@ -384,15 +384,15 @@ fn ps_lists_each_service_of_a_server_that_did_not_answer_as_unknown() {
         String::from_utf8(out).unwrap(),
         "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
          db\tmachine-1\tunknown (machine-1 down)\t-\t-\n\
-         worker\tmachine-2\tunknown (machine-2 not answering)\t-\t-\n\
-         web\tmachine-3\tunknown (Docker stopped on machine-3)\t-\t-\n"
+         web\tmachine-3\tunknown (Docker stopped on machine-3)\t-\t-\n\
+         worker\tmachine-2\tunknown (machine-2 not answering)\t-\t-\n"
     );
     assert_eq!(
         serde_json::to_value(unheard.iter().map(Listed::Unheard).collect::<Vec<_>>()).unwrap(),
         json!([
             { "service": "app/db", "machine_id": "b".repeat(32), "server": "down" },
-            { "service": "app/worker", "machine_id": "d".repeat(32), "server": "not_answering" },
             { "service": "app/web", "machine_id": "f".repeat(32), "server": "docker_stopped" },
+            { "service": "app/worker", "machine_id": "d".repeat(32), "server": "not_answering" },
         ])
     );
 }
