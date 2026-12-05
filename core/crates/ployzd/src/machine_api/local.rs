@@ -359,6 +359,7 @@ impl MachineRpc for MachineService {
         snapshot_volume,
         rollback_volume,
         mirror_volume,
+        baton_hand,
         set_ingress_doors,
         set_private_access,
     }

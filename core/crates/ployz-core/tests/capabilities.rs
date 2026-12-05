@@ -348,6 +348,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: names the Server that can't hold or send the Mirror, and why",
     ),
     (
+        "ployz.baton.hand.v1",
+        "refused legibly: only a deploy's runner hands a Baton, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.volume.rollback.v1",
         "refused legibly: names the Server, the snapshot it lacks or what still runs on the Volume",
     ),

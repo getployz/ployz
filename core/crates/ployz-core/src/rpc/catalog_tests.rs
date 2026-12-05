@@ -367,6 +367,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "BatonHand",
+        "baton_hand",
+        "ployz.baton.hand.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ClosePreview",
         "close_preview",
         "ployz.preview.close.v1",

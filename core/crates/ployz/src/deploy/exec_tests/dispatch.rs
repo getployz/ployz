@@ -841,6 +841,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::SnapshotVolume(_)
                     | RpcRequestBody::RollbackVolume(_)
                     | RpcRequestBody::MirrorVolume(_)
+                    | RpcRequestBody::BatonHand(_)
                     | RpcRequestBody::ListImages(_)
                     | RpcRequestBody::PruneImages(_)
                     | RpcRequestBody::EnsureImageIngest(_)

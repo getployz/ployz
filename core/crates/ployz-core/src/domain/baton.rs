@@ -263,6 +263,82 @@ impl Ids for MachineIds {
     type Branch = crate::authority::StepDigest;
 }
 
+/// A Receipt as the runner carries it from the giver to the successor: the giver MACs the
+/// Service birth and the receipt with a key derived from the Cluster's Sealing Key, which
+/// only the Cluster's Servers hold.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatonReceipt {
+    pub birth: ServiceBirth,
+    pub receipt: Receipt<MachineIds>,
+    /// HMAC-SHA256, 64 lowercase hex digits.
+    pub mac: String,
+}
+
+impl BatonReceipt {
+    /// What the MAC covers.
+    /// The birth or receipt doesn't serialize.
+    pub fn input(
+        birth: &ServiceBirth,
+        receipt: &Receipt<MachineIds>,
+    ) -> Result<Vec<u8>, serde_json::Error> {
+        let mut input = crate::separation::BATON_RECEIPT.to_vec();
+        input.extend(serde_json::to_vec(birth)?);
+        input.push(b'\n');
+        input.extend(serde_json::to_vec(receipt)?);
+        Ok(input)
+    }
+}
+
+/// A runner's step of a Baton across Servers.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatonHandRequest {
+    pub ask: BatonAsk,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum BatonAsk {
+    /// To the giver: pass `number`, which `run` holds after the stop, of the Baton naming
+    /// `volume` to `to`, whose Volumes start at the points `successor` names. Answers the
+    /// receipt; a resend answers the same one.
+    Pass {
+        volume: crate::VolumeOrigin,
+        number: Number,
+        to: crate::MachineId,
+        run: crate::DeploymentLogId,
+        successor: Vec<Mount<MachineIds>>,
+    },
+    /// To the successor: take with `receipt`, then land each Volume the receipt names from
+    /// this Server's Mirror slot. A resend answers what the first did.
+    Take {
+        receipt: BatonReceipt,
+        lands: Vec<Landing>,
+    },
+}
+
+/// A Volume the successor lands from its Mirror slot of the giver's Volume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Landing {
+    /// The giver's Volume, whose Mirror slot is here.
+    pub source: crate::DockerVolumeName,
+    pub slot: crate::SlotId,
+    /// The new Volume.
+    pub into: crate::DockerVolumeName,
+    /// The new Volume's origin, from its birth.
+    pub origin: crate::VolumeOrigin,
+    pub point: crate::SnapshotGuid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum BatonHanded {
+    Passed { receipt: BatonReceipt },
+    Taken { number: Number },
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatonStatusRequest {}
