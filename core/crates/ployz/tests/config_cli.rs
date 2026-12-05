@@ -418,7 +418,7 @@ fn serve(
                 json!({
                     "as": { "kind": "member", "name": "alice", "role": "owner", "via": "cli" },
                     "environment": null,
-                    "server_removals": "ask",
+                    "organization": { "agent_deploys": "ask", "destructive_deploys": "ask", "server_removals": "ask" },
                     "rules": [{
                         "action": "deploy", "effect": "allow", "answers": null, "reason": null, "destroying": null,
                         "rule": { "id": "change:default", "action": "deploy", "who": "anyone", "place": null, "source": "built-in" },
