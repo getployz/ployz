@@ -339,13 +339,13 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
                 continue;
             };
             let to = shared.report.machine_name(&replacement.machine_id);
-            match hand_over::catch_up(
+            match Box::pin(hand_over::catch_up(
                 &client,
                 &progress,
                 (replacement, hand_over),
                 &to,
                 cancellation,
-            )
+            ))
             .await
             {
                 Ok(caught_up) => {
@@ -368,7 +368,7 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let stopped =
         match partway::restore_stopped_partway(&client, &progress, &shared, cancellation).await {
             Some(stop) => Some(stop),
-            None => caught_up.await,
+            None => Box::pin(caught_up).await,
         };
     if let Some(partway::StopAt { operation, error }) = stopped {
         progress.fail(operation, error.clone());
@@ -1622,7 +1622,7 @@ async fn execute_operation<C: MachineOperations>(
                     answer: answer_when(replacement.skip_health_monitor),
                     replaces: None,
                 };
-                return hand_over::replace(
+                return Box::pin(hand_over::replace(
                     client,
                     row,
                     replacement,
@@ -1631,7 +1631,7 @@ async fn execute_operation<C: MachineOperations>(
                     run,
                     shared,
                     cancellation,
-                )
+                ))
                 .await;
             }
             if replacement.spec.update.order.stops_first() {
