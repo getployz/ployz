@@ -429,8 +429,8 @@ pub enum TakeRefused<I: Ids> {
     Stale,
     /// The confirmation was already spent here.
     Spent,
-    /// No person signed the version the receipt's Volumes start under, and this Machine
-    /// didn't hand them to the giver.
+    /// No person signed the version the receipt's Volumes start under, and it doesn't
+    /// hand back exactly what this Machine's last pass gave, at the points it gave them.
     Unsigned,
 }
 
@@ -481,14 +481,25 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
             if receipt.successor != take.me {
                 return Err(TakeRefused::NotMine);
             }
-            let gave = match record {
-                Some(Record::Passed(passed)) => passed.gave.as_slice(),
-                Some(Record::Held(_) | Record::Passing(_)) | None => &[],
+            let handed_back = match record {
+                Some(Record::Passed(passed)) => {
+                    passed.branch == receipt.branch
+                        && passed.number < receipt.number
+                        && passed.skipped == receipt.skipped
+                        && passed.gave.len() == passed.volumes.len()
+                        && receipt.volumes
+                            == passed
+                                .gave
+                                .iter()
+                                .zip(&passed.volumes)
+                                .map(|(volume, given)| Mount {
+                                    volume: volume.clone(),
+                                    point: given.point.clone(),
+                                })
+                                .collect::<Vec<_>>()
+                }
+                Some(Record::Held(_) | Record::Passing(_)) | None => false,
             };
-            let handed_back = receipt
-                .volumes
-                .iter()
-                .all(|mount| gave.contains(&mount.volume));
             if !receipt.signed && !handed_back && !matches!(record, Some(Record::Held(_))) {
                 return Err(TakeRefused::Unsigned);
             }
@@ -624,19 +635,20 @@ mod tests {
     }
 
     #[test]
-    fn an_unsigned_receipt_takes_only_volumes_this_server_handed_away() {
+    fn an_unsigned_receipt_takes_back_only_the_exact_hand_over_this_server_made() {
         let b = MachineId::random();
         let run = DeploymentLogId::parse("run-1").unwrap();
         let mine = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let theirs = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
         let other = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
-        let receipt = |volume| Receipt::<MachineIds> {
-            number: Number::FIRST,
+        let receipt = |volume, point, run: &DeploymentLogId, number: Number| Receipt::<MachineIds> {
+            number,
             branch: None,
             run: run.clone(),
             successor: b,
             volumes: vec![Mount {
                 volume,
-                point: Some(SnapshotGuid::new(7)),
+                point: Some(SnapshotGuid::new(point)),
             }],
             skipped: Vec::new(),
             service: None,
@@ -647,23 +659,38 @@ mod tests {
             branch: None,
             run: run.clone(),
             successor: Some(MachineId::random()),
-            volumes: Vec::new(),
+            volumes: vec![Mount {
+                volume: theirs,
+                point: Some(SnapshotGuid::new(7)),
+            }],
             skipped: Vec::new(),
             gave: vec![mine],
             service: None,
             signed: true,
         });
-        let asked = |volume| Take {
-            proof: Proof::Receipt(receipt(volume)),
+        let asked = |receipt| Take {
+            proof: Proof::Receipt(receipt),
             run: run.clone(),
             me: b,
             service: None,
         };
-        assert_eq!(take(None, &asked(other)), Err(TakeRefused::Unsigned));
+        let back = Number::FIRST.next();
         assert_eq!(
-            take(Some(&passed), &asked(other)),
+            take(None, &asked(receipt(other, 7, &run, back))),
             Err(TakeRefused::Unsigned)
         );
-        assert!(take(Some(&passed), &asked(mine)).is_ok());
+        for wrong in [
+            receipt(other, 7, &run, back),
+            receipt(mine, 8, &run, back),
+            receipt(mine, 7, &run, Number::FIRST),
+        ] {
+            assert_eq!(
+                take(Some(&passed), &asked(wrong)),
+                Err(TakeRefused::Unsigned)
+            );
+        }
+        let later = DeploymentLogId::parse("run-2").unwrap();
+        assert!(take(Some(&passed), &asked(receipt(mine, 7, &later, back.next()))).is_ok());
+        assert!(take(Some(&passed), &asked(receipt(mine, 7, &run, back))).is_ok());
     }
 }

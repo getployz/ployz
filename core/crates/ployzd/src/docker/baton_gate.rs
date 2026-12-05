@@ -146,6 +146,14 @@ impl Lifecycle {
         Ok(self.specs.keep_baton(birth, record).await?)
     }
 
+    /// The spec this Machine keeps for `id`, `None` without one.
+    ///
+    /// # Errors
+    /// The error of the read.
+    pub async fn kept_spec(&self, id: &ContainerId) -> Result<Option<ResolvedServiceSpec>, Error> {
+        Ok(self.specs.get(id).await?)
+    }
+
     /// `id` as the Baton reads it, `None` when it is gone or mounts no Provisioned Volume it
     /// doesn't share.
     ///

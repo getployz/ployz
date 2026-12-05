@@ -209,9 +209,10 @@ impl LocalMachine {
         Ok(BatonHanded::Passed { receipt })
     }
 
-    /// Refuses a pass to another Server unless `signed` admits the successor's new
-    /// Container as its create would, for the Service the Baton last started, mounting
-    /// every Volume `successor` names by birth.
+    /// Refuses a pass to another Server unless a person signed the successor's new
+    /// Container: `signed` admits it as its create would, short of an Auto Deploy rule,
+    /// for the Service the Baton last started, and it mounts each Volume `successor`
+    /// names by birth under the reference this Server's copy mounts the one it replaces.
     async fn signed_successor(
         &self,
         signed: Option<&EnsureContainerRequest>,
@@ -234,11 +235,17 @@ impl LocalMachine {
         };
         self.admit_spec(
             &signed.want,
-            signed.rule.as_deref(),
+            None,
             &signed.versions,
             Admit::CheckWithoutPull,
         )
-        .await?;
+        .await
+        .map_err(|error| {
+            refused(format!(
+                "a move to another Server needs a version a person signed: {}",
+                inline(&error)
+            ))
+        })?;
         let service =
             QualifiedService::new(new.slot.namespace.clone(), new.resolved_spec.name.clone());
         if let Some(moved) = held.service.as_ref().filter(|moved| **moved != service) {
@@ -246,21 +253,38 @@ impl LocalMachine {
                 "{service} isn't {moved}, whose data this is; a rename and a move go in separate deploys"
             )));
         }
-        let births: Vec<VolumeOrigin> = new
-            .resolved_spec
-            .volume_graph()
-            .mounted_volumes()
-            .filter_map(|volume| volume.source.birth())
-            .filter_map(|birth| VolumeOrigin::of(birth).ok())
-            .collect();
-        if let Some(unmounted) = successor
-            .iter()
-            .find(|mount| !births.contains(&mount.volume))
-        {
+        if successor.len() != held.volumes.len() {
             return Err(refused(format!(
-                "the version {service} starts with doesn't mount Volume {}",
-                unmounted.volume
+                "the move names {} Volumes for the {} this Server holds",
+                successor.len(),
+                held.volumes.len()
             )));
+        }
+        let lifecycle = self.docker()?.lifecycle();
+        let mut kept = Vec::new();
+        for governed in lifecycle.every_governed().await? {
+            if governed.service == service
+                && let Some(spec) = lifecycle.kept_spec(&governed.container).await?
+            {
+                kept.push(spec);
+            }
+        }
+        for (to, from) in successor.iter().zip(&held.volumes) {
+            let Some(reference) = reference_of(&new.resolved_spec, &to.volume) else {
+                return Err(refused(format!(
+                    "the version {service} starts with doesn't mount Volume {}",
+                    to.volume
+                )));
+            };
+            if !kept
+                .iter()
+                .any(|spec| reference_of(spec, &from.volume) == Some(reference))
+            {
+                return Err(refused(format!(
+                    "the version {service} starts with mounts Volume {} as {reference}, not where this Server's copy mounts {}",
+                    to.volume, from.volume
+                )));
+            }
         }
         Ok(())
     }
@@ -278,6 +302,11 @@ impl LocalMachine {
         }
         let me: MachineId = self.record().id();
         let carried = &receipt.receipt;
+        if !carried.signed && !lands.is_empty() {
+            return Err(refused(
+                "a Mirror lands only under a version a person signed".to_owned(),
+            ));
+        }
         for landing in &lands {
             let named = carried
                 .volumes
@@ -368,6 +397,24 @@ async fn volume_names(
                 .cloned()
         })
         .collect())
+}
+
+/// The reference under which `spec` mounts the Volume born as `volume`.
+fn reference_of<'a>(
+    spec: &'a ployz_core::ResolvedServiceSpec,
+    volume: &VolumeOrigin,
+) -> Option<&'a ployz_core::ServiceVolumeReference> {
+    spec.volume_graph()
+        .mounted_volumes()
+        .find(|mounted| {
+            mounted
+                .source
+                .birth()
+                .and_then(|birth| VolumeOrigin::of(birth).ok())
+                .as_ref()
+                == Some(volume)
+        })
+        .map(|mounted| &mounted.reference)
 }
 
 fn taken_by(record: Option<&Record<MachineIds>>, number: Number, run: &DeploymentLogId) -> bool {

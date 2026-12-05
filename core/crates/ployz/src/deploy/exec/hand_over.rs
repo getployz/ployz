@@ -365,13 +365,26 @@ pub(super) async fn replace<C: MachineOperations>(
     let held_old = match handed {
         None => held_old,
         Some(handed) => {
-            if super::stop_slot(client, &to, &new_slot, shared.plan.run())
-                .await
-                .is_ok()
-            {
+            // The pass back is the fence: once the new Server passed, the gate refuses a
+            // create that lost its reply, so the slot is removed only after it.
+            let (mut stopped, mut went_back) = (false, Err(String::new()));
+            for _ in 0..2 {
+                if let Err(error) =
+                    super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
+                {
+                    went_back = Err(ployz_core::error_chain::row(&error));
+                    break;
+                }
+                stopped = true;
+                went_back = go_back(client, operation, hand_over, &handed, shared).await;
+                if went_back.is_ok() {
+                    break;
+                }
+            }
+            if stopped {
                 let _ = super::start::discard_attempt(client, &to, new_slot).await;
             }
-            match go_back(client, operation, hand_over, &handed, shared).await {
+            match went_back {
                 Ok(()) => {
                     progress.warn(DeployWarning::WentBack {
                         service: service.clone(),
