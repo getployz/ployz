@@ -408,13 +408,16 @@ fn parse_enroll_token(raw: &str, from: &str) -> Result<CloudEnrollToken, Error> 
 }
 
 fn prompted_token(root: &ArgMatches) -> Result<CloudEnrollToken, Error> {
-    let refusal = UnaskedTokenRefusal::of(root)?;
+    let refused = |why: &dyn std::fmt::Display| match UnaskedTokenRefusal::of(root) {
+        Ok(refusal) => refusal.because(why),
+        Err(error) => error,
+    };
     if leaf_matches(root).get_flag("yes") {
-        return Err(refusal.because("--yes asks nothing"));
+        return Err(refused(&"--yes asks nothing"));
     }
     let token = crate::ui::secret(
         "Enrollment token",
-        |why| refusal.because(why),
+        |why| refused(&why),
         "Cancelled. Nothing was enrolled.",
     )?;
     parse_enroll_token(&token, "What you pasted")
@@ -429,15 +432,21 @@ enum UnaskedTokenRefusal {
 
 impl UnaskedTokenRefusal {
     fn of(root: &ArgMatches) -> Result<Self, Error> {
-        Ok(if context_has_connections(root)? {
-            Self::Standalone(Rerun::again(root).switch("standalone"))
-        } else if leaf_matches(root)
+        if leaf_matches(root)
             .get_one::<String>("destination")
-            .is_some()
+            .is_none()
         {
-            Self::Login
+            return Ok(Self::TokenStdin);
+        }
+        Ok(if context_has_connections(root)? {
+            Self::Standalone(
+                Rerun::again(root)
+                    .without(passkey::SKIP_FLAG)
+                    .without(passkey::TRUST_FLAG)
+                    .switch("standalone"),
+            )
         } else {
-            Self::TokenStdin
+            Self::Login
         })
     }
 
@@ -1242,21 +1251,32 @@ mod tests {
     }
 
     #[test]
-    fn a_standalone_context_that_cannot_ask_names_standalone_not_login() {
-        let root = add_matches(&["ployz", "server", "add", "root@host", "--yes"]);
-        let refusal = UnaskedTokenRefusal::Standalone(Rerun::again(&root).switch("standalone"))
-            .because("--yes asks nothing");
+    fn yes_in_a_standalone_context_refuses_at_once_naming_standalone_not_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        std::fs::write(
+            &config,
+            "contexts:\n  lab:\n    connections:\n      - unix: /absent.sock\n",
+        )
+        .unwrap();
+        let config = config.display().to_string();
+        let root = add_matches(&[
+            "ployz",
+            "server",
+            "add",
+            "root@host",
+            "--yes",
+            "--no-passkeys",
+            "--ployz-config",
+            &config,
+        ]);
+        let refusal = prompted_token(&root).err().expect("--yes never prompts");
         let message = refusal.to_string();
         assert!(message.contains("--yes asks nothing"), "{message}");
         assert!(message.contains("Add --standalone"), "{message}");
-        assert!(!message.contains("--token-stdin"), "{message}");
-        assert!(
-            refusal
-                .hints()
-                .iter()
-                .all(|hint| *hint != Hint::Next("ployz login".into())),
-            "{:?}",
-            refusal.hints()
-        );
+        let hints = format!("{:?}", refusal.hints());
+        assert!(hints.contains("--standalone"), "{hints}");
+        assert!(!hints.contains("--no-passkeys"), "{hints}");
+        assert!(!hints.contains("ployz login"), "{hints}");
     }
 }
