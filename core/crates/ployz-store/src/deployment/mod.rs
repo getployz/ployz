@@ -38,7 +38,7 @@ pub(crate) use history::*;
 pub(crate) use landing::*;
 pub(crate) use lifecycle::*;
 pub(crate) use lowering::*;
-pub(crate) use opening::Opening;
+pub(crate) use opening::{Opening, nothing_saved};
 use outcomes::*;
 pub(crate) use record::*;
 pub(crate) use retry::*;

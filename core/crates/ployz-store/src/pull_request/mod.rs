@@ -1101,6 +1101,11 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
+    let parent = review::latest_saved(tx, &start.summary.id)?
+        .ok_or_else(deployment::nothing_saved)?
+        .intent;
+    let opening = deployment::Opening::sample(start.summary.id.clone(), parent, preview.clone());
+    environment.working = with_opened_hostnames(environment.working, &opening);
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.
@@ -1180,6 +1185,20 @@ fn derive(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvir
             .config
             .replicas
             .in_first_largest_share(NonZeroU8::MIN);
+    }
+    intent
+}
+
+fn with_opened_hostnames(
+    mut intent: SavedEnvironmentIntent,
+    opening: &deployment::Opening,
+) -> SavedEnvironmentIntent {
+    let opened = opening.intent(&intent);
+    for service in &mut intent.services {
+        let served =
+            (opened.services.iter()).find(|theirs| theirs.lineage_id == service.lineage_id);
+        service.config.managed_hostnames =
+            served.map_or_else(Vec::new, |theirs| theirs.config.managed_hostnames.clone());
     }
     intent
 }
