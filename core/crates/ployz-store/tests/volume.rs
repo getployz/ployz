@@ -2908,3 +2908,76 @@ fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
         .claim(&id(1), &RunnerId::parse("runner").unwrap())
         .unwrap();
 }
+
+fn failover_step(
+    staged: &ployz_store::RestoreStaged,
+    origin: ployz_core::VolumeOrigin,
+) -> ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> {
+    use ployz_core::authority::{
+        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, Signed, Signer,
+        SignerKey, SkippedHolder, Timestamp,
+    };
+    let signer = Signer::from_seed(&[7; 32]);
+    let terms = ConfirmationTerms {
+        cluster: ployz_core::SealingPublicKey::from_bytes([5; 32]),
+        namespace: staged.namespace.clone(),
+        service: ServiceName::parse("web").unwrap(),
+        birth: ployz_core::baton::ServiceBirth {
+            namespace: staged.namespace.clone(),
+            made_at: Timestamp::from_millis(1).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([4; 16]),
+        },
+        skipped: SkippedHolder {
+            machine: MachineId::parse("a".repeat(32)).unwrap(),
+            number: 7,
+        },
+        before: Vec::new(),
+        handing_to: None,
+        target: MachineId::parse("b".repeat(32)).unwrap(),
+        volumes: vec![ConfirmedVolume {
+            name: staged.into.clone(),
+            origin,
+            point: ployz_core::SnapshotGuid::new(42),
+            taken_at: Timestamp::from_millis(1_700_000_000_000).unwrap(),
+            mirror: Some(ConfirmedMirror {
+                of: staged.source.clone(),
+                slot: ployz_core::SlotId::new(9),
+            }),
+        }],
+        operation: ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+        issued_at: Timestamp::from_millis(1_000).unwrap(),
+        expires_at: Timestamp::from_millis(2_000).unwrap(),
+    };
+    let (body, bundle) =
+        ConfirmationStep::drafted(&terms, SignerKey::Device(signer.public().into())).unwrap();
+    Signed::proposed(&body, Signed::sign(&bundle, &signer).unwrap()).unwrap()
+}
+
+#[test]
+fn a_failover_records_the_volume_it_staged_on_its_target_and_nothing_else() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, false);
+    let wrong = ployz_core::VolumeOrigin::legacy(&staged.into);
+    let refused = store
+        .write(
+            &who,
+            &ployz_store::RecordFailover {
+                environment: EnvironmentRef::default(),
+                step: failover_step(&staged, wrong),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+    let origin = ployz_core::VolumeOrigin::of(&staged.birth).unwrap();
+    let recorded = store
+        .write(
+            &who,
+            &ployz_store::RecordFailover {
+                environment: EnvironmentRef::default(),
+                step: failover_step(&staged, origin),
+            },
+        )
+        .unwrap();
+    assert_eq!(recorded.volumes.len(), 1);
+    assert_eq!(recorded.volumes[0].name.as_str(), "data-restored");
+}

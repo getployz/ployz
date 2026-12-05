@@ -191,49 +191,7 @@ impl LocalMachine {
                 landing.source
             )));
         };
-        let stamp = &mirrored.stamped.baton;
-        let skipped_before: Vec<_> = body
-            .before
-            .iter()
-            .map(|holder| (holder.machine, holder.number))
-            .collect();
-        let stamped_before: Vec<_> = stamp
-            .skipped
-            .iter()
-            .map(|holder| (holder.machine, holder.number.0))
-            .collect();
-        if !key.made_stamp(&mirrored.stamped)
-            || stamp.volume != landing.source
-            || stamp.slot != landing.slot
-        {
-            return Err(refused(format!(
-                "the mirror of {}'s record of who held it isn't one this Cluster made",
-                landing.source
-            )));
-        }
-        if stamp.birth != body.birth
-            || stamp.home != body.skipped.machine
-            || stamp.number != Number(body.skipped.number)
-            || stamped_before != skipped_before
-        {
-            return Err(refused(format!(
-                "the mirror of {} was last pulled at Baton {} of another holder or Service than the confirmation names; confirm again",
-                landing.source, stamp.number.0
-            )));
-        }
-        if let Some(passed) = &stamp.passed {
-            return Err(refused(match passed {
-                To::Machine(to) => format!(
-                    "{} handed this Service to {to} before its mirror's last pull; confirm a start past {to} instead",
-                    stamp.home
-                ),
-                To::Itself | To::Nobody => format!(
-                    "{} let this Service go before its mirror's last pull",
-                    stamp.home
-                ),
-            }));
-        }
-        Ok(())
+        stamp_names(key, body, landing, &mirrored)
     }
 
     /// Pass `number` of `birth`'s Baton here to nobody: stop whatever runs on its Volumes
@@ -345,6 +303,60 @@ impl LocalMachine {
     }
 }
 
+/// Refuses unless `mirrored`'s stamp is one this Cluster's key made, for the Mirror
+/// `landing` names, of the confirmation's birth as its home held it at the number and
+/// skipped holders the confirmation names, and its home hadn't handed it on.
+fn stamp_names(
+    key: &SealingKey,
+    body: &ConfirmationStep,
+    landing: &Landing,
+    mirrored: &MirroredBaton,
+) -> Result<(), Error> {
+    let stamp = &mirrored.stamped.baton;
+    let skipped_before: Vec<_> = body
+        .before
+        .iter()
+        .map(|holder| (holder.machine, holder.number))
+        .collect();
+    let stamped_before: Vec<_> = stamp
+        .skipped
+        .iter()
+        .map(|holder| (holder.machine, holder.number.0))
+        .collect();
+    if !key.made_stamp(&mirrored.stamped)
+        || stamp.volume != landing.source
+        || stamp.slot != landing.slot
+    {
+        return Err(refused(format!(
+            "the mirror of {}'s record of who held it isn't one this Cluster made",
+            landing.source
+        )));
+    }
+    if stamp.birth != body.birth
+        || stamp.home != body.skipped.machine
+        || stamp.number != Number(body.skipped.number)
+        || stamped_before != skipped_before
+    {
+        return Err(refused(format!(
+            "the mirror of {} was last pulled at Baton {} of another holder or Service than the confirmation names; confirm again",
+            landing.source, stamp.number.0
+        )));
+    }
+    if let Some(passed) = &stamp.passed {
+        return Err(refused(match passed {
+            To::Machine(to) => format!(
+                "{} handed this Service to {to} before its mirror's last pull; confirm a start past {to} instead",
+                stamp.home
+            ),
+            To::Itself | To::Nobody => format!(
+                "{} let this Service go before its mirror's last pull",
+                stamp.home
+            ),
+        }));
+    }
+    Ok(())
+}
+
 /// Refuses a start on Volumes this Server holds unless they are the ones its pass to the
 /// confirmation's skipped Server gave, at the points that pass fixed, and the skipped
 /// number is the one that Server would hold.
@@ -399,3 +411,7 @@ fn confirm_run(digest: &ployz_core::authority::StepDigest) -> DeploymentLogId {
 fn retire_run(number: Number) -> DeploymentLogId {
     DeploymentLogId::parse(format!("retire-{:016x}", number.0)).expect("a hex run id is valid")
 }
+
+#[cfg(test)]
+#[path = "confirm_tests.rs"]
+mod tests;

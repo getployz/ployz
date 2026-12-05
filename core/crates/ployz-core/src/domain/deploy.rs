@@ -1273,6 +1273,23 @@ pub enum DeployWarning {
         #[ts(optional)]
         written_bytes: Option<u64>,
     },
+    /// A Server a confirmation went past, or one it handed the Service to on the old line,
+    /// still holds an old copy's Baton, so that copy may run beside the new one. Retire on
+    /// it, signed by a person, stops it for good.
+    OldCopy {
+        service: ServiceName,
+        /// The Server, by name.
+        on: String,
+        machine_id: MachineId,
+        birth: crate::baton::ServiceBirth,
+        /// The Baton number it holds, or the last one seen there when it isn't answering.
+        #[ts(type = "number")]
+        number: u64,
+        /// It didn't answer this plan, so what it holds now is unknown.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        unanswered: bool,
+    },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
         /// Machine with limited remaining capacity.
@@ -1475,6 +1492,7 @@ impl DeployWarning {
             | Self::SnapshotMissed { .. }
             | Self::Moved { .. }
             | Self::WentBack { .. }
+            | Self::OldCopy { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1506,6 +1524,7 @@ impl DeployWarning {
             | Self::SnapshotMissed { .. }
             | Self::Moved { .. }
             | Self::WentBack { .. }
+            | Self::OldCopy { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1530,6 +1549,8 @@ impl Display for DeployWarning {
                     None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
+            Self::OldCopy { service, on, number, unanswered: false, .. } => write!(f, "In use by an old {service} on {on} (Baton {number}). Retire it there to stop it for good."),
+            Self::OldCopy { service, on, number, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on} (Baton {number}). Retire it there once {on} answers."),
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
             Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
