@@ -3,11 +3,17 @@
 //! silent (Start anyway), each under a person's signed confirmation; and Retire, which
 //! keeps a Server a confirmation went past from running its copy again.
 
+use std::collections::BTreeMap;
+
 use futures_util::{StreamExt as _, stream};
 use ployz_core::{
-    DockerVolumeName, MachineId, MachineTarget, RpcError, SlotId, SnapshotGuid,
+    DeployWarning, DockerVolumeName, MachineId, MachineObservation, MachineTarget, Namespace,
+    RpcError, SlotId, SnapshotGuid,
     authority::{ConfirmationStep, RetireStep, Signed, SkippedHolder, Timestamp},
-    baton::{BatonAsk, BatonHandRequest, BatonHanded, BatonStatusRequest, Number, ServiceBirth},
+    baton::{
+        BatonAsk, BatonHandRequest, BatonHanded, BatonStatusRequest, KeptBaton, Number, Record,
+        ServiceBirth,
+    },
     op,
 };
 use serde::Serialize;
@@ -172,6 +178,102 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     }
 }
 
+/// How long a plan waits for each Server's Baton records.
+const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Each old copy of `namespace`'s stateful Services that may run beside the copy a
+/// confirmation started, read from every Server in `machines` for this plan.
+pub(crate) async fn old_copies(
+    client: &Client,
+    machines: &[MachineObservation],
+    namespace: &Namespace,
+) -> Vec<DeployWarning> {
+    let asked: Vec<(MachineId, String)> = machines
+        .iter()
+        .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
+        .collect();
+    let seen: BTreeMap<MachineId, (String, Option<Vec<KeptBaton>>)> = stream::iter(asked)
+        .map(|(id, name)| async move {
+            let batons = client
+                .call_shared::<op::BatonStatus>(
+                    BatonStatusRequest::default(),
+                    Call::once()
+                        .to(&MachineTarget::from(&id))
+                        .within(Deadline::Target(OLD_COPY_READ)),
+                )
+                .await
+                .ok()
+                .map(|status| status.batons);
+            (id, (name, batons))
+        })
+        .buffer_unordered(ASKED_AT_ONCE)
+        .collect()
+        .await;
+    old_copies_in(&seen, namespace)
+}
+
+/// Each Server a branch holder in `seen` lists as skipped, or the Server it handed the
+/// Service to on its own line, followed until one holds the Baton there or stops
+/// answering. A Server that passed to nobody was retired.
+pub(crate) fn old_copies_in(
+    seen: &BTreeMap<MachineId, (String, Option<Vec<KeptBaton>>)>,
+    namespace: &Namespace,
+) -> Vec<DeployWarning> {
+    let mut found: Vec<DeployWarning> = Vec::new();
+    for kept in seen
+        .values()
+        .filter_map(|(_, batons)| batons.as_ref())
+        .flatten()
+        .filter(|kept| kept.birth.namespace == *namespace)
+    {
+        let Record::Held(held) = &kept.record else {
+            continue;
+        };
+        let (Some(branch), Some(service)) = (&held.branch, &held.service) else {
+            continue;
+        };
+        for skipped in &held.skipped {
+            let (mut at, mut number) = (skipped.machine, skipped.number);
+            for _ in 0..=seen.len() {
+                let Some((name, batons)) = seen.get(&at) else {
+                    break;
+                };
+                let warning = |number: Number, unanswered| DeployWarning::OldCopy {
+                    service: service.name.clone(),
+                    on: name.clone(),
+                    machine_id: at,
+                    birth: kept.birth.clone(),
+                    number: number.0,
+                    unanswered,
+                };
+                let Some(batons) = batons else {
+                    found.push(warning(number, true));
+                    break;
+                };
+                let Some(there) = batons.iter().find(|there| there.birth == kept.birth) else {
+                    break;
+                };
+                if there.record.branch() == Some(branch) {
+                    break;
+                }
+                match &there.record {
+                    Record::Held(old) => found.push(warning(old.number, false)),
+                    Record::Passing(passing) => found.push(warning(passing.held.number, false)),
+                    Record::Passed(passed) => {
+                        if let Some(next) = passed.successor {
+                            (at, number) = (next, passed.number.next());
+                            continue;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    found.dedup();
+    found
+}
+
 async fn hand(client: &Client, machine: MachineId, ask: BatonAsk) -> Result<BatonHanded, RpcError> {
     client
         .call_shared::<op::BatonHand>(
@@ -183,3 +285,7 @@ async fn hand(client: &Client, machine: MachineId, ask: BatonAsk) -> Result<Bato
         .await
         .map_err(crate::connect::rpc_error)
 }
+
+#[cfg(test)]
+#[path = "failover_tests.rs"]
+mod tests;

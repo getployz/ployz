@@ -214,7 +214,7 @@ pub(crate) fn record_copies(
     Ok(())
 }
 
-fn insert(
+pub(super) fn insert(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
     volume: &str,

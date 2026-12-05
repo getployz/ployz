@@ -1,0 +1,187 @@
+use ployz_core::{
+    BirthNonce, DockerVolumeName, MachineId, Namespace, OperationId, ServiceName, SlotId,
+    SnapshotGuid, VolumeOrigin,
+    authority::{
+        ConfirmedMirror, ConfirmedVolume, OwnPrompt, ProposalRef, SignerKey, SkippedHolder,
+    },
+    baton::{MirrorBaton, Passed, ServiceBirth, Skipped, StampedBaton},
+};
+
+use super::*;
+
+fn machine(fill: char) -> MachineId {
+    MachineId::parse(fill.to_string().repeat(32)).unwrap()
+}
+
+fn app() -> Namespace {
+    Namespace::parse("app").unwrap()
+}
+
+fn birth() -> ServiceBirth {
+    ServiceBirth {
+        namespace: app(),
+        made_at: Timestamp::from_millis(1).unwrap(),
+        nonce: BirthNonce::from_bytes([4; 16]),
+    }
+}
+
+fn origin() -> VolumeOrigin {
+    VolumeOrigin::parse(&"c".repeat(64)).unwrap()
+}
+
+fn source() -> DockerVolumeName {
+    DockerVolumeName::parse("app_vol-data").unwrap()
+}
+
+fn body() -> ConfirmationStep {
+    ConfirmationStep {
+        cluster: SealingKey::generate().public_key(),
+        namespace: app(),
+        proposal: ProposalRef {
+            operation: OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+            index: 0,
+        },
+        signer: SignerKey::Passkey(OwnPrompt::Passkey),
+        service: ServiceName::parse("db").unwrap(),
+        birth: birth(),
+        skipped: SkippedHolder {
+            machine: machine('a'),
+            number: 7,
+        },
+        before: Vec::new(),
+        handing_to: None,
+        target: machine('b'),
+        volumes: vec![ConfirmedVolume {
+            name: DockerVolumeName::parse("app_vol-data-db-2").unwrap(),
+            origin: origin(),
+            point: SnapshotGuid::new(42),
+            taken_at: Timestamp::from_millis(2).unwrap(),
+            mirror: Some(ConfirmedMirror {
+                of: source(),
+                slot: SlotId::new(9),
+            }),
+        }],
+    }
+}
+
+fn landing() -> Landing {
+    Landing {
+        source: source(),
+        slot: SlotId::new(9),
+        into: DockerVolumeName::parse("app_vol-data-db-2").unwrap(),
+        origin: origin(),
+        point: SnapshotGuid::new(42),
+    }
+}
+
+fn baton() -> MirrorBaton {
+    MirrorBaton {
+        home: machine('a'),
+        volume: source(),
+        slot: SlotId::new(9),
+        birth: birth(),
+        number: Number(7),
+        skipped: Vec::new(),
+        passed: None,
+    }
+}
+
+fn mirrored(key: &SealingKey, baton: MirrorBaton) -> MirroredBaton {
+    MirroredBaton {
+        newest: None,
+        stamped: key.stamp(baton).unwrap(),
+    }
+}
+
+#[test]
+fn a_start_past_a_dead_server_needs_a_stamp_this_cluster_made() {
+    let key = SealingKey::generate();
+    assert!(stamp_names(&key, &body(), &landing(), &mirrored(&key, baton())).is_ok());
+    let other = SealingKey::generate();
+    assert!(stamp_names(&key, &body(), &landing(), &mirrored(&other, baton())).is_err());
+    let mut forged = mirrored(&key, baton());
+    forged.stamped = StampedBaton {
+        baton: MirrorBaton {
+            number: Number(9),
+            ..forged.stamped.baton
+        },
+        mac: forged.stamped.mac,
+    };
+    let mut higher = body();
+    higher.skipped.number = 9;
+    assert!(stamp_names(&key, &higher, &landing(), &forged).is_err());
+}
+
+#[test]
+fn a_start_past_a_dead_server_names_exactly_what_its_stamp_holds() {
+    let key = SealingKey::generate();
+    let stamp = mirrored(&key, baton());
+    let mut older = body();
+    older.skipped.number = 6;
+    let mut elsewhere = body();
+    elsewhere.skipped.machine = machine('c');
+    let mut reborn = body();
+    reborn.birth.nonce = BirthNonce::from_bytes([5; 16]);
+    let mut past_more = body();
+    past_more.before = vec![SkippedHolder {
+        machine: machine('c'),
+        number: 3,
+    }];
+    for wrong in [older, elsewhere, reborn, past_more] {
+        assert!(stamp_names(&key, &wrong, &landing(), &stamp).is_err());
+    }
+    let mut other_slot = landing();
+    other_slot.slot = SlotId::new(10);
+    assert!(stamp_names(&key, &body(), &other_slot, &stamp).is_err());
+    let handed = mirrored(
+        &key,
+        MirrorBaton {
+            passed: Some(To::Machine(machine('c'))),
+            ..baton()
+        },
+    );
+    assert!(stamp_names(&key, &body(), &landing(), &handed).is_err());
+}
+
+fn passed_to(successor: MachineId, number: u64) -> Record<ployz_core::baton::MachineIds> {
+    Record::Passed(Passed {
+        number: Number(number),
+        branch: None,
+        run: DeploymentLogId::parse("r1").unwrap(),
+        successor: Some(successor),
+        volumes: vec![ployz_core::baton::Mount {
+            volume: machine_volume(),
+            point: Some(SnapshotGuid::new(42)),
+        }],
+        skipped: Vec::<Skipped<ployz_core::baton::MachineIds>>::new(),
+        gave: vec![origin()],
+        service: None,
+        signed: true,
+    })
+}
+
+fn machine_volume() -> VolumeOrigin {
+    VolumeOrigin::parse(&"d".repeat(64)).unwrap()
+}
+
+#[test]
+fn start_anyway_needs_the_pass_this_server_made_to_the_one_it_goes_past() {
+    let mut anyway = body();
+    anyway.target = machine('a');
+    anyway.skipped = SkippedHolder {
+        machine: machine('b'),
+        number: 8,
+    };
+    if let Some(volume) = anyway.volumes.first_mut() {
+        volume.mirror = None;
+    }
+    assert!(gave_to_skipped(Some(&passed_to(machine('b'), 7)), &anyway).is_ok());
+    assert!(gave_to_skipped(None, &anyway).is_err());
+    assert!(gave_to_skipped(Some(&passed_to(machine('c'), 7)), &anyway).is_err());
+    assert!(gave_to_skipped(Some(&passed_to(machine('b'), 6)), &anyway).is_err());
+    let mut later = anyway.clone();
+    if let Some(volume) = later.volumes.first_mut() {
+        volume.point = SnapshotGuid::new(43);
+    }
+    assert!(gave_to_skipped(Some(&passed_to(machine('b'), 7)), &later).is_err());
+}
