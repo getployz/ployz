@@ -42,6 +42,7 @@ pub(super) fn with_context_next(failure: Error, leaf: &ArgMatches) -> Error {
         Some(ContextError::NoContexts(_)) => no_contexts_next(leaf),
         Some(ContextError::NoConnections { name, .. }) => Some(
             Rerun::then(leaf, &["server", "add", "--standalone", "root@HOST"])
+                .placeholder("destination", "DESTINATION")
                 .set("context", name.as_str())
                 .line(),
         ),

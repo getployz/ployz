@@ -1,6 +1,7 @@
 //! A Volume's birth as the approver's client mints it, and the line a person reads for
 //! each mount before signing.
 
+use crate::Unheard;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -66,15 +67,12 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, then those whose Docker isn't
-    /// running, by name.
     #[error(
-        "no version you approved mounts it and no server lists a container using it{}{}. Start \
+        "no version you approved mounts it and no server lists a container using it{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0),
-        stopped(.1)
+        .0.shown()
     )]
-    Unused(Vec<String>, Vec<String>),
+    Unused(Box<Unlisted>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -240,9 +238,29 @@ impl Unknown {
 #[derive(Clone, Debug, Default)]
 pub struct Held {
     containers: Vec<HeldContainer>,
-    /// Each Server that failed or didn't answer, by name.
-    unanswered: Vec<String>,
-    docker_down: Vec<String>,
+    unlisted: Unlisted,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Unlisted(Vec<(String, Unheard)>);
+
+impl Unlisted {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn named(&self, why: Unheard) -> Vec<&str> {
+        (self.0.iter())
+            .filter(|(_, unheard)| *unheard == why)
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    fn shown(&self) -> Shown {
+        missing(&self.named(Unheard::NoAnswer))
+            .and(stopped(&self.named(Unheard::DockerDown)))
+            .and(silent(&self.named(Unheard::DaemonSilent)))
+    }
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -260,33 +278,30 @@ pub struct HeldContainer {
 }
 
 impl Held {
-    /// The Service Containers of `namespace` among `containers`, with the Servers in
-    /// `unanswered` that failed or didn't answer.
+    /// The Service Containers of `namespace` among `containers`, with each Server whose
+    /// listing is missing and why.
     #[must_use]
     pub fn of(
         namespace: &Namespace,
         containers: &[ContainerObservation],
-        unanswered: Vec<String>,
+        unheard: Vec<(String, Unheard)>,
     ) -> Self {
-        Self::relayed(HeldContainer::listed(namespace, containers), unanswered)
+        Self {
+            containers: HeldContainer::listed(namespace, containers),
+            unlisted: Unlisted(unheard),
+        }
     }
 
     /// The evidence [`HeldContainer::listed`] made, with the Servers in `unanswered`.
     #[must_use]
-    pub const fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
+    pub fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
         Self {
             containers,
-            unanswered,
-            docker_down: Vec::new(),
-        }
-    }
-
-    /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
-    #[must_use]
-    pub fn with_docker_down(self, docker_down: Vec<String>) -> Self {
-        Self {
-            docker_down,
-            ..self
+            unlisted: Unlisted(
+                (unanswered.into_iter())
+                    .map(|name| (name, Unheard::NoAnswer))
+                    .collect(),
+            ),
         }
     }
 
@@ -614,8 +629,7 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete =
-            held.is_some_and(|held| held.unanswered.is_empty() && held.docker_down.is_empty());
+        let complete = held.is_some_and(|held| held.unlisted.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -662,10 +676,9 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(
-                        held.unanswered.clone(),
-                        held.docker_down.clone(),
-                    ))),
+                    (None, Some(held)) => {
+                        Err(refused(Unvouched::Unused(Box::new(held.unlisted.clone()))))
+                    }
                 };
             }
         }
@@ -823,11 +836,11 @@ fn witness(holder: &HeldContainer) -> Shown {
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered).and(stopped(&held.docker_down)),
+        Some(held) => held.unlisted.shown(),
     }
 }
 
-fn stopped(names: &[String]) -> Shown {
+fn stopped(names: &[&str]) -> Shown {
     match names {
         [] => Shown::default(),
         names => Shown::words("; Docker isn't running on ")
@@ -837,9 +850,21 @@ fn stopped(names: &[String]) -> Shown {
     }
 }
 
+fn silent(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(
+                " is up, but its ployzd isn't answering. If ployzd stopped, start it there with ",
+            )
+            .and_text(crate::START_PLOYZD),
+    }
+}
+
 /// `; no answer from web-2. Try again when it answers, or remove it with `ployz server rm``,
 /// or nothing when every Server answered.
-fn missing(unanswered: &[String]) -> Shown {
+fn missing(unanswered: &[&str]) -> Shown {
     match unanswered {
         [] => Shown::default(),
         names => Shown::words("; no answer from ")

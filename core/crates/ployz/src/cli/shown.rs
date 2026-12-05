@@ -378,6 +378,7 @@ public!(
     ProjectName,
     RegionName,
     RepositoryName,
+    crate::context::SshDestination,
     ReviewVersion,
     TrashId,
     VolumeName,

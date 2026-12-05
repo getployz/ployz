@@ -448,24 +448,13 @@ impl LocalMachine {
         .await
     }
 
-    async fn pool_missing_behind(&self, error: Error) -> Error {
-        let Error::Docker(docker) = &error else {
-            return error;
-        };
-        if !crate::docker::volume_driver_failed(&ployz_core::error_chain::inline(docker)) {
-            return error;
+    pub(super) async fn refuse_without_pool(&self) -> Result<(), Error> {
+        if !crate::host_facts::held_pool_gone(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await {
+            return Ok(());
         }
-        let Some(mut missing) = (self.plugin())
-            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
-            .await
-            .err()
-            .filter(ployz_core::StorageCapacityError::pool_missing)
-        else {
-            return error;
-        };
+        let mut missing = ployz_core::StorageCapacityError::PoolMissing.into_rpc_error();
         "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again".clone_into(&mut missing.message);
-        missing.cause = ployz_core::error_chain::causes(docker);
-        Error::StoragePreparation(missing)
+        Err(Error::StoragePreparation(missing))
     }
 
     /// The Service `container_id` is a copy of, as its labels say.
@@ -1645,10 +1634,6 @@ impl LocalMachine {
             }
             | ContainerWant::Stopped { .. }
             | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted, None).await,
-        };
-        let ensured = match ensured {
-            Err(error) if runs => Err(self.pool_missing_behind(error).await),
-            ensured => ensured,
         };
         if runs
             && self
