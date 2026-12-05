@@ -163,20 +163,6 @@ impl VolumeStorage {
         self.zfs_listing(&snapshot_listing(dataset)).await
     }
 
-    /// The newest snapshot of `dataset`, whatever its name, as a Baton point.
-    pub(super) async fn newest_point(&self, dataset: &str) -> Result<Option<SnapshotGuid>> {
-        let listing = self.list_snapshots(dataset).await?;
-        let Some(line) = listing.lines().next() else {
-            return Ok(None);
-        };
-        let guid = line
-            .split('\t')
-            .nth(1)
-            .and_then(|guid| guid.parse().ok())
-            .ok_or_else(|| PluginError::from(format!("invalid ZFS snapshot output: {line}")))?;
-        Ok(Some(SnapshotGuid::new(guid)))
-    }
-
     /// The full `<dataset>@<name>` of every snapshot, whatever its name.
     pub(super) async fn snapshot_names(&self, dataset: &str) -> Result<Vec<String>> {
         Ok(self
