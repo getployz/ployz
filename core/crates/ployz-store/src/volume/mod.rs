@@ -61,6 +61,173 @@ pub struct CreateVolume {
     pub restored_from: Option<RestoredFrom>,
 }
 
+/// Stage a stateful Service's move to another Server with its data, for the next Deploy:
+/// a new Volume the move fills from the Mirror on `to`, mounted where the old one was. The
+/// old Volume stays, Not in use.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct StageMove {
+    /// The new Volume's ID, also its lineage.
+    pub id: VolumeId,
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    pub service: ServiceName,
+    /// The Volume it moves with; needed only when it mounts more than one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub volume: Option<VolumeName>,
+    /// The Server it moves to.
+    #[ts(type = "string")]
+    pub to: ployz_core::MachineId,
+    /// The new Volume's name; the old name with `-moved` when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<VolumeName>,
+    /// The longest gap the move may estimate before it stops the Service; 20 s when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max_downtime_secs: Option<u32>,
+    /// Keep a Mirror of the new Volume on the old Server. On when unset.
+    #[serde(default = "keeps_mirror")]
+    #[ts(as = "Option<bool>", optional)]
+    pub keep_mirror: bool,
+}
+
+const fn keeps_mirror() -> bool {
+    true
+}
+
+/// The gap a move estimates at most when its stage names none.
+pub const DEFAULT_MOVE_DOWNTIME_SECS: u32 = 20;
+
+pub(crate) fn stage_move(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    stage: &StageMove,
+    trusted: &Trusted,
+) -> Result<VolumeStaged, RpcError> {
+    let environment = scope::lock(tx, who, &stage.environment)?;
+    let service = environment.service(&stage.service)?;
+    let mounted = service
+        .volume_attachments
+        .iter()
+        .filter_map(|mount| {
+            let volume = environment
+                .working
+                .volumes
+                .iter()
+                .find(|volume| volume.resource_id == mount.volume_resource_id)?;
+            Some((volume.clone(), mount.mount_path.clone()))
+        })
+        .filter(|(volume, _)| {
+            stage
+                .volume
+                .as_ref()
+                .is_none_or(|name| volume.name == name.as_str())
+        })
+        .collect::<Vec<_>>();
+    let (old, path) = match mounted.as_slice() {
+        [one] => one.clone(),
+        [] => {
+            return Err(error::not_found(
+                format!(
+                    "{} mounts no volume{} to move with.",
+                    stage.service,
+                    stage
+                        .volume
+                        .as_ref()
+                        .map_or_else(String::new, |name| format!(" named {name}"))
+                ),
+                json!({ "service": stage.service }),
+            ));
+        }
+        _ => {
+            return Err(error::invalid(
+                format!(
+                    "{} mounts more than one volume. Name the one it moves with.",
+                    stage.service
+                ),
+                json!({ "service": stage.service }),
+            ));
+        }
+    };
+    let taken = |name: &str| {
+        environment
+            .working
+            .volumes
+            .iter()
+            .any(|volume| volume.name == name)
+    };
+    let name = match &stage.name {
+        Some(name) => name.clone(),
+        None => {
+            let free = (1..)
+                .map(|n| match n {
+                    1 => format!("{}-moved", old.name),
+                    n => format!("{}-moved-{n}", old.name),
+                })
+                .find(|name| !taken(name))
+                .expect("some name is free");
+            VolumeName::parse(free)?
+        }
+    };
+    let old_name = VolumeName::parse(old.name.clone())?;
+    let at = u64::try_from(crate::storage::now()).unwrap_or(0);
+    drop(environment);
+    let created = create_volume(
+        tx,
+        who,
+        &CreateVolume {
+            id: stage.id.clone(),
+            environment: stage.environment.clone(),
+            name: name.clone(),
+            storage: old.storage,
+            mounts: Vec::new(),
+            shared_writes: false,
+            storage_locked: false,
+            restored_from: Some(RestoredFrom {
+                volume: old.resource_id,
+                at,
+                moved: Some(ployz_core::config::Moved {
+                    to: stage.to,
+                    max_downtime_secs: stage
+                        .max_downtime_secs
+                        .unwrap_or(DEFAULT_MOVE_DOWNTIME_SECS),
+                    keep_mirror: stage.keep_mirror,
+                }),
+            }),
+        },
+        trusted,
+    )?;
+    let mount =
+        |volume: &VolumeName| SettingPath::parse(&format!("{}.mounts.{volume}", stage.service));
+    let edited = crate::settings::edit::edit(
+        tx,
+        who,
+        &crate::settings::edit::Edit {
+            environment: stage.environment.clone(),
+            expect: None,
+            changes: vec![
+                crate::settings::edit::Change::Unset {
+                    path: mount(&old_name)?,
+                },
+                crate::settings::edit::Change::Set {
+                    path: mount(&name)?,
+                    value: json!(path),
+                },
+            ],
+        },
+        trusted,
+    )?;
+    let mut staged = created.staged;
+    staged.extend(edited.staged);
+    Ok(VolumeStaged {
+        volume: created.volume,
+        environment: edited.environment,
+        staged,
+    })
+}
+
 /// One Service mounting a Volume at a path.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]

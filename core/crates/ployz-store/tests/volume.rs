@@ -2661,3 +2661,88 @@ fn the_first_deploy_to_place_a_volume_decides_where_it_starts() {
     assert_eq!(lowered, json!({ DOCKER_VOLUME: machine('a') }));
     assert_eq!(again.status, DeploymentStatus::Running);
 }
+
+#[test]
+fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
+    let (store, who) = shop();
+    let to = machine('b');
+    let staged = store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to,
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    assert_eq!(staged.volume.name.as_str(), "data-moved");
+    let mounts = |name: &str| {
+        store
+            .read(
+                &who,
+                &VolumeQuery {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse(name).unwrap(),
+                },
+            )
+            .unwrap()
+            .volume
+            .mounts
+    };
+    assert_eq!(
+        mounts("data-moved"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert!(
+        mounts("data").is_empty(),
+        "the old volume stays, not in use"
+    );
+}
+
+#[test]
+fn a_move_of_a_service_with_two_volumes_names_the_one_it_takes() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateVolume {
+                shared_writes: false,
+                storage_locked: false,
+                restored_from: None,
+                storage: ployz_core::config::VolumeKind::Docker {},
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000008").unwrap(),
+                environment: EnvironmentRef::default(),
+                name: VolumeName::parse("logs").unwrap(),
+                mounts: vec![Mount {
+                    service: ServiceName::parse("web").unwrap(),
+                    path: "/logs".into(),
+                }],
+            },
+        )
+        .unwrap();
+    let stage = |volume: Option<&str>| ployz_store::StageMove {
+        id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+        environment: EnvironmentRef::default(),
+        service: ServiceName::parse("web").unwrap(),
+        volume: volume.map(|name| VolumeName::parse(name).unwrap()),
+        to: machine('b'),
+        name: None,
+        max_downtime_secs: Some(60),
+        keep_mirror: false,
+    };
+    assert_eq!(
+        code(store.write(&who, &stage(None))),
+        RpcErrorCode::InvalidArgument
+    );
+    let staged = store.write(&who, &stage(Some("logs"))).unwrap();
+    assert_eq!(staged.volume.name.as_str(), "logs-moved");
+}

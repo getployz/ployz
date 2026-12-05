@@ -31,8 +31,8 @@ pub use crate::settings::edit::{
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
-    CreateVolume, Mount, RemoveVolume, RenameVolume, SetVolumeSharedWrites, SetVolumeStorage,
-    VolumeStaged, VolumeSummary,
+    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, Mount, RemoveVolume, RenameVolume,
+    SetVolumeSharedWrites, SetVolumeStorage, StageMove, VolumeStaged, VolumeSummary,
 };
 
 use crate::error;
@@ -147,6 +147,7 @@ in_environment!(
     CreateService,
     crate::CreateGitService,
     CreateVolume,
+    StageMove,
     CreateConfig,
     PutConfigFile,
     RemoveConfigFile,
@@ -363,6 +364,13 @@ commands! {
         needs ChangesStage
         agent [volume_add]
         => crate::volume::create_volume(tx, who, c, trusted);
+    /// Stage a stateful Service's move to another Server with its data: a new Volume the
+    /// next Deploy fills from the Mirror there, mounted where the old one was.
+    StageMove(StageMove) -> Volume(VolumeStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ChangesStage
+        agent none "A move is staged from the CLI or the dashboard."
+        => crate::volume::stage_move(tx, who, c, trusted);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
@@ -611,6 +619,8 @@ batch_commands! {
     CreateService(CreateService);
     /// See [`Command::CreateVolume`].
     CreateVolume(CreateVolume);
+    /// See [`Command::StageMove`].
+    StageMove(StageMove);
     /// See [`Command::CreateConfig`].
     CreateConfig(CreateConfig);
     /// See [`Command::PutConfigFile`].
