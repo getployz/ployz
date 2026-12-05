@@ -9,7 +9,7 @@ use tracing::Instrument as _;
 
 use super::{ContainerStep, Error, LocalMachine, is_running, starts_provisioned_holder};
 use crate::docker::Handoff;
-use crate::machine::local_machine::{Call, Scope};
+use crate::machine::local_machine::{Call, Caller, Scope};
 
 impl LocalMachine {
     pub(crate) async fn restore_handoff(
@@ -31,7 +31,7 @@ impl LocalMachine {
                     })
                     .await?;
                 let restorer = match local.scope_now() {
-                    Ok(Scope::Full(_)) => local,
+                    Ok(Scope::Full(full)) if full.caller() == Caller::LocalSocket => local,
                     _ => local.at(Call::daemon_for_operator()),
                 };
                 restorer.wait_for_creates().await;

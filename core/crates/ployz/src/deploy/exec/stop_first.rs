@@ -968,7 +968,7 @@ fn upgrade_first(shared: &Shared<'_>, machine_id: &MachineId) -> RpcError {
         .get(machine_id)
         .map_or_else(|| machine_id.to_string(), ToString::to_string);
     let next = format!(
-        "ployz server upgrade {} {name} --connect ssh://root@HOST",
+        "ployz server upgrade {} {name} --connect ssh://root@<{name}'s address>",
         env!("CARGO_PKG_VERSION")
     );
     RpcError::new(

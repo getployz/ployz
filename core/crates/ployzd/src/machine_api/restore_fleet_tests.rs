@@ -58,15 +58,34 @@ fn resume(node: &Node) -> LocalBoxFuture<'_, ()> {
 }
 
 fn restore<'a>(node: &'a Node, run: &str, name: &str) -> LocalBoxFuture<'a, Vec<HandoffRestored>> {
-    let request = op::RestoreHandoff::into_request(RestoreHandoffRequest {
-        run: self::run(run),
-        service: service(name),
-    })
-    .encode()
-    .unwrap();
+    restore_over(node, run, name, false)
+}
+
+fn restore_over<'a>(
+    node: &'a Node,
+    run: &str,
+    name: &str,
+    own_socket: bool,
+) -> LocalBoxFuture<'a, Vec<HandoffRestored>> {
+    let mut request = Request::new(
+        op::RestoreHandoff::into_request(RestoreHandoffRequest {
+            run: self::run(run),
+            service: service(name),
+        })
+        .encode()
+        .unwrap(),
+    );
+    if own_socket {
+        request
+            .extensions_mut()
+            .insert(tonic::transport::server::UdsConnectInfo {
+                peer_addr: None,
+                peer_cred: None,
+            });
+    }
     Box::pin(async move {
         node.service
-            .restore_handoff(Request::new(request))
+            .restore_handoff(request)
             .answered()
             .await
             .unwrap()
@@ -135,7 +154,7 @@ async fn a_restore_over_the_servers_own_socket_starts_a_copy_it_kept_no_admissio
         .unwrap();
 
     assert_eq!(
-        restore(node, RUN, "api").await,
+        restore_over(node, RUN, "api", true).await,
         restored(old, HandoffOutcome::Restored)
     );
     assert!(node.running(old));
