@@ -62,6 +62,9 @@ pub const WRITER_ROUTE: &str = "Volume.Copy.Writer";
 pub const PULL_ROUTE: &str = "Volume.Copy.Pull";
 /// The slot destroyed with its copy.
 pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
+/// A Baton pass's point on a Volume's writer root: with `fix`, the filesystem synced and
+/// that snapshot taken when absent; then the newest snapshot of any name.
+pub const BATON_POINT_ROUTE: &str = "Ployz.Baton.Point";
 /// The dataset a send of `target` reads, with the snapshot's GUID and origin, observed in
 /// one answer under the plugin's mutation, so no receive replaces the copy between them.
 pub const SEND_POINT_ROUTE: &str = "Volume.SendPoint";
@@ -160,6 +163,16 @@ pub struct DestroyRequest {
     pub expect: Option<ExpectedCopy>,
     #[serde(default)]
     pub discard: bool,
+}
+
+/// The point a Baton pass fixes, or the newest snapshot a start reads.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct BatonPointRequest {
+    pub name: DockerVolumeName,
+    /// `pass-<8 hex>-<number>`: the snapshot the pass fixes. Pass snapshots of the same
+    /// birth beyond the newest two are destroyed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

@@ -402,6 +402,9 @@ impl Daemon {
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
+        if !matches!(config.containers, ContainerMode::Absent) {
+            tokio::spawn(serving_local.clone().watch_batons(shutdown.clone()));
+        }
         tokio::spawn(crate::storage::sweep_trash_hourly(
             plugin.clone(),
             shutdown.clone(),
