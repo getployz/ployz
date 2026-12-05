@@ -124,22 +124,28 @@ pub(super) async fn followed(
     wait_seconds: u32,
 ) -> Result<Shown, String> {
     let until = Instant::now() + Duration::from_secs(wait_seconds.min(WAIT_CAP_SECONDS).into());
+    let mut last = round(credential, id).await?;
+    while last.pending && Instant::now() + POLL <= until {
+        tokio::time::sleep(POLL).await;
+        match tokio::time::timeout_at(until, round(credential, id)).await {
+            Ok(Ok(shown)) => last = shown,
+            Ok(Err(_)) | Err(_) => break,
+        }
+    }
+    Ok(last)
+}
+
+async fn round(credential: &Credential, id: &str) -> Result<Shown, String> {
     let unread =
         |error: StoreCallError| format!("Couldn't read proposal {id}: {}", Error::from(error));
-    loop {
-        let proposal = read(credential, id).await.map_err(unread)?;
-        let view = match (proposal.standing(), &proposal.deployment_id) {
-            (Some(Standing::Approved), Some(deployment)) => {
-                admitted(credential, deployment).await.map_err(unread)?
-            }
-            _ => None,
-        };
-        let shown = shown(id, &proposal, view.as_ref());
-        if !shown.pending || Instant::now() + POLL > until {
-            return Ok(shown);
+    let proposal = read(credential, id).await.map_err(unread)?;
+    let view = match (proposal.standing(), &proposal.deployment_id) {
+        (Some(Standing::Approved), Some(deployment)) => {
+            admitted(credential, deployment).await.map_err(unread)?
         }
-        tokio::time::sleep(POLL).await;
-    }
+        _ => None,
+    };
+    Ok(shown(id, &proposal, view.as_ref()))
 }
 
 async fn admitted(
@@ -217,12 +223,15 @@ pub(super) fn shown(id: &str, proposal: &Proposal, view: Option<&DeploymentView>
                     false,
                 )
             }
-            Followed::Cancelled => (
-                format!("Approved, then someone cancelled {}.", named(view)),
-                Vec::new(),
-                true,
-                false,
-            ),
+            Followed::Cancelled => {
+                value.insert("result".into(), json!({ "status": "cancelled" }));
+                (
+                    format!("Approved, then someone cancelled {}.", named(view)),
+                    Vec::new(),
+                    true,
+                    false,
+                )
+            }
         },
         (None, _) => (format!("See {url}."), Vec::new(), false, false),
     };
