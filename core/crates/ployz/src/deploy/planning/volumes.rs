@@ -312,11 +312,8 @@ impl<'snapshot> VolumePlan<'snapshot> {
 
     /// The refusal for a Service whose `volume` may sit on `machine`, which this Deploy
     /// did not read. It blocks only the Services that mount the Volume.
-    fn holder_unknown(
-        &self,
-        volume: &ServiceVolume,
-        machine: ployz_core::MachineName,
-    ) -> PlanError {
+    fn holder_unknown(&self, volume: &ServiceVolume, observed: &MachineObservation) -> PlanError {
+        let machine = observed.machine.name.clone();
         let name = self
             .authored(managed_volume_name(volume).expect("mounted managed Volumes are named"))
             .to_owned();
@@ -324,13 +321,10 @@ impl<'snapshot> VolumePlan<'snapshot> {
             volume.source.kind(),
             ployz_core::RawVolumeSource::Provisioned { .. }
         ) {
-            let docker_down = (self.snapshot.machines.iter())
-                .find(|observed| observed.machine.name == machine)
-                .is_some_and(|observed| self.snapshot.docker_down_on(&observed.machine.id));
             PlanError::CopiesUnknown {
                 name,
                 machine,
-                docker_down,
+                docker_down: self.snapshot.docker_down_on(&observed.machine.id),
             }
         } else {
             PlanError::VolumeHolderUnknown { name, machine }
@@ -1314,7 +1308,7 @@ fn volume_constraints<'spec>(
         })
         && let Some(volume) = mounted_volumes.first()
     {
-        return Err(plan.holder_unknown(volume, machine.machine.name.clone()));
+        return Err(plan.holder_unknown(volume, machine));
     }
     let mut first_located = None;
     let mut missing_volumes = Vec::new();
@@ -1356,7 +1350,7 @@ fn volume_constraints<'spec>(
                             });
                         };
                         if skipped.iter().any(|(skipped, ..)| *skipped == id) {
-                            return Err(plan.holder_unknown(volume, pinned.machine.name.clone()));
+                            return Err(plan.holder_unknown(volume, pinned));
                         }
                         let excluded = !machines.iter().any(|machine| machine.machine.id == id);
                         if excluded
@@ -1390,7 +1384,7 @@ fn volume_constraints<'spec>(
         && let Some(machine) = unread.first()
         && let Some(volume) = first_located.or_else(|| mounted_volumes.first().copied())
     {
-        return Err(plan.holder_unknown(volume, machine.machine.name.clone()));
+        return Err(plan.holder_unknown(volume, machine));
     }
     if machines.is_empty() {
         // ponytail: name the filter that emptied the set; no per-Machine matrix.

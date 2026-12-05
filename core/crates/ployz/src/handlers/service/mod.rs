@@ -54,7 +54,9 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 .flat_map(|service| service.members())
                 .collect::<Vec<_>>();
             sort_processes(&mut containers, sort);
-            let gaps = Gaps::of(&live.containers).observed(&machines);
+            let gaps = Gaps::of(&live.containers)
+                .observed(&machines)
+                .explained(crate::deploy::dead_links(&machines, client.entry_machine()));
             let stored = match gaps.is_complete() {
                 true => None,
                 false => tokio::time::timeout(

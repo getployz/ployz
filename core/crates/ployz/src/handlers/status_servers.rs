@@ -470,7 +470,12 @@ fn judge(
             .collect()
     };
     let docker = judged(RpcError::is_docker_down);
-    let daemon = judged(RpcError::undialed);
+    let unlinked: Vec<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
+        .map(|link| link.machine)
+        .collect();
+    let daemon: Vec<MachineId> = (judged(RpcError::undialed).into_iter())
+        .filter(|machine| !unlinked.contains(machine))
+        .collect();
     let silent: Vec<MachineId> = (unanswered.iter())
         .filter(|machine| !docker.contains(machine) && !daemon.contains(machine))
         .copied()

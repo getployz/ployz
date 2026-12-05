@@ -564,6 +564,7 @@ impl DeploySnapshot {
     pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
         matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
             || (self.container_failures.iter())
+                .chain(&self.volume_snapshot.machine_failures)
                 .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
     }
 

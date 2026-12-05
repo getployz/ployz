@@ -1857,7 +1857,13 @@ pub(crate) fn unix_socket_down() -> bool {
 
 impl From<&Error> for RpcError {
     fn from(error: &Error) -> Self {
-        if matches!(error, Error::Docker(_)) && unix_socket_down() {
+        if let Error::Docker(error) = error
+            && !matches!(
+                error,
+                bollard::errors::Error::DockerResponseServerError { .. }
+            )
+            && unix_socket_down()
+        {
             return Self::docker_down();
         }
         #[expect(
