@@ -424,7 +424,7 @@ fn prompted_token(root: &ArgMatches) -> Result<CloudEnrollToken, Error> {
 }
 
 enum UnaskedTokenRefusal {
-    Standalone(Rerun),
+    Standalone(Box<Rerun>),
     Login,
     /// On the Server itself, `sudo` drops an exported `PLOYZ_ENROLL_TOKEN`.
     TokenStdin,
@@ -439,12 +439,12 @@ impl UnaskedTokenRefusal {
             return Ok(Self::TokenStdin);
         }
         Ok(if context_has_connections(root)? {
-            Self::Standalone(
+            Self::Standalone(Box::new(
                 Rerun::again(root)
                     .without(passkey::SKIP_FLAG)
                     .without(passkey::TRUST_FLAG)
                     .switch("standalone"),
-            )
+            ))
         } else {
             Self::Login
         })
@@ -456,7 +456,7 @@ impl UnaskedTokenRefusal {
                 return Error::usage(format!(
                     "Ployz can't ask for the enrollment token, as {why}, and this context's Cluster runs without Cloud. Add --standalone to join it."
                 ))
-                .hint(rerun.clone());
+                .hint(Rerun::clone(rerun));
             }
             Self::Login => "ployz login",
             Self::TokenStdin => "sudo ployz server add --token-stdin",
@@ -1270,7 +1270,9 @@ mod tests {
             "--ployz-config",
             &config,
         ]);
-        let refusal = prompted_token(&root).err().expect("--yes never prompts");
+        let Err(refusal) = prompted_token(&root) else {
+            panic!("--yes never prompts");
+        };
         let message = refusal.to_string();
         assert!(message.contains("--yes asks nothing"), "{message}");
         assert!(message.contains("Add --standalone"), "{message}");
