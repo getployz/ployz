@@ -147,7 +147,7 @@ impl<T> Dialed<T> {
     }
 }
 
-pub use crate::handlers::volume::mirror::{Kept, Placed, Places};
+pub use crate::handlers::volume::mirror::{HandedTo, Kept, Placed, Places};
 
 /// A Volume as `volume_places` and the Mirror calls take it: the name the Config Store
 /// gives it and its Docker Volume.
@@ -155,6 +155,11 @@ pub use crate::handlers::volume::mirror::{Kept, Placed, Places};
 pub struct PlacesQuery {
     pub name: ployz_store::VolumeName,
     pub docker_volume: ployz_core::DockerVolumeName,
+    /// For a moved Volume, the Docker Volume of the one it moved from, whose Server's
+    /// Baton record names where it was handed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved_from: Option<ployz_core::DockerVolumeName>,
 }
 
 /// The slot of a Mirror a Server just started.
@@ -1213,7 +1218,7 @@ impl Session {
                         &client,
                         &rows,
                         &volume.name,
-                        &volume.docker_volume,
+                        (&volume.docker_volume, volume.moved_from.as_ref()),
                     )
                     .await,
                 );
