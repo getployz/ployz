@@ -298,8 +298,6 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    /// Takes `snapshot` of `name` when named and absent, then prunes `name`'s snapshots,
-    /// never letting go of `keep`.
     async fn take_snapshot(
         &self,
         name: &ployz_core::DockerVolumeName,

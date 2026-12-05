@@ -5,7 +5,6 @@
 //! Nothing here ever lets go of a Volume's newest snapshot, a held one, a point a Baton
 //! record names, a Manual one, or one another part of Ployz named.
 
-/// Why a snapshot was taken.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum Kind {
     /// The Volume loop's, once an hour, when the Volume was written since its newest.
@@ -14,11 +13,9 @@ pub enum Kind {
     Pass,
     /// Asked for by a Service before its new Containers start in a Deploy.
     Asked,
-    /// A person's.
     Manual,
 }
 
-/// How full the Pool is, or one Volume's snapshots against its bound.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Pressure {
     Calm,
@@ -66,7 +63,6 @@ impl Kind {
             .find(|kind| kind.prefix() == prefix && valid_key(key))
     }
 
-    /// The order a Volume over half its bound lets them go in, first to last.
     const fn room_rank(self) -> Option<u8> {
         match self {
             Self::Hourly => Some(0),
@@ -99,7 +95,6 @@ pub const fn takes(kind: Kind, pressure: Pressure, preview: bool) -> bool {
     wanted && (matches!(kind, Kind::Pass) || !matches!(pressure, Pressure::Full))
 }
 
-/// How full a Pool of `size` bytes with `used` allocated is.
 #[must_use]
 pub const fn pool_pressure(used: u64, size: u64) -> Pressure {
     let used = used as u128 * 100;
@@ -123,7 +118,6 @@ pub const fn volume_over(snapshot_bytes: u64, bound: Option<u64>) -> bool {
     }
 }
 
-/// One snapshot of a Volume as its Server lists it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Listed<P> {
     /// The part after `@`.
@@ -136,7 +130,6 @@ pub struct Listed<P> {
 /// The snapshots a Volume lets go, each list oldest first.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Prune {
-    /// Destroyed now.
     pub now: Vec<String>,
     /// Destroyed one at a time, in order, while the Volume's snapshots still take more
     /// than half of its bound.

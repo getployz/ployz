@@ -1,12 +1,3 @@
-//! The snapshots a Server takes of its Volumes' writer roots, and the ones it lets go, as
-//! [`ployz_decide::snapshots`] decides: a take a Baton pass, a person or a Deploy asks for,
-//! and the Volume loop's hour, which takes an Hourly snapshot of each root written since
-//! its newest and prunes every root as the Pool's room calls for.
-//!
-//! A take syncs the root's filesystem before the snapshot, so a snapshot after a stop holds
-//! every write the stopped Container made. Only snapshots named by a kind are ever pruned,
-//! and never a root's newest, a held one or a point the caller names.
-
 use axum::{Json, extract::State};
 use ployz_core::{Namespace, PreviewNamespace, RpcError, SnapshotGuid};
 use ployz_decide::snapshots::{
@@ -44,8 +35,6 @@ pub(super) async fn tick(
     )
 }
 
-/// Flush what the root's filesystem holds in memory, so the snapshot after holds every write
-/// a stopped Container made.
 fn sync_filesystem(mountpoint: &str) -> Result<()> {
     rustix::fs::open(
         mountpoint,
@@ -60,8 +49,6 @@ fn sync_filesystem(mountpoint: &str) -> Result<()> {
     })
 }
 
-/// Whether the Volume belongs to a preview: its Docker name starts with a preview's
-/// Namespace.
 fn preview(name: &VolumeName) -> bool {
     name.to_string()
         .split_once('_')
@@ -69,7 +56,6 @@ fn preview(name: &VolumeName) -> bool {
         .is_some_and(|namespace| PreviewNamespace::of(&namespace).is_some())
 }
 
-/// A root's snapshots, newest first.
 struct Root<'a> {
     dataset: &'a Dataset,
     name: VolumeName,
@@ -112,8 +98,6 @@ impl VolumeStorage {
         })
     }
 
-    /// Takes `snapshot` of `root` when absent and its kind is taken under the Pool's room,
-    /// and answers its GUID; a resend answers the one already taken.
     async fn take_named(
         &self,
         root: &Root<'_>,
@@ -185,7 +169,6 @@ impl VolumeStorage {
         Ok(ticked)
     }
 
-    /// Destroys what [`prune`] lets `root` go of, and answers what it destroyed.
     async fn prune_root(&self, root: &Root<'_>, keep: &[SnapshotGuid]) -> Result<Vec<String>> {
         let dataset = &root.dataset.name;
         let pressure = match root.pressure {
@@ -221,7 +204,6 @@ impl VolumeStorage {
         Ok(pruned)
     }
 
-    /// `dataset`'s snapshots of any name, newest first, with whether ZFS holds each.
     async fn listed(&self, dataset: &str) -> Result<Vec<Listed<SnapshotGuid>>> {
         let output = self
             .zfs(&[
