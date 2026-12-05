@@ -690,7 +690,7 @@ answer in time reads `did not answer` and has `"reason": "unanswered"`.
 `ployz ps` still lists each service that server last reported, with STATE
 `unknown (web-2 down)` or `unknown (web-2 not answering)`. With `--json`, each is an entry in
 `containers` like `{"service": "shop-production/db", "machine_id": "…", "server": "down"}`.
-`server` reads `not_answering` for one that didn't answer in time. The other commands leave its
+`server` reads `not_answering` for one that didn't answer in time, and `docker_stopped` (STATE `unknown (Docker stopped on web-2)`) for one whose Docker isn't running. The other commands leave its
 rows out.
 
 If the server is coming back, start it again and the line goes away. If it's gone, run the

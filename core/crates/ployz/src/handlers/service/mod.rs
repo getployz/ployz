@@ -171,6 +171,7 @@ struct Unheard {
 enum Silence {
     Down,
     NotAnswering,
+    DockerStopped,
 }
 
 fn silent_services<'a>(
@@ -178,9 +179,12 @@ fn silent_services<'a>(
     gaps: &Gaps,
     machines: &[MachineObservation],
 ) -> BTreeSet<Unheard> {
-    let silent = gaps
-        .failures
-        .iter()
+    let docker_stopped = (gaps.failures.iter())
+        .filter(|failure| failure.error.is_docker_down())
+        .map(|failure| failure.machine_id)
+        .collect::<HashSet<_>>();
+    let silent = (gaps.failures.iter())
+        .filter(|failure| failure.error.target_unanswered() || failure.error.is_docker_down())
         .map(|failure| failure.machine_id)
         .chain(gaps.omitted.iter().copied())
         .collect::<HashSet<_>>();
@@ -198,9 +202,12 @@ fn silent_services<'a>(
         .map(|container| Unheard {
             service: container.identity(),
             machine_id: container.machine_id,
-            server: match down.contains(&container.machine_id) {
-                true => Silence::Down,
-                false => Silence::NotAnswering,
+            server: if docker_stopped.contains(&container.machine_id) {
+                Silence::DockerStopped
+            } else if down.contains(&container.machine_id) {
+                Silence::Down
+            } else {
+                Silence::NotAnswering
             },
         })
         .collect()
@@ -326,16 +333,17 @@ fn process_table(
         })
         .chain(unheard.iter().map(|unheard| {
             let server = server(names, &unheard.machine_id);
-            let silence = match unheard.server {
-                Silence::Down => "down",
-                Silence::NotAnswering => "not answering",
+            let state = match unheard.server {
+                Silence::Down => format!("unknown ({server} down)"),
+                Silence::NotAnswering => format!("unknown ({server} not answering)"),
+                Silence::DockerStopped => format!("unknown (Docker stopped on {server})"),
             };
             ProcessRow {
                 service: scoped.map_or_else(
                     || unheard.service.to_string(),
                     |scoped| scoped.service_name(&unheard.service.name).to_string(),
                 ),
-                state: Cell::status(format!("unknown ({server} {silence})"), Tone::Bad),
+                state: Cell::status(state, Tone::Bad),
                 server,
                 restarts: None,
                 up_since: None,

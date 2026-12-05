@@ -1257,11 +1257,7 @@ fn local_status(error: LocalMachineError) -> Status {
 }
 
 fn docker_explains(error: &LocalMachineError) -> bool {
-    matches!(
-        error,
-        LocalMachineError::Docker(crate::docker::Error::Docker(_))
-            | LocalMachineError::DockerUnavailable
-    ) || corrosion_in_docker_explains(error)
+    matches!(error, LocalMachineError::DockerUnavailable) || corrosion_in_docker_explains(error)
 }
 
 fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {

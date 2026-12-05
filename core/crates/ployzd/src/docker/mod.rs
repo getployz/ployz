@@ -1857,6 +1857,9 @@ pub(crate) fn unix_socket_down() -> bool {
 
 impl From<&Error> for RpcError {
     fn from(error: &Error) -> Self {
+        if matches!(error, Error::Docker(_)) && unix_socket_down() {
+            return Self::docker_down();
+        }
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "only a few errors carry structured RPC details"

@@ -66,13 +66,15 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, by name.
+    /// With the Servers that failed or didn't answer, then those whose Docker isn't
+    /// running, by name.
     #[error(
-        "no version you approved mounts it and no server lists a container using it{}. Start \
+        "no version you approved mounts it and no server lists a container using it{}{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0)
+        missing(.0),
+        stopped(.1)
     )]
-    Unused(Vec<String>),
+    Unused(Vec<String>, Vec<String>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -613,7 +615,8 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete = held.is_some_and(|held| held.unanswered.is_empty());
+        let complete =
+            held.is_some_and(|held| held.unanswered.is_empty() && held.docker_down.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -660,7 +663,10 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(held.unanswered.clone()))),
+                    (None, Some(held)) => Err(refused(Unvouched::Unused(
+                        held.unanswered.clone(),
+                        held.docker_down.clone(),
+                    ))),
                 };
             }
         }

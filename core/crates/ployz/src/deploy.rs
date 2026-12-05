@@ -560,6 +560,13 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
+    /// Whether `machine` answered a read of this snapshot that Docker isn't running on it.
+    pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
+        matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
+            || (self.container_failures.iter())
+                .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
+    }
+
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
