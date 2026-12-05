@@ -232,7 +232,7 @@ fn a_pull_names_its_image_only_on_details_that_say_nothing() {
 #[test]
 fn a_full_disk_sits_under_its_own_key() {
     let full = DiskFull {
-        docker_root: "/var/lib/docker".into(),
+        dir: "/var/lib/docker".into(),
         free_bytes: 5_000_000,
     };
     assert_eq!(

@@ -764,6 +764,37 @@ impl MachineRpc for MachineService {
         respond(MetricsLiveReply { containers })
     }
 
+    async fn check_container(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::CheckContainer>(request)?;
+        if !matches!(
+            request.want,
+            ployz_core::ContainerWant::Running {
+                container: ployz_core::RunTarget::New(_),
+                ..
+            }
+        ) {
+            return respond(RpcError::invalid_argument(
+                "a check names a new Container to create",
+            ));
+        }
+        if let Some(refusal) = pin_on_ensure(&request.want) {
+            return respond(refusal);
+        }
+        match local
+            .admit_spec(
+                &request.want,
+                request.rule.as_deref(),
+                &request.versions,
+                crate::machine::Admit::CheckWithoutPull,
+            )
+            .await
+        {
+            Ok(_) => respond(ployz_core::ContainerAdmitted {}),
+            Err(error) => local_error(error),
+        }
+    }
+
     async fn tail_logs(
         &self,
         request: Request<OpaquePayload>,
@@ -1256,8 +1287,84 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
+fn docker_explains(error: &LocalMachineError) -> bool {
+    matches!(error, LocalMachineError::DockerUnavailable) || corrosion_in_docker_explains(error)
+}
+
+fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
+    matches!(
+        error,
+        LocalMachineError::Cluster(_)
+            | LocalMachineError::ClusterStoreUnavailable
+            | LocalMachineError::ClusterUnavailable
+    )
+}
+
+/// The directories a write that ran out of room may have gone to.
+fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
+            && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+        {
+            return Some(vec![data]);
+        }
+        let io_full = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull);
+        let docker_full = error
+            .downcast_ref::<bollard::errors::Error>()
+            .is_some_and(|docker| docker.to_string().contains(crate::docker::OUT_OF_SPACE));
+        if io_full || docker_full {
+            return Some(vec![
+                crate::docker::CONTAINERD_ROOT.into(),
+                "/var/lib/docker".into(),
+                data,
+            ]);
+        }
+        source = error.source();
+    }
+    None
+}
+
+fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
+    if let LocalMachineError::Departing { .. }
+    | LocalMachineError::Docker(
+        crate::docker::Error::DiskFull { .. }
+        | crate::docker::Error::ImagePull(_)
+        | crate::docker::Error::PeerPull(_),
+    ) = error
+    {
+        return None;
+    }
+    let (dir, free_bytes) = full_dirs(error)?
+        .into_iter()
+        .filter_map(|dir| {
+            dir.ancestors().find_map(|on| {
+                let (_, free_bytes) = crate::host_capacity::filesystem_space(on).ok()?;
+                Some((on.to_path_buf(), free_bytes))
+            })
+        })
+        .min_by_key(|(_, free_bytes)| *free_bytes)?;
+    Some(
+        RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
+            dir: dir.display().to_string(),
+            free_bytes,
+        }),
+    )
+}
+
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
+    if docker_explains(&error) && crate::docker::unix_socket_down() {
+        return Ok(RpcError::docker_down());
+    }
+    if let Some(full) = disk_full(&error) {
+        return Ok(full);
+    }
     match error {
         // A source that fails the call outright has no details to mark.
         LocalMachineError::Departing { server, source } => {
@@ -1657,6 +1764,9 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
+    if error.transient() && crate::docker::unix_socket_down() {
+        return RpcError::docker_down();
+    }
     let code = if error.transient() {
         RpcErrorCode::Unavailable
     } else {

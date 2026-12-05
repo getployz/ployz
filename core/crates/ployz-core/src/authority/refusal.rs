@@ -314,7 +314,7 @@ impl MismatchField {
                 "This server kept no record of who approved this container. Deploy it again."
             }
             Self::KeptAdmission => {
-                "This container was made before this server's upgrade, so the server starts it only from a deploy an approved device signed. Deploy the service again with a current CLI."
+                "This container was made before this server's upgrade, so the server starts it only over its own SSH or from a deploy an approved device signed. Run the command again with --connect ssh://root@<this server>."
             }
             Self::Generation => {
                 "A newer approval of the automatic deploy rule replaced the one this container ran under."

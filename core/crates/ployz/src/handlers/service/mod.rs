@@ -1,13 +1,14 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use futures_util::future::join_all;
 
 use crate::cli::{base, positional, value};
 use ployz_core::{
-    ContainerAction, ContainerId, ContainerObservation, ContainerRef, ContainerRuntimeObservation,
-    CopyRotation, HealthFailure, HealthObservation, LiveServices, MachineFailure, MachineId,
-    MachineName, QualifiedService, RpcError, ServiceContainer, ServiceObservation, ServiceSelector,
+    ContainerAction, ContainerId, ContainerKind, ContainerObservation, ContainerRef,
+    ContainerRuntimeObservation, CopyRotation, HealthFailure, HealthObservation, LiveServices,
+    MachineFailure, MachineId, MachineName, MachineObservation, MembershipObservation,
+    QualifiedService, RpcError, ServiceContainer, ServiceObservation, ServiceSelector,
     select_service,
 };
 use serde::Serialize;
@@ -53,10 +54,37 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 .flat_map(|service| service.members())
                 .collect::<Vec<_>>();
             sort_processes(&mut containers, sort);
-            let observations = process_rows(&containers, &retiring);
-            let gaps = Gaps::of(&live.containers).observed(&machines);
+            let gaps = Gaps::of(&live.containers)
+                .observed(&machines)
+                .explained(crate::deploy::dead_links(&machines, client.entry_machine()));
+            let stored = match gaps.is_complete() {
+                true => None,
+                false => tokio::time::timeout(
+                    crate::connect::observe_read_timeout(),
+                    client.runtime_rows(),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok),
+            };
+            let unheard = stored
+                .map(|view| silent_services(view.containers(), &gaps, &machines))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|unheard| {
+                    namespace
+                        .as_ref()
+                        .is_none_or(|namespace| unheard.service.namespace == *namespace)
+                })
+                .collect::<Vec<_>>();
+            let mut observations = process_rows(&containers, &retiring)
+                .into_iter()
+                .map(Listed::Container)
+                .collect::<Vec<_>>();
+            observations.extend(unheard.iter().map(Listed::Unheard));
             let table = process_table(
                 &containers,
+                &unheard,
                 labels.as_ref(),
                 &names,
                 &retiring,
@@ -93,6 +121,7 @@ impl ProcessOrder {
 fn no_processes(out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let table = process_table(
         &[],
+        &[],
         None,
         &HashMap::new(),
         &HashSet::new(),
@@ -123,6 +152,67 @@ fn is_draining(container: ContainerRef<'_>, retiring: &HashSet<ContainerId>) -> 
     matches!(container, ContainerRef::Service(_))
         && observation.runtime.is_running()
         && retiring.contains(&observation.container_id)
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Listed<'a> {
+    Container(Process<'a>),
+    Unheard(&'a Unheard),
+}
+
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+struct Unheard {
+    service: QualifiedService,
+    machine_id: MachineId,
+    server: Silence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Silence {
+    Down,
+    NotAnswering,
+    DockerStopped,
+}
+
+fn silent_services<'a>(
+    stored: impl IntoIterator<Item = &'a ContainerObservation>,
+    gaps: &Gaps,
+    machines: &[MachineObservation],
+) -> BTreeSet<Unheard> {
+    let docker_stopped = (gaps.failures.iter())
+        .filter(|failure| failure.error.is_docker_down())
+        .map(|failure| failure.machine_id)
+        .collect::<HashSet<_>>();
+    let silent = (gaps.failures.iter())
+        .filter(|failure| failure.error.target_unanswered() || failure.error.is_docker_down())
+        .map(|failure| failure.machine_id)
+        .chain(gaps.omitted.iter().copied())
+        .collect::<HashSet<_>>();
+    let down = machines
+        .iter()
+        .filter(|observed| observed.membership == MembershipObservation::Down)
+        .map(|observed| observed.machine.id)
+        .collect::<HashSet<_>>();
+    stored
+        .into_iter()
+        .filter(|container| {
+            container.kind == ContainerKind::ServiceContainer
+                && silent.contains(&container.machine_id)
+        })
+        .map(|container| Unheard {
+            service: container.identity(),
+            machine_id: container.machine_id,
+            server: if docker_stopped.contains(&container.machine_id) {
+                Silence::DockerStopped
+            } else if down.contains(&container.machine_id) {
+                Silence::Down
+            } else {
+                Silence::NotAnswering
+            },
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -195,6 +285,7 @@ fn collapse_draining<'a>(
 
 fn process_table(
     containers: &[ContainerRef<'_>],
+    unheard: &[Unheard],
     scoped: Option<&super::operator::Scoped>,
     names: &HashMap<MachineId, &MachineName>,
     retiring: &HashSet<ContainerId>,
@@ -242,6 +333,25 @@ fn process_table(
                 },
             }
         })
+        .chain(unheard.iter().map(|unheard| {
+            let server = server(names, &unheard.machine_id);
+            let state = match unheard.server {
+                Silence::Down => format!("unknown ({server} down)"),
+                Silence::NotAnswering => format!("unknown ({server} not answering)"),
+                Silence::DockerStopped => format!("unknown (Docker stopped on {server})"),
+            };
+            ProcessRow {
+                service: scoped.map_or_else(
+                    || unheard.service.to_string(),
+                    |scoped| scoped.service_name(&unheard.service.name).to_string(),
+                ),
+                state: Cell::status(state, Tone::Bad),
+                server,
+                restarts: None,
+                up_since: None,
+                container: None,
+            }
+        }))
         .collect();
     process_rows_table(rows, "No Containers running yet.", now)
 }

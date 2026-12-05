@@ -1328,6 +1328,26 @@ async fn a_registry_rule_runs_the_image_its_own_pull_placed() {
     assert!(admitted.hook.is_none() && admitted.verified.is_none());
 }
 
+#[tokio::test]
+async fn a_check_without_pull_of_a_registry_rule_pulls_nothing() {
+    let fixture = fixture().await;
+    let proof = fixture.registry_proof(&fixture.registry_rule(3, &["web"]));
+    let registry = FixedRegistry::default();
+    let probed = fixture
+        .machine
+        .admit_rule_deploy(
+            &want("service_container", "k1", &registry_spec("web", IMAGE)),
+            &proof,
+            (&github(commit()), &registry),
+            now(),
+            &mut Budget::default(),
+            Admit::CheckWithoutPull,
+        )
+        .await;
+    assert!(probed.is_ok(), "{probed:?}");
+    assert!(registry.pulled.lock().unwrap().is_empty());
+}
+
 // Catches a caller's pin naming a local image under the same repository spelling winning
 // over the Server's own pull.
 #[tokio::test]

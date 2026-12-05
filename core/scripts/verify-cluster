@@ -1042,7 +1042,11 @@ python3 -c 'import json, pathlib; path = pathlib.Path("/etc/docker/daemon.json")
 config = json.loads(path.read_text()) if path.exists() else {}
 path.write_text(json.dumps({**config, "live-restore": True}, indent=2) + "\\n")'
 systemctl reload docker
-[ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] || { echo "Docker didn't turn on live-restore" >&2; exit 1; }
+for _ in $(seq 20); do
+  [ "$(docker info -f '{{.LiveRestoreEnabled}}')" = true ] && exit
+  sleep 0.5
+done
+echo "Docker didn't turn on live-restore" >&2; exit 1
 """])
 
 

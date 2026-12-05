@@ -338,6 +338,8 @@ enum Unseen {
     RollingOut(String),
     Unlisted(Error),
     Unanswered(Vec<MachineId>),
+    DockerDown(Vec<MachineId>),
+    DaemonSilent(Vec<MachineId>),
     Unreported(BTreeSet<MachineId>),
     /// Live Machines whose daemon can't confirm what their proxy serves.
     Unconfirmed(BTreeSet<MachineId>),
@@ -467,8 +469,31 @@ fn judge(
         }
         check.attention.extend(left);
     }
-    if !unanswered.is_empty() {
-        check.unseen.push(Unseen::Unanswered(unanswered.clone()));
+    let judged = |judge: fn(&RpcError) -> bool| -> Vec<MachineId> {
+        (live.containers.failures.iter())
+            .filter(|failure| judge(&failure.error) && unanswered.contains(&failure.machine_id))
+            .map(|failure| failure.machine_id)
+            .collect()
+    };
+    let docker = judged(RpcError::is_docker_down);
+    let unlinked: Vec<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
+        .map(|link| link.machine)
+        .collect();
+    let daemon: Vec<MachineId> = (judged(RpcError::undialed).into_iter())
+        .filter(|machine| !unlinked.contains(machine))
+        .collect();
+    let silent: Vec<MachineId> = (unanswered.iter())
+        .filter(|machine| !docker.contains(machine) && !daemon.contains(machine))
+        .copied()
+        .collect();
+    if !docker.is_empty() {
+        check.unseen.push(Unseen::DockerDown(docker));
+    }
+    if !daemon.is_empty() {
+        check.unseen.push(Unseen::DaemonSilent(daemon));
+    }
+    if !silent.is_empty() {
+        check.unseen.push(Unseen::Unanswered(silent));
     }
     let mut unconfirmed = BTreeSet::new();
     let mut confirmed = BTreeMap::new();
@@ -1085,6 +1110,16 @@ impl Check {
                 Unseen::Unanswered(machines) => crate::ui::warn(format!(
                     "{} did not answer, so status may miss copies that do not serve and Servers that have not picked up the new copies.",
                     self.names(machines)
+                )),
+                Unseen::DockerDown(machines) => crate::ui::warn(format!(
+                    "Docker isn't running on {}, so status may miss copies that do not serve. Start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_DOCKER
+                )),
+                Unseen::DaemonSilent(machines) => crate::ui::warn(format!(
+                    "{} is up, but its ployzd isn't answering, so status may miss copies that do not serve. If ployzd stopped, start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_PLOYZD
                 )),
                 Unseen::Unreported(machines) => {
                     let (has, it, routes) = match machines.len() {

@@ -359,6 +359,8 @@ struct Scripted {
     /// Each Gone sent through `ensure_unsettled` by Container id, and whether it
     /// deletes the Container's anonymous Volumes.
     deleted_volumes: Mutex<Vec<(ContainerId, bool)>>,
+    checked: Mutex<Vec<MachineId>>,
+    refused_checks: BTreeMap<MachineId, RpcError>,
 }
 
 impl Scripted {
@@ -426,6 +428,8 @@ impl Scripted {
             redials: Mutex::new(0),
             closed_session_reads: None,
             deleted_volumes: Mutex::new(Vec::new()),
+            checked: Mutex::new(Vec::new()),
+            refused_checks: BTreeMap::new(),
         }
     }
 
@@ -1486,6 +1490,13 @@ impl CopyLifecycle for Scripted {
         want: ContainerWant,
     ) -> Result<(ContainerNow, Option<HealthVerdict>), RpcError> {
         self.converge(machine_id, want).await?.into_settled()
+    }
+
+    async fn check_new(&self, machine_id: &MachineId, _: ContainerWant) -> Result<(), RpcError> {
+        self.checked.lock().unwrap().push(*machine_id);
+        self.refused_checks
+            .get(machine_id)
+            .map_or(Ok(()), |error| Err(error.clone()))
     }
 
     async fn ensure_new(

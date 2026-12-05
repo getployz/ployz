@@ -82,6 +82,7 @@ impl AdmittedBy {
 pub(crate) enum Admit {
     Record,
     Check,
+    CheckWithoutPull,
 }
 
 /// A key that admitted a Container.
@@ -1143,7 +1144,7 @@ pub(super) fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server can't check the deploy's approval: {refusal}."),
         },
         AuthorityRefusal::NeedsSignature => {
-            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule."
+            "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST."
         }
         AuthorityRefusal::SignedName { service } => {
             return format!(

@@ -380,6 +380,12 @@ pub struct ContainerDetails {
     pub leaving: bool,
 }
 
+/// The Machine's answer to `CheckContainer`: it would admit the new Container the request
+/// names, as `EnsureContainer` admits one, and changed nothing. A refusal is the error
+/// `EnsureContainer` would answer with.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ContainerAdmitted {}
+
 /// The Machine's answer to `EnsureContainer`: the Container as now observed, and
 /// the refusal when the want could not be met.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
