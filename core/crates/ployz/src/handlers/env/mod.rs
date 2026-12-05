@@ -506,7 +506,6 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
     let typed = format!("{}/{name}", inventory.environment.project);
     let environment = inventory.environment.clone();
     let target = (&environment.project, Some(&name));
-    teardown::person_removes(&format!("Environment {typed}"))?;
     let mut shown = None;
     confirm(matches, &format!("Remove Environment {typed}?"), || {
         shown = Some(teardown::Shown::of([&inventory]));

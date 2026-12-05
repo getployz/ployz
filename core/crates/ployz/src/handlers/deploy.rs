@@ -9,7 +9,7 @@ pub(super) mod approve;
 mod follow_tests;
 mod forget;
 pub(super) mod latest;
-mod linked;
+pub(super) mod linked;
 pub(crate) mod progress;
 mod silent;
 #[cfg(test)]
@@ -207,30 +207,35 @@ pub(super) fn deployment_group(command: Command) -> Command {
 }
 
 pub(super) fn approval_group(command: Command) -> Command {
-    command.about("Follow a deploy waiting for a person's approval")
+    command.about("Follow a request waiting for a person's approval")
 }
 
 pub(super) fn approval_wait_command(command: Command) -> Command {
     command
-        .about("Wait for a person to approve a deploy, then follow it")
+        .about("Wait for a person to approve a request, then follow it")
         .long_about(
-            "Wait for a person to approve a deploy that stopped at its link, such as one run \
-             with --no-wait, then follow it as deploy does. Only the sign-in or token that \
-             asked can wait on it.",
+            "Wait for a person to approve a request that stopped at its link, such as a \
+             deploy run with --no-wait or a removal an agent asked for. A deploy is then \
+             followed as deploy does; anything else runs in Ployz Cloud. Only the sign-in or \
+             token that asked can wait on it.",
         )
         .arg(
-            positional("id", true).help("The approval's ID, from the deploy that printed its link"),
+            positional("id", true)
+                .help("The approval's ID, from the command that printed its link"),
         )
 }
 
-/// `approval wait ID`: follow a deploy that printed its approval link, to the end deploy
-/// itself would have reached.
 pub(super) fn approval_wait(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let proposal = required(matches, "id")?;
-    let admitted = linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))?;
-    ship(matches, &store, &admitted, None, out)
+    match linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))? {
+        linked::Awaited::Deployment(admitted) => ship(matches, &store, &admitted, None, out),
+        linked::Awaited::Approved => out.answer().reply(
+            &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
+            || ui::note("Approved. Ployz Cloud runs it."),
+        ),
+    }
 }
 
 pub(super) fn ls_command(command: Command) -> Command {

@@ -155,8 +155,12 @@ PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
 person where the environment's **Agent deploys** is **Ask first**, and so does anything
 destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
-with your passkey, and without it the command stops with exit 4 and names `--approve link`. It refuses `--yes` and never prompts, even in a
-terminal. It never reads this computer's
+with your passkey, and without it the command stops with exit 4 and names `--approve link`. It
+refuses `--yes` and never prompts, even in a terminal, except that `ployz env rm` and
+`ployz project rm` take `--yes` from it to confirm what goes. Where **Destructive deploys** asks
+first, `env rm` prints a link a person approves and exits 4, and `ployz approval wait <id>` waits
+for the decision; a person removes a project. It has no access to your servers, so it removes one
+through `ployz mcp`. It never reads this computer's
 [device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
 first line of stderr.
 
@@ -399,7 +403,9 @@ ployz approval wait 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a
 ```
 
 `ployz approval wait` waits up to 10 minutes again, then follows the deployment and exits as the
-deploy would have. A denied link exits 4.
+deploy would have. A denied link exits 4. For a link anything else printed, such as an agent's
+`ployz server rm`, it waits for the decision and exits 0 once a person approves; Ployz Cloud
+then runs it.
 
 ## Deploy your code
 

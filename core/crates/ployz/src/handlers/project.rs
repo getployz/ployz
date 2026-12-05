@@ -183,7 +183,6 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
     let store = store(root)?;
-    teardown::person_removes(&format!("Project {name}"))?;
     let mut shown = None;
     confirm(matches, &format!("Remove Project {name}?"), || {
         unconfirmed(&store, &name).map(|(refusal, loss, listed)| {
