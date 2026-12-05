@@ -1,7 +1,7 @@
 //! The one Docker start of a Container, which refuses a second running Service
 //! Container on a Provisioned Volume root, unless the Container starting may share that
 //! Volume. Every start Ployz makes goes through [`start_inspected`], bridge recovery's
-//! included, which also logs what the Baton's gate would decide. Only Docker's own
+//! included. Only Docker's own
 //! restarts bypass it.
 
 use bollard::Docker;
@@ -32,8 +32,7 @@ pub(crate) async fn start(
 /// Start `me` through Docker, unless it is a Service Container and another runs on a
 /// Provisioned Volume root it mounts and doesn't share. Its Volumes come from `spec`, the
 /// one this Machine kept; without one, as bridge recovery starts, from Docker's own mounts
-/// less those its [`labels::SHARED_WRITES`] names. With `batons`, the Machine store, it
-/// first logs what the Baton's gate would decide.
+/// less those its [`labels::SHARED_WRITES`] names.
 ///
 /// # Errors
 /// [`Error::VolumeHeld`] beside a running holder, the error of a read that failed,

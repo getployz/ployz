@@ -1,6 +1,3 @@
-//! The Baton records and the Birth Ledger in the Machine database. Nothing enforces them
-//! yet: the start gate and the ledger's checks only log what they would decide.
-
 use ployz_core::{
     VolumeOrigin,
     authority::StepDigest,
@@ -11,7 +8,6 @@ use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 
 use super::{Error, MachineSpecStore};
 
-/// One birth's entry in the ledger. A Restore step is named by its digest.
 type LedgerEntry = Entry<StepDigest>;
 
 impl MachineSpecStore {
@@ -40,10 +36,6 @@ impl MachineSpecStore {
         .await
     }
 
-    /// Keep `record` as this Machine's record of `birth`'s Baton.
-    ///
-    /// # Errors
-    /// The database's.
     pub async fn keep_baton(
         &self,
         birth: &ServiceBirth,
@@ -177,7 +169,6 @@ mod tests {
         );
     }
 
-    /// Once a birth went to Trash here, its root never counts as made again.
     #[tokio::test]
     async fn a_trashed_birth_stays_ended() {
         let (_, store) = store().await;

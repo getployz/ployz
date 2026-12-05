@@ -251,7 +251,6 @@ pub struct ServiceBirth {
     pub nonce: crate::BirthNonce,
 }
 
-/// The identities a Machine's own Baton records name.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum MachineIds {}
 
@@ -261,11 +260,9 @@ impl Ids for MachineIds {
     type Point = crate::SnapshotGuid;
     type Container = crate::ContainerId;
     type Run = crate::DeploymentLogId;
-    /// A Data Loss Confirmation is a signed step; its digest names the branch.
     type Branch = crate::authority::StepDigest;
 }
 
-/// Read the Baton records this Machine keeps.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatonStatusRequest {}

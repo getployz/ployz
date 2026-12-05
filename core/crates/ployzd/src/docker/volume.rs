@@ -87,8 +87,6 @@ impl Volumes {
         Ok(())
     }
 
-    /// Ensure `source`'s Docker Volume exists and matches it, then note a born root in the
-    /// Birth Ledger, logging what its check would refuse.
     pub(crate) async fn ensure_volume_source(
         &self,
         machine_id: &MachineId,
@@ -536,8 +534,7 @@ impl Volumes {
     ///
     /// `force` is Docker's force flag: it does not evict holders. An in-use
     /// volume still fails, and the error names labeled Services when they can
-    /// be observed. A born Volume's delete ends its birth in the Birth Ledger, which logs
-    /// what its check would have refused.
+    /// be observed.
     ///
     /// # Errors
     ///
