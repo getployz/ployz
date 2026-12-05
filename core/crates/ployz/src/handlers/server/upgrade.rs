@@ -794,6 +794,9 @@ async fn run_one(
     let accepted = match requested {
         Ok(accepted) => accepted,
         Err(crate::setup_retry::Error::Permanent(error)) => return Err(error.into()),
+        Err(crate::setup_retry::Error::Exhausted {
+            last: Some(last), ..
+        }) if last.target_unreached() => return Err(daemon_silent(machine, last)),
         Err(exhausted) => return Err(uncertain(machine, attempt_id, exhausted)),
     };
     *seen = Some(accepted.clone());
@@ -924,6 +927,19 @@ fn uncertain(
         error,
     )
     .hint(journal_hint(attempt_id))
+}
+
+/// Asked before the request was taken, so nothing started.
+fn daemon_silent(machine: &Machine, error: ConnectError) -> Error {
+    Error::caused(
+        ployz_core::RpcErrorCode::Unavailable,
+        format!(
+            "Server {} is up, but its ployzd isn't answering, so it wasn't upgraded. If ployzd stopped, start it there with {}, then upgrade again.",
+            machine.name,
+            ployz_core::START_PLOYZD,
+        ),
+        error,
+    )
 }
 
 fn went_away(

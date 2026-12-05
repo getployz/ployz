@@ -309,6 +309,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
         };
         unread(Unread::PoolMissing)
             .or_else(|| unread(Unread::DockerDown))
+            .or_else(|| unread(Unread::DaemonSilent))
             .or_else(|| unread(Unread::Silent))
     }
 
@@ -317,6 +318,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             Some(Ok(_)) => None,
             _ if self.snapshot.pool_missing(machine.machine.id) => Some(Unread::PoolMissing),
             _ if self.snapshot.docker_down_on(&machine.machine.id) => Some(Unread::DockerDown),
+            _ if self.snapshot.daemon_silent_on(&machine.machine.id) => Some(Unread::DaemonSilent),
             _ => Some(Unread::Silent),
         }
     }
@@ -349,6 +351,9 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 unread: match self.storage_unread(machine) {
                     Some(unread) => unread,
                     None if self.snapshot.docker_down_on(&machine.machine.id) => Unread::DockerDown,
+                    None if self.snapshot.daemon_silent_on(&machine.machine.id) => {
+                        Unread::DaemonSilent
+                    }
                     None => Unread::Silent,
                 },
             }

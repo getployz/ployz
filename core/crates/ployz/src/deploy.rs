@@ -568,6 +568,16 @@ impl DeploySnapshot {
                 .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
     }
 
+    /// Whether the router couldn't dial `machine`'s ployzd on a read of this snapshot,
+    /// while its WireGuard link was not known to be down.
+    pub(crate) fn daemon_silent_on(&self, machine: &MachineId) -> bool {
+        let undialed = matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.undialed())
+            || (self.container_failures.iter())
+                .chain(&self.volume_snapshot.machine_failures)
+                .any(|failure| failure.machine_id == *machine && failure.error.undialed());
+        undialed && !dead_links(&self.machines, None).iter().any(|link| link.machine == *machine)
+    }
+
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
@@ -1426,6 +1436,8 @@ pub enum Unread {
     PoolMissing,
     /// The Machine answered that Docker isn't running on it.
     DockerDown,
+    /// The Machine's ployzd didn't take the connection.
+    DaemonSilent,
 }
 
 impl Unread {
@@ -1441,6 +1453,10 @@ impl Unread {
             Self::DockerDown => format!(
                 "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
                 ployz_core::START_DOCKER
+            ),
+            Self::DaemonSilent => format!(
+                "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_PLOYZD
             ),
         }
     }

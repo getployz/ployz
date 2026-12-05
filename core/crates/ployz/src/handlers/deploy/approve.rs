@@ -269,12 +269,15 @@ pub(in crate::handlers) fn sign(
         let (docker_down, unanswered): (Vec<_>, Vec<_>) = unanswered(&enforcing, evidence, listing)
             .into_iter()
             .partition(|(id, _)| listing.docker_down.contains(id));
+        let (daemon_silent, unanswered): (Vec<_>, Vec<_>) = (unanswered.into_iter())
+            .partition(|(id, _)| listing.daemon_silent.contains(id));
         let names = |servers: Vec<(&MachineId, String)>| {
             servers.into_iter().map(|(_, name)| name).collect()
         };
         Some(
             Held::of(&namespace, &listing.containers, names(unanswered))
-                .with_docker_down(names(docker_down)),
+                .with_docker_down(names(docker_down))
+                .with_daemon_silent(names(daemon_silent)),
         )
     });
     let mounts = Mounts {
@@ -1358,6 +1361,7 @@ struct Listing {
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
     docker_down: BTreeSet<MachineId>,
+    daemon_silent: BTreeSet<MachineId>,
     containers: Vec<ContainerObservation>,
 }
 
@@ -1390,6 +1394,9 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     let names = (machines.iter())
         .map(|seen| (seen.machine.id, seen.machine.name.to_string()))
         .collect();
+    let unlinked: BTreeSet<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
+        .map(|link| link.machine)
+        .collect();
     let listing = if decided.recv().unwrap_or(false) {
         let live = runtime
             .block_on(client.live_services_from(&machines, EnvironmentValues::Redacted))
@@ -1401,6 +1408,10 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
                 .collect(),
             docker_down: (live.failures.iter())
                 .filter(|failure| failure.error.is_docker_down())
+                .map(|failure| failure.machine_id)
+                .collect(),
+            daemon_silent: (live.failures.iter())
+                .filter(|failure| failure.error.undialed() && !unlinked.contains(&failure.machine_id))
                 .map(|failure| failure.machine_id)
                 .collect(),
             containers: (live.successes.into_iter())
