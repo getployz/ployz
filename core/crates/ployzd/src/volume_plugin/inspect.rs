@@ -206,7 +206,7 @@ impl VolumeStorage {
         Ok(self.snapshots(dataset).await?.into_iter().next())
     }
 
-    async fn slot_id(&self, parent: &str) -> Result<SlotId> {
+    pub(super) async fn slot_id(&self, parent: &str) -> Result<SlotId> {
         let value = self.property(parent, "guid").await?.unwrap_or_default();
         value.parse().map(SlotId::new).map_err(|error| {
             PluginError::from(format!(

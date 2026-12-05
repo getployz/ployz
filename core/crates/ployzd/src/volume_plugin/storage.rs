@@ -482,7 +482,16 @@ impl VolumeStorage {
             args.push("-r");
         }
         args.push(dataset);
-        checked_command(&self.zfs, &args).await.map(drop)
+        match checked_command(&self.zfs, &args).await {
+            Err(error) if recursive => {
+                self.release_mirror_holds(dataset).await?;
+                checked_command(&self.zfs, &args)
+                    .await
+                    .map(drop)
+                    .map_err(|_| error)
+            }
+            destroyed => destroyed.map(drop),
+        }
     }
 
     /// Like [`Self::zfs`], under [`Exit::Listing`].

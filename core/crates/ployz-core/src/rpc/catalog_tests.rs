@@ -359,6 +359,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "MirrorVolume",
+        "mirror_volume",
+        "ployz.volume.mirror.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "ClosePreview",
         "close_preview",
         "ployz.preview.close.v1",
