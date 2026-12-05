@@ -528,6 +528,12 @@ impl PoolStorage {
         }
     }
 
+    /// Whether this Machine has held a Pool whose disk is gone: no backing file, yet a
+    /// device marker or the Volume mount root says a Pool was here.
+    pub(super) fn disk_missing(&self) -> Result<bool> {
+        Ok(!path_exists(self.backing(), "Machine Pool backing file")? && self.has_held_a_pool()?)
+    }
+
     fn has_device_pool(&self) -> Result<bool> {
         path_exists(self.files.marker(), "device Machine Pool marker")
     }

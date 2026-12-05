@@ -3253,6 +3253,7 @@ fn storage_eligibility_warnings(
         .map(|machine| DeployWarning::StorageObservationUnknown {
             machine_id: machine.machine.id,
             machine_name: Some(machine.machine.name.clone()),
+            pool_missing: snapshot.pool_missing(machine.machine.id),
         })
         .collect()
 }

@@ -843,6 +843,7 @@ fn a_volume_with_a_writer_deploys_beside_a_missing_pool_and_warns_about_it() {
     let warning = ployz_core::DeployWarning::StorageObservationUnknown {
         machine_id: machine_id('2'),
         machine_name: Some(MachineName::parse("unknown").unwrap()),
+        pool_missing: true,
     };
     assert!(preview.warnings.contains(&warning));
     assert_eq!(
@@ -2479,6 +2480,39 @@ fn a_new_global_volume_is_not_created_while_a_pool_is_missing() {
     assert!(
         message.contains("The storage pool on second is missing"),
         "{message}"
+    );
+}
+
+#[test]
+fn a_global_redeploy_keeps_the_replica_on_a_server_whose_pool_is_missing() {
+    let mut old = requested(ServiceMode::Global);
+    add_named_volume(&mut old, "data");
+    make_provisioned(&mut old, "data", 1_073_741_824);
+    let mut new = old.clone();
+    new.container.image = "ghcr.io/getployz/api:2".into();
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    snapshot.containers = vec![
+        container('b', '1', &old, &service_id('a')),
+        container('c', '2', &old, &service_id('a')),
+    ];
+    pool_missing(&mut snapshot, '2');
+
+    let (preview, blocked) = blocked_beside_web(&[&new], &snapshot);
+
+    assert!(
+        blocked
+            .iter()
+            .any(|(_, message)| message.starts_with("The storage pool on second is missing")),
+        "{blocked:?}"
+    );
+    assert!(
+        !operations(&preview).iter().any(|operation| matches!(
+            operation,
+            DeployOperation::RemoveContainer { container_id: removed, .. }
+                if *removed == container_id('c')
+        )),
+        "{:?}",
+        operations(&preview)
     );
 }
 

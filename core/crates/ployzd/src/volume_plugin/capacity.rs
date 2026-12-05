@@ -116,7 +116,7 @@ impl VolumeStorage {
             let _pool_guard = storage.pool.lock_mutation().await.map_err(unknown)?;
             let capacity = storage.capacity().await;
             if storage.pool.one_usable().await.map_err(unknown)?.is_none()
-                && storage.pool.has_held_a_pool().map_err(unknown)?
+                && storage.pool.disk_missing().map_err(unknown)?
             {
                 return Err(StorageCapacityError::PoolMissing.into_rpc_error());
             }
