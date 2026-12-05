@@ -57,7 +57,7 @@ impl LocalMachine {
         }
     }
 
-    /// The pass of `pass.number`, which `pass.run` holds here after its stop, to another
+    /// The pass of `pass.number`, held here with no copy started on it, to another
     /// Server whose Volumes start at the points `pass.volumes` names. Unless the pass goes
     /// back to a Server that still holds them, each point is this Server's own newest one
     /// of the Volume it replaces, so the successor starts from every write made here. The
@@ -102,9 +102,9 @@ impl LocalMachine {
                 return Err(refused(format!("the Baton couldn't pass: {refusal:?}")));
             }
         };
-        if (!back && passing.held.owner != pass.run) || !passing.held.started.is_empty() {
+        if !passing.held.started.is_empty() {
             return Err(refused(format!(
-                "Baton number {} isn't stopped for this run; deploy again",
+                "Baton number {} still has a copy started on it; deploy again",
                 pass.number.0
             )));
         }
