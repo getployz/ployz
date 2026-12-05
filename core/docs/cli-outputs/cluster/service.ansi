@@ -23,6 +23,7 @@ web       web           image    -
 [2mstopSignal[0m             Auto (default)
 [2mtemplate[0m               - (default)
 [2mupdateOrder[0m            Automatic (default)
+[2mautoDeploy[0m             false (default)
 [2menv.GREETING[0m           "hello"
 [2menv.GREETING.exported[0m  false (default)
 [2mdomains[0m                -
@@ -34,17 +35,17 @@ web       web           image    -
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
-  "lineage": "08689560-8767-4dea-bb0c-fc80b63c084f",
+  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "08689560-8767-4dea-bb0c-fc80b63c084f:node",
+  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
   "settings": [
     {
       "apply": "staged",
@@ -143,10 +144,16 @@ web       web           image    -
       "value": null
     },
     {
+      "apply": "immediate",
+      "default": false,
+      "path": "web.autoDeploy",
+      "value": false
+    },
+    {
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "08689560-8767-4dea-bb0c-fc80b63c084f:variables.GREETING",
+      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
       "value": "hello"
     },
     {
@@ -159,6 +166,7 @@ web       web           image    -
   "source": "image",
   "template": null,
   "values": {
+    "autoDeploy": false,
     "env": {
       "GREETING": "hello"
     },

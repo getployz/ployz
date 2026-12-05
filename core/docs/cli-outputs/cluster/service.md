@@ -40,6 +40,7 @@ stopGracePeriod = 30 (default)
 stopSignal = Auto (default)
 template = - (default)
 updateOrder = Automatic (default)
+autoDeploy = false (default)
 env.GREETING = "hello"
 env.GREETING.exported = false (default)
 domains = -
@@ -60,17 +61,17 @@ stdout:
   "changes": [],
   "domains": [],
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 10
   },
-  "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
-  "lineage": "08689560-8767-4dea-bb0c-fc80b63c084f",
+  "id": "8b4343a1-39ee-459f-af24-09629169a2ac",
+  "lineage": "8b4343a1-39ee-459f-af24-09629169a2ac",
   "name": "web",
   "private_dns": "web",
   "rollout": null,
-  "row": "08689560-8767-4dea-bb0c-fc80b63c084f:node",
+  "row": "8b4343a1-39ee-459f-af24-09629169a2ac:node",
   "settings": [
     {
       "apply": "staged",
@@ -169,10 +170,16 @@ stdout:
       "value": null
     },
     {
+      "apply": "immediate",
+      "default": false,
+      "path": "web.autoDeploy",
+      "value": false
+    },
+    {
       "apply": "staged",
       "default": null,
       "path": "web.env.GREETING",
-      "row": "08689560-8767-4dea-bb0c-fc80b63c084f:variables.GREETING",
+      "row": "8b4343a1-39ee-459f-af24-09629169a2ac:variables.GREETING",
       "value": "hello"
     },
     {
@@ -185,6 +192,7 @@ stdout:
   "source": "image",
   "template": null,
   "values": {
+    "autoDeploy": false,
     "env": {
       "GREETING": "hello"
     },
@@ -208,7 +216,7 @@ $ ployz service stop api
 
 stdout:
 ```
-Stopped shop-production/api on beta.
+Stopped shop-production/api on gamma.
 ```
 
 ### service start
@@ -220,7 +228,7 @@ $ ployz service start api
 
 stdout:
 ```
-Started shop-production/api on beta.
+Started shop-production/api on gamma.
 ```
 
 ### service restart
@@ -232,8 +240,8 @@ $ ployz service restart web
 
 stdout:
 ```
-Restarted shop-production/web on gamma.
 Restarted shop-production/web on alpha.
+Restarted shop-production/web on beta.
 ```
 
 ### service restart --json
@@ -250,14 +258,14 @@ stdout:
   "containers": [
     {
       "action": "restart",
-      "container_id": "c332a3bb4f60473964d014c6c7bc9463ee98d9ac51da9b2857347fc73957587c",
-      "machine_id": "948c356514904d9586900376f48a4bda",
+      "container_id": "5e74cad829a75071b1ff813a67fcfafeac7a42c44d1e52a7ee4b6d88587e821c",
+      "machine_id": "a5c34610152840faa932bd5a5878ddb4",
       "service": "shop-production/api"
     }
   ],
   "failures": [],
   "notes": [
-    "Restarted shop-production/api on beta."
+    "Restarted shop-production/api on gamma."
   ],
   "omitted": [],
   "untouched": []
@@ -285,7 +293,7 @@ $ ployz service port-forward web 0:80
 
 stdout:
 ```
-Forwarding 127.0.0.1:43855 to shop-production/web (web-c23794f27a30) port 80.
+Forwarding 127.0.0.1:45525 to shop-production/web (web-3b18a8ccf20d) port 80.
 ```
 
 stderr:
@@ -298,7 +306,7 @@ Ctrl-C stops it.
 
 stdout:
 ```
-{"container":"3b1eeb646e45b6068ed94416e90e11f77a0564939b2c7615f701205f47b49a2b","local":"127.0.0.1:46397","remote":"10.210.2.4:80","service":"shop-production/web"}
+{"container":"b41ee576a7778eda00ba91ad630af3f3e3bd9d92c28b100d349a04b4537be9be","local":"127.0.0.1:41949","remote":"10.210.1.4:80","service":"shop-production/web"}
 ```
 
 stderr:
