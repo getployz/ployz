@@ -856,6 +856,112 @@ impl Client {
         switched.map_err(call_to_napi)
     }
 
+    /// Where each of `volumes` lives, exactly as `ployz volume ls --json` says it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volumes` is not a
+    /// `PlacesQuery` list, the session is closed, or the Cluster's rows can't be read.
+    #[napi(ts_return_type = "Promise<Places[]>")]
+    pub async fn volume_places(
+        &self,
+        #[napi(ts_arg_type = "readonly PlacesQuery[]")] volumes: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let volumes: Vec<sdk::PlacesQuery> = from_js(volumes).map_err(invalid_argument)?;
+        let places = self
+            .inner
+            .volume_places(volumes)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&places)
+    }
+
+    /// Start a Mirror of `volume` on the Server named `to`; its first copy goes on in the
+    /// background.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or a Server refuses.
+    #[napi(ts_return_type = "Promise<MirrorAdded>")]
+    pub async fn add_mirror(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+        to: String,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let added = self
+            .inner
+            .add_mirror(volume, &to)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&added)
+    }
+
+    /// Stop the Mirror of `volume` on the Server named `server`; its copy goes to that
+    /// Server's Trash.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<MirrorRemoved>")]
+    pub async fn remove_mirror(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+        server: String,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let removed = self
+            .inner
+            .remove_mirror(volume, &server)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&removed)
+    }
+
+    /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `SnapshotVolumeRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<VolumeSnapshotTaken>")]
+    pub async fn snapshot_volume(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "SnapshotVolumeRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let taken = self
+            .inner
+            .snapshot_volume(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&taken)
+    }
+
+    /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `docker_volume` is not a Docker
+    /// Volume name, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<VolumeSnapshots>")]
+    pub async fn list_snapshots(
+        &self,
+        machine: String,
+        docker_volume: String,
+    ) -> Result<serde_json::Value> {
+        let name = ployz_core::DockerVolumeName::parse(&docker_volume).map_err(invalid_argument)?;
+        let listed = self
+            .inner
+            .list_snapshots(&machine, name)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&listed)
+    }
+
     /// Every copy of every Volume on the session's Servers, by role (`CopyObservation`),
     /// read over this session rather than a dial of its own. Servers that don't answer
     /// are named, never assumed empty.
