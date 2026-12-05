@@ -429,10 +429,6 @@ fn new_key(kind: GrantKind, key: SigningPublicKey, wanted: &Wanted) -> Box<NewKe
     })
 }
 
-/// This computer's Device, which alone signs a key change here. A CI or agent key in
-/// `PLOYZ_KEY` never makes or changes keys.
-/// Refuse a coding agent or the agent login before anything is read: only a person makes
-/// keys, so nothing asks one.
 fn person_makes_keys() -> Result<(), Error> {
     if !ui::unattended() {
         return Ok(());
@@ -443,6 +439,8 @@ fn person_makes_keys() -> Result<(), Error> {
     ))
 }
 
+/// This computer's Device, which alone signs a key change here. A CI or agent key in
+/// `PLOYZ_KEY` never makes or changes keys.
 fn own_signing(leaf: &ArgMatches) -> Result<DeviceSigning, Error> {
     if std::env::var_os(crate::env::KEY).is_some() {
         return Err(Error::usage(

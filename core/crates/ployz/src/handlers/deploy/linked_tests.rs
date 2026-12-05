@@ -256,15 +256,14 @@ fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
         "{json}"
     );
     assert_eq!(
-        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
-            .unwrap()
-            .map(|deployment| deployment.id),
+        match awaited(&crate::ui::Follow::granted(), &store, PROPOSAL).unwrap() {
+            Awaited::Deployment(deployment) => Some(deployment.id),
+            Awaited::Approved => None,
+        },
         Some(id)
     );
 }
 
-/// A removal an agent asked for stops at its link as a deploy does, naming the command
-/// that waits on it, and that command ends once a person approves it: Cloud runs the rest.
 #[test]
 fn a_held_removal_names_approval_wait_which_ends_once_approved() {
     let reads = AtomicUsize::new(0);
@@ -284,9 +283,8 @@ fn a_held_removal_names_approval_wait_which_ends_once_approved() {
         }
         other => panic!("unexpected {other}"),
     });
-    let StoreCallError::Stopped(failure) = held(link_answer(&cloud), |id| {
-        format!("ployz approval wait {id}")
-    }) else {
+    let matches = deploy_matches();
+    let StoreCallError::Stopped(failure) = held(link_answer(&cloud), &matches) else {
         panic!("the link came back as it came");
     };
     assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
@@ -301,18 +299,16 @@ fn a_held_removal_names_approval_wait_which_ends_once_approved() {
         Some(&json!(PROPOSAL)),
         "{json}"
     );
-    let other = held(unavailable(), |_| unreachable!("no link to wait on"));
+    let other = held(unavailable(), &matches);
     assert!(
         matches!(other, StoreCallError::Refused(refused) if refused.code == RpcErrorCode::Unavailable)
     );
 
-    let matches = deploy_matches();
     let store = cloud_store(&cloud, &matches);
-    assert!(
-        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
-            .unwrap()
-            .is_none()
-    );
+    assert!(matches!(
+        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL).unwrap(),
+        Awaited::Approved
+    ));
 }
 
 fn unavailable() -> StoreCallError {

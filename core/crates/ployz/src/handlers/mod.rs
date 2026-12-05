@@ -157,8 +157,6 @@ fn answers_in_json(matches: &ArgMatches) -> bool {
     }
 }
 
-/// Removals whose `--yes` from the agent login only confirms what goes: Ployz Cloud's
-/// settings decide whether a person approves it by link as well.
 const CLOUD_ASKS_FOR_REMOVALS: &[&str] = &["server rm", "server forget", "env rm", "project rm"];
 
 /// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person

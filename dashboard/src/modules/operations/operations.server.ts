@@ -14,7 +14,7 @@ import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
 import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
-import { OPERATIONS, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
+import { OPERATIONS, type OperationTool, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
@@ -44,7 +44,6 @@ const lossVersion = (effects: readonly DestructiveEffect[]) =>
 
 const deletedVolumes = (asked: Pick<OperationAsked, "effects">) => asked.effects.filter(({ kind }) => kind === "deletes_volume");
 
-/** The loss that covers every Volume `asked` deletes, as an agent's call accepts it; null when it deletes none. */
 const coveringLoss = (asked: Pick<OperationAsked, "effects">): AcceptedLoss | null => {
   const effects = deletedVolumes(asked);
   if (effects.length === 0) return null;
@@ -175,6 +174,11 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
   });
 
+const removalActOf = (tool: OperationTool, forget: boolean, server: ServerRef, plan: Pick<OperationAsked, "effects">): NonNullable<OperationCall["act"]> => ({
+  digest: bodyDigest(tool, { server }),
+  action: forget ? { action: "forget_server", server } : { action: "remove_server", server, loss: coveringLoss(plan) },
+});
+
 /**
  * Takes Server `machineId` out of the Cluster and revokes its keys. The Volumes only it holds are lost: the caller
  * `confirmed` each of them, or, with `null` (a Forget), confirmed forgetting the Server, as the dashboard's dialog
@@ -197,12 +201,7 @@ export const removeServer = (
     }
     const plan = yield* planRemove(organizationId, machineId, confirmed);
     if (plan === null) return null;
-    // An agent's `ployz server rm` or `forget` is held as the act its agent tool sends, so a person's yes runs it the same way.
-    const server = { machine: machineId, name: serverName || plan.name };
-    const act = call.act ?? (kindOf(caller) === "agent" ? {
-      digest: bodyDigest(tool, { server }),
-      action: forget ? { action: "forget_server" as const, server } : { action: "remove_server" as const, server, loss: coveringLoss(plan) },
-    } : undefined);
+    const act = call.act ?? (kindOf(caller) === "agent" ? removalActOf(tool, forget, { machine: machineId, name: serverName || plan.name }, plan) : undefined);
     return yield* admitOperation(organizationId, request, Effect.gen(function* () {
       const gated = yield* gate(caller, { ...call, act }, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
       if (!gated.ok) return refused(gated.refusal);

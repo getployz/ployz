@@ -225,15 +225,13 @@ pub(super) fn approval_wait_command(command: Command) -> Command {
         )
 }
 
-/// `approval wait ID`: follow a request that printed its approval link: a deploy to the end
-/// deploy itself would have reached, anything else until someone approves it.
 pub(super) fn approval_wait(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store(root)?;
     let proposal = required(matches, "id")?;
     match linked::awaited(&out, &store, &proposal).map_err(|error| store.fail(error))? {
-        Some(admitted) => ship(matches, &store, &admitted, None, out),
-        None => out.answer().reply(
+        linked::Awaited::Deployment(admitted) => ship(matches, &store, &admitted, None, out),
+        linked::Awaited::Approved => out.answer().reply(
             &serde_json::json!({ "approval": { "id": proposal, "status": "approved" } }),
             || ui::note("Approved. Ployz Cloud runs it."),
         ),

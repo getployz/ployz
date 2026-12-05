@@ -436,11 +436,7 @@ fn start(
             }
         })
     })
-    .map_err(|error| {
-        crate::handlers::deploy::linked::held(error, |id| {
-            crate::handlers::store::then_run(leaf_matches(root), &["approval", "wait", id]).line()
-        })
-    })?;
+    .map_err(|error| crate::handlers::deploy::linked::held(error, leaf_matches(root)))?;
     Ok(match started {
         Ok(id) => Started::Run(Some(id)),
         Err(refused) => Started::CloudHasNone(refused),

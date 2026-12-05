@@ -2,8 +2,7 @@
 //! proposal and the link where someone approves it; with a person there, or under
 //! `--approve link` in any output mode, the deploy follows that proposal until it becomes its
 //! Deployment, is denied, or [`WAIT`] runs out. The proposal outlives the wait, and
-//! `ployz approval wait` follows it again. Cloud holds any other call an agent makes that
-//! needs a person the same way, and `ployz approval wait` waits for its decision.
+//! `ployz approval wait` follows it again.
 
 use std::time::Duration;
 
@@ -86,7 +85,9 @@ impl Linked {
             (Stand::Admitted(deployment), _) => Ok(*deployment),
             (Stand::Denied(reason), _) => Err(StoreCallError::Stopped(denied(reason))),
             // A person said yes: what's left is Cloud starting it, not anyone's approval.
-            (Stand::Approved | Stand::Ran, None) => Err(self.not_yet(Error::conflict(left))),
+            (Stand::Approved | Stand::ApprovedWithoutDeployment, None) => {
+                Err(self.not_yet(Error::conflict(left)))
+            }
             (_, None) => Err(self.not_yet(unapproved(left))),
             (_, Some(error)) => Err(self.not_yet(Error::from(error).context(left))),
         }
@@ -95,7 +96,7 @@ impl Linked {
     /// Where a deploy the wait left behind stands, and its link.
     fn left(&self, last: &Stand) -> String {
         match last {
-            Stand::Approved | Stand::Ran => {
+            Stand::Approved | Stand::ApprovedWithoutDeployment => {
                 format!("Approved at {}, but not started yet.", self.url)
             }
             Stand::Waiting | Stand::Denied(_) | Stand::Admitted(_) => format!(
@@ -122,8 +123,7 @@ enum Stand {
     Approved,
     Denied(Option<String>),
     Admitted(Box<DeploymentSummary>),
-    /// Approved, for a proposal that admits no Deployment: Cloud runs what it holds.
-    Ran,
+    ApprovedWithoutDeployment,
 }
 
 impl Stand {
@@ -137,22 +137,25 @@ pub(super) fn links(refused: &StoreCallError) -> bool {
     Linked::of(refused).is_some()
 }
 
-/// `refused` as this command's failure when Cloud held the call for a person's approval:
-/// Cloud's words, the link, and `wait`, the command line that waits on it, given the
-/// proposal's ID. Any other error comes back as it came.
 pub(in crate::handlers) fn held(
     refused: StoreCallError,
-    wait: impl FnOnce(&str) -> String,
+    matches: &clap::ArgMatches,
 ) -> StoreCallError {
     let Some(mut linked) = Linked::of(&refused) else {
         return refused;
     };
     match refused {
         StoreCallError::Refused(error) => {
-            linked.wait = Some(wait(&linked.proposal_id));
+            linked.wait = Some(
+                crate::handlers::store::then_run(
+                    matches,
+                    &["approval", "wait", &linked.proposal_id],
+                )
+                .line(),
+            );
             linked.not_yet(unapproved(error.message))
         }
-        other => other,
+        other @ (StoreCallError::Cloud(_) | StoreCallError::Stopped(_)) => other,
     }
 }
 
@@ -224,14 +227,16 @@ async fn passkeyless(credential: &Credential) -> bool {
         .is_ok_and(|account| account.passkeys.is_empty())
 }
 
-/// `ployz approval wait`: the Deployment the proposal `proposal` asked for, once someone
-/// approves it, for a deploy that printed its link and didn't wait; `None` once someone
-/// approves a proposal that admits no Deployment, which Cloud then runs.
+pub(super) enum Awaited {
+    Deployment(Box<DeploymentSummary>),
+    Approved,
+}
+
 pub(super) fn awaited(
     out: &crate::ui::Follow,
     store: &Store,
     proposal: &str,
-) -> Result<Option<DeploymentSummary>, StoreCallError> {
+) -> Result<Awaited, StoreCallError> {
     #[derive(Deserialize)]
     struct Read {
         proposal: Asked,
@@ -261,15 +266,14 @@ pub(super) fn awaited(
     }
     .followed_by(store);
     let Some(id) = read.proposal.deployment_id else {
-        return decided(out, (runtime, credential), &linked).map(|()| None);
+        return decided(out, (runtime, credential), &linked).map(|()| Awaited::Approved);
     };
     let id =
         DeploymentId::parse(id).map_err(|error| StoreCallError::Stopped(Error::from(error)))?;
-    followed(out, (runtime, credential), &linked, &id).map(Some)
+    followed(out, (runtime, credential), &linked, &id)
+        .map(|deployment| Awaited::Deployment(Box::new(deployment)))
 }
 
-/// Wait until someone decides `linked`, a proposal that admits no Deployment, or [`WAIT`]
-/// runs out. Once approved, Cloud runs what it holds.
 fn decided(
     out: &crate::ui::Follow,
     (runtime, credential): (&tokio::runtime::Runtime, &Credential),
@@ -329,7 +333,7 @@ fn decided(
                 Some(error) => Error::from(error).context(waiting()),
             }))
         }
-        (Stand::Ran, _) => {
+        (Stand::ApprovedWithoutDeployment, _) => {
             linked.event(out, "approved", json!({}));
             Ok(())
         }
@@ -367,7 +371,7 @@ fn followed(
         }
     });
     let state = match (&last, &ended) {
-        (Stand::Admitted(_) | Stand::Approved | Stand::Ran, _) => "approved",
+        (Stand::Admitted(_) | Stand::Approved | Stand::ApprovedWithoutDeployment, _) => "approved",
         (Stand::Denied(_), _) => "denied",
         (Stand::Waiting, Some(None)) => "timed_out",
         (Stand::Waiting, _) => "stopped",
@@ -381,7 +385,7 @@ fn followed(
         | Stand::Approved
         | Stand::Denied(None)
         | Stand::Admitted(_)
-        | Stand::Ran => json!({}),
+        | Stand::ApprovedWithoutDeployment => json!({}),
     };
     linked.event(out, state, fields);
     match ended {
@@ -504,7 +508,7 @@ async fn stand(
         Status::Waiting => Stand::Waiting,
         Status::Denied => Stand::Denied(read.proposal.reason),
         Status::Approved if id.is_some() => Stand::Approved,
-        Status::Approved => Stand::Ran,
+        Status::Approved => Stand::ApprovedWithoutDeployment,
     })
 }
 

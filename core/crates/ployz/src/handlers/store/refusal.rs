@@ -37,9 +37,7 @@ impl Store<'_> {
             },
             || next(self.matches, &["link", "--project", "PROJECT"]),
         );
-        let error = super::super::deploy::linked::held(error, |id| {
-            self.then(&["approval", "wait", id]).line()
-        });
+        let error = super::super::deploy::linked::held(error, self.matches);
         Error::from(error).hint(hint)
     }
 
@@ -140,8 +138,6 @@ pub(super) fn accepted_names(confirmation: &Confirmation) -> Vec<String> {
     }
 }
 
-/// `words`, run with the Ployz config, connection and context of the command line
-/// `matches` parsed, and the `--why` an agent must give again.
 pub(crate) fn then_run(matches: &ArgMatches, words: &[&str]) -> Rerun {
     let then = Rerun::then(matches, words);
     match matches.get_one::<String>("why") {
