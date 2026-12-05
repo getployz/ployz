@@ -205,6 +205,9 @@ pub struct ReadonlyRequest {
 pub struct TakenSnapshot {
     pub taken: Option<SnapshotGuid>,
     pub newest: Option<SnapshotGuid>,
+    /// The first kept point the root was not written after since, if any.
+    #[serde(default)]
+    pub unwritten: Option<SnapshotGuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
