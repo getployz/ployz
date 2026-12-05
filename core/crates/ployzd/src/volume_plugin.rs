@@ -33,8 +33,8 @@ mod marks;
 mod mirror;
 mod origin;
 mod pool;
+mod readonly;
 mod removal;
-mod rollback;
 mod seed;
 mod send_point;
 mod size;
@@ -52,7 +52,7 @@ use crate::{
         CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, MIRROR_HOLD_ROUTE,
         MIRROR_HOLDS_ROUTE, MIRROR_LAND_ROUTE, MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE,
         MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE, READONLY_ROUTE,
-        ROLLBACK_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE,
+        SEND_POINT_ROUTE, SNAPSHOT_LIST_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE,
         SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE,
         STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE,
         TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE,
@@ -188,8 +188,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SEND_POINT_ROUTE), post(send_point::send_point))
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(SNAPSHOT_LIST_ROUTE), post(snapshots::list))
-        .route(&at(ROLLBACK_ROUTE), post(rollback::rollback))
-        .route(&at(READONLY_ROUTE), post(rollback::readonly))
+        .route(&at(READONLY_ROUTE), post(readonly::readonly))
         .route(&at(MIRROR_START_ROUTE), post(mirror::start))
         .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
         .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))

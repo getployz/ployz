@@ -352,10 +352,6 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: only a deploy's runner hands a Baton, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
-        "ployz.volume.rollback.v1",
-        "refused legibly: names the Server, the snapshot it lacks or what still runs on the Volume",
-    ),
-    (
         "ployz.volume.snapshot.list.v1",
         "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
     ),

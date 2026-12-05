@@ -566,9 +566,6 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::MIRROR_VOLUME_CAPABILITY, _) => unary::<op::MirrorVolume>(json!({
             "name": "app_data", "ask": {"kind": "list"},
         })),
-        (ployz_core::ROLLBACK_VOLUME_CAPABILITY, _) => unary::<op::RollbackVolume>(json!({
-            "name": "app_data", "snapshot": "manual-r1",
-        })),
         (ployz_core::SNAPSHOT_VOLUME_CAPABILITY, _) => unary::<op::SnapshotVolume>(json!({
             "name": "app_data", "ask": {"kind": "manual", "request": "r1"},
         })),
