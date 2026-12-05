@@ -7122,7 +7122,7 @@ fn a_missing_image_reads_as_one_sentence_at_the_pull_step() {
 }
 
 #[test]
-fn a_full_disk_names_itself_at_the_pull_step_and_keeps_dockers_error() {
+fn a_full_disk_names_itself_and_says_to_free_space_and_keeps_dockers_error() {
     let docker = "Docker stream error: failed to extract layer: failed to Lchown \"/var/lib/containerd/tmpmounts/m/usr/share/locale/zh_CN/LC_MESSAGES/shadow.mo\" for UID 0, GID 0: no such file or directory";
     let pull = json!({"type": "failed", "error": {
         "type": "machine", "action": "PullImage",
@@ -7145,10 +7145,10 @@ fn a_full_disk_names_itself_at_the_pull_step_and_keeps_dockers_error() {
     // The row is one Server's, so it names that Server.
     assert_eq!(
         reason,
-        "Server alpha's disk is full: 48 MB free under /var/lib/docker"
+        "Server alpha's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
     );
     assert_eq!(cause, vec![docker.to_owned()]);
-    assert_eq!(step, Some(FailedAt::Pull));
+    assert_eq!(step, Some(FailedAt::DiskFull));
 }
 
 /// Several Servers ran the deploy and one filled up: the reason says which.
@@ -7197,7 +7197,9 @@ fn a_full_disk_names_the_server_that_ran_out() {
     };
     assert_eq!(
         reason.as_deref(),
-        Some("Server machine-3's disk is full: 0 MB free under /var/lib/containerd")
+        Some(
+            "Server machine-3's disk is full: 0 MB free under /var/lib/containerd. Free space there, then deploy again"
+        )
     );
 }
 

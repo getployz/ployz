@@ -478,8 +478,10 @@ Containers already running keep starting, stopping and restarting after the upgr
 deploy of a service that ran unsigned asks for a signature, even one that only scales it down.
 Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
 
-A container from a release that kept no record of who approved it won't start again, and a start
-says `This container was made before this server's upgrade ...`. Deploy that service again.
+A container from a release that kept no record of who approved it starts again only over its own
+server's SSH, or from a deploy an approved device signed. A start through any other server says
+`This container was made before this server's upgrade ...`. Run it again with
+`--connect ssh://root@<that server>`, or deploy that service again from an approved device.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones
@@ -496,7 +498,9 @@ ployz deploy --connect ssh://root@<server>
 ```
 
 It asks `Use the data marked above?` for each of those volumes, then `Approve …?`. Answer `y` to
-both. That signed deploy is the version later deploys compare with, so afterwards:
+both. It asks `Approve …?` only on an approved device. If your computer isn't one, approve it first
+with `ployz device approve --this-device --connect ssh://root@<server>`, or the servers you didn't
+connect to refuse the deploy. That signed deploy is the version later deploys compare with, so afterwards:
 
 - Deploys from CI with a key work through Ployz Cloud.
 - **Deploy** in the dashboard works.
@@ -558,10 +562,18 @@ that needs your passkey. Deploy that service from the dashboard, then switch aga
 A server refuses a container from any deploy nothing signed:
 
 ```
-Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.
+Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST.
 ```
 
-The deployment page shows why, and what already runs keeps running. That covers an organization
+The deployment page shows why, and what already runs keeps running. A service with a volume stops
+its old container before it starts the new one, so the deploy asks each server first whether it
+would take the new container. A server that would refuse it keeps the old one running, and no
+other server in that step stops its copy either.
+
+`ployz deploy --connect ssh://root@HOST` from a computer with no approved device signs nothing.
+The server you connect to runs what it deploys, but every other server refuses it. Approve this
+computer once with `ployz device approve --this-device --connect ssh://root@HOST`, which reaches
+every server, then deploy again. That covers an organization
 token, a restore, a first deploy to a new server, and a redeploy or rollback of a
 deployment nobody signed, from its page or by [the agent](../account/agent-sidebar.md). Deploy
 from the dashboard, run `ployz deploy` on an approved device, or push under an

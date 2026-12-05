@@ -174,6 +174,7 @@ pub(crate) trait CopyLifecycle: Session {
         machine_id: &MachineId,
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError>;
+    async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError>;
     async fn inspect_container(
         &self,
         machine_id: &MachineId,
@@ -466,6 +467,13 @@ impl CopyLifecycle for Client {
         want: ContainerWant,
     ) -> Result<EnsuredContainer, RpcError> {
         self.ensure_created(machine_id, want, None).await
+    }
+
+    async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError> {
+        self.check_container(machine_id, want, async |_: &ContainerWant| {
+            Carried::default()
+        })
+        .await
     }
 
     async fn inspect_container(
@@ -869,6 +877,17 @@ impl CopyLifecycle for Approved {
     ) -> Result<EnsuredContainer, RpcError> {
         self.client
             .ensure_created(machine_id, want, Some(&self.approvals))
+            .await
+    }
+
+    async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError> {
+        let approvals = &self.approvals;
+        self.client
+            .check_container(machine_id, want, async |want: &ContainerWant| {
+                let carried: std::pin::Pin<Box<dyn Future<Output = Carried> + Send + '_>> =
+                    Box::pin(approvals.carried(want));
+                carried.await
+            })
             .await
     }
 

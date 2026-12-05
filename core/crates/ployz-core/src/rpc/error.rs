@@ -287,6 +287,22 @@ impl RpcError {
         self.details.get("reason").and_then(Value::as_str) == Some(TARGET_UNANSWERED_REASON)
     }
 
+    /// A Server's answer to a call it couldn't serve because Docker isn't running on it.
+    #[must_use]
+    pub fn docker_down() -> Self {
+        Self::unavailable(format!(
+            "Docker isn't running on this Server. Start it there with {START_DOCKER}, then try again"
+        ))
+        .with_details(serde_json::json!({ "reason": DOCKER_UNAVAILABLE_REASON }))
+    }
+
+    /// Whether the Server answered that Docker isn't running on it.
+    #[must_use]
+    pub fn is_docker_down(&self) -> bool {
+        self.code == RpcErrorCode::Unavailable
+            && self.details.get("reason").and_then(Value::as_str) == Some(DOCKER_UNAVAILABLE_REASON)
+    }
+
     /// Whether an entry Machine's routing refused this call because it no longer lists
     /// `machine_id`, as after `ployz server rm`. A daemon from before the tag, or a
     /// Server's own not-found answer, is not.
@@ -376,12 +392,12 @@ const REGISTRY_REFUSALS: [&str; 3] = [
     "unauthorized: ",
 ];
 
-/// A pull failed while a disk it writes to had almost no free space.
+/// A write on a Server failed while the disk under it had almost no free space.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiskFull {
-    /// The directory on the full disk: the Docker root, or containerd's image store
-    /// when that is the fuller. The wire keeps the name it shipped with.
-    pub docker_root: String,
+    /// The directory on the full disk.
+    #[serde(rename = "docker_root")]
+    pub dir: String,
     pub free_bytes: u64,
 }
 
@@ -392,7 +408,7 @@ impl DiskFull {
         format!(
             "{server}'s disk is full: {} MB free under {}",
             self.free_bytes / 1_000_000,
-            self.docker_root
+            self.dir
         )
     }
 }
@@ -452,6 +468,14 @@ const TARGET_UNANSWERED_REASON: &str = "target_unanswered";
 /// Target it does not list, beside the `targets` it looked up. Read back by
 /// [`RpcError::server_unlisted`].
 pub const NO_SUCH_SERVER_REASON: &str = "no_such_server";
+
+/// The `reason` a Server gives a call it couldn't serve because Docker isn't running on
+/// it, as its Volume and image refusals name it. Read back by [`RpcError::is_docker_down`].
+pub const DOCKER_UNAVAILABLE_REASON: &str = "docker_unavailable";
+
+pub const START_DOCKER: &str = "sudo systemctl start docker";
+
+pub const START_PLOYZD: &str = "sudo systemctl start ployz.socket ployz";
 
 /// [`caused_status`] as `Unavailable`, marked [`TARGET_UNANSWERED_KEY`].
 #[cfg(not(target_arch = "wasm32"))]

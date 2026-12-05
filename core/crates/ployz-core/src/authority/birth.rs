@@ -66,13 +66,15 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, by name.
+    /// With the Servers that failed or didn't answer, then those whose Docker isn't
+    /// running, by name.
     #[error(
-        "no version you approved mounts it and no server lists a container using it{}. Start \
+        "no version you approved mounts it and no server lists a container using it{}{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0)
+        missing(.0),
+        stopped(.1)
     )]
-    Unused(Vec<String>),
+    Unused(Vec<String>, Vec<String>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -240,6 +242,7 @@ pub struct Held {
     containers: Vec<HeldContainer>,
     /// Each Server that failed or didn't answer, by name.
     unanswered: Vec<String>,
+    docker_down: Vec<String>,
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -274,6 +277,16 @@ impl Held {
         Self {
             containers,
             unanswered,
+            docker_down: Vec::new(),
+        }
+    }
+
+    /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
+    #[must_use]
+    pub fn with_docker_down(self, docker_down: Vec<String>) -> Self {
+        Self {
+            docker_down,
+            ..self
         }
     }
 
@@ -601,7 +614,8 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete = held.is_some_and(|held| held.unanswered.is_empty());
+        let complete =
+            held.is_some_and(|held| held.unanswered.is_empty() && held.docker_down.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -648,7 +662,10 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(held.unanswered.clone()))),
+                    (None, Some(held)) => Err(refused(Unvouched::Unused(
+                        held.unanswered.clone(),
+                        held.docker_down.clone(),
+                    ))),
                 };
             }
         }
@@ -806,7 +823,17 @@ fn witness(holder: &HeldContainer) -> Shown {
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered),
+        Some(held) => missing(&held.unanswered).and(stopped(&held.docker_down)),
+    }
+}
+
+fn stopped(names: &[String]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; Docker isn't running on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Start it there with ")
+            .and_text(crate::START_DOCKER),
     }
 }
 

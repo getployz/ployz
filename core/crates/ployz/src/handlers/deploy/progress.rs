@@ -890,6 +890,16 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
     let mut same_again = false;
     let mut bad_image = false;
     let mut primary_seen = false;
+    let mut full = std::collections::BTreeSet::new();
+    let disk_full_anywhere = (view.nodes.iter()).flat_map(|node| &node.rows).any(|row| {
+        matches!(
+            row.state,
+            RowState::Failed {
+                step: Some(FailedAt::DiskFull),
+                ..
+            }
+        )
+    });
     for node in &view.nodes {
         let DeployedNode::Service { name, .. } = &node.node else {
             continue;
@@ -946,8 +956,11 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
                     | FailedAt::Remove,
                 ) => logs = true,
                 // A pull whose answer was lost may have worked: nothing says the image is bad.
-                Some(FailedAt::Pull) => pulled |= !unanswered,
+                Some(FailedAt::Pull) => pulled |= !unanswered && !disk_full_anywhere,
                 Some(FailedAt::Build) => build_failed = true,
+                Some(FailedAt::DiskFull) => {
+                    full.insert(row.server.clone());
+                }
                 Some(FailedAt::Create | FailedAt::Volume | FailedAt::Unrecognized) => {}
                 None => logs |= log.is_some(),
             }
@@ -1007,6 +1020,11 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
         // An image it didn't build that won't pull fails again on any Server, whichever
         // failure the inspect hint above reads.
         bad_image |= pulled && !build_failed && built.is_none();
+    }
+    for server in &full {
+        hints.push(Hint::Next(
+            command(&["server", "show", server.as_str()]).line(),
+        ));
     }
     hints.extend(beside_volumes(view, &command));
     let mut failure = Failure::from(
@@ -2196,6 +2214,49 @@ mod tests {
                 "inspect: ployz get web.image --project shop --env production",
                 "undo: ployz history undo 1 --project shop --env production",
             ]
+        );
+    }
+
+    #[test]
+    fn a_full_disk_says_to_look_at_its_server_and_deploy_again_never_to_undo() {
+        let mut view = view();
+        for row in failed_rows(&mut view) {
+            *row = Some(FailedAt::DiskFull);
+        }
+        assert_eq!(
+            hints(&failure(&view, Again::Services(&[]), command)),
+            [
+                "next: ployz server show edge",
+                "retry: ployz deploy --project shop --env production",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_full_disk_beside_a_failed_pull_still_says_to_free_space_never_to_undo() {
+        let mut view = view();
+        for row in failed_rows(&mut view) {
+            *row = Some(FailedAt::Pull);
+        }
+        if let Some(row) = failed_rows(&mut view).next() {
+            *row = Some(FailedAt::DiskFull);
+        }
+        let hints = hints(&failure(&view, Again::Services(&[]), command));
+        assert!(
+            hints
+                .iter()
+                .all(|hint| !hint.contains("undo") && !hint.contains(".image")),
+            "{hints:?}"
+        );
+        assert!(
+            hints
+                .iter()
+                .any(|hint| hint.starts_with("next: ployz server show")),
+            "{hints:?}"
+        );
+        assert!(
+            hints.iter().any(|hint| hint.starts_with("retry:")),
+            "{hints:?}"
         );
     }
 

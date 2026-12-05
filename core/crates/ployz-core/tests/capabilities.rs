@@ -156,6 +156,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: `ployz metrics` names a Server whose daemon lacks it as not answering",
     ),
     (
+        "ployz.container.check.v1",
+        "refused legibly: a deploy asks each Server whether it admits a stop-first Service's new copy before it stops the old one, and an older daemon refuses the unknown call, so the step fails naming that Server and nothing stops",
+    ),
+    (
         "ployz.container.ensure-pinned.v1",
         "gated: a drain sends a tag spec only to a Server whose row doesn't lack it, and says to upgrade the rest; an unclaimed older daemon refuses it as unsupported, which the drain reports the same way, with nothing started",
     ),

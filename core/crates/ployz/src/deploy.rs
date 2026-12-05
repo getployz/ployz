@@ -560,6 +560,14 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
+    /// Whether `machine` answered a read of this snapshot that Docker isn't running on it.
+    pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
+        matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
+            || (self.container_failures.iter())
+                .chain(&self.volume_snapshot.machine_failures)
+                .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
+    }
+
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
@@ -1406,6 +1414,8 @@ pub enum Unread {
     /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
     /// holds.
     PoolMissing,
+    /// The Machine answered that Docker isn't running on it.
+    DockerDown,
 }
 
 impl Unread {
@@ -1417,6 +1427,10 @@ impl Unread {
             Self::PoolMissing => format!(
                 "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
                 reconnect_disk_advice(machine)
+            ),
+            Self::DockerDown => format!(
+                "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_DOCKER
             ),
         }
     }

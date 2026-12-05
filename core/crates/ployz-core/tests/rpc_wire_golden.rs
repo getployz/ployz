@@ -336,7 +336,7 @@ fn the_error_model_keeps_its_wire_text_and_retry_table() {
     );
 
     let full = DiskFull {
-        docker_root: "/var/lib/docker".into(),
+        dir: "/var/lib/docker".into(),
         free_bytes: 5_000_000,
     };
     assert_eq!(

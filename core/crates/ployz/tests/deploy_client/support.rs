@@ -1258,6 +1258,13 @@ impl FakeMachine for DeployService {
             .retain(|volume| volume.id.machine_id != machine_id || volume.id.name != remove.name);
         reply(ployz_core::VolumeRemoved {})
     }
+    async fn check_container(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::ContainerAdmitted {})
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
