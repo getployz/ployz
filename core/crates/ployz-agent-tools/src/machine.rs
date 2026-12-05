@@ -17,7 +17,7 @@ use super::ToolId;
 use super::cloud::Operation;
 use super::input::HasPlace;
 use super::published::PublishedCommand;
-use super::refusal::{Call, Refusal, ToolResult, Writes, from_store};
+use super::refusal::{Call, Refusal, ToolResult, Writes, asked_you, from_store};
 use super::schema::{self, FieldPath};
 use super::step::{
     Act, Action, Ask, AttemptId, BodyDigest, Fix, Gate, RequestKey, Step, Write, WriteSlot,
@@ -419,6 +419,7 @@ impl Cx<'_> {
         &mut self,
         action: Action,
         given: Option<RequestKey>,
+        approved: Option<String>,
         subject: Call,
     ) -> Result<Operation, Stop> {
         if self.is_local() {
@@ -434,6 +435,7 @@ impl Cx<'_> {
                 attempt: AttemptId::derive(&self.call.tool, &key),
                 digest: BodyDigest::of(&self.call.tool, &self.call.input),
                 action,
+                approved,
             };
             return self.next_step(slot.spend(Write::Act(act)), Kind::Write);
         };
@@ -629,6 +631,9 @@ pub(crate) fn store<Q: ployz_store::Ask>(query: &Q) -> Result<Ask, Stop> {
 /// A refused act: what it wrote, the run it met, and the read that shows the
 /// subject now.
 fn refused_act(error: RpcError, call: &Call, subject: Call) -> Stop {
+    if let Some(asked) = asked_you(&error, call) {
+        return asked.into();
+    }
     let writes = writes_of(&error);
     let kept = ["run", "move_to"].map(|key| (key, error.details.get(key).cloned()));
     let fix = error
