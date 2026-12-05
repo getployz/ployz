@@ -408,29 +408,26 @@ fn parse_enroll_token(raw: &str, from: &str) -> Result<CloudEnrollToken, Error> 
 }
 
 fn prompted_token(root: &ArgMatches) -> Result<CloudEnrollToken, Error> {
-    let way_on = TokenWayOn::of(root)?;
+    let refusal = UnaskedTokenRefusal::of(root)?;
     if leaf_matches(root).get_flag("yes") {
-        return Err(way_on.refusal("--yes asks nothing"));
+        return Err(refusal.because("--yes asks nothing"));
     }
     let token = crate::ui::secret(
         "Enrollment token",
-        |why| way_on.refusal(why),
+        |why| refusal.because(why),
         "Cancelled. Nothing was enrolled.",
     )?;
     parse_enroll_token(&token, "What you pasted")
 }
 
-/// Where a `server add` that can't ask for a token goes instead.
-enum TokenWayOn {
-    /// The selected context reaches its Cluster without Cloud.
+enum UnaskedTokenRefusal {
     Standalone(Rerun),
-    /// Adding a remote Server, signing in here mints the token.
     Login,
     /// On the Server itself, `sudo` drops an exported `PLOYZ_ENROLL_TOKEN`.
     TokenStdin,
 }
 
-impl TokenWayOn {
+impl UnaskedTokenRefusal {
     fn of(root: &ArgMatches) -> Result<Self, Error> {
         Ok(if context_has_connections(root)? {
             Self::Standalone(Rerun::again(root).switch("standalone"))
@@ -444,7 +441,7 @@ impl TokenWayOn {
         })
     }
 
-    fn refusal(&self, why: impl std::fmt::Display) -> Error {
+    fn because(&self, why: impl std::fmt::Display) -> Error {
         let next = match self {
             Self::Standalone(rerun) => {
                 return Error::usage(format!(
@@ -1225,7 +1222,7 @@ mod tests {
 
     #[test]
     fn a_missing_terminal_names_the_scripted_token_sources() {
-        let refusal = TokenWayOn::TokenStdin.refusal(crate::ui::Unasked::NoTerminal);
+        let refusal = UnaskedTokenRefusal::TokenStdin.because(crate::ui::Unasked::NoTerminal);
         let message = refusal.to_string();
         assert!(!message.contains("Not signed in"), "{message}");
         assert!(message.contains("--token-stdin"), "{message}");
@@ -1237,8 +1234,8 @@ mod tests {
                 .all(|hint| *hint != Hint::Next("ployz login".into()))
         );
         assert!(
-            TokenWayOn::Login
-                .refusal(crate::ui::Unasked::NoTerminal)
+            UnaskedTokenRefusal::Login
+                .because(crate::ui::Unasked::NoTerminal)
                 .hints()
                 .contains(&Hint::Next("ployz login".into()))
         );
@@ -1247,8 +1244,8 @@ mod tests {
     #[test]
     fn a_standalone_context_that_cannot_ask_names_standalone_not_login() {
         let root = add_matches(&["ployz", "server", "add", "root@host", "--yes"]);
-        let refusal = TokenWayOn::Standalone(Rerun::again(&root).switch("standalone"))
-            .refusal("--yes asks nothing");
+        let refusal = UnaskedTokenRefusal::Standalone(Rerun::again(&root).switch("standalone"))
+            .because("--yes asks nothing");
         let message = refusal.to_string();
         assert!(message.contains("--yes asks nothing"), "{message}");
         assert!(message.contains("Add --standalone"), "{message}");
