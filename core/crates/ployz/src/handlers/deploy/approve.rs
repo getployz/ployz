@@ -249,7 +249,7 @@ pub(in crate::handlers) fn sign(
     let _ = decide.send(mounts);
     let evidence = (evidence.join().ok().flatten())
         .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
-        .filter(|evidence| evidence.direct || decided.is_none());
+        .filter(|evidence| evidence.answers_for_itself || decided.is_none());
     if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
             "Couldn't reach your servers to compare volumes with the version you approved, \
@@ -1339,7 +1339,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     };
     Some(Evidence {
         entry: Member::of(details),
-        direct,
+        answers_for_itself,
         names,
         listing,
     })
