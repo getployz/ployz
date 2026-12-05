@@ -66,9 +66,9 @@ pub fn sending(name: &DockerVolumeName, peer: IpAddr) -> Option<Sending> {
         .copied()
 }
 
-struct Counted((String, IpAddr));
+struct SendProgressGuard((String, IpAddr));
 
-impl Counted {
+impl SendProgressGuard {
     fn start(name: &DockerVolumeName, peer: IpAddr, total: Option<u64>) -> Self {
         let key = (name.to_string(), peer.to_canonical());
         SENDS
@@ -89,7 +89,7 @@ impl Counted {
     }
 }
 
-impl Drop for Counted {
+impl Drop for SendProgressGuard {
     fn drop(&mut self) {
         SENDS
             .lock()
@@ -253,7 +253,7 @@ async fn send_stream(
         )));
     }
     let args = stream_args(programs, stream, &point.dataset).await?;
-    let counted = Counted::start(&stream.name, peer, estimate(programs, &args).await);
+    let counted = SendProgressGuard::start(&stream.name, peer, estimate(programs, &args).await);
     let mut child = Command::new(&programs.zfs)
         .arg("send")
         .args(&args)

@@ -26,6 +26,11 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(6);
 
 const ASK_CONNECT: Duration = Duration::from_secs(3);
 
+enum Pulled {
+    Mirror(VolumeMirror),
+    Gone,
+}
+
 static MIRRORING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn tag(slot: SlotId, to: &MachineId) -> String {
@@ -85,9 +90,11 @@ impl LocalMachine {
             }
             MirrorAsk::Pull { to, slot } => {
                 let _one = MIRRORING.lock().await;
-                let mirror = self.pull_mirror(&name, &to, slot).await?.ok_or_else(|| {
-                    refused(format!("{to} holds no Mirror of {name} under slot {slot}"))
-                })?;
+                let Pulled::Mirror(mirror) = self.pull_mirror(&name, &to, slot).await? else {
+                    return Err(refused(format!(
+                        "{to} holds no Mirror of {name} under slot {slot}"
+                    )));
+                };
                 Ok(VolumeMirrors::Mirrors {
                     mirrors: vec![mirror],
                     usage: None,
@@ -162,7 +169,7 @@ impl LocalMachine {
                     continue;
                 };
                 match self.pull_mirror(&hold.name, &to, slot).await {
-                    Ok(Some(mirror)) => {
+                    Ok(Pulled::Mirror(mirror)) => {
                         if let Some(failure) = &mirror.failure {
                             tracing::warn!(volume = %hold.name, %to, %failure, "a Mirror is lagging");
                         }
@@ -170,7 +177,7 @@ impl LocalMachine {
                             tracing::warn!(volume = %hold.name, %to, %why, "a Mirror's Server didn't answer");
                         }
                     }
-                    Ok(None) => {
+                    Ok(Pulled::Gone) => {
                         tracing::info!(volume = %hold.name, %to, %slot, "let go of a stopped Mirror's points");
                     }
                     Err(error) => {
@@ -186,12 +193,12 @@ impl LocalMachine {
         name: &DockerVolumeName,
         to: &MachineId,
         slot: SlotId,
-    ) -> Result<Option<VolumeMirror>, Error> {
+    ) -> Result<Pulled, Error> {
         let landed = match self.ask_mirror(to, name, slot, None).await {
-            Answer::Silent(why) => return Ok(Some(silent(to, slot, why))),
+            Answer::Silent(why) => return Ok(Pulled::Mirror(silent(to, slot, why))),
             Answer::Seen(MirrorSeen::Gone) => {
                 self.hold_mirror(name, slot, to, Vec::new()).await?;
-                return Ok(None);
+                return Ok(Pulled::Gone);
             }
             Answer::Seen(MirrorSeen::Here { newest, .. }) => newest,
         };
@@ -234,10 +241,10 @@ impl LocalMachine {
                 .await
         };
         let (newest, pulling, failure, size_bytes) = match seen {
-            Answer::Silent(why) => return Ok(Some(silent(to, slot, why))),
+            Answer::Silent(why) => return Ok(Pulled::Mirror(silent(to, slot, why))),
             Answer::Seen(MirrorSeen::Gone) => {
                 self.hold_mirror(name, slot, to, Vec::new()).await?;
-                return Ok(None);
+                return Ok(Pulled::Gone);
             }
             Answer::Seen(MirrorSeen::Here {
                 newest,
@@ -257,7 +264,7 @@ impl LocalMachine {
             Some(_) => self.copying(name, to).await,
             None => None,
         };
-        Ok(Some(VolumeMirror {
+        Ok(Pulled::Mirror(VolumeMirror {
             to: *to,
             slot,
             newest,
