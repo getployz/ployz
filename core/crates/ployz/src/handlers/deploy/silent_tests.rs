@@ -188,9 +188,16 @@ fn deploy_matches(args: &[&str]) -> clap::ArgMatches {
 /// `refused` as `ployz deploy` with `args` reports it.
 fn refusal(refused: Refused, args: &[&str]) -> crate::failure::Failure {
     let root = deploy_matches(args);
+    let environment = ployz_store::EnvironmentSummary {
+        id: ployz_store::EnvironmentId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+        project: ployz_store::ProjectName::parse("shop").unwrap(),
+        name: ployz_store::EnvironmentName::parse("production").unwrap(),
+        revision: ployz_store::Revision(1),
+    };
     refused.error(
         crate::handlers::leaf_matches(&root),
         crate::cli::Rerun::again(&root),
+        Some(&environment),
     )
 }
 
@@ -537,7 +544,6 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
         Refused::Pending {
             node: "api".to_owned(),
             field: Some("api.startCommand".to_owned()),
-            service: Some(ServiceName::parse("api").unwrap()),
         }
     );
     let error = refusal(refused, &["--yes", "--image", "web=nginx:2"]);
@@ -545,26 +551,77 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
     assert!(
         error.hints().iter().any(|hint| matches!(
             hint,
-            Hint::Next(next) if next == "ployz deploy api"
+            Hint::Next(next)
+                if next == "ployz discard api.startCommand --project shop --env production"
         )),
         "{:?}",
         error.hints()
     );
 }
 
-/// A named Service's other staged change ships beside its image as surely as another
-/// Service's, so the deploy stops on it before reading any parent.
 #[test]
-fn a_staged_change_in_the_named_service_beyond_its_image_refuses() {
-    let changes = staged_by_store(&[("web.image", json!("nginx:2")), ("web.replicas", json!(3))]);
+fn a_staged_change_in_the_named_service_beyond_its_image_refuses_and_names_its_discard() {
+    let changes = staged_by_store(&[
+        ("web.image", json!("nginx:2")),
+        ("web.env.GREETING", json!("hi")),
+    ]);
+
+    let refused = pending(&changes, &edit_to_nginx_2()).unwrap_err();
 
     assert_eq!(
-        pending(&changes, &edit_to_nginx_2()),
-        Err(Refused::Pending {
+        refused,
+        Refused::Pending {
             node: "web".to_owned(),
-            field: Some("web.replicas".to_owned()),
-            service: Some(web()),
-        })
+            field: Some("web.env.GREETING".to_owned()),
+        }
+    );
+    let error = refusal(refused, &["web", "--image", "web=nginx:2"]);
+    assert!(
+        error.hints().iter().any(|hint| matches!(
+            hint,
+            Hint::Next(next)
+                if next == "ployz discard web.env.GREETING --project shop --env production"
+        )),
+        "{:?}",
+        error.hints()
+    );
+}
+
+#[test]
+fn a_staged_route_beside_the_image_edit_names_a_discard_of_its_service() {
+    let route = "api.routes.e23290af-63ac-54c7-8368-5e4c6bcf804e";
+    let mut changes =
+        staged_by_store(&[("web.image", json!("nginx:2")), ("api.replicas", json!(3))]);
+    if let Some(setting) = changes
+        .iter_mut()
+        .flat_map(|change| change.settings.iter_mut())
+        .find(|setting| setting.path == "api.replicas")
+    {
+        setting.path = route.to_owned();
+    }
+
+    let refused = pending(&changes, &edit_to_nginx_2()).unwrap_err();
+
+    assert_eq!(
+        refused,
+        Refused::Pending {
+            node: "api".to_owned(),
+            field: Some(route.to_owned()),
+        }
+    );
+    let error = refusal(refused, &["--yes", "--image", "web=nginx:2"]);
+    assert!(
+        error.report().message.contains(route),
+        "{}",
+        error.report().message
+    );
+    assert!(
+        error.hints().iter().any(|hint| matches!(
+            hint,
+            Hint::Next(next) if next == "ployz discard api --project shop --env production"
+        )),
+        "{:?}",
+        error.hints()
     );
 }
 
@@ -586,15 +643,14 @@ fn a_ci_key_never_forgets() {
 fn a_staged_region_move_refuses_and_names_the_service() {
     let service = ServiceName::parse("api").expect("service name");
     let region = Region::parse("eu").expect("region");
-    let regions = BTreeMap::from([(service.clone(), Some(region))]);
+    let regions = BTreeMap::from([(service, Some(region))]);
 
     assert_eq!(moves(&BTreeMap::new()), Ok(()));
     assert_eq!(
         moves(&regions),
         Err(Refused::Pending {
             node: "api".to_owned(),
-            field: Some("region".to_owned()),
-            service: Some(service),
+            field: Some("@environment.region".to_owned()),
         })
     );
 }
@@ -627,6 +683,7 @@ fn a_named_image_retry_keeps_the_config_the_environment_and_yes() {
         .error(
             crate::handlers::leaf_matches(&root),
             crate::cli::Rerun::again(&root),
+            None,
         )
         .report();
     assert_eq!(

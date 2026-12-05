@@ -58,6 +58,10 @@ impl CopyLifecycle for Recording {
         self.fake.ensure_container(machine_id, want).await
     }
 
+    async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError> {
+        self.fake.check_new(machine_id, want).await
+    }
+
     async fn ensure_new(
         &self,
         machine_id: &MachineId,

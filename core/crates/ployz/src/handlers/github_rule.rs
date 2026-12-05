@@ -221,9 +221,14 @@ pub(super) fn withdrawn(withdrawal: &AutoDeployRule) {
 
 /// What the person approves, before it is signed. The summary's strings came through
 /// [`Shown`] already.
-pub(super) fn show(environment: &str, summary: &RuleSummary) {
+pub(super) fn show(environment: &str, summary: &RuleSummary, on_push: bool) {
+    let what = if on_push {
+        "automatic deploys"
+    } else {
+        "builds"
+    };
     crate::ui::stream(format_args!(
-        "Approving automatic deploys for {}:",
+        "Approving {what} for {}:",
         Shown::text(environment)
     ));
     crate::ui::stream(format_args!("  namespace   {}", summary.namespace));
@@ -236,9 +241,12 @@ pub(super) fn show(environment: &str, summary: &RuleSummary) {
             ..
         } => {
             crate::ui::stream(format_args!("  repository  {repository} on {branch}"));
-            crate::ui::stream(format_args!(
-                "  workflow    {workflow}, on push and on rebuilds you approve"
-            ));
+            let when = if on_push {
+                "on push and on rebuilds you approve"
+            } else {
+                "on deploys you approve"
+            };
+            crate::ui::stream(format_args!("  workflow    {workflow}, {when}"));
             crate::ui::stream(format_args!("  builder     {builder}"));
         }
         SourceSummary::Registry { repository } => {

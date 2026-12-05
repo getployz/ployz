@@ -302,18 +302,6 @@ pub(crate) fn routed(
         )?;
         if signed.contains(&source.service) {
             source.builders = vec![Builder::Servers];
-        } else if super::github::rule_of(tx, stored, &source.service)?.is_some_and(|rule| {
-            crate::auto_rule::opened(rule.signed()).is_some_and(|rule| rule.preview.is_some())
-        }) {
-            if !source.builders.contains(&Builder::Github) && source.message.is_none() {
-                source.message = Some(
-                    "Its preview rule builds it on GitHub, which your Build Order leaves out"
-                        .to_owned(),
-                );
-            }
-            source
-                .builders
-                .retain(|builder| *builder == Builder::Github);
         }
         sources.push(source);
     }

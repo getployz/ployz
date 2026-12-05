@@ -506,6 +506,7 @@ pub(super) async fn execute_source(
                 .all(|platform| remote::linux_platform(platform));
         digest.filter(|_| linux)
     };
+    let ruled = authority.ruled();
     let built = match (outcome, &authority) {
         (
             Outcome::Source {
@@ -526,11 +527,17 @@ pub(super) async fn execute_source(
                 image,
                 built,
             },
-            SourceAuthority::Rule { rule, pinned },
+            SourceAuthority::Rule { .. } | SourceAuthority::Preview { .. },
         ) if built_on == machine_id
             && built.claim.service == service
-            && built.claim.commit == *pinned
-            && rule.open().is_ok_and(|rule| rule.rule == built.claim.rule)
+            && ruled.as_ref().is_some_and(|terms| {
+                built.claim.commit == terms.pinned
+                    && built.claim.authority == terms.authority
+                    && terms
+                        .rule
+                        .open()
+                        .is_ok_and(|rule| rule.rule == built.claim.rule)
+            })
             && matches!(built.claim.stage, BuildStage::Built { image: built, .. } if made(&image) == Some(built)) =>
         {
             (image, SourceProof::Rule(built))

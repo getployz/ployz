@@ -140,7 +140,7 @@ cluster's key, and not from the approval. A key someone removed while the join r
 the new server too.
 
 When you run `ployz server add` over SSH, the CLI tells the new server which devices may sign its
-approval: your own, and with `--standalone`, those of the server it joins through. A join from a
+approval: your own. A join from a
 pasted line trusts the key that line carries. The new server refuses an approval signed by any
 other key, and a join with neither stops:
 
@@ -177,13 +177,6 @@ before the server joins:
 
 ```text
 web-2 can't join from here: this computer has no device key, so nothing tells the new Server which devices may approve its join. Run the same command from an approved device. Nothing was enrolled.
-```
-
-`ployz server add --standalone` can also take the devices of the server it joins through, when it
-reaches that server over SSH. With neither, it stops the same way:
-
-```text
-web-2 can't join from here: this computer has no approved device key and reaches your Servers only through Ployz Cloud. Run it from an approved device, or add --connect ssh://<USER>@SERVER for a Server of the Cluster. Nothing was enrolled.
 ```
 
 The line the dashboard or `ployz server add --command` gives you runs on the server itself and
@@ -224,29 +217,6 @@ computer's device as its first key over SSH, so a cluster it founds trusts your 
 `ployz server add --command` for a server you can't reach over SSH, and run the line it prints at
 the server's terminal. With `--json`, `ployz key add` never asks, so it changes nothing there.
 
-## Add a standalone server
-
-To start a Cluster outside Ployz Cloud, run this from your computer with the server's SSH
-destination:
-
-```sh
-ployz server add --standalone root@HOST --context NAME
-```
-
-No Cloud sign-in or enrollment token is needed. A new or empty context gets its first
-Server and becomes the current context, and the server trusts this computer's device. To add
-another Server to a context that already has connections, run the same command with its
-destination. It joins the existing Cluster.
-
-Run on the server itself, `sudo ployz server add --standalone` starts nothing. A device made there
-would be root's on that server, ride into every server you add later, and stay trusted after the
-server is gone, and without one the cluster would trust no key:
-
-```text
-error: A Cluster started on its own Server would trust no key. Start it from your computer, which approves your device on it:
-  ployz server add --standalone root@HOST
-```
-
 ## Your first server's first key
 
 A new cluster's first server trusts the key its install line carried, and nothing else. A line
@@ -261,8 +231,7 @@ approve one on the server itself, it refuses deploys and the other changes that
 - **With the code `ployz login` prints.** Run `ployz login` on your computer, then on the server run
   `sudo ployz login` and `sudo ployz device approve CODE`.
 
-`ployz server add --standalone root@HOST` approves this computer's device on the new server for
-you. Servers you add later trust the same devices and passkeys as the server that admits them.
+Servers you add later trust the same devices and passkeys as the server that admits them.
 
 When `ployz server add USER@HOST` starts a new cluster through Ployz Cloud, it lists your passkeys
 and asks whether the cluster trusts them too, defaulting to yes. Your device signs that approval

@@ -1048,6 +1048,18 @@ pub enum WireGuardObservation {
 }
 
 impl MachineObservation {
+    /// Whether this Machine answers but its published storage reading says it can't tell
+    /// what storage it has, as when its storage pool didn't come back after a reboot.
+    #[must_use]
+    pub fn storage_pool_missing(&self) -> bool {
+        self.invites_rpc()
+            && self
+                .machine
+                .runtime
+                .storage
+                .is_some_and(|reading| reading.storage.is_none())
+    }
+
     /// Recognized responding peers invite RPC; unrecognized admin values never do.
     #[must_use]
     pub fn invites_rpc(&self) -> bool {

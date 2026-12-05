@@ -1028,6 +1028,7 @@ async fn a_preview_rules_pinned_service_runs_with_no_build() {
     });
     rule.preview.as_mut().unwrap().pinned = vec![ployz_core::authority::PinnedService {
         name: ServiceName::parse("db").unwrap(),
+        image: format!("postgres@sha256:{IMAGE}"),
         template: ployz_core::authority::preview_template(&requested(&db), &preview, true).unwrap(),
     }];
     let pinned = |claim: Option<BuildClaim>| RuleProof {
@@ -1325,6 +1326,26 @@ async fn a_registry_rule_runs_the_image_its_own_pull_placed() {
         "the Server pulls the exact digest, never a tag"
     );
     assert!(admitted.hook.is_none() && admitted.verified.is_none());
+}
+
+#[tokio::test]
+async fn a_check_without_pull_of_a_registry_rule_pulls_nothing() {
+    let fixture = fixture().await;
+    let proof = fixture.registry_proof(&fixture.registry_rule(3, &["web"]));
+    let registry = FixedRegistry::default();
+    let probed = fixture
+        .machine
+        .admit_rule_deploy(
+            &want("service_container", "k1", &registry_spec("web", IMAGE)),
+            &proof,
+            (&github(commit()), &registry),
+            now(),
+            &mut Budget::default(),
+            Admit::CheckWithoutPull,
+        )
+        .await;
+    assert!(probed.is_ok(), "{probed:?}");
+    assert!(registry.pulled.lock().unwrap().is_empty());
 }
 
 // Catches a caller's pin naming a local image under the same repository spelling winning
@@ -1793,5 +1814,67 @@ async fn a_forget_retires_a_pick() {
             )))
         ),
         "{create:?}"
+    );
+}
+
+fn build_refused(result: Result<ployz_core::authority::AutoDeployRule, Error>) -> String {
+    match result {
+        Err(Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field })) => field.to_string(),
+        other => panic!("not a rule build refusal: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_server_builds_a_preview_only_where_its_rule_and_approval_reach() {
+    let fixture = fixture().await;
+    let rule = fixture.preview_rule();
+    let signed = Signed::sign(&rule, &fixture.signer).unwrap();
+    let web = ServiceName::parse("web").unwrap();
+    let [first, second] = ["0000aaaa", "0000bbbb"].map(|nonce| fixture.preview(&rule, nonce));
+    let head = CommitAuthority::Head;
+    let machine = &fixture.machine;
+    let build = |authority: &CommitAuthority, namespace: &Namespace, commit: CommitSha| {
+        let (signed, web, authority, namespace) = (
+            signed.clone(),
+            web.clone(),
+            authority.clone(),
+            namespace.clone(),
+        );
+        async move {
+            machine
+                .check_rule_build((&signed, &authority), &namespace, (&web, commit), now())
+                .await
+        }
+    };
+    build(&head, &first, commit()).await.unwrap();
+    assert_eq!(
+        build_refused(build(&head, &Namespace::parse("app").unwrap(), commit()).await),
+        "a Namespace",
+        "a preview rule builds nothing for its Parent"
+    );
+    let approved = fixture.approved(&fixture.approval(&rule, &first));
+    build(&approved, &first, fork()).await.unwrap();
+    assert_eq!(
+        build_refused(build(&approved, &second, fork()).await),
+        "a commit approval"
+    );
+    assert_eq!(
+        build_refused(build(&approved, &first, commit()).await),
+        "a commit approval"
+    );
+
+    let mut singled = rule.clone();
+    singled.generation += 1;
+    singled.preview.as_mut().unwrap().pushers = vec![1];
+    let singled = Signed::sign(&singled, &fixture.signer).unwrap();
+    assert_eq!(
+        build_refused(
+            fixture
+                .machine
+                .check_rule_build((&singled, &head), &first, (&web, commit()), now())
+                .await
+        ),
+        "actor_id",
+        "a rule naming its pushers builds only where a token names who pushed"
     );
 }

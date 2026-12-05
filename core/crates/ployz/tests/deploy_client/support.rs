@@ -59,6 +59,7 @@ pub(super) struct DeployService {
     /// Containers created per creation key, so a resent run answers the same Container.
     slots: Arc<Mutex<BTreeMap<String, ContainerId>>>,
     inspect_error: Option<RpcError>,
+    inspect_storage_error: Option<RpcError>,
     exec_exit: Option<i32>,
     runtime: ContainerRuntimeObservation,
     /// Docker OOM-killed a process of each Container, as its inspect reports.
@@ -182,6 +183,7 @@ impl DeployService {
             mutating_rpcs: Arc::new(AtomicUsize::new(0)),
             slots: Arc::new(Mutex::new(BTreeMap::new())),
             inspect_error: None,
+            inspect_storage_error: None,
             exec_exit: None,
             runtime: ContainerRuntimeObservation::Running {
                 health: HealthObservation::Healthy,
@@ -579,6 +581,12 @@ impl DeployService {
         machines
     }
 
+    pub(super) fn lose_pool(mut self) -> Self {
+        self.inspect_storage_error =
+            Some(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error());
+        self
+    }
+
     pub(super) fn fail_inspects(mut self, message: &str) -> Self {
         self.inspect_error = Some(RpcError::unavailable(message));
         self
@@ -871,6 +879,9 @@ impl FakeMachine for DeployService {
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
+        if let Some(error) = &self.inspect_storage_error {
+            return reply(error.clone());
+        }
         reply(ployz_core::StorageCapacity {
             backing: ployz_core::StorageBacking::Unallocated {
                 host_total_bytes: 100 * ployz_core::STORAGE_GIB,
@@ -1247,6 +1258,13 @@ impl FakeMachine for DeployService {
             .retain(|volume| volume.id.machine_id != machine_id || volume.id.name != remove.name);
         reply(ployz_core::VolumeRemoved {})
     }
+    async fn check_container(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::ContainerAdmitted {})
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,

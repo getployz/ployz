@@ -347,6 +347,10 @@ shows up here.
 
   `exited with code 0` means your app stopped on its own without an error. A start command that
   finishes, instead of running a server, does that.
+- **The storage pool on web-2 is missing.** The replica uses a managed volume, and its server's
+  storage pool didn't come back, for example after a reboot with its disk detached. Reconnect the
+  disk; the replica starts again on its own once the pool is back. See
+  [A deploy says a server's storage pool is missing](volumes.md#a-deploy-says-a-servers-storage-pool-is-missing).
 - **Draining.** The replica is out of routing but still running, and too few replicas in routing
   are left. An older Ployz daemon could leave replicas like that after it restarted.
   `ployz deploy api` deploys what is staged for the service. With nothing staged, it starts the

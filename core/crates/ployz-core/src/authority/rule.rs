@@ -423,13 +423,37 @@ pub struct PreviewTerms {
     pub pinned: Vec<PinnedService>,
 }
 
+impl PreviewTerms {
+    /// Whether only some GitHub users' pushes deploy, which only a GitHub token's actor
+    /// shows.
+    #[must_use]
+    pub fn singles_out_pushers(&self) -> bool {
+        !self.pushers.is_empty()
+    }
+}
+
 /// A Service a preview rule runs from the image its template pins, with no build.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct PinnedService {
     pub name: ServiceName,
-    /// The [`preview_template`] of its spec with the image kept, a content digest.
+    /// The image each preview runs, by digest, such as `postgres:18@sha256:…` for a
+    /// Parent that names the tag `postgres:18`.
+    pub image: String,
+    /// The [`preview_template`] of its spec with `image`, a content digest.
     pub template: PayloadDigest,
+}
+
+impl PinnedService {
+    /// The image a Service saved as `image` runs in a preview: this pin, when `image` is
+    /// it or the tag it pins, else none.
+    #[must_use]
+    pub fn runs(&self, image: &str) -> Option<String> {
+        if super::deploy::content_addressed(image) {
+            return (image == self.image).then(|| image.to_owned());
+        }
+        super::deploy::pins_tag(image, &self.image).then(|| self.image.clone())
+    }
 }
 
 /// A person's standing approval of every push to one branch: built by one pinned builder,
@@ -572,7 +596,8 @@ impl AutoDeployRule {
     /// Whether a Container in `namespace` deploys under this rule: the rule's own
     /// Namespace, or under a preview rule a preview Namespace carrying this rule's ID and
     /// never the Parent's.
-    fn deploys_in(&self, namespace: &Namespace) -> bool {
+    #[must_use]
+    pub fn deploys_in(&self, namespace: &Namespace) -> bool {
         match self.preview {
             None => &self.namespace == namespace,
             Some(_) => {

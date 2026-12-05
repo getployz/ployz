@@ -206,11 +206,10 @@ invite. Staging a removal, such as `service_remove`, deletes nothing until the n
 isn't marked. When one of them would remove something (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)), the
 agent never gets to say yes. A deploy comes back with a link where you review and approve it, and
-a stop or restart with a link you approve or deny. An agent app that can open links for you, such
+a stop, restart or server drain with a link you approve or deny. An agent app that can open links for you, such
 as a recent Claude Code, asks you to open that page itself; otherwise the agent passes you the
 link. Agreeing to open it approves nothing: you still approve or deny on the page. Anything else is refused with where a person
-does it, such as ``This drain of fra-1 needs a person. Do it in Ployz Cloud (or run
-`ployz server drain fra-1`).`` No tool takes an approval.
+does it: in Ployz Cloud, or the `ployz` command when there is one. No tool takes an approval.
 
 `ployz mcp` stops a call that runs for more than 30 minutes. A deployment or Volume run it
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
@@ -398,10 +397,6 @@ deploy would have. A denied link exits 4.
 Ployz Cloud builds your code from GitHub. Connect a repository and turn on automatic deploys,
 and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy a container
 image instead, set it on the service and run `ployz deploy`.
-
-Without Ployz Cloud, `ployz up` deploys the directory you run it in. The first time, it creates a
-project named after the directory and adds a service. In a Git checkout it uploads only the files
-Git keeps, so `.env` and other ignored files stay behind.
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
 connect another. `ployz github disconnect <login>` disconnects one from this organization only.
@@ -794,6 +789,14 @@ that one. If nothing is ahead of it, the CLI says no server has started it yet a
 If the CLI stops following, run `ployz deployment follow 37` to resume watching
 Deployment #37 without starting another deployment. Use `ployz deployment show 37`
 if you only want its current status.
+
+After a `git push`, `ployz deployment follow --commit $(git rev-parse HEAD)` waits for the
+deployment that push starts, then follows it like `ployz deploy`. A push held by
+[Wait for CI](../deploy/github.md#wait-for-ci) waits until its checks pass, and stops if one
+fails or they're still pending 30 minutes after it first sees the hold. If no matching deployment
+appears within 5 minutes, it
+stops with the usual reasons: no automatic deploy covers the branch or **Auto-deploy** is off,
+the push changed no watch path, or the deploy waits for a person's approval. Check `ployz deployment ls` to see what did run.
 
 `ployz deploy` prints **Live** when the last new copy is in rotation and listed by the
 proxies and the Store has recorded the switch. A start-first replacement keeps its

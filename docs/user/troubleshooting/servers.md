@@ -639,6 +639,16 @@ error: this Server no longer serves ployz.runtime.watch.v1: upgrade your Ployz C
 Your `ployz` is older than the server it connects through. Upgrade the CLI, then run the command
 again.
 
+## The CLI says it's older than the server
+
+```text
+error: This Server runs Ployz 0.4.0; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- 0.4.0
+```
+
+The server can't finish deploys or service and volume changes from your CLI, so it refuses them.
+Reads and `ployz server upgrade` still work, so this usually shows up right after an upgrade.
+Upgrade the CLI, then run the command again.
+
 ## A server's cluster store was lost
 
 ```text
@@ -683,13 +693,27 @@ server: it keeps its place among your servers until it reboots or you remove it.
 
 `ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
 `! web-2 is down. If it's gone: ployz server forget web-2` for a server the
-others have stopped hearing from. They leave its rows out and exit 3, because the answer is
-incomplete. With `--json`, the server is listed under `omitted` with `"reason": "down"`. A server
-that is up but didn't answer in time reads `did not answer` and has `"reason": "unanswered"`.
+others have stopped hearing from, and exit 3 because the answer is incomplete. With `--json`,
+the server is listed under `omitted` with `"reason": "down"`. A server that is up but didn't
+answer in time reads `did not answer` and has `"reason": "unanswered"`.
+
+`ployz ps` still lists each service that server last reported, with STATE
+`unknown (web-2 down)` or `unknown (web-2 not answering)`. With `--json`, each is an entry in
+`containers` like `{"service": "shop-production/db", "machine_id": "…", "server": "down"}`.
+`server` reads `not_answering` for one that didn't answer in time, and `docker_stopped` (STATE `unknown (Docker stopped on web-2)`) for one whose Docker isn't running. The other commands leave its
+rows out.
 
 If the server is coming back, start it again and the line goes away. If it's gone, run the
 command in the line. Before 0.4.0, a down server read `did not answer` like any other, and
 `omitted` listed only server IDs.
+
+A server whose Ployz daemon answers but whose Docker is stopped reads
+`! web-2: Docker isn't running on web-2` with `next: start it there with sudo systemctl start docker`
+instead, in `ps`, `status`, `server show`, a deploy that needs its volumes, and `server upgrade`
+connected to it. A server whose Docker runs but whose daemon, ployzd, is stopped still reads `up` in
+`server ls`, because its cluster store keeps running in Docker. `ps`, `status` and `server show`
+then say `ployzd isn't running on web-2` and to start it with
+`sudo systemctl start ployz.socket ployz`. Neither needs `server forget`.
 
 ## A server's address changed
 

@@ -287,6 +287,7 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
+    pool_missing: BTreeSet<MachineId>,
 }
 
 /// Each deployed Service by its authored name and the name its containers carry, and every
@@ -337,6 +338,8 @@ enum Unseen {
     RollingOut(String),
     Unlisted(Error),
     Unanswered(Vec<MachineId>),
+    DockerDown(Vec<MachineId>),
+    DaemonSilent(Vec<MachineId>),
     Unreported(BTreeSet<MachineId>),
     /// Live Machines whose daemon can't confirm what their proxy serves.
     Unconfirmed(BTreeSet<MachineId>),
@@ -401,6 +404,11 @@ fn judge(
             .map(|observed| (observed.machine.id, observed.machine.name.clone()))
             .collect(),
         services: Names::new(deployed, authored),
+        pool_missing: machines
+            .iter()
+            .filter(|observed| observed.storage_pool_missing())
+            .map(|observed| observed.machine.id)
+            .collect(),
     };
     let (live, reads, routed) = match copies {
         Copies::RollingOut(deployment) => {
@@ -461,8 +469,31 @@ fn judge(
         }
         check.attention.extend(left);
     }
-    if !unanswered.is_empty() {
-        check.unseen.push(Unseen::Unanswered(unanswered.clone()));
+    let judged = |judge: fn(&RpcError) -> bool| -> Vec<MachineId> {
+        (live.containers.failures.iter())
+            .filter(|failure| judge(&failure.error) && unanswered.contains(&failure.machine_id))
+            .map(|failure| failure.machine_id)
+            .collect()
+    };
+    let docker = judged(RpcError::is_docker_down);
+    let unlinked: Vec<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
+        .map(|link| link.machine)
+        .collect();
+    let daemon: Vec<MachineId> = (judged(RpcError::undialed).into_iter())
+        .filter(|machine| !unlinked.contains(machine))
+        .collect();
+    let silent: Vec<MachineId> = (unanswered.iter())
+        .filter(|machine| !docker.contains(machine) && !daemon.contains(machine))
+        .copied()
+        .collect();
+    if !docker.is_empty() {
+        check.unseen.push(Unseen::DockerDown(docker));
+    }
+    if !daemon.is_empty() {
+        check.unseen.push(Unseen::DaemonSilent(daemon));
+    }
+    if !silent.is_empty() {
+        check.unseen.push(Unseen::Unanswered(silent));
     }
     let mut unconfirmed = BTreeSet::new();
     let mut confirmed = BTreeMap::new();
@@ -862,7 +893,16 @@ impl Check {
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let (serving, wanted, kept) = shortfall(&service, away, complete, now)?;
-        let states: Vec<String> = kept
+        let (waiting, others): (Vec<&ContainerObservation>, Vec<&ContainerObservation>) =
+            kept.iter().partition(|copy| {
+                copy.runtime.at_rest()
+                    && self.pool_missing.contains(&copy.machine_id)
+                    && copy
+                        .resolved_spec
+                        .volume_graph()
+                        .has_mounted_provisioned_volume()
+            });
+        let states: Vec<String> = others
             .iter()
             .map(|copy| {
                 let words = match copy.rotation() {
@@ -882,28 +922,43 @@ impl Check {
             })
             .collect();
         let name = service.identity.name.as_str();
-        let hint = if kept.iter().any(|copy| *copy.rotation() == CopyRotation::In) {
-            next(&["logs", name])
+        let hint = if others
+            .iter()
+            .any(|copy| *copy.rotation() == CopyRotation::In)
+        {
+            Some(next(&["logs", name]))
+        } else if waiting.is_empty() {
+            Some(next(&["deploy", name]))
         } else {
-            next(&["deploy", name])
+            None
         };
-        Some(
-            Attention::new(
-                Some(Subject::NotServing {
-                    service: service.identity.clone(),
-                    serving,
-                    wanted,
-                    copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
-                }),
-                "copies_not_serving",
-                format!(
-                    "Serving {serving} of {wanted} {}. {}.",
-                    if wanted == 1 { "copy" } else { "copies" },
-                    states.join(", ")
-                ),
-            )
-            .next(hint),
-        )
+        let mut message = format!(
+            "Serving {serving} of {wanted} {}.",
+            if wanted == 1 { "copy" } else { "copies" },
+        );
+        if !states.is_empty() {
+            message = format!("{message} {}.", states.join(", "));
+        }
+        if !waiting.is_empty() {
+            message = format!(
+                "{message} The storage pool on {} is missing; it starts again once the disk is back.",
+                self.names(waiting.iter().map(|copy| &copy.machine_id)),
+            );
+        }
+        let attention = Attention::new(
+            Some(Subject::NotServing {
+                service: service.identity.clone(),
+                serving,
+                wanted,
+                copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
+            }),
+            "copies_not_serving",
+            message,
+        );
+        Some(match hint {
+            Some(hint) => attention.next(hint),
+            None => attention,
+        })
     }
 
     fn partial(&self) -> bool {
@@ -1055,6 +1110,16 @@ impl Check {
                 Unseen::Unanswered(machines) => crate::ui::warn(format!(
                     "{} did not answer, so status may miss copies that do not serve and Servers that have not picked up the new copies.",
                     self.names(machines)
+                )),
+                Unseen::DockerDown(machines) => crate::ui::warn(format!(
+                    "Docker isn't running on {}, so status may miss copies that do not serve. Start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_DOCKER
+                )),
+                Unseen::DaemonSilent(machines) => crate::ui::warn(format!(
+                    "{} is up, but its ployzd isn't answering, so status may miss copies that do not serve. If ployzd stopped, start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_PLOYZD
                 )),
                 Unseen::Unreported(machines) => {
                     let (has, it, routes) = match machines.len() {

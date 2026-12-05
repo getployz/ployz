@@ -211,6 +211,9 @@ pub enum StorageCapacityError {
         /// Observed usable capacity of the fixed Pool.
         capacity_bytes: u64,
     },
+    #[error("This Server's storage pool is missing")]
+    /// The Machine has held a Pool that isn't imported, so it can't say what it holds.
+    PoolMissing,
     #[error("Storage capacity is unknown: {message}")]
     /// Capacity cannot be established from the available evidence.
     StorageCapacityUnknown {
@@ -228,6 +231,11 @@ pub enum StorageCapacityError {
 }
 
 impl StorageCapacityError {
+    #[must_use]
+    pub fn pool_missing(error: &RpcError) -> bool {
+        error.evidence::<Self>() == Some(Self::PoolMissing)
+    }
+
     /// A readable RPC failure with stable, machine-readable capacity details.
     #[must_use]
     pub fn into_rpc_error(self) -> RpcError {
@@ -272,7 +280,10 @@ impl Evidence for StorageCapacityError {
 
 impl CodedRefusal for StorageCapacityError {
     fn code(&self) -> RpcErrorCode {
-        if matches!(self, Self::StorageCapacityUnknown { .. }) {
+        if matches!(
+            self,
+            Self::StorageCapacityUnknown { .. } | Self::PoolMissing
+        ) {
             RpcErrorCode::Unavailable
         } else {
             RpcErrorCode::Conflict

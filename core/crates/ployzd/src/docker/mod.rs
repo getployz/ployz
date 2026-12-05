@@ -29,7 +29,9 @@ mod peer_pull;
 mod peer_sent;
 mod placement;
 mod recovery;
+mod refused;
 pub(crate) use peer_pull::ImageProxy;
+pub(crate) use refused::RefusedStarts;
 mod private_access;
 mod processes;
 mod spec_store;
@@ -153,8 +155,7 @@ impl LocalDocker {
     /// Connect as Bollard's `connect_with_defaults` does: `DOCKER_HOST`, or Docker's
     /// default socket. Peer pulls' Docker CLI is aimed at the same host.
     pub fn connect() -> Result<Self, Error> {
-        let host = std::env::var("DOCKER_HOST")
-            .unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned());
+        let host = host();
         Ok(Self::from_client(Docker::connect_with_host(&host)?, host))
     }
 
@@ -270,6 +271,22 @@ impl LocalDocker {
             labels::NAMESPACE.to_owned(),
             labels::SERVICE_ID.to_owned(),
         ])
+        .await
+    }
+
+    pub(crate) async fn managed_at_rest(
+        &self,
+    ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
+        self.listed(
+            HashMap::from([
+                (
+                    "label",
+                    vec![labels::MANAGED.to_owned(), labels::SERVICE_ID.to_owned()],
+                ),
+                ("status", vec!["exited".to_owned(), "created".to_owned()]),
+            ]),
+            true,
+        )
         .await
     }
 
@@ -1841,8 +1858,32 @@ impl Error {
     }
 }
 
+fn host() -> String {
+    std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned())
+}
+
+pub(crate) fn unix_socket_down() -> bool {
+    host().strip_prefix("unix://").is_some_and(|socket| {
+        std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
+}
+
 impl From<&Error> for RpcError {
     fn from(error: &Error) -> Self {
+        if let Error::Docker(error) = error
+            && !matches!(
+                error,
+                bollard::errors::Error::DockerResponseServerError { .. }
+            )
+            && unix_socket_down()
+        {
+            return Self::docker_down();
+        }
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "only a few errors carry structured RPC details"

@@ -66,13 +66,15 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, by name.
+    /// With the Servers that failed or didn't answer, then those whose Docker isn't
+    /// running, by name.
     #[error(
-        "no version you approved mounts it and no server lists a container using it{}. Start \
+        "no version you approved mounts it and no server lists a container using it{}{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0)
+        missing(.0),
+        stopped(.1)
     )]
-    Unused(Vec<String>),
+    Unused(Vec<String>, Vec<String>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -205,6 +207,7 @@ pub enum Before {
     /// No Deployment ran the Service.
     New,
     Unknown(Unknown),
+    Claimed(Unknown, Box<RequestedServiceSpec>),
 }
 
 /// Why a Service has no approved version to compare with.
@@ -214,7 +217,6 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys weren't read over a route that answers for itself.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -227,7 +229,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers' keys weren't read over a route that answers for itself",
+            Self::Unread => "your servers' keys weren't checked",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -240,6 +242,7 @@ pub struct Held {
     containers: Vec<HeldContainer>,
     /// Each Server that failed or didn't answer, by name.
     unanswered: Vec<String>,
+    docker_down: Vec<String>,
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -274,6 +277,16 @@ impl Held {
         Self {
             containers,
             unanswered,
+            docker_down: Vec::new(),
+        }
+    }
+
+    /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
+    #[must_use]
+    pub fn with_docker_down(self, docker_down: Vec<String>) -> Self {
+        Self {
+            docker_down,
+            ..self
         }
     }
 
@@ -333,7 +346,6 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when no route that answers for itself listed the Containers.
     pub held: Option<&'a Held>,
 }
 
@@ -527,7 +539,7 @@ impl Mounts<'_> {
             out.lines.insert(0, line);
         }
         let unknown = match self.against.map(|against| against.before.get(&spec.name)) {
-            Some(Some(Before::Unknown(why))) => Some(*why),
+            Some(Some(Before::Unknown(why) | Before::Claimed(why, _))) => Some(*why),
             Some(None) => Some(Unknown::Unsaid),
             _ => None,
         };
@@ -602,7 +614,8 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete = held.is_some_and(|held| held.unanswered.is_empty());
+        let complete =
+            held.is_some_and(|held| held.unanswered.is_empty() && held.docker_down.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -649,7 +662,10 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(held.unanswered.clone()))),
+                    (None, Some(held)) => Err(refused(Unvouched::Unused(
+                        held.unanswered.clone(),
+                        held.docker_down.clone(),
+                    ))),
                 };
             }
         }
@@ -777,7 +793,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers weren't asked over a route that answers for itself";
+const UNASKED: &str = "your servers' containers weren't checked";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {
@@ -804,12 +820,20 @@ fn witness(holder: &HeldContainer) -> Shown {
     }
 }
 
-/// What the Container list left out: the Servers that didn't answer, or that no route
-/// that answers for itself listed them.
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered),
+        Some(held) => missing(&held.unanswered).and(stopped(&held.docker_down)),
+    }
+}
+
+fn stopped(names: &[String]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; Docker isn't running on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Start it there with ")
+            .and_text(crate::START_DOCKER),
     }
 }
 

@@ -560,6 +560,14 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
+    /// Whether `machine` answered a read of this snapshot that Docker isn't running on it.
+    pub(crate) fn docker_down_on(&self, machine: &MachineId) -> bool {
+        matches!(self.storage_capacity.get(machine), Some(Err(error)) if error.is_docker_down())
+            || (self.container_failures.iter())
+                .chain(&self.volume_snapshot.machine_failures)
+                .any(|failure| failure.machine_id == *machine && failure.error.is_docker_down())
+    }
+
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
@@ -687,6 +695,13 @@ impl DeploySnapshot {
             large_packets: false,
         });
         failed.chain(omitted)
+    }
+
+    pub(crate) fn pool_missing(&self, machine: MachineId) -> bool {
+        matches!(
+            self.storage_capacity.get(&machine),
+            Some(Err(error)) if ployz_core::StorageCapacityError::pool_missing(error)
+        )
     }
 
     /// Whether `machine` left this snapshot's Container listing unanswered as a
@@ -1223,15 +1238,15 @@ pub enum PlanError {
         /// Where they all have to run.
         home: Box<SharedHome>,
     },
-    /// No observed copy is a writer, and a silent Machine may hold it.
-    #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    /// No observed copy is a writer, or the Volume is new, and a Machine whose storage
+    /// was not read may hold it.
+    #[error("{}", .unread.copies_unknown(.name, .machine))]
     CopiesUnknown {
         /// The Volume, as its owner named it.
         name: String,
         /// The Machine whose storage was not read.
         machine: MachineName,
+        unread: Unread,
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
@@ -1257,13 +1272,12 @@ pub enum PlanError {
     )]
     ProvisionedVolumeStorageUnavailable,
     /// Storage capability was unavailable for every otherwise eligible Machine.
-    #[error(
-        "storage could not be checked on {}; retry after those Machines can report storage capability",
-        MachineNames(.names)
-    )]
+    #[error("{}", storage_unknown(.names, .pool_missing.as_ref()))]
     ProvisionedVolumeStorageUnknown {
         /// Placement-matching Machines without storage evidence.
         names: Vec<MachineName>,
+        /// One of them, whose storage pool is missing.
+        pool_missing: Option<MachineName>,
     },
     /// An ordinary Docker Volume already owns the requested machine-local name.
     #[error(
@@ -1400,6 +1414,55 @@ impl fmt::Display for MachineNames<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_machine_names(f, self.0)
     }
+}
+
+/// Why a Deploy could not read a Machine's storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unread {
+    /// The Machine did not answer.
+    Silent,
+    /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
+    /// holds.
+    PoolMissing,
+    /// The Machine answered that Docker isn't running on it.
+    DockerDown,
+}
+
+impl Unread {
+    fn copies_unknown(self, name: &str, machine: &MachineName) -> String {
+        match self {
+            Self::Silent => format!(
+                "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
+            ),
+            Self::PoolMissing => format!(
+                "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
+                reconnect_disk_advice(machine)
+            ),
+            Self::DockerDown => format!(
+                "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_DOCKER
+            ),
+        }
+    }
+}
+
+fn storage_unknown(names: &[MachineName], pool_missing: Option<&MachineName>) -> String {
+    match pool_missing {
+        Some(machine) => format!(
+            "The storage pool on {machine} is missing. {}",
+            reconnect_disk_advice(machine)
+        ),
+        None => format!(
+            "storage could not be checked on {}; retry after those Machines can report storage capability",
+            MachineNames(names)
+        ),
+    }
+}
+
+fn reconnect_disk_advice(machine: &MachineName) -> String {
+    format!(
+        "Reconnect its disk, then deploy again. Services on {machine} start again on their own once the pool is back"
+    )
 }
 
 /// Why the Server a Volume's first copy was placed on can't take it now.
