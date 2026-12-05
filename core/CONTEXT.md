@@ -475,6 +475,22 @@ _Avoid_: recycle bin, soft delete, retention, backup
 One deleted copy in a Machine's Trash: a root, a slot or a slot's copy, with its Docker Volume name, the place it came from, the origin of the data it holds and the sweep hour it was deleted at. A person with Full access, or with a passkey approval of that entry on that Machine, restores it where its Volume has no copy, never a slot a restore was still filling.
 _Avoid_: deleted volume, backup, snapshot
 
+**Service Birth**:
+The identity of one stateful Service's life, minted when it is first approved and kept across renames, moves and new versions. A Service removed and made again under the same name is a new Service Birth.
+_Avoid_: Service name, Service ID
+
+**Baton**:
+The one right to start a Service Birth's Containers, held by one Server at a time under a number that each pass moves on by one. Each Server that held it keeps its own record: Held, Passing, then Passed with a receipt for its successor, or Held again. Only a Data Loss Confirmation starts a second branch, which names the holders it went past.
+_Avoid_: lease, lock, leader, owner
+
+**Governed Volume**:
+A Provisioned Volume that a Baton record names. Only the Server holding the Baton starts a Container that mounts it, and Docker never restarts one on its own.
+_Avoid_: stateful volume, protected volume
+
+**Birth Ledger**:
+Each Machine's record of every Volume birth it held and how that birth ended: Ready, being restored, failed, cancelled or trashed. An ended birth never takes data again on that Machine.
+_Avoid_: volume history, tombstone
+
 **Lease**:
 The per-Volume record each Machine keeps on its Pool, `<lease>:<seq>.<round>.<sub>:<open|closed>`, that admits a switch request only when its lease and step are not behind what this Machine already did. The operator driving the Volume Run numbers the lease from its own store. A newer lease adopts, the same step replays, and anything older is refused. It outlives the copy, `docker volume rm` and a Machine reset, which closes it.
 _Avoid_: lock, fencing token, leader, epoch (as a user-facing word)

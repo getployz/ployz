@@ -6,6 +6,10 @@ mod acme_issuance;
 #[cfg(test)]
 mod approval_binding;
 #[cfg(test)]
+mod baton_local;
+#[cfg(test)]
+mod baton_mesh;
+#[cfg(test)]
 mod bound_work;
 #[cfg(test)]
 mod bridge_notes;
@@ -61,6 +65,8 @@ mod trash_restore;
 mod upgrade_attempt;
 #[cfg(test)]
 mod volume_delete;
+#[cfg(test)]
+mod volume_keep;
 #[cfg(test)]
 mod volume_marks;
 #[cfg(test)]
