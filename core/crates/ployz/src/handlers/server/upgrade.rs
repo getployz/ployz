@@ -923,9 +923,11 @@ fn uncertain(
             "Server {name}'s ployzd didn't answer, so upgrade {attempt_id} may not have started. If ployzd stopped, start it there with {}, then check `ployz server show {name}` before upgrading again.",
             ployz_core::START_PLOYZD,
         ),
-        _ => format!(
-            "Cannot tell whether Server {name} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {name}` shows.",
-        ),
+        crate::setup_retry::Error::Exhausted { .. } | crate::setup_retry::Error::Permanent(_) => {
+            format!(
+                "Cannot tell whether Server {name} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {name}` shows.",
+            )
+        }
     };
     Error::caused(ployz_core::RpcErrorCode::Unavailable, message, error)
         .hint(journal_hint(attempt_id))
