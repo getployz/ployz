@@ -22,8 +22,6 @@ export type EnvironmentChangesReviewProps = {
   waits?: readonly DeployWait[];
   canDeploy: boolean;
   pausedServices?: readonly string[];
-  /** Deploy asks an owner or admin first. */
-  asks?: boolean;
   /** Working State differs from Saved State: Save only saves it without deploying. */
   canSave: boolean;
   /** The latest Save when every Deploy of it ran nothing, so its changes never reached a Server. */
@@ -242,7 +240,7 @@ export function Value({ kind, before, after }: { kind: ChangeKind; before: strin
 }
 
 /** Discard all, quiet on the left; Save only and Deploy on the right. */
-function Footer({ groups, canDeploy, asks = false, canSave, onSave, onDiscardAll, onDeploy, busy = new Set() }: EnvironmentChangesReviewProps) {
+function Footer({ groups, canDeploy, canSave, onSave, onDiscardAll, onDeploy, busy = new Set() }: EnvironmentChangesReviewProps) {
   return (
     <DialogFooter>
       {onDiscardAll && groups.some((group) => group.canDiscard) ? (
@@ -253,7 +251,7 @@ function Footer({ groups, canDeploy, asks = false, canSave, onSave, onDiscardAll
       </Button>
       {canDeploy ? (
         <Button disabled={busy.has("saving") || busy.has("deploying")} onClick={onDeploy}>
-          {busy.has("deploying") ? <><Spinner data-icon="inline-start" />Deploying…</> : asks ? "Request deploy" : "Deploy changes"}
+          {busy.has("deploying") ? <><Spinner data-icon="inline-start" />Deploying…</> : "Deploy changes"}
         </Button>
       ) : null}
     </DialogFooter>

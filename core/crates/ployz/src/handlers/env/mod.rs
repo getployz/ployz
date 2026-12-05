@@ -9,9 +9,9 @@ pub(super) mod sync;
 use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
-    Change, CreateEnvironment, DiffQuery, EnvironmentId, EnvironmentName, EnvironmentRemoval,
-    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment,
-    SetEnvironmentProtected, SettingPath,
+    AskOrAllow, Change, CreateEnvironment, DiffQuery, EnvironmentAsks, EnvironmentId,
+    EnvironmentListing, EnvironmentName, EnvironmentRemoval, EnvironmentSummary, EnvironmentsQuery,
+    EnvironmentsView, SetDefaultEnvironment, SetEnvironmentAsks, SettingPath,
 };
 use serde_json::json;
 
@@ -60,15 +60,32 @@ pub(super) fn default_command(command: Command) -> Command {
         .arg(project_arg())
 }
 
-pub(super) fn protect_command(command: Command) -> Command {
+pub(super) fn asks_command(command: Command) -> Command {
     command
-        .about(
-            "Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch",
+        .about("Show or change what an agent's deploys ask a person first")
+        .long_about(
+            "Show or change an Environment's two settings for agents. Agent deploys: \
+             every deploy an agent makes asks a person first, or runs. Destructive \
+             deploys: an agent's deploy that removes a Service or deletes Volume data asks \
+             a person first, or runs. Your own deploys and CI keys never ask. Example: \
+             ployz env asks staging --agent-deploys allow",
         )
-        .arg(positional("name", true).help("The Environment to protect"))
-        .arg(switch("off", None).help("Unprotect it, so it can be removed and anyone who can stage can change its repository or deploy branch"))
+        .arg(
+            positional("name", false)
+                .help("The Environment [default: the Project's Default Environment]"),
+        )
         .arg(project_arg())
-        .arg(crate::cli::yes("Unprotect without asking").requires("off"))
+        .arg(ask_or_allow("agent-deploys").help("Whether an agent's deploys ask a person first"))
+        .arg(
+            ask_or_allow("destructive-deploys")
+                .help("Whether an agent's deploys that destroy something ask a person first"),
+        )
+}
+
+fn ask_or_allow(id: &'static str) -> clap::Arg {
+    value(id, None)
+        .value_name("ask|allow")
+        .value_parser(["ask", "allow"])
 }
 
 pub(super) fn region_command(command: Command) -> Command {
@@ -255,36 +272,93 @@ pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     out.list(&listed, &environments(&listed))
 }
 
-pub(super) fn protect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let (name, environment) = named_environment(matches, "name")?;
-    let protected = !matches.get_flag("off");
-    let set = SetEnvironmentProtected {
-        environment,
-        protected,
-        seen: None,
+    let environment = match matches.get_one::<String>("name") {
+        Some(_) => named_environment(matches, "name")?.1,
+        None => store::environment(matches)?,
     };
+    let setting = |id: &str| {
+        matches
+            .get_one::<String>(id)
+            .map(|value| match value.as_str() {
+                "allow" => AskOrAllow::Allow,
+                _ => AskOrAllow::Ask,
+            })
+    };
+    let agent_deploys = setting("agent-deploys");
+    let destructive_deploys = setting("destructive-deploys");
     let store = store(root)?;
-    let listed = match protected {
-        true => store.write(&set)?,
-        false => store.write_answered(&set, || {
-            crate::yes::ask(
-                matches,
-                &[format!(
-                    "Anyone who can stage can then remove {name} or change its repository or deploy branch."
-                )],
-                &format!("Unprotect {name}?"),
-                "Nothing changed.",
-                crate::cli::Rerun::again(root),
-            )
-        })?,
-    };
-    let sentence = if protected {
-        format!("{name} is Protected")
+    let changed = agent_deploys.is_some() || destructive_deploys.is_some();
+    let (listed, chosen) = if changed {
+        let set = SetEnvironmentAsks {
+            environment,
+            agent_deploys,
+            destructive_deploys,
+        };
+        let written = store.write(&set)?;
+        (written.view, Chosen::Id(written.environment))
     } else {
-        format!("{name} is no longer Protected")
+        let listed = store.read(&EnvironmentsQuery {
+            project: environment.project.clone(),
+        })?;
+        let chosen = environment
+            .environment
+            .map_or(Chosen::Default, Chosen::Name);
+        (listed, chosen)
     };
-    out.done(&listed, sentence)
+    let found = listed
+        .environments
+        .iter()
+        .find(|listing| chosen.is(listing))
+        .ok_or_else(|| Error::usage("No such Environment in the Project."))?;
+    let answer = json!({
+        "project": listed.project.name,
+        "environment": found.name,
+        "asks": found.asks,
+    });
+    let record = crate::ui::Fields::new()
+        .field(
+            "Environment",
+            format!("{}/{}", listed.project.name, found.name),
+        )
+        .field("Agent deploys", asks_word(found.asks.agent_deploys))
+        .field(
+            "Destructive deploys",
+            asks_word(found.asks.destructive_deploys),
+        );
+    out.fields(&answer, &record)
+}
+
+enum Chosen {
+    Id(EnvironmentId),
+    Name(EnvironmentName),
+    Default,
+}
+
+impl Chosen {
+    fn is(&self, listing: &EnvironmentListing) -> bool {
+        match self {
+            Self::Id(id) => listing.id == *id,
+            Self::Name(name) => listing.name == *name,
+            Self::Default => listing.default,
+        }
+    }
+}
+
+pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
+    match setting {
+        AskOrAllow::Ask => "ask first",
+        AskOrAllow::Allow => "allow",
+    }
+}
+
+pub(super) fn asks_line(asks: EnvironmentAsks) -> String {
+    format!(
+        "Agent deploys: {}, Destructive deploys: {}",
+        asks_word(asks.agent_deploys),
+        asks_word(asks.destructive_deploys)
+    )
 }
 
 pub(super) fn region(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -317,13 +391,7 @@ pub(super) fn region(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
 fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
     use crate::ui::{Cell, Tone};
     let mut table = crate::ui::Table::new(
-        [
-            "ENVIRONMENT",
-            "DEFAULT",
-            "PROTECTED",
-            "COPIED FROM",
-            "REMOVAL",
-        ],
+        ["ENVIRONMENT", "DEFAULT", "COPIED FROM", "REMOVAL"],
         format!("No Environments in {} yet.", listed.project.name),
     );
     for environment in &listed.environments {
@@ -334,7 +402,6 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             } else {
                 Cell::from("")
             },
-            Cell::from(if environment.protected { "yes" } else { "" }),
             Cell::from(
                 environment
                     .copied_from
@@ -505,8 +572,7 @@ mod tests {
                 "copied_from": "production",
                 "removal": { "kind": "pending", "because": "synced", "since": 1_760_000_000 },
                 "merged": false,
-                "protected": false,
-                "protections": 0,
+                "asks": { "agent_deploys": "ask", "destructive_deploys": "ask" },
             }],
         }))
         .unwrap();
@@ -514,7 +580,7 @@ mod tests {
         environments(&listed).write(&mut out, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap().lines().nth(1),
-            Some("feat3\t-\t-\tproduction\tpending (synced)")
+            Some("feat3\t-\tproduction\tpending (synced)")
         );
     }
 }

@@ -16,7 +16,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 | [S8](#s8) | Server lifecycle without Cloud: keys, devices, drain, remove, forget, mesh | 24 |
 | [S9](#s9) | Install paths on bare hosts | 19 |
 | [C1](#c1) | Sign-in, account, Organizations, members and tokens | 28 |
-| [C2](#c2) | Approvals, billing, deleting an Organization, sandboxes, uptime | 14 |
+| [C2](#c2) | Approvals, billing, deleting an Organization, sandboxes, uptime | 16 |
 | [C3](#c3) | Agents: `ployz mcp`, remote MCP, the Agent sidebar | 26 |
 | [C4](#c4) | Canvas, services, variables, configs and Volumes in the dashboard | 20 |
 | [C5](#c5) | Projects, Environments, Copies and Sync | 18 |
@@ -313,6 +313,8 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ACC-36](account.md#acc-36-keep-a-sandbox-with-its-claim-link) Keep a sandbox with its claim link
 - [ACC-37](account.md#acc-37-some-things-wait-for-a-claim) Some things wait for a claim
 - [ACC-38](account.md#acc-38-an-unclaimed-sandbox-ends-after-24-hours) An unclaimed sandbox ends after 24 hours
+- [ACC-39](account.md#acc-39-ployz-permissions-shows-and-checks-what-asks) `ployz permissions` shows and checks what asks
+- [ACC-40](account.md#acc-40-server-removals-ask-first-for-agents) Server removals ask first for agents
 - [OBS-24](observe.md#obs-24-uptime-from-the-cli-and-agents) Uptime from the CLI and agents
 - [OBS-25](observe.md#obs-25-a-4xx-at-the-healthcheck-path-shows-how-to-fix-it) A 4xx at the healthcheck path shows how to fix it
 - [OBS-22](observe.md#obs-22-a-services-uptime-on-the-monitoring-tab) A service's uptime on the Monitoring tab
@@ -332,19 +334,19 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [AGT-09](cli-and-agents.md#agt-09-agents-send-feedback) Agents send feedback
 - [AGT-10](cli-and-agents.md#agt-10-an-agents-deploy-waits-on-an-approval-link) An agent's deploy waits on an approval link
 - [AGT-11](cli-and-agents.md#agt-11-stops-restarts-and-multi-step-proposals) Stops, restarts and multi-step proposals
-- [AGT-12](cli-and-agents.md#agt-12-other-removals-from-an-agent-need-a-person) Other removals from an agent need a person
+- [AGT-12](cli-and-agents.md#agt-12-destructive-calls-from-an-agent-ask-a-person) Destructive calls from an agent ask a person
 - [AGT-13](cli-and-agents.md#agt-13-ployz-mcp-stops-a-call-after-30-minutes) `ployz mcp` stops a call after 30 minutes
 - [AGT-14](cli-and-agents.md#agt-14-ask-an-agent-for-status-service_status-docs) Ask an agent for status (`service_status`, `docs`)
 - [AGT-15](cli-and-agents.md#agt-15-the-agent-tool-list-follows-ployz-cloud) The agent tool list follows Ployz Cloud
 - [AGT-16](cli-and-agents.md#agt-16-chat-with-the-agent-sidebar) Chat with the Agent sidebar
 - [AGT-17](cli-and-agents.md#agt-17-the-agent-sidebar-acts-where-you-are-looking) The Agent sidebar acts where you are looking
 - [AGT-18](cli-and-agents.md#agt-18-sidebar-deploy-and-run-cards) Sidebar deploy and run cards
-- [AGT-19](cli-and-agents.md#agt-19-protected-environment-requests-wait-for-an-owner-or-admin) Protected Environment requests wait for an owner or admin
+- [AGT-19](cli-and-agents.md#agt-19-only-a-person-changes-what-asks) Only a person changes what asks
 - [AGT-20](cli-and-agents.md#agt-20-agents-never-see-a-secrets-value) Agents never see a secret's value
 - [AGT-21](cli-and-agents.md#agt-21-untrusted-content-cant-steer-the-sidebar-agent) Untrusted content can't steer the sidebar agent
 - [ENV-35](environments.md#env-35-show-an-environment-to-an-agent) Show an environment to an agent
 - [ENV-36](environments.md#env-36-check-what-an-environment-still-needs-before-it-can-deploy) Check what an environment still needs before it can deploy
-- [SRV-76](servers.md#srv-76-an-agent-asks-to-drain-remove-or-forget-a-server) An agent asks to drain, remove or forget a server
+- [SRV-76](servers.md#srv-76-an-agent-drains-a-server-and-asks-to-remove-or-forget-one) An agent drains a server, and asks to remove or forget one
 - [VOL-37](volumes.md#vol-37-the-agent-removes-every-read-only-copy-at-once) The agent removes every read-only copy at once
 - [OBS-11](observe.md#obs-11-agents-read-logs-service_logs-server_logs) Agents read logs (`service_logs`, `server_logs`)
 - [OBS-18](observe.md#obs-18-agents-read-metrics-service_metrics-server_metrics) Agents read metrics (`service_metrics`, `server_metrics`)
@@ -390,9 +392,9 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-13](environments.md#env-13-a-copy-gets-its-own-generated-address) A copy gets its own generated address
 - [ENV-15](environments.md#env-15-sync-a-copys-changes-into-production) Sync a copy's changes into production
 - [ENV-16](environments.md#env-16-sync-from-any-other-environment) Sync from any other environment
-- [ENV-22](environments.md#env-22-protect-an-environment) Protect an environment
-- [ENV-23](environments.md#env-23-members-ask-an-owner-or-admin-in-a-protected-environment) Members ask an owner or admin in a Protected environment
-- [ENV-24](environments.md#env-24-a-ci-key-in-a-protected-environment-cant-destroy) A CI key in a Protected environment can't destroy
+- [ENV-22](environments.md#env-22-choose-what-asks-first-in-an-environment) Choose what asks first in an environment
+- [ENV-23](environments.md#env-23-agent-deploys-follow-the-environments-setting) Agent deploys follow the environment's setting
+- [ENV-24](environments.md#env-24-a-ci-key-deploys-without-asking-and-cant-destroy) A CI key deploys without asking and can't destroy
 - [ENV-27](environments.md#env-27-delete-an-environment) Delete an environment
 - [ENV-28](environments.md#env-28-shut-an-environment-down-and-bring-it-back) Shut an environment down and bring it back
 - [ENV-38](environments.md#env-38-branches-become-stand-alone-environments-on-upgrade) Branches become stand-alone Environments on upgrade
@@ -415,7 +417,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [BLD-26](builds.md#bld-26-list-and-disconnect-github-accounts-from-the-cli) List and disconnect GitHub accounts from the CLI
 - [BLD-27](builds.md#bld-27-read-a-repositorys-files-from-the-cli-or-an-agent) Read a repository's files from the CLI or an agent
 - [DEP-50](deploy.md#dep-50-add-a-service-from-a-github-repository) Add a service from a GitHub repository
-- [DEP-51](deploy.md#dep-51-choose-the-git-branch-and-protect-who-changes-it) Choose the Git branch and protect who changes it
+- [DEP-51](deploy.md#dep-51-choose-the-git-branch) Choose the Git branch
 - [DEP-52](deploy.md#dep-52-deploy-on-push) Deploy on push
 - [DEP-53](deploy.md#dep-53-approve-an-automatic-deploy-rule-in-the-dashboard) Approve an automatic deploy rule in the dashboard
 - [DEP-54](deploy.md#dep-54-ployz-deploy-signs-the-automatic-deploy-rule) ployz deploy signs the automatic deploy rule
@@ -548,7 +550,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [VOL-39](volumes.md#vol-39-servers-keep-a-copy-that-may-hold-writes-no-other-server-has) Servers keep a copy that may hold writes no other Server has
 - [VOL-40](volumes.md#vol-40-list-the-copies-deleted-volumes-left-behind) List the copies deleted Volumes left behind
 - [VOL-41](volumes.md#vol-41-delete-a-leftover-copy-in-two-steps) Delete a leftover copy in two steps
-- [VOL-47](volumes.md#vol-47-a-protected-environment-holds-a-members-volume-runs-for-an-owner) A Protected Environment holds a member's Volume runs for an owner
+- [VOL-47](volumes.md#vol-47-a-members-volume-runs-dont-wait-for-an-owner) A member's Volume runs don't wait for an owner
 
 ## C11
 

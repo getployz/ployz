@@ -45,7 +45,6 @@ use crate::id::{EnvironmentId, Hostname, Revision};
 use crate::scope::{Environment, EnvironmentSummary};
 use crate::settings::{ServiceSetting, SettingPath};
 use crate::storage::Tx;
-use crate::trusted::Evidence;
 use authored::public_setting;
 
 /// An Environment's staged changes, grouped by node, and the version to act on them.
@@ -1007,7 +1006,6 @@ pub(crate) fn check(review: &Review, version: Option<&str>) -> Result<(), RpcErr
 /// this created it.
 pub(crate) fn publish(
     tx: &mut dyn Tx,
-    evidence: Evidence<'_>,
     who: &Actor,
     environment: &EnvironmentId,
     intent: SavedEnvironmentIntent,
@@ -1027,7 +1025,6 @@ pub(crate) fn publish(
     {
         return Ok((latest.revision, false));
     }
-    guard_saving(tx, evidence, environment, latest, &intent)?;
     let revision = Revision(latest.map_or(0, |latest| latest.revision.0) + 1);
     let changed = latest.map_or_else(Vec::new, |latest| value_changes(&latest.intent, &intent));
     saved::insert(
@@ -1068,61 +1065,6 @@ fn value_changes(
         }
     }
     changed
-}
-
-/// [`guard_source`] for saving `intent` over Saved State `latest`. Shipping asks it
-/// before an approval, so no approval is asked of a write the caller may not make.
-pub(crate) fn guard_saving(
-    tx: &mut dyn Tx,
-    evidence: Evidence<'_>,
-    environment: &EnvironmentId,
-    latest: Option<&Saved>,
-    intent: &SavedEnvironmentIntent,
-) -> Result<(), RpcError> {
-    let before = latest.map_or(&[][..], |latest| latest.intent.services.as_slice());
-    guard_source(tx, evidence, environment, before, &intent.services)
-}
-
-/// Refuse a caller who may not protect when `after` changes what a GitHub merge ships
-/// into Protected Environment `environment`: the repository or deploy branch of a
-/// Service in `before`, or a Git Service it adds. Removing a Service is removal's to
-/// approve. Staging and publishing both ask, so no command brings a source in.
-pub(crate) fn guard_source(
-    tx: &mut dyn Tx,
-    evidence: Evidence<'_>,
-    environment: &EnvironmentId,
-    before: &[SavedServiceIntent],
-    after: &[SavedServiceIntent],
-) -> Result<(), RpcError> {
-    crate::storage::admit_protect(tx, evidence, |tx| {
-        touches_source(tx, environment, before, after)
-    })
-}
-
-/// The Services whose source `after` changes in `environment`, when it is Protected.
-pub(crate) fn touches_source(
-    tx: &mut dyn Tx,
-    environment: &EnvironmentId,
-    before: &[SavedServiceIntent],
-    after: &[SavedServiceIntent],
-) -> Result<Option<serde_json::Value>, RpcError> {
-    let changed: Vec<&str> = after
-        .iter()
-        .filter(
-            |service| match before.iter().find(|old| old.id == service.id) {
-                Some(old) => {
-                    crate::git::built_from(&old.config.source)
-                        != crate::git::built_from(&service.config.source)
-                }
-                None => crate::git::built_from(&service.config.source).is_some(),
-            },
-        )
-        .map(|service| service.slug.as_str())
-        .collect();
-    if changed.is_empty() || !crate::scope::protected(tx, environment)? {
-        return Ok(None);
-    }
-    Ok(Some(json!({ "services": changed })))
 }
 
 /// Replace the consent saved with `revision`, which an unchanged Save renews.

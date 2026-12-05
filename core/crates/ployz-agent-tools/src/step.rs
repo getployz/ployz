@@ -255,6 +255,11 @@ pub struct Act {
     pub attempt: AttemptId,
     pub digest: BodyDigest,
     pub action: Action,
+    /// The approval a refusal named, once the member said yes to what the act
+    /// destroys. Cloud runs the act only while its plan still has that digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approved: Option<String>,
 }
 
 /// What an [`Act`] does.
@@ -477,8 +482,8 @@ impl std::fmt::Display for AttemptId {
     }
 }
 
-/// The SHA-256 of a call's canonical input, without its wait and key: a reused
-/// key with another body is a conflict.
+/// The SHA-256 of a call's canonical input, without its wait, key and approval: a
+/// reused key with another body is a conflict.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
@@ -491,6 +496,7 @@ impl BodyDigest {
         if let Value::Object(fields) = &mut input {
             fields.remove("wait_seconds");
             fields.remove("request_key");
+            fields.remove("approve");
         }
         let body = format!("{tool}\n{input}");
         let digest = ring::digest::digest(&ring::digest::SHA256, body.as_bytes());

@@ -123,7 +123,7 @@ fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
         Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
             "decision": "ask",
             "reason": "This deploy waits for a person to approve it by link.",
-            "rule": "agent:deploy (built-in)",
+            "rule": "agent:deploys (built-in)",
         })),
         Cloud::Ask(query) => panic!("no Cloud in this test: {query:?}"),
         Cloud::Act(act) => panic!("no Cloud in this test: {act:?}"),
@@ -260,7 +260,6 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
             ("deployment_retry".to_owned(), Gate::Store),
-            ("environment_protect".to_owned(), Gate::Cloud),
             ("environment_remove".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
@@ -1867,6 +1866,71 @@ fn a_server_that_does_not_answer_is_forgotten_without_a_reset() {
         panic!("forget acts once, as a forget: {acted:?}");
     };
     assert_eq!(server.name.as_str(), "web-2");
+}
+
+#[test]
+fn a_removal_cloud_asks_the_member_about_runs_again_carrying_their_yes() {
+    let store = shop();
+    let mut acted: Vec<Act> = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.clone());
+            match act.approved.as_deref() {
+                Some("d1") => Ok(operation(&act, "done")),
+                _ => Err(rpc_error(
+                    "approval_required",
+                    json!({
+                        "who": "you", "approval": "d1", "asked": "this removal of web-2",
+                        "effects": [{ "kind": "removes_server", "name": "web-2", "node": "m", "path": "servers.web-2" }],
+                    }),
+                )),
+            }
+        }
+    };
+
+    let asked = drive(
+        &store,
+        in_org(),
+        "server_remove",
+        json!({ "server": "web-2", "request_key": "remove-web-2" }),
+        "remove-1",
+        &mut cloud,
+    )
+    .refused();
+    assert!(
+        asked.message.contains("It removes server web-2."),
+        "{}",
+        asked.message
+    );
+    assert_eq!(
+        asked.retry,
+        Call::new(
+            "server_remove",
+            json!({ "server": "web-2", "request_key": "remove-web-2", "approve": "d1" })
+        )
+    );
+    let removed = drive(
+        &store,
+        in_org(),
+        "server_remove",
+        asked.retry.input,
+        "remove-2",
+        &mut cloud,
+    )
+    .ok();
+
+    assert_eq!(removed["at"], "web-2");
+    let [first, again] = acted.as_slice() else {
+        panic!("the removal acts once per call: {acted:?}");
+    };
+    assert_eq!(first.approved, None);
+    assert_eq!(
+        (&again.attempt, &again.digest),
+        (&first.attempt, &first.digest),
+        "the yes keeps the call's key and body, so Cloud never takes it for another call"
+    );
 }
 
 #[test]

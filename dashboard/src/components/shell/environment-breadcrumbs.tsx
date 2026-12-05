@@ -1,6 +1,6 @@
 import { Fragment, lazy, Suspense, useState, type ReactNode } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, LockIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
+import { ChevronsUpDownIcon, GitPullRequestIcon, LayersIcon, LayoutGridIcon, ListIcon, MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import type { PreviewRow } from "@ployz/sdk";
 import {
   getDashboardDestination,
@@ -9,7 +9,6 @@ import {
   type DashboardScope,
 } from "#/components/shell/dashboard-navigation-model";
 import { useDashboardSection } from "#/components/shell/use-dashboard-section";
-import { Badge } from "#/components/ui/badge";
 import { Breadcrumb, BreadcrumbItem, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from "#/components/ui/breadcrumb";
 import { Button } from "#/components/ui/button";
 import { cn } from "#/lib/utils";
@@ -84,20 +83,11 @@ export function SwitcherLoading({ isPending, retry, children }: { isPending: boo
   return children;
 }
 
-/**
- * `project / environment`, each crumb a switcher; places other than Architecture add their name. A Protected
- * Environment says so beside its name.
- */
 export function EnvironmentCrumbs({ scope }: { scope: EnvironmentScope }) {
   const section = useDashboardSection();
-  const environments = useStoreEnvironments(scope);
-  const current = environments.data.find((row) => row.name === scope.environmentSlug);
   return <Crumbs flush items={[
     <ProjectCrumb key="project" scope={scope} />,
-    <Fragment key={`environment:${scope.projectSlug}/${scope.environmentSlug}`}>
-      <EnvironmentCrumb scope={scope} />
-      {current?.protected ? <Badge variant="secondary" title="Protected"><LockIcon /><span className="max-wf-nav:sr-only">Protected</span></Badge> : null}
-    </Fragment>,
+    <EnvironmentCrumb key={`environment:${scope.projectSlug}/${scope.environmentSlug}`} scope={scope} />,
     ...section === "architecture" ? [] : [<BreadcrumbPage key="place" className="px-1 font-semibold">{getDashboardSectionLabel(section)}</BreadcrumbPage>],
   ]} />;
 }
@@ -286,10 +276,8 @@ function EnvironmentCrumb({ scope }: { scope: EnvironmentScope }) {
  * opens a pull request's preview. The page's own heading names the place.
  */
 export function PhoneEnvironmentSwitcher({ scope }: { scope: EnvironmentScope }) {
-  const { data: environments } = useStoreEnvironments(scope);
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const isProtected = environments.find((row) => row.name === scope.environmentSlug)?.protected === true;
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger render={<Button variant="ghost" aria-label={`Switch: ${scope.projectSlug}, ${scope.environmentSlug}`}
@@ -298,7 +286,6 @@ export function PhoneEnvironmentSwitcher({ scope }: { scope: EnvironmentScope })
           <span className="truncate text-xs text-muted-foreground">{scope.projectSlug}</span>
           <span className="flex min-w-0 items-center gap-1 font-semibold">
             <span className="truncate">{scope.environmentSlug}</span>
-            {isProtected ? <LockIcon aria-label="Protected" className="text-muted-foreground" /> : null}
           </span>
         </span>
         <ChevronsUpDownIcon data-icon="inline-end" className="text-muted-foreground" />

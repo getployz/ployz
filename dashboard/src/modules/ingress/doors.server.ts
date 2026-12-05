@@ -232,6 +232,7 @@ export const switchAsked = Effect.fn("IngressDoors.asked")(function* (organizati
   const { setup, hosted, moving, kept } = yield* switchSeen(organizationId, to);
   return {
     subject: `cluster:${organizationId}`,
+    action: "ingress.use",
     verb: "set_ingress_doors",
     name: to === "tunnel" ? "to Cloudflare" : "to public ports",
     preview: { to, zone: setup?.zone ?? null, hostedName: hosted, hostnames: moving.map(({ from, to: next }) => ({ from, to: next })), kept },

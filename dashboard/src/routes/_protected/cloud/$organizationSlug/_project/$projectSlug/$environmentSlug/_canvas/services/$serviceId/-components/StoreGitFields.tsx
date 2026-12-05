@@ -1,4 +1,3 @@
-import { refusalFor } from "#/modules/organization/permissions";
 import { useDeferredValue, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Command as CommandPrimitive } from "cmdk";
@@ -13,7 +12,6 @@ import { changedProps, settingText } from "#/modules/config-store/store-services
 import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
 import { useCachedStoreView } from "#/modules/config-store/store-view.queries";
 import type { Write } from "#/modules/config-store/store-write";
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { githubCommitsQueryOptions, githubFileSearchQueryOptions } from "#/modules/github/github.queries";
 import { resolveGithubCommitServerFn } from "#/modules/github/github.functions";
 import { Alert, AlertDescription } from "#/components/ui/alert";
@@ -38,33 +36,14 @@ export function useRepositoryRef(organizationSlug: string, environment: Environm
 
 type GitRef = { repositoryId: number; installationId: number };
 
-/**
- * Why you can't connect a repository or change a deploy branch in `environment`, or undefined when you can: in a
- * Protected Environment only those who may protect it do. Undefined until the listing and your role load; the Store refuses either way.
- */
-export function useSourceLock(organizationSlug: string, environment: EnvironmentRef) {
-  return useProtectedAsk(organizationSlug, environment) ? refusalFor("environments:protect", "change this") : undefined;
-}
-
 /** The branch a Git Service builds, picked from the repository's branches (typed when GitHub isn't known yet). */
-export function StoreBranchField({ organizationSlug, repository, gitRef, value, change, locked, onSet }: {
+export function StoreBranchField({ organizationSlug, repository, gitRef, value, change, onSet }: {
   organizationSlug: string; repository: string; gitRef: GitRef | undefined; value: string; change: ServiceSettingChange | undefined;
-  /** Why the branch can't change here, when it can't. */
-  locked?: string;
   onSet: (branch: string) => Write;
 }) {
   const setting = serviceSetting("branch");
   const [picking, setPicking] = useState(false);
   const [shown, hold] = useCommitHold(value);
-  if (locked) {
-    return (
-      <SettingsRow label={setting.title} hint={locked} commit="none" control={
-        <Button type="button" variant="outline" disabled data-changed={change ? true : undefined}>
-          <GitBranchIcon data-icon="inline-start" />{shown || "Default branch"}<span className="sr-only">Change branch</span>
-        </Button>
-      } />
-    );
-  }
   if (!gitRef) {
     return (
       <SettingsRow label={setting.title} hint={setting.description} commit="confirm"

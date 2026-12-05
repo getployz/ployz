@@ -2,7 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import type { Change, PostedVersion, SavedRule } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { requireAccess } from "#/modules/organization/access.server";
-import { askerConnections, askerNames, asSeenBy, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
+import { askerConnections, askerNames, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
 import type { SignedPick } from "#/modules/deploy-approval/deploy-tap";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
@@ -31,8 +31,7 @@ const withAsker = (access: { readonly userId: string; readonly organization: { r
   Effect.gen(function* () {
     const names = yield* askerNames(proposals);
     const connections = yield* askerConnections(access.organization.id, proposals.map((proposal) => proposal.id));
-    const seen = yield* asSeenBy(access.organization.id, access.userId, proposals);
-    return seen.map((proposal) => ({
+    return proposals.map((proposal) => ({
       ...proposal,
       asker: proposal.requested_by === null ? null : names.get(proposal.requested_by) ?? null,
       connection: connections.get(proposal.id) ?? null,

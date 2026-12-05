@@ -138,6 +138,7 @@ export const forgetServersAsked = (organization: { id: string; slug: string }, {
   const lost = volumes.map(({ project, environment, volume }) => `${project}/${environment}/${volume}`).sort();
   return {
     subject: `servers:${organization.id}`,
+    action: "servers.forget_all",
     verb: "forget",
     name: organization.slug,
     preview: { servers: servers.map((server) => server.id).sort(), volumes: lost },

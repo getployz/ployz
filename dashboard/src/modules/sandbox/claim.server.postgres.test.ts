@@ -93,13 +93,13 @@ const membersOf = Effect.fn(function* (organizationId: string) {
 
 const bearer = (token: string) => new Headers({ authorization: `Bearer ${token}` });
 
-/** A drain that removes a service: destructive, so a claimed Organization's agent must ask a person. */
-const DRAIN: OperationAsked = {
+const REMOVAL: OperationAsked = {
   subject: `server:${machineId("a")}`,
-  verb: "drain",
+  verb: "remove",
+  action: "server.remove",
   name: "fra-1",
-  preview: { server: machineId("a"), moves: ["shop.web"], stays: [], retires: ["shop.edge"] },
-  effects: [{ kind: "removes_service", name: "shop.edge", node: "edge", path: "services/shop.edge" }],
+  preview: { server: machineId("a"), volumes: [] },
+  effects: [{ kind: "removes_server", name: "fra-1", node: machineId("a"), path: `servers/${machineId("a")}` }],
 };
 
 it.live("a person who claims the sandbox becomes its sole owner and the agent's token keeps working for 90 days", () =>
@@ -126,7 +126,7 @@ it.live("a person who claims the sandbox becomes its sole owner and the agent's 
 
     expect(yield* isAnonymousOrganization(agent.organization.id)).toBe(false);
     for (const action of ACTIONS) yield* requireClaimed(agent.organization.id, action);
-    const gated = yield* gateOperation({ ...caller, via: "agent" }, null, DRAIN);
+    const gated = yield* gateOperation({ ...caller, via: "agent" }, null, REMOVAL);
     expect(gated).toMatchObject({ ok: false, refusal: { code: "forbidden", message: expect.stringContaining("needs a person") } });
   })));
 

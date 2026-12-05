@@ -1,13 +1,10 @@
 import type { DestructiveEffect, DestructiveKind, DiffView } from "@ployz/sdk";
 
-/** A write into the Protected Environment `environment` by someone who can't protect it: an owner or admin decides it. */
-export type Guarded = { environment: string };
-
 /** A redeploy as the Store's review binds it: the Deployment it ships again, by number, and the newer ones it rolls back. */
 export type Redeploy = { deployment: number; rolls_back: number[] };
 
 /** What the Store asks a person to review before a write runs: the Destructive Effects and the diff they come from. */
-export type StoreReview = { effects: DestructiveEffect[]; diff: DiffView; protected?: Guarded; redeploy?: Redeploy; prunes?: true; dropped?: string[] };
+export type StoreReview = { effects: DestructiveEffect[]; diff: DiffView; redeploy?: Redeploy; prunes?: true; dropped?: string[] };
 
 /** A review as pruning reads it: a Store write's carries its diff, an operation's has none. */
 type Reviewed = Pick<StoreReview, "effects"> & Partial<Pick<StoreReview, "diff" | "prunes" | "dropped">>;
@@ -32,7 +29,6 @@ const destroys = {
   revokes_invite: { verb: "Revokes", noun: "invite for", after: "" },
   stops_service: { verb: "Stops", noun: "service", after: " until started again" },
   restarts_service: { verb: "Restarts", noun: "service", after: "" },
-  unprotects_environment: { verb: "Unprotects", noun: "environment", after: "" },
   removes_organization: { verb: "Removes", noun: "organization", after: ". Not recoverable." },
   restores_volume: { verb: "Restores", noun: "volume", after: "" },
 } satisfies Record<DestructiveKind, { verb: string; noun: string; after: string }>;

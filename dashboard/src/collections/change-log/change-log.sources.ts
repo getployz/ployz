@@ -31,7 +31,7 @@ export const changeSources = {
   organization_server_upgrades: { key: ["organization_id"] },
   organization_cluster_name: { key: ["organization_id"] },
   organization_support_access: { key: ["organization_id"] },
-  organization_policy: { key: ["id"] },
+  organization_asks: { key: ["organization_id"] },
   organization_setup: { key: ["organization_id"] },
   organization_github_installation: { key: ["installation_id"] },
   uptime_check: { key: ["id"] },

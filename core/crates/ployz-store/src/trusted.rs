@@ -71,13 +71,6 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub permissions: Option<BTreeSet<Permission>>,
-    /// Whether the caller's Member role can protect Environments, though its token's grant may
-    /// leave `environments:protect` out: an owner's or admin's Deploy token. A write that
-    /// ships into a Protected Environment doesn't ask another protector for it. Every fence
-    /// that keys on the permission still reads [`Self::permissions`].
-    #[serde(default)]
-    #[ts(as = "Option<bool>", optional)]
-    pub protector: bool,
     /// The one Environment the caller's token may write, by ID: a write to any other,
     /// in this Project or another, is refused. None when its grant names none, so it may
     /// write any it has permission to.
@@ -164,9 +157,12 @@ pub enum Approval {
     /// Nothing asks: the hidden local Store, or an Organization that doesn't require it.
     #[default]
     NotRequired,
-    /// A publication that destroys something refuses until a human approves it.
+    /// A write that has any Destructive Effect refuses `approval_required` with its
+    /// effects and digest. Cloud classifies those effects itself and, when none asks a
+    /// person, sends the same write again with [`Self::Approved`] of that digest.
     Required,
-    /// Cloud holds a human's approval of exactly this `version:digest`.
+    /// Cloud holds a yes to exactly this `version:digest`: a person's, or its own when
+    /// nothing it destroys asks one.
     Approved(ApprovalDigest),
 }
 
@@ -189,24 +185,9 @@ pub enum Asks {
     #[default]
     Destroys,
     /// Every Deploy asks, even one that destroys nothing or ships already-Saved State:
-    /// an agent asked for it.
+    /// Cloud asked a person for every Deploy, as for an agent's where the Environment's
+    /// Agent deploys setting asks first.
     EveryDeploy,
-}
-
-/// Whose permissions the Protected Environment fence checks a write against: what Cloud
-/// says the caller holds.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum Evidence<'trusted> {
-    /// The caller `Trusted` describes.
-    Caller(&'trusted Trusted),
-}
-
-impl Evidence<'_> {
-    pub(crate) fn admit(self, permission: Permission) -> Result<(), RpcError> {
-        match self {
-            Self::Caller(trusted) => trusted.admit(permission),
-        }
-    }
 }
 
 impl Trusted {
@@ -305,7 +286,7 @@ impl Trusted {
     pub(crate) fn admit(&self, permission: Permission) -> Result<(), RpcError> {
         match &self.permissions {
             Some(held) if !held.contains(&permission) => Err(crate::error::forbidden(
-                format!("Needs {permission}"),
+                format!("You can't {} here.", permission.action()),
                 serde_json::json!({ "permission": permission }),
             )),
             _ => Ok(()),
@@ -326,7 +307,7 @@ impl Trusted {
             return Err(outside(allowed));
         }
         for touched in touched {
-            let (Touched::Config(id) | Touched::Protection(id)) = touched;
+            let (Touched::Config(id) | Touched::Asks(id)) = touched;
             if id != allowed {
                 return Err(outside(allowed));
             }

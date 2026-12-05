@@ -150,13 +150,6 @@ pub(crate) fn create_project(
         name,
         create.region.clone(),
     )?;
-    crate::storage::ranked::unordered(crate::storage::ranked::Lock::environment(
-        &create.default_environment,
-    ));
-    tx.execute(
-        "UPDATE config_environment SET protected = 1, protections = 1 WHERE id = ?1",
-        &[create.default_environment.as_str().into()],
-    )?;
     Ok(ProjectCreated {
         project: ProjectSummary {
             id: create.id.clone(),

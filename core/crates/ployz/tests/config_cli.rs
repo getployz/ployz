@@ -280,7 +280,7 @@ fn serve(
     reader.read_line(&mut request)?;
     let method = request.split(' ').next().unwrap_or_default().to_owned();
     let path = request.split(' ').nth(1).unwrap_or_default().to_owned();
-    let (mut length, mut organization, mut key, mut approval) = (0, None, None, None);
+    let (mut length, mut organization, mut key) = (0, None, None);
     loop {
         let mut header = String::new();
         reader.read_line(&mut header)?;
@@ -297,7 +297,6 @@ fn serve(
         }
         if let Some(value) = header.strip_prefix("x-ployz-approval:") {
             seen.carried.lock().unwrap().push(value.trim().to_owned());
-            approval = Some(value.trim().to_owned());
         }
         if let Some(value) = header.strip_prefix("x-ployz-request-key:") {
             key = Some(value.trim().to_owned());
@@ -329,14 +328,6 @@ fn serve(
         (Some(_), "/api/config/write") if let Some(refused) = seen.refuse_loss(&mut body) => {
             refused
         }
-        (Some(_), "/api/config/write") if unprotects(&body) && approval.is_none() => (
-            403,
-            json!({ "error": {
-                "code": "approval_required",
-                "message": "Unprotecting this Environment needs your yes. Nothing changed.",
-                "details": { "who": "you", "approval": "d1", "asked": "unprotecting this Environment" },
-            } }),
-        ),
         (Some(who), "/api/config/write") => {
             let command: StoreCommand = serde_json::from_slice(&body).unwrap();
             let written = store.write_trusted(&who, &command, &observe(&command));
@@ -427,11 +418,11 @@ fn serve(
                 json!({
                     "as": { "kind": "member", "name": "alice", "role": "owner", "via": "cli" },
                     "environment": null,
+                    "server_removals": "ask",
                     "rules": [{
                         "action": "deploy", "effect": "allow", "answers": null, "reason": null, "destroying": null,
                         "rule": { "id": "change:default", "action": "deploy", "who": "anyone", "place": null, "source": "built-in" },
                     }],
-                    "organization_rules": [],
                 }),
             )
         }
@@ -764,15 +755,6 @@ fn github() -> Trusted {
     }
 }
 
-/// Whether `body` unprotects an Environment, which Cloud asks a person's own `ployz` about
-/// until it comes back with a yes.
-fn unprotects(body: &[u8]) -> bool {
-    let command: Value = serde_json::from_slice(body).unwrap();
-    command["command"] == "set_environment_protected" && command["protected"] == false
-}
-
-/// What the fake Cloud took and ran. It asks a yes only to unprotect an Environment, and
-/// records each `x-ployz-approval` a request carried.
 #[derive(Default)]
 struct Seen {
     /// The Volume whose data a Deploy deletes. As the Store does, Cloud refuses the
@@ -2697,21 +2679,6 @@ fn an_agent_lists_moves_the_default_and_removes_environments_without_servers() {
 
         let moved = ok(store, &["env", "default", "staging"]);
         assert_eq!(moved["environments"][1]["default"], json!(true));
-        let protected = error(store, &["env", "rm", "production", "--yes"]);
-        assert_eq!(protected["code"], json!("unsupported"));
-        assert_eq!(
-            protected["details"]["next"],
-            json!("ployz env protect production --off --project shop")
-        );
-        // Unprotecting asks yes or no; without a terminal, --yes answers.
-        let asked = error(store, &["env", "protect", "production", "--off"]);
-        assert_eq!(asked["code"], json!("confirmation_required"), "{asked}");
-        assert_eq!(
-            asked["details"]["retry"],
-            json!("ployz --json --why '<REASON>' env protect production --off --yes")
-        );
-        let unprotected = ok(store, &["env", "protect", "production", "--off", "--yes"]);
-        assert_eq!(unprotected["environments"][0]["protected"], json!(false));
         // Nothing of production ever ran, so it goes without a Server.
         let removed = ok(store, &["env", "rm", "production", "--yes"]);
         assert_eq!(removed["environment"]["name"], json!("production"));
@@ -8165,13 +8132,11 @@ fn an_unreadable_input_keeps_its_error_code() {
     assert_eq!(refused["message"], "stdin: an env file is UTF-8 text");
 }
 
-/// `env default`, `protect`, `rm` and `shutdown` judge the Environment name before the
-/// Project, so a name that is no name is refused even where the Project is no name either.
 #[test]
 fn an_environment_name_is_judged_before_the_project_it_is_in() {
     let store = &Target::Local(tempfile::tempdir().unwrap());
     shop_with_web(store);
-    for verb in ["default", "protect", "rm", "shutdown"] {
+    for verb in ["default", "asks", "rm", "shutdown"] {
         let name = error(store, &["env", verb, "Bad Name"]);
         let both = error(
             store,

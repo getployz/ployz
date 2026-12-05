@@ -5,7 +5,7 @@ import { Effect, Option, Schema } from "effect";
 import { expect, vi } from "vitest";
 import type { JsonObject } from "#/db/tables";
 import { asTestDouble } from "#/lib/test-double";
-import { type AgentCaller, ciGrant, FULL_GRANT, type TokenGrant } from "#/modules/identity/actor";
+import { type AgentCaller, FULL_GRANT } from "#/modules/identity/actor";
 import { runAsAgent } from "#/test/agent-call";
 import type { ToolOutcome } from "#/modules/agent/agent";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -16,7 +16,6 @@ import {
   advanceProposal,
   fillDeploy,
   createProposal,
-  asSeenBy,
   decideProposal,
   MISMATCHED_APPROVAL,
   UNSIGNED_APPROVAL,
@@ -31,14 +30,13 @@ import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
 import { proposeServiceAct, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
-import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId, SavedRule } from "@ployz/sdk";
+import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId } from "@ployz/sdk";
 import { RpcError } from "#/modules/runtime/ployz.server";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { RunningObserver } from "#/modules/config-store/running-evidence.server";
 import { envPath } from "#/modules/config-store/setting-paths";
 import { type DeployLink, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
-import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { createOrganizationToken, revokeCredential } from "#/modules/identity/organization-token.server";
 import { OrganizationRuntime, type OrganizationRuntimeService } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
@@ -55,7 +53,6 @@ const PROJECT = "00000000-0000-4000-8000-00000000b303";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000b304";
 const SERVICE = "00000000-0000-4000-8000-00000000b305";
 const BROWSER = "00000000-0000-4000-8000-00000000b3a0";
-const ADA_BROWSER = "00000000-0000-4000-8000-00000000b3a1";
 /** The agent login's token the CLI asks with. */
 const AGENT_TOKEN = "00000000-0000-4000-8000-00000000b3a2";
 const ASKED = "00000000-0000-4000-8000-00000000b3b0";
@@ -88,7 +85,6 @@ const shop = Effect.fn(function* () {
       from config_saved, lateral jsonb_array_elements(intent::jsonb->'services') service where environment_id = ${ENVIRONMENT}`);
   })));
   const found = (yield* provided(findService(ORGANIZATION, ENVIRONMENT, "web"))) ?? expect.fail("no web");
-  const protect = Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: { project: null, environment: null }, protected: true }));
   const agent: AgentCaller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: BROWSER }, role: "owner", support: null, via: "agent" };
   const owner: Caller = { ...agent, via: "dashboard" };
   const capabilities: string[] = [];
@@ -139,7 +135,7 @@ const shop = Effect.fn(function* () {
     return (yield* drizzle.execute(sql`select id from config_deployment where id = ${id}`, "objects")).length;
   }));
   const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command, acmeWeb()));
-  return { provided, cluster, agent, owner, found, acts, ended, call, staged, protect, enforce, runs, write, admitted, store };
+  return { provided, cluster, agent, owner, found, acts, ended, call, staged, enforce, runs, write, admitted, store };
 });
 
 it.live("an agent stages steps without running any, presents them, and the person sees them in order", () =>
@@ -293,33 +289,6 @@ it.live("a step with more than one run reads as its newest", () =>
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "failed" }, { state: "not_run" }] } });
   }));
 
-// Catches a member's approval, given while production was unprotected, still restarting web after an admin protected it.
-it.live("a step whose Environment was protected after a member approved halts for an owner or admin", () =>
-  Effect.gen(function* () {
-    const { call, acts, cluster, provided, owner, ended, protect, agent, write } = yield* shop();
-    yield* write({ command: "set_environment_protected", environment: { project: null, environment: null }, protected: false });
-    const id = idOf(yield* call("proposal_create", {}));
-    yield* call("service_stop", { service: "web", proposal: id });
-    yield* call("service_restart", { service: "web", proposal: id });
-    yield* call("proposal_present", { proposal: id });
-    const bo = yield* provided(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      const [person] = yield* drizzle.insert(user).values({ email: "bo.member@example.test", name: "Bo" }).returning();
-      yield* drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" });
-      return { ...owner, userId: person?.id ?? expect.fail("no person"), role: "member" } satisfies Caller;
-    }));
-    expect(yield* cluster(approveSigned(bo, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    const [first] = yield* acts;
-
-    yield* protect;
-    yield* ended(first?.id ?? expect.fail("no act"), "done");
-    yield* cluster(advanceProposal({ actId: first?.id ?? "", organizationId: ORGANIZATION }));
-    expect(yield* acts).toHaveLength(1);
-    expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: {
-      steps: [{ state: "done" }, { state: "failed", reason: "production is Protected now. An owner or admin must approve it." }],
-    } });
-  }));
-
 it.live("a step that fails leaves the ones after it unrun", () =>
   Effect.gen(function* () {
     const { call, staged, acts, cluster, provided, owner, ended } = yield* shop();
@@ -353,61 +322,16 @@ it.live("a first step that can't start hands the proposal back to waiting", () =
     expect(row).toEqual({ halt: null });
   }));
 
-// Catches a member who can't protect production approving their own stop there, or their ask refused outright.
-it.live("a member's stop in a Protected Environment is presented, and only someone who could protect it approves it", () =>
+it.live("the member who asked withdraws their own stop, and it runs nothing", () =>
   Effect.gen(function* () {
-    const { provided, cluster, agent, owner, protect } = yield* shop();
+    const { provided, cluster, agent, owner } = yield* shop();
     const [person] = yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(user).values({ email: "ada.member@example.test", name: "Ada Member" }).returning()));
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" })));
     const ada: AgentCaller = { ...agent, userId: person?.id ?? "", credential: { kind: "session", id: "ada-session" }, role: "member" };
-    const adas = yield* provided(createProposal(ada, production));
-    const adaId = adas.ok && "value" in adas ? adas.value.proposal_id : expect.fail("no proposal");
-    expect(yield* provided(stageStep(ada, adaId, { environment: ENVIRONMENT, service: "web", verb: "stop", only: null }))).toMatchObject({ ok: true });
-    yield* protect;
-    expect(yield* provided(presentProposal(ada, adaId))).toMatchObject({ ok: true });
-    expect(yield* cluster(approveSigned(ada, adaId))).toEqual({ ok: false, message: "An owner or admin does this." });
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toMatchObject([{ id: adaId, status: "presented" }]);
-    expect(yield* cluster(approveSigned(owner, adaId))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-  }));
-
-// Catches another member ending a protected member's ask for good, before an owner or admin could decide it.
-it.live("only someone who could protect a Protected Environment rejects a member's stop there", () =>
-  Effect.gen(function* () {
-    const { provided, cluster, agent, owner, protect } = yield* shop();
-    const memberOf = (email: string) => provided(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      const [person] = yield* drizzle.insert(user).values({ email, name: email }).returning();
-      yield* drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" });
-      return { ...agent, userId: person?.id ?? "", credential: { kind: "session", id: `${email}-session` }, role: "member" } satisfies AgentCaller;
-    }));
-    const ada = yield* memberOf("ada.member@example.test");
-    const bo = yield* memberOf("bo.member@example.test");
-    yield* protect;
     const created = yield* provided(createProposal(ada, production));
     const id = created.ok && "value" in created ? created.value.proposal_id : expect.fail("no proposal");
     expect(yield* provided(stageStep(ada, id, { environment: ENVIRONMENT, service: "web", verb: "stop", only: null }))).toMatchObject({ ok: true });
     expect(yield* provided(presentProposal(ada, id))).toMatchObject({ ok: true });
-    const reject = { reject: { reason: "not now" } };
-
-    expect(yield* cluster(decideProposal(bo, id, reject))).toEqual({ ok: false, message: "An owner or admin does this." });
-    expect(yield* provided(pendingProposals(ORGANIZATION))).toMatchObject([{ id, status: "presented" }]);
-    expect(yield* cluster(decideProposal(owner, id, reject))).toMatchObject({ ok: true, proposal: { status: "denied", reason: "not now" } });
-  }));
-
-// Catches a member who asked for a production stop by mistake being unable to take it back, so it waits for a protector's yes.
-it.live("the member who asked withdraws their own stop in a Protected Environment, and it runs nothing", () =>
-  Effect.gen(function* () {
-    const { provided, cluster, agent, owner, protect } = yield* shop();
-    const [person] = yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(user).values({ email: "ada.member@example.test", name: "Ada Member" }).returning()));
-    yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" })));
-    const ada: AgentCaller = { ...agent, userId: person?.id ?? "", credential: { kind: "session", id: "ada-session" }, role: "member" };
-    yield* protect;
-    const created = yield* provided(createProposal(ada, production));
-    const id = created.ok && "value" in created ? created.value.proposal_id : expect.fail("no proposal");
-    expect(yield* provided(stageStep(ada, id, { environment: ENVIRONMENT, service: "web", verb: "stop", only: null }))).toMatchObject({ ok: true });
-    expect(yield* provided(presentProposal(ada, id))).toMatchObject({ ok: true });
-    const seen = yield* provided(Effect.flatMap(pendingProposals(ORGANIZATION), (views) => asSeenBy(ORGANIZATION, ada.userId, views)));
-    expect(seen).toMatchObject([{ id, mine: true, decides: false }]);
 
     expect(yield* cluster(decideProposal(ada, id, { reject: {} }))).toMatchObject({ ok: true, proposal: { status: "denied", withdrawn: true } });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
@@ -559,16 +483,6 @@ const withCache = ({ write }: { readonly write: (command: ConfigCommand) => Effe
   yield* write({ command: "create_volume", id: "00000000-0000-4000-8000-00000000b3c1", environment: here, name: "data", storage: { kind: "docker" }, mounts: [{ service: "cache", path: "/data" }] });
 });
 
-/** A member who can't protect, signed in on their own browser, asking through an agent. */
-const memberAgent = Effect.gen(function* () {
-  const { drizzle } = yield* Database;
-  const [person] = yield* drizzle.insert(user).values({ email: "ada.member@example.test", name: "Ada" }).returning();
-  const userId = person?.id ?? expect.fail("no user");
-  yield* drizzle.insert(member).values({ userId, organizationId: ORGANIZATION, role: "member" });
-  yield* drizzle.insert(session).values({ id: ADA_BROWSER, userId, token: "ada-browser-token", expiresAt: new Date(Date.now() + 86_400_000) });
-  return { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: ADA_BROWSER }, role: "member", support: null, via: "agent" } satisfies Caller;
-});
-
 const madePassword: Change[] = [{ op: "set", path: envPath("web", "PASSWORD"), value: "made" }];
 
 /** An approval page's fill of `changes`, sent at `seen`, the version the page loaded: by default the one the proposal holds now. */
@@ -638,67 +552,6 @@ it.live("a full Deploy's prune is on the approval page, and a Service running th
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false });
     expect(yield* admitted(id)).toBe(0);
     expect(yield* provided(deployStep(id))).toMatchObject({ status: "denied" });
-  }));
-
-it.live("a member's Deploy to a Protected Environment that only the page can finish gets the link, and only someone who can protect it approves", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, admitted, protect, store } = yield* deployable();
-    yield* protect;
-    pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-    const ada = yield* provided(memberAgent);
-    const id = linkedId(yield* cluster(linkDeploy(ada, admitDeploy(production, ASKED))));
-    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
-    expect(yield* provided(deployStep(id))).toMatchObject({ review: { review: { protected: { environment: "production" } } } });
-    expect(yield* cluster(approveSigned(ada, id))).toMatchObject({ ok: false, message: expect.stringContaining("Only an owner or admin") });
-    expect(yield* admitted(id)).toBe(0);
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* admitted(id)).toBe(1);
-  }));
-
-it.live("a CI key's Deploy to a Protected Environment waits on someone who can protect it, unless an owner or admin made it", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, protect } = yield* deployable();
-    yield* protect;
-    const asOwner = (grant: TokenGrant, id = "ci-production") => ({ ...owner, via: "cli", credential: { kind: "token", id, grant, made: "cli" } } satisfies Caller);
-    expect(yield* cluster(linkDeploy(asOwner(FULL_GRANT), admitDeploy(production, ASKED)))).toBeNull();
-    // As `deploy --image` sends it, with the versions the key signed.
-    const signed = { ...admitDeploy(production, ASKED), versions: [{ statement: { body: JSON.stringify({ service: "web" }), signatures: [] } }] };
-    linkedId(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT)), signed)));
-    const made = yield* provided(createOrganizationToken(owner, {
-      name: "ci", expiresInDays: 1, kind: "cli", secretHash: "a".repeat(64), environment: { id: ENVIRONMENT, place: "shop/production" },
-    }));
-    expect(yield* cluster(linkDeploy(asOwner(ciGrant(ENVIRONMENT), made.id), { ...signed, ...admitDeploy(production, ASKED_AGAIN) }))).toBeNull();
-  }));
-
-// Catches a protected member's signed rule riding their proposal, so a protector's yes to the Deploy turns on every push.
-it.live("a member's CLI Deploy to a Protected Environment drops the automatic deploy rule it signed, and its approval keeps none", () =>
-  Effect.gen(function* () {
-    const { cluster, provided, owner, admitted, protect, store } = yield* deployable();
-    yield* protect;
-    pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
-    const ada = { ...(yield* provided(memberAgent)), via: "cli" } satisfies Caller;
-    const rule = asTestDouble<SavedRule>()({ rule: { body: "{}", signatures: [] }, births: {}, prior: null });
-    const id = linkedId(yield* cluster(linkDeploy(ada, { ...admitDeploy(production, ASKED), rule })));
-    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
-    expect((yield* provided(deployStep(id))).command).not.toHaveProperty("rule");
-    expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
-    expect(yield* admitted(id)).toBe(1);
-    expect((yield* provided(deployStep(id))).command).not.toHaveProperty("rule");
-  }));
-
-it.live("a member's dashboard Deploy to a Protected Environment needs no passkey of theirs, so it reaches the proposal", () =>
-  Effect.gen(function* () {
-    const shopped = yield* deployable();
-    const { cluster, provided, protect, enforce, write } = shopped;
-    yield* withCache(shopped);
-    enforce(true);
-    const ada = yield* provided(memberAgent);
-    const plan = cluster(prepareDeployTap({ userId: ada.userId }, { organizationSlug: "shop", environment: production, services: [] }));
-    // Unprotected, the member signs it, so the Servers' gate applies to them.
-    yield* write({ command: "set_environment_protected", environment: { project: null, environment: null }, protected: false });
-    expect(yield* plan).toMatchObject({ kind: "plan", tap: { kind: "refused" } });
-    yield* protect;
-    expect(yield* plan).toMatchObject({ kind: "plan", tap: { kind: "off" } });
   }));
 
 it.live("the same Deploy asked twice at once is one proposal, and its Deployment id asked with another body is refused", () =>
@@ -812,7 +665,7 @@ it.live("an agent token revoked before the tap gets nothing run, though its owne
   Effect.gen(function* () {
     const { cluster, provided, owner, admitted } = yield* deployable();
     const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1, kind: "agent" }));
-    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "cli" } }, admitDeploy(production, ASKED))));
+    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "agent" } }, admitDeploy(production, ASKED))));
     yield* provided(revokeCredential(owner, minted.id));
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });
     expect(yield* admitted(id)).toBe(0);
@@ -830,8 +683,8 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
     expect(yield* read).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals)
-      .set({ status: "approved", decidedAt: new Date(), halt: { index: 0, reason: "production is Protected now." } }).where(eq(operationProposals.id, id))));
-    expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production is Protected now.", deployment_id: ASKED } });
+      .set({ status: "approved", decidedAt: new Date(), halt: { index: 0, reason: "production changed since it was approved." } }).where(eq(operationProposals.id, id))));
+    expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production changed since it was approved.", deployment_id: ASKED } });
   }));
 
 it.live("the CLI follows an agent's shut down to the Deployment it admits", () =>

@@ -8,28 +8,25 @@ import { Uuid } from "#/lib/schema";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { type AgentCaller, type Actor, type Caller, type Credential, callerEnvironment, heldTo } from "#/modules/identity/actor";
 import { callStore, readStore, writeStoreAsMember } from "#/modules/config-store/config-store.server";
-import { protector, unprotectAsked } from "#/modules/config-store/protected.server";
-import { approvalAsks } from "#/modules/config-store/store-asks";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
-import { OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
+import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
-import { environmentProtected, findService } from "#/modules/config-store/store-lookup.server";
+import { findService } from "#/modules/config-store/store-lookup.server";
 import { admission, isPending, moved, namesReview, pickedService, pickStands, type SignedPick, versionService } from "#/modules/deploy-approval/deploy-tap";
 import { prepareDeployTap } from "#/modules/deploy-approval/deploy-tap.server";
 import { sourceServices } from "#/modules/deploy-approval/signed-source.server";
 import { refusal, refused, type StoreRefusal } from "#/lib/refusal";
 import { oauthCaller } from "#/modules/identity/caller.server";
-import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import { oauthClient, oauthConsent } from "#/modules/identity/oauth-tables";
 import { organizationToken, session, user } from "#/modules/identity/tables";
 import { bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { actService, refusedFor } from "#/modules/operations/operations.server";
 import { type Access, requireAccessById } from "#/modules/organization/access.server";
-import { beyondEnvironment, landsIn, OWNER_OR_ADMIN } from "#/modules/policy/decide";
+import { beyondEnvironment, landsIn } from "#/modules/policy/decide";
 import { member } from "#/modules/organization/tables";
 import {
   DEPLOY_MOVED,
@@ -281,8 +278,7 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
   }));
 });
 
-/** What the Store weighs about who asks a Deploy: what they hold, and whether they protect its Environment. */
-export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment" | "protector">;
+export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment">;
 
 const LossAsked = Schema.Struct({ accept: Schema.Array(Schema.String), version: Schema.String });
 
@@ -307,7 +303,6 @@ export const reviewDeploy = Effect.fn("Proposals.reviewDeploy")(function* (organ
   const review: DeployReview["review"] = { effects, diff: withoutSealedBefore(diff) };
   if (prunes) review.prunes = prunes;
   if (prunes && dropped !== undefined && dropped.length > 0) review.dropped = dropped;
-  if (reviewed.value.protected) review.protected = { environment: diff.environment.name };
   return { command: bound, review: { digest, review } satisfies DeployReview };
 });
 
@@ -495,15 +490,8 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
   const beyond = beyondEnvironment(callerEnvironment({ credential }), row.environmentId === null ? "organization" : { environment: row.environmentId });
   if (beyond !== null) return { refusal: beyond };
   const caller = askerCaller(access, row.credentialId);
-  return { caller, credential, gate: { permissions: access.permissions, environment: access.environment, protector: protector(caller) } satisfies AskerGate };
+  return { caller, credential, gate: { permissions: access.permissions, environment: access.environment } satisfies AskerGate };
 });
-
-/**
- * Why an Organization rule refuses `command` by now to the asker as they asked, through the credential they asked
- * with, or null: a person's yes answers an ask, never a deny.
- */
-const ruledNow = (row: ProposalRow, now: { readonly caller: Caller; readonly credential: Credential }, command: ConfigCommand) =>
-  changeDecision(row.organizationId, { ...now.caller, credential: now.credential, via: row.via ?? "agent" }, command).pipe(Effect.map(ruleRefusal));
 
 /**
  * Admit a Deploy step's stored command as the asker, with what they hold now, through the credential they asked with,
@@ -515,8 +503,6 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { command, review } = step.deploy;
-  const ruled = yield* ruledNow(row, now, command);
-  if (ruled !== null) return { refusal: ruled.message };
   const result = yield* callStore(row.organizationId, asker, { operation: "write", command }, review === undefined ? { ...now.gate, approval: "required" } : { ...now.gate, approval: { approved: review.digest }, asks: "every_deploy" });
   return result.ok ? started : { refusal: result.refusal.message };
 });
@@ -531,8 +517,6 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   const now = yield* askerNow(row, asker);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
-  const ruled = "write" in call ? yield* ruledNow(row, now, call.write) : null;
-  if (ruled !== null) return { refusal: ruled.message };
   const key = stepKey(row, index);
   const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest)
     : "command" in call ? yield* runCommand(now.caller, call.command, call.input, { approved: digest, key })
@@ -544,18 +528,8 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   return started;
 });
 
-/**
- * Send a call step's Store write. An unprotect is weighed by Cloud's own digest of the protection it lifts, against the
- * Environment as it stands now; any other write goes to the Store bound to the review the person approved.
- */
 const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
-  const trusted = { permissions: gate.permissions, environment: gate.environment };
-  if (command.command !== "set_environment_protected") {
-    return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...trusted, protector: gate.protector, approval: { approved: digest }, asks: approvalAsks("agent", command) });
-  }
-  const unprotect = yield* unprotectAsked(row.organizationId, command);
-  if (unprotect.asked === null || operationDigest(unprotect.asked) !== digest) return refused("conflict", OPERATION_MOVED);
-  return yield* callStore(row.organizationId, asker, { operation: "write", command: unprotect.command }, { ...trusted, approval: "not_required" });
+  return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: "every_deploy" });
 });
 
 /** The Service step `index` acts on, or why it can't go to the Servers now, checked before anything is sent. */
@@ -574,66 +548,6 @@ type StepStart = { readonly started: true } | { readonly later: true } | { reado
 const started: StepStart = { started: true };
 const later: StepStart = { later: true };
 
-/** Whether `userId` is an owner or admin of the Organization now, who may decide in a Protected Environment. */
-const protectorNow = Effect.fn("Proposals.protectorNow")(function* (userId: string | null, organizationId: string) {
-  if (userId === null) return false;
-  return yield* requireAccessById({ userId }, organizationId, "changes:deploy").pipe(
-    Effect.map((access) => access.kind === "member" && protector(access)),
-    Effect.catchIf((error) => error instanceof NotFound || error instanceof Forbidden, () => Effect.succeed(false)),
-  );
-});
-
-/** Whether `steps` hold a call that was asked in a Protected Environment, which only an owner or admin decides wherever it lands. */
-const askedProtected = (steps: readonly ProposalStep[]) => steps.some((step) => isCall(step) && step.protected === true);
-
-/** Whether the Environment `row` runs in is Protected now; a proposal in none is in none. */
-const placeProtected = (row: ProposalRow) =>
-  row.project === null || row.environmentId === null ? Effect.succeed(false)
-  : environmentProtected(row.organizationId, row.project, row.environmentId).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(true)));
-
-/**
- * Whether `userId` may decide `row` as it stands now: anyone outside a Protected Environment, else an owner or admin. A
- * call asked in a Protected Environment stays theirs to decide.
- */
-const protects = Effect.fn("Proposals.protects")(function* (userId: string | null, row: ProposalRow) {
-  const isProtected = askedProtected(row.steps) || (yield* placeProtected(row));
-  return !isProtected || (yield* protectorNow(userId, row.organizationId));
-});
-
-/** Whether `steps` hold a Deploy, stop, restart or call, which a Protected Environment leaves to an owner or admin. */
-const guarded = (steps: readonly ProposalStep[]) => steps.some((step) => isDeploy(step) || isCall(step) || step.verb !== "start");
-
-/** Whether `userId` may approve `row`: anyone who answers, unless a Deploy, stop, restart or call waits in a Protected Environment. */
-const decides = Effect.fn("Proposals.decides")(function* (userId: string | null, row: ProposalRow) {
-  return !guarded(row.steps) || (yield* protects(userId, row));
-});
-
-/** The Environments of `project` that are Protected now, by id; null when the Store can't say, which reads as every one. */
-const protectedIn = Effect.fn("Proposals.protectedIn")(function* (organizationId: string, project: string) {
-  return yield* readStore(organizationId, { query: "environments", project }).pipe(
-    Effect.map(({ environments }) => new Set(environments.flatMap(({ id, protected: isProtected }) => isProtected ? [id] : []))),
-    Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
-  );
-});
-
-/**
- * `views` as `userId` sees them: which they asked for, and which they may approve. The sidebar polls this, so it reads
- * each Project's Environments once and the viewer once, however many proposals wait. Deciding checks again, live.
- */
-export const asSeenBy = Effect.fn("Proposals.asSeenBy")(function* (organizationId: string, userId: string, views: readonly ProposalView[]) {
-  const projects = [...new Set(views.filter((view) => guarded(view.steps)).flatMap((view) => view.project ?? []))];
-  const held = new Map(yield* Effect.forEach(projects, (project) => Effect.map(protectedIn(organizationId, project), (ids) => [project, ids] as const)));
-  const isProtected = (view: ProposalView) => {
-    if (askedProtected(view.steps)) return true;
-    if (view.project === null || view.environment_id === null) return false;
-    const ids = held.get(view.project);
-    return ids === undefined || ids === null || ids.has(view.environment_id);
-  };
-  const asksProtector = views.some((view) => guarded(view.steps) && isProtected(view));
-  const protects = asksProtector && (yield* protectorNow(userId, organizationId));
-  return views.map((view) => ({ ...view, mine: view.requested_by === userId, decides: !guarded(view.steps) || !isProtected(view) || protects }));
-});
-
 /**
  * Start step `index` as the asker. Started once it is admitted,
  * which a rerun replays; halted, recorded on the proposal, when it can't go, which stops the steps after it; later
@@ -651,14 +565,10 @@ const runStep = Effect.fn("Proposals.runStep")(function* (row: ProposalRow, inde
       return "refusal" in ran ? yield* halt(ran.refusal) : ran;
     }
     if (isCall(step)) {
-      // An Environment protected since the approval takes an owner's or admin's: a call runs only while whoever approved it still could.
-      if (!(yield* protects(row.decidedByUserId, row))) return yield* halt(`${placeOf(row)} is Protected now. An owner or admin must approve it.`);
       if (step.started === true) return started;
       const ran = yield* runCall(row, index, step, asker);
       return "refusal" in ran ? yield* halt(ran.refusal) : ran;
     }
-    // An Environment protected since the approval takes an owner's or admin's: a stop or restart runs only while whoever approved it still could.
-    if (step.verb !== "start" && !(yield* protects(row.decidedByUserId, row))) return yield* halt(`${row.environment} is Protected now. An owner or admin must approve it.`);
     const checked = yield* checkedService(row, step);
     if (checked.found === undefined) return yield* halt(checked.refusal);
     const { found, environmentId } = checked;
@@ -775,9 +685,7 @@ const approvedDeploy = Effect.fn("Proposals.approvedDeploy")(function* (
 ) {
   const { command } = step.deploy;
   const refuse = (message: string) => ({ message }) as const;
-  const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "changes:deploy");
-  const isProtected = yield* placeProtected(row);
-  if (isProtected && (access.kind !== "member" || !protector(access))) return refuse("Only an owner or admin can approve a deploy to a Protected Environment.");
+  yield* requireAccessById({ userId: decider.userId }, row.organizationId, "changes:deploy");
   const planned = yield* prepareDeployTap(decider, { organizationSlug: decider.organization.slug, environment: command.environment, services: command.services ?? [], classify: true, rule: true, at: command.at });
   if (planned.kind === "refused") return refuse(isPending(planned.details) ? "A password has no value yet. Approve this deploy on its approval page." : planned.message);
   if (step.deploy.review === undefined) return refuse("Approve this deploy on its approval page.");
@@ -810,15 +718,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   const decided = { decidedByUserId: decider.userId, decidedAt: sql`now()`, updatedAt: sql`now()` };
   const deny = (reason: string | null, withdrawn = false) => drizzle.update(operationProposals).set({ status: "denied", reason, withdrawn, ...decided })
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"))).returning();
-  // Each step runs as the asker, so in a Protected Environment only someone who can protect it decides a Deploy, stop
-  // or restart: approves it, or rejects another member's request, which ends the ask for good. The one who asked may
-  // always withdraw it: their rejection of their own request runs nothing.
   const withdraws = "reject" in decision && row.requestedByUserId !== null && row.requestedByUserId === decider.userId;
-  if (!withdraws && !(yield* decides(decider.userId, row))) {
-    // A Deploy's approval says it in the Deploy's own words.
-    const [first] = row.steps;
-    if ("reject" in decision || first === undefined || !isDeploy(first)) return { ok: false, message: OWNER_OR_ADMIN } satisfies Decided;
-  }
   if ("reject" in decision) {
     const [denied] = yield* deny(decision.reject.reason?.trim() || null, withdraws);
     return denied === undefined ? settled((yield* readRow(decider.organization.id, id)) ?? row) : { ok: true, proposal: proposalView(denied) } satisfies Decided;

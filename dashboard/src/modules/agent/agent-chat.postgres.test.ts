@@ -63,12 +63,6 @@ const drain = (stream: AsyncIterable<StreamChunk>) => Effect.promise(async () =>
   return { chunks, results, heard, said, interrupts, errors, shown: JSON.stringify(shown ?? []) };
 });
 
-/**
- * Shop with `web` deployed (its Applied State written as a finished Deployment would), and Ada talking to the stub
- * model in her sidebar. `removeWeb` stages web's removal, so the next Deploy destroys it. With `asks`, Bea, a member,
- * talks instead, in a Protected Environment only Ada can approve for: a Deploy there still asks through an approval
- * card, where Ada's own Deploy would be linked to a person's tap, and Ada decides it as `decider`.
- */
 const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true }) {
   const stub = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PLOYZ_AGENT_STUB: "1" } }));
   const services = yield* storeTestCloudWith(Layer.merge(AuthLive, stub));
@@ -82,7 +76,6 @@ const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true 
   }));
   yield* provided(enrollStoreServer(ORGANIZATION));
   const store: ConfigStore = yield* provided(seedStoreGitService(ORGANIZATION, { project: PROJECT, environment: ENVIRONMENT, service: SERVICE }));
-  if (options.asks !== undefined) yield* Effect.promise(() => store.write(ORGANIZATION, { command: "set_environment_protected", environment: here, protected: true }));
   const write = (command: ConfigCommand) => Effect.promise(() => store.write(ORGANIZATION, command));
   yield* Effect.promise(() => store.write(ORGANIZATION, {
     command: "admit", admit: "deploy", id: DEPLOYMENT, environment: here, services: [], version: null, accept_volume_loss: [],
@@ -418,16 +411,15 @@ it.live("two steps staged in one turn are both refused, so each lands at its own
     expect(admits(writes)).toEqual([]);
   }));
 
-// Catches a restart from the sidebar running without a person.
-it.live("a Service restart from the sidebar answers a link to a proposal and runs nothing", () =>
+it.live("a Service restart from the sidebar runs at once, with no card or link", () =>
   Effect.gen(function* () {
     const { provided, say } = yield* sidebar({ removeWeb: false });
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Waiting on a person." }]);
+    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Restarting." }]);
     const asked = yield* say("restart web", { page: architecture }, model);
     expect(asked.interrupts).toEqual([]);
-    expect(asked.results).toMatchObject([{ ok: true, value: { proposal_id: expect.any(String), status: "presented", next: expect.stringContaining("proposal_status") } }]);
-    expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toEqual([]);
+    expect(asked.results).toMatchObject([{ ok: true, value: { next: { tool: "service_status", input: { service: "web" } } } }]);
+    expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toHaveLength(1);
   }));
 
 /**

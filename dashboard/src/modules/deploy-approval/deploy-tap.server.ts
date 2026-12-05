@@ -6,9 +6,7 @@ import { callStore } from "#/modules/config-store/config-store.server";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
-import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
-import { environmentProtected } from "#/modules/config-store/store-lookup.server";
 import { sourcesQuery } from "#/modules/config-store/store-freshness";
 import { listGithubCommits } from "#/modules/github/github.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
@@ -108,16 +106,10 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     operation: "read", query: { query: "parent", environment: input.environment, services: [...signs] },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment })
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
-  // A member who can't protect this Protected Environment signs nothing here: their Deploy becomes a proposal, and the
-  // owner or admin who approves it signs it there.
-  const asks = input.classify !== true && access.kind === "member" && (unsigned.length + built.length > 0 || picks.length > 0) && !mayProtect(access, plan.environment.id)
-    && (yield* environmentProtected(access.organization.id, plan.environment.project, plan.environment.id).pipe(
-      Effect.catchTag("StoreRefused", () => Effect.succeed(false)),
-    ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
-  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, signer === null, picks);
-  const versions = (unsigned.length + built.length === 0 && picks.length === 0) || asks ? Effect.succeed<DeployTap>({ kind: "off" })
+  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, picks);
+  const versions = unsigned.length + built.length === 0 && picks.length === 0 ? Effect.succeed<DeployTap>({ kind: "off" })
     : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: picks.length > 0 ? SIGNS_PICK : SIGNS });
   let tap: DeployTap;
   if (source?.kind === "sign" && picks.length === 0) {
@@ -163,7 +155,7 @@ const commitsOf = Effect.fn("DeployTap.commits")(function* (
 });
 
 const sourceOf = Effect.fn("DeployTap.source")(function* (
-  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources" | "target">, userId: string, classify: boolean,
+  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources" | "target">, userId: string,
   picks: readonly PlannedPick[],
 ) {
   const read = yield* callStore(access.organization.id, userId, {
@@ -172,9 +164,8 @@ const sourceOf = Effect.fn("DeployTap.source")(function* (
   const unread: DeploySource = { kind: "held", reason: "Couldn't check automatic deploys.", unchecked: true };
   if (!read.ok) return unread;
   const view = read.value;
-  // Read with the view: a protection Cloud couldn't read never reads as none.
   const images = view.images ?? [];
-  if ((view.sources.length === 0 && images.length === 0) || view.version !== plan.version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
+  if ((view.sources.length === 0 && images.length === 0) || view.version !== plan.version) return null;
   let need: ReturnType<typeof sourceNeed>;
   let on: SourceOn | null;
   try {
@@ -216,7 +207,7 @@ export type SaveTap =
 
 /**
  * What a person's Save of `environment` reads before it can sign the automatic deploy rule for what it saves: nothing
- * when they can't deploy here or a protector decides their writes here, else the staged rule view and, with `gate`,
+ * when they can't deploy here, else the staged rule view and, with `gate`,
  * what the Deploy tap reads for a passkey. Only a failed staged read refuses.
  */
 export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Actor, input: {
@@ -234,17 +225,11 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   // Only a Save that could carry a rule waits on the read.
   if (!read.ok) return deploys ? { kind: "refused", message: read.refusal.message } satisfies SaveTap : { kind: "off" } satisfies SaveTap;
   const view = read.value;
-  // Read with the view: a protection Cloud couldn't read never reads as none.
-  if ((view.sources.length === 0 && (view.images ?? []).length === 0) || (view.protected !== false && !mayProtect(access, view.environment.id))) {
-    return { kind: "off" } satisfies SaveTap;
-  }
+  if (view.sources.length === 0 && (view.images ?? []).length === 0) return { kind: "off" } satisfies SaveTap;
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;
   const tap = input.gate ? yield* gate(actor.userId, access.organization.id, [], { namespace: view.namespace, parents: Effect.succeed({}), needs: SIGNS_RULE }) : null;
   return { kind: "view", view, tap } satisfies SaveTap;
 });
-
-const mayProtect = (access: Omit<Access, "organization">, environment: string) =>
-  access.permissions.includes("environments:protect") && beyondEnvironment(access.environment, { environment }) === null;
 
 /** `userId` null only classifies a Deploy someone else signs: no one's passkeys, and no digest lookups. */
 /** A paired Server that can't check a pick that reuses a verified build, which asks no passkey. */

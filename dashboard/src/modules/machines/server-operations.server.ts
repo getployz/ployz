@@ -130,6 +130,7 @@ export function drainPlan(frame: RuntimeView, owned: ReadonlySet<string>, machin
   const data = Object.fromEntries(stays.map((service) => [service, dataPlan(dataCheck(frame, service, machineId))]));
   return {
     subject: `server:${machineId}`,
+    action: "server.drain",
     verb: "drain",
     name,
     // Its attempt keeps the approval, so carrying it again answers that drain.
@@ -180,6 +181,7 @@ export function ingressOffPlan(frame: RuntimeView, machineId: string, change: Se
   const domains = last ? [...new Set(frame.certificates.map(({ hostname }) => hostname))].sort(byName) : [];
   return {
     subject: `server:${machineId}`,
+    action: "server.set",
     verb: "set",
     name,
     preview: { server: machineId, ...machineUpdateForPolicyChange(change) },
@@ -203,6 +205,7 @@ export function cleanPlan(
     .map((identity) => ({ identity, label: volumeMountLabel(frame, identity) }));
   return {
     subject: `namespace:${namespace}`,
+    action: "namespace.clean",
     verb: "clean",
     name: namespace,
     // Its clean keeps the approval, so carrying it again answers that clean.
@@ -270,6 +273,7 @@ export function removePlan(
   const volumes = [...lost].sort((a, b) => byName(volumeName(a), volumeName(b)));
   return {
     subject: `server:${machineId}`,
+    action: verb === "remove" ? "server.remove" : "server.forget",
     verb,
     name,
     preview: { server: machineId, volumes: volumes.map(volumeName) },

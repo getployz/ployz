@@ -21,7 +21,7 @@ use crate::id::{CommitSha, DeploymentId, EnvironmentId, Hostname, Revision, Volu
 use crate::review;
 use crate::scope::{self, EnvironmentRef};
 use crate::storage::Tx;
-use crate::{Actor, Approval, Trusted};
+use crate::{Actor, Approval, Permission, Trusted};
 
 /// Queue a Deployment: a Deploy of Saved State, a retry of an ended Deployment, or
 /// the removal of an Environment from the Servers.
@@ -362,17 +362,14 @@ fn retry_review<'a>(
 ) -> Result<Asked<'a>, RpcError> {
     let summary = deployment::owned(tx, who, source)?.summary;
     let id = summary.environment_id;
-    // Protection is read under the lock a Protect takes, so one that commits first
-    // is the one this retry asks under.
     scope::lock_all(tx, [id.clone()])?;
-    let gate = review::Gate::new(tx, &id, trusted)?;
-    let gate = if summary.remove {
-        gate
-    } else {
-        gate.retrying()
-    };
+    let gate = review::Gate::new(trusted);
     // Where Cloud requires approval, a retry that takes something off asks too.
-    if !summary.remove && !gate.asks_retry() && trusted.approval == Approval::NotRequired {
+    if !summary.remove
+        && !gate.asks_retry()
+        && trusted.approval == Approval::NotRequired
+        && trusted.holds(Permission::ChangesDestroy)
+    {
         return Ok(Asked::Nothing);
     }
     let environment = scope::load_by_id(tx, &id)?;
@@ -522,6 +519,7 @@ fn deploy(
             target: &saved_intent,
             namespace: &namespace,
             shipping,
+            narrowed: narrowed.as_ref(),
             pruning: &pruning,
             version: admit.version.as_deref(),
             accept_volume_loss: &admit.accept_volume_loss,

@@ -35,6 +35,7 @@ export const readClusterName = Effect.fn("ClusterName.read")(function* (organiza
  */
 const askedOf = (organizationId: string, row: ClusterNameRow | undefined, to: string) => ({
   subject: `cluster:${organizationId}`,
+  action: "cluster.rename",
   verb: "set_cluster_name",
   name: to,
   preview: { from: row === undefined ? null : row.appliedName ?? row.name, to },

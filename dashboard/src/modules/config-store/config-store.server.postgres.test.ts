@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { expect, vi } from "vitest";
-import { type ConfigCommand, type ConfigQuery, type MachineId, RpcError } from "@ployz/sdk";
+import { type ConfigCommand, type ConfigQuery, type MachineId } from "@ployz/sdk";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,16 +12,11 @@ import { Inngest } from "inngest";
 import type { PolarService } from "#/modules/billing/polar-provider.server";
 import { startFakeHostedDns } from "#/modules/cluster-domain/hosted-dns.test-fixture";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
-import { runAsAgent } from "#/test/agent-call";
-import { asRecord } from "#/lib/json";
-import { OWNER_OR_ADMIN } from "#/modules/policy/decide";
-import { listAllRules } from "#/modules/policy/rules.server";
 import { callStore, callStoreAsMember, writeStoreAsMember } from "#/modules/config-store/config-store.server";
 import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import { type Access, requireAccess, SupportStaff, supportStaffOf } from "#/modules/organization/access.server";
-import { type Caller, READ_GRANT, type TokenGrant } from "#/modules/identity/actor";
-import { organizationSupportAccess } from "#/modules/support-access/tables";
+import type { Access } from "#/modules/organization/access.server";
+import { READ_GRANT, type TokenGrant } from "#/modules/identity/actor";
 import { permissionsOf } from "#/modules/organization/permissions";
 import * as ids from "#/test/ids";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
@@ -33,7 +28,7 @@ import { resolveCaller } from "#/modules/identity/caller.server";
 import { ciEnvironment, createOrganizationToken, hashOrganizationTokenSecret, mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { githubInstallation, githubRepositoryCache, organizationGithubInstallation } from "#/modules/github/tables";
-import { session as sessionTable, user } from "#/modules/identity/tables";
+import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
 import { machineRemoveAttempt, organizationMachine, serverAccess } from "#/modules/machines/tables";
 import {
@@ -52,7 +47,6 @@ import { asTestDouble } from "#/lib/test-double";
 import { Database } from "#/server/database.server";
 import { fakeGithubApi } from "#/test/fake-github";
 import { encodePublicError, NotFound, statusForPublicError } from "#/server/public-error";
-import { approveSigned } from "#/test/passkey-approval";
 import { withRows } from "#/test/organization-runtime";
 
 const origin = "http://localhost:3000";
@@ -127,16 +121,6 @@ const send = Effect.fn(function* (path: string, headers: Headers, body: Body | u
   }
   const text = yield* Effect.promise(() => exit.value.text());
   return { status: exit.value.status, json: decodeReply(text) };
-});
-
-/** [`send`] from a person's own `ployz`, which they say yes to when Cloud asks them: it goes again with the digest Cloud named. */
-const saidYes = Effect.fn(function* (path: string, headers: Headers, body: Body | undefined) {
-  const asked = yield* send(path, headers, body);
-  const approval = asked.json.error?.details?.approval;
-  if (asked.json.error?.code !== "approval_required" || approval === undefined) return asked;
-  const again = new Headers(headers);
-  again.set("x-ployz-approval", approval);
-  return yield* send(path, again, body);
 });
 
 /** One CLI request, signed in as `session` unless it's undefined. */
@@ -347,8 +331,7 @@ it.live(
   60_000,
 );
 
-/** Alice owns Project shop, whose production is Protected and runs `web` from acme/web; Bob is a member of her Organization. */
-const protectedShop = Effect.fn(function* () {
+const sharedShop = Effect.fn(function* () {
   const session = yield* signUp("alice");
   const alice = yield* resolveCaller(signedIn(session));
   const bobSession = yield* signUp("bob");
@@ -364,490 +347,65 @@ const protectedShop = Effect.fn(function* () {
     installationId: 7, repositoryId: 11, name: "web", fullName: "acme/web", defaultBranch: "main",
     private: true, htmlUrl: "https://github.com/acme/web", repoUpdatedAt: new Date(),
   });
-  const protection = Effect.fn(function* () {
+  const asks = Effect.fn(function* () {
     const listing = yield* callStoreAsMember(alice, slug, { operation: "read", query: { query: "environments", project: "shop" } });
     return listing.ok && listing.value.view === "environments"
-      ? listing.value.environments.map((environment) => [environment.name, environment.protected])
+      ? listing.value.environments.map((environment) => [environment.name, environment.asks])
       : assert.fail("no environments");
   });
   const role = (value: "admin" | "member") => drizzle.update(member).set({ role: value }).where(eq(member.userId, bobUser));
 
   assert.isTrue((yield* writeStoreAsMember(alice, slug, shop)).ok);
-  assert.deepStrictEqual(yield* protection(), [["production", true]]);
   assert.isTrue((yield* writeStoreAsMember(alice, slug, {
     command: "create_git_service", id: SERVICE, environment: here, name: "web", repository: "acme/web", branch: null,
-  })).ok, "an owner connects a repository in a Protected Environment");
-  return { alice, session, bob: { userId: bobUser, session: bobSession }, organizationId: alice.organization.id, slug, protection, role };
+  })).ok);
+  return { alice, session, bob: { userId: bobUser, session: bobSession }, organizationId: alice.organization.id, slug, asks, role };
 });
 const branch = (value: string): ConfigCommand => ({
   command: "edit", environment: here, expect: null, changes: [{ op: "set", path: "web.branch", value }],
 });
-const protect = (on: boolean): ConfigCommand => ({
-  command: "set_environment_protected", environment: { project: "shop", environment: "production" }, protected: on,
+const setAsks = (asks: { agent_deploys?: "ask" | "allow"; destructive_deploys?: "ask" | "allow" }): ConfigCommand => ({
+  command: "set_environment_asks", environment: { project: "shop", environment: "production" }, ...asks,
 });
 const adminOnly = "Only an owner or admin of this Organization can do this.";
-const refusalOf = (result: { ok: true } | { ok: false; refusal: { code: string; message: string } }) =>
-  result.ok ? null : [result.refusal.code, result.refusal.message];
 
 it.live(
-  "a new Project's production is Protected, and only an owner or admin changes its source or its protection",
+  "a new Environment asks first for agent and destructive deploys, and only an owner or admin changes that",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
-        const { alice, bob, slug, protection, role } = yield* protectedShop();
+        const { bob, slug, asks, role } = yield* sharedShop();
+        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "ask", destructive_deploys: "ask" }]]);
 
-        assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(bob, slug, branch("dev"))), ["forbidden", adminOnly]);
-        const clears: Array<ConfigCommand> = [
-          { command: "edit", environment: here, expect: null, changes: [{ op: "unset", path: "web.repository" }] },
-          { command: "edit", environment: here, expect: null, changes: [{ op: "patch", path: "web", value: { repository: null } }] },
-        ];
-        for (const clear of clears) {
-          assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(bob, slug, clear)), ["forbidden", adminOnly]);
-        }
-        const unprotect = yield* Effect.exit(writeStoreAsMember(bob, slug, protect(false)));
-        assert.deepInclude(Exit.isFailure(unprotect) ? Cause.squash(unprotect.cause) : null, { _tag: "Forbidden", message: adminOnly });
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        assert.deepStrictEqual((yield* listAllRules(alice.organization.id)).protected, ["shop/production"], "Permissions lists it as the built-in Protected rule");
+        const refused = yield* Effect.exit(writeStoreAsMember(bob, slug, setAsks({ agent_deploys: "allow" })));
+        assert.deepInclude(Exit.isFailure(refused) ? Cause.squash(refused.cause) : null, { _tag: "Forbidden", message: adminOnly });
+        assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("dev"))).ok, "a member changes production's branch");
 
         yield* role("admin");
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("dev"))).ok, "an admin changes the branch");
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, protect(false))).ok, "an admin unprotects production");
-        assert.deepStrictEqual(yield* protection(), [["production", false]]);
-        assert.deepStrictEqual((yield* listAllRules(alice.organization.id)).protected, []);
-
-        yield* role("member");
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, branch("main"))).ok, "a member changes the branch once it isn't Protected");
-        const values = yield* callStoreAsMember(alice, slug, { operation: "read", query: get("web") });
-        assert.deepInclude(values.ok && values.value.view === "environment" ? values.value.values : null, { branch: "main" });
+        assert.isTrue((yield* writeStoreAsMember(bob, slug, setAsks({ agent_deploys: "allow" }))).ok, "an admin lets agents deploy");
+        assert.isTrue((yield* writeStoreAsMember(bob, slug, setAsks({ destructive_deploys: "allow" }))).ok);
+        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "allow", destructive_deploys: "allow" }]]);
       }).pipe(Effect.provide(cloud));
     }),
   60_000,
 );
 
 it.live(
-  "only an owner or admin makes a CI key for a Protected Environment",
+  "an agent is refused changing what asks first, whatever its person's role",
   () =>
     Effect.gen(function* () {
       const cloud = yield* cloudServices();
       yield* Effect.gen(function* () {
-        const { session, bob, organizationId, slug, role } = yield* protectedShop();
-        yield* activeIn(bob.userId, organizationId, slug);
-        const minted = (session: string) => Effect.gen(function* () {
-          const exit = yield* Effect.exit(ciEnvironment(yield* resolveCaller(signedIn(session)), ENVIRONMENT));
-          return Exit.isSuccess(exit) ? "minted" : Cause.squash(exit.cause);
-        });
-
-        assert.deepInclude(yield* minted(bob.session), {
-          _tag: "Validation", message: "shop/production is Protected; only an owner or admin can make a CI key for it.",
-        });
-        assert.strictEqual(yield* minted(session), "minted");
-        yield* role("admin");
-        assert.strictEqual(yield* minted(bob.session), "minted");
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "the CLI's write skips the dashboard's role check, a Protected Environment's source and protection still need an owner or admin, and an admin's unprotect runs at once",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { bob, organizationId, slug, protection, role } = yield* protectedShop();
-        yield* activeIn(bob.userId, organizationId, slug);
-        const write = (command: ConfigCommand) => send("write", signedIn(bob.session), command);
-        const cli = (command: ConfigCommand) =>
-          write(command).pipe(Effect.map(({ status, json }) => [status, json.error?.code, json.error?.message]));
-
-        assert.deepStrictEqual(yield* cli(protect(false)), [403, "forbidden", adminOnly]);
-        assert.deepStrictEqual(yield* cli(branch("dev")), [403, "forbidden", adminOnly]);
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        assert.deepStrictEqual((yield* listAllRules(organizationId)).protected, ["shop/production"], "Permissions lists it as the built-in Protected rule");
-
-        yield* role("admin");
-        assert.strictEqual((yield* saidYes("write", signedIn(bob.session), protect(false))).status, 200, "an admin unprotects production from the CLI, which asked them yes or no");
-        assert.deepStrictEqual(yield* protection(), [["production", false]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "a repository a member changes in a Copy syncs into Protected production only for an owner or admin",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, bob, slug, role } = yield* protectedShop();
-        const { drizzle } = yield* Database;
-        yield* drizzle.insert(githubRepositoryCache).values({
-          installationId: 7, repositoryId: 12, name: "docs", fullName: "acme/docs", defaultBranch: "main",
-          private: true, htmlUrl: "https://github.com/acme/docs", repoUpdatedAt: new Date(),
-        });
-        const fixWeb = { project: null, environment: "fix-web" };
-        const production = { project: null, environment: "production" };
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, {
-          command: "create_environment", id: "00000000-0000-4000-8000-000000000005", project: null, name: "fix-web", from: "production",
-        })).ok);
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, {
-          command: "edit", environment: fixWeb, expect: null, changes: [{ op: "set", path: "web.repository", value: "acme/docs" }],
-        })).ok, "a member changes the repository in an unprotected Environment");
-        const sync = yield* callStoreAsMember(bob, slug, { operation: "read", query: { query: "sync", from: fixWeb, into: production } });
-        const rows = sync.ok && sync.value.view === "sync" ? sync.value.rows.map(({ row, fingerprint }) => ({ row, fingerprint })) : assert.fail("no sync");
-        const syncUp: ConfigCommand = { command: "sync", from: fixWeb, into: production, rows };
-        assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(bob, slug, syncUp)), ["forbidden", "Needs environments:protect"]);
-
-        yield* role("admin");
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, syncUp)).ok, "an admin syncs it");
-        const save: ConfigCommand = { command: "publish", environment: production, version: null };
-        assert.isTrue((yield* writeStoreAsMember(bob, slug, save)).ok, "an admin saves it");
-        const values = yield* callStoreAsMember(alice, slug, { operation: "read", query: get("web") });
-        assert.deepInclude(values.ok && values.value.view === "environment" ? values.value.values : null, { repository: "acme/docs" });
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-/** Makes `organizationId` the active Organization of every session of user `userId`, as the CLI's login does. */
-const activeIn = Effect.fn(function* (userId: string, organizationId: string, slug: string) {
-  const { drizzle } = yield* Database;
-  yield* drizzle.update(sessionTable).set({ activeOrganizationId: organizationId, activeOrganizationSlug: slug })
-    .where(eq(sessionTable.userId, userId));
-});
-
-const unprotectByAgent = (key: string) => ({
-  tool: "environment_protect", input: { protected: false }, key,
-  page: { at: "here" as const, project: "shop", environment: "production" },
-});
-
-// Catches an agent unprotecting an Environment on its own, or a member who can't protect it approving that.
-it.live(
-  "an agent's unprotect waits in a proposal per credential, from the sidebar or an agent login, which only someone who can protect it approves",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, bob, protection } = yield* protectedShop();
-        const sidebar = yield* runAsAgent({ ...alice, via: "agent" as const }, unprotectByAgent("first"));
-        const outcome = sidebar.outcome;
-        const id = outcome.ok ? String(asRecord(outcome.value)?.["proposal_id"]) : assert.fail(JSON.stringify(outcome));
-        const mcp = yield* send("write", yield* agentLogin(alice), protect(false));
-        assert.deepStrictEqual([mcp.status, mcp.json.error?.code], [409, "conflict"]);
-        assert.notStrictEqual(asRecord(mcp.json.error?.details)?.["proposal_id"], id, "the agent login's ask is its own, bound to its token");
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-
-        const organization = alice.organization;
-        assert.deepStrictEqual(yield* approveSigned({ userId: bob.userId, organization }, id), { ok: false, message: OWNER_OR_ADMIN });
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        const approved = yield* approveSigned({ userId: alice.userId, organization }, id);
-        assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
-        assert.deepStrictEqual(yield* protection(), [["production", false]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "a member's agent asking to unprotect is refused, and no human is asked",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, bob, protection } = yield* protectedShop();
-        const agent = { ...alice, userId: bob.userId, role: "member" as const, via: "agent" as const };
-
-        assert.deepStrictEqual(yield* runAsAgent(agent, unprotectByAgent("member")), {
-          outcome: { ok: false, refusal: { code: "forbidden", message: adminOnly, details: null } },
-        });
-        const fromMcp = yield* send("write", yield* agentLogin(agent), protect(false));
-        assert.deepStrictEqual([fromMcp.json.error?.code, fromMcp.json.error?.message], ["forbidden", adminOnly]);
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-/** Ployz staff with support access to Alice's Organization: not a member, acting as the dashboard's support Caller. */
-const supportIn = Effect.fn(function* (alice: { readonly userId: string }, organizationId: string, slug: string) {
-  const { drizzle } = yield* Database;
-  const session = yield* signUp("staff");
-  const staff = (yield* resolveCaller(signedIn(session))).userId;
-  yield* drizzle.insert(organizationSupportAccess).values({ organizationId, allowed: true, changedByUserId: alice.userId });
-  const access = yield* requireAccess({ userId: staff }, slug, "org:read").pipe(Effect.provideService(SupportStaff, supportStaffOf([staff])));
-  if (access.kind !== "support") return assert.fail(`staff isn't support: ${access.kind}`);
-  const caller: Caller = {
-    userId: staff, organization: access.organization, credential: { kind: "session", id: "support" },
-    role: null, support: access.shows, via: "dashboard",
-  };
-  return { caller, session };
-});
-
-it.live(
-  "support doesn't change Protected production's source or protection, or remove its Project",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, organizationId, slug, protection } = yield* protectedShop();
-        const { caller: staff } = yield* supportIn(alice, organizationId, slug);
-        const projects = Effect.fn(function* () {
-          const listing = yield* callStoreAsMember(alice, slug, { operation: "read", query: { query: "projects" } });
-          return listing.ok && listing.value.view === "projects" ? listing.value.projects.map((project) => project.name) : assert.fail("no projects");
-        });
-
-        yield* Effect.gen(function* () {
-          assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(staff, slug, branch("dev"))), ["forbidden", adminOnly]);
-          const unprotect = yield* Effect.exit(writeStoreAsMember(staff, slug, protect(false)));
-          assert.deepInclude(Exit.isFailure(unprotect) ? Cause.squash(unprotect.cause) : null, { _tag: "Forbidden", message: adminOnly });
-          const removal = yield* writeStoreAsMember(staff, slug, { command: "remove", project: "shop" });
-          assert.deepStrictEqual(refusalOf(removal), ["forbidden", "Needs environments:protect"]);
-        }).pipe(Effect.provideService(SupportStaff, supportStaffOf([staff.userId])));
-
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        assert.deepStrictEqual(yield* projects(), ["shop"]);
-        const values = yield* callStoreAsMember(alice, slug, { operation: "read", query: get("web") });
-        assert.deepInclude(values.ok && values.value.view === "environment" ? values.value.values : null, { branch: "main" });
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "support's agent asking to unprotect is refused, and no human is asked",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, organizationId, slug, protection } = yield* protectedShop();
-        const { caller: staff } = yield* supportIn(alice, organizationId, slug);
-
-        const fromSidebar = yield* runAsAgent({ ...staff, via: "agent" }, unprotectByAgent("support"))
-          .pipe(Effect.provideService(SupportStaff, supportStaffOf([staff.userId])));
-        assert.deepStrictEqual(fromSidebar, { outcome: { ok: false, refusal: { code: "forbidden", message: adminOnly, details: null } } });
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-/**
- * Has the agent's owner protect production anew just before the Store sees its unprotect, as another
- * write landing after Cloud decided whether to ask.
- */
-const protectedAgainFirst = Effect.fn(function* (organizationId: string) {
-  const store = yield* cloudStore;
-  const write = store.write.bind(store);
-  let landed = false;
-  vi.spyOn(store, "write").mockImplementation(async (organization, command, trusted, principal) => {
-    if (!landed && command.command === "set_environment_protected" && !command.protected) {
-      landed = true;
-      const current = await store.read(organizationId, { query: "environments", project: "shop" });
-      const protectedNow = current.view === "environments" && current.environments.some((environment) => environment.protected);
-      if (protectedNow) await write(organization, protect(false), trusted, null);
-      await write(organization, protect(true), trusted, null);
-    }
-    return write(organization, command, trusted, principal);
-  });
-  return () => landed;
-});
-const refusedCode = (answer: Effect.Success<ReturnType<typeof runAsAgent>>) =>
-  "outcome" in answer && "refusal" in answer.outcome ? answer.outcome.refusal.code : JSON.stringify(answer);
-
-it.live(
-  "an agent's unprotect the protection changed under after Cloud decided is refused",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, organizationId, slug, protection } = yield* protectedShop();
-        const agent = { ...alice, via: "agent" as const };
-
-        // Unprotected, so no one is asked; a person protects it before the write lands.
-        assert.isTrue((yield* writeStoreAsMember(alice, slug, protect(false))).ok);
-        const unasked = yield* protectedAgainFirst(organizationId);
-        assert.strictEqual(refusedCode(yield* runAsAgent(agent, unprotectByAgent("unasked"))), "conflict");
-        assert.isTrue(unasked());
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        vi.restoreAllMocks();
-
-        // The same from `ployz mcp`.
-        assert.isTrue((yield* writeStoreAsMember(alice, slug, protect(false))).ok);
-        const fromMcp = yield* protectedAgainFirst(organizationId);
-        const mcp = yield* send("write", yield* agentLogin(alice), protect(false));
-        assert.strictEqual(mcp.json.error?.code, "conflict", JSON.stringify(mcp.json));
-        assert.isTrue(fromMcp());
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-        vi.restoreAllMocks();
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-/** Evidence of someone who may protect, and no more. */
-const owner = { repositories: [], domains: { cluster_domain: null, certificates: null, ingress_addresses: [], lookups: [] } };
-/** Runs `between` once, after Cloud's first Environment listing reads and before it answers. */
-const afterListing = Effect.fn(function* (between: () => Promise<void>) {
-  const store = yield* cloudStore;
-  const read = store.read.bind(store);
-  let landed = false;
-  vi.spyOn(store, "read").mockImplementation(async (organization, query) => {
-    const answer = await read(organization, query);
-    if (!landed && query.query === "environments") {
-      landed = true;
-      await between();
-    }
-    return answer;
-  });
-  return () => landed;
-});
-/** Creates Environment `name` in `shop`, Protected once, as someone who may protect. */
-const protectedEnvironment = Effect.fn(function* (organizationId: string, id: string, name: string) {
-  const store = yield* cloudStore;
-  return async () => {
-    await store.write(organizationId, { command: "create_environment", id, project: "shop", name }, owner);
-    await store.write(organizationId, { command: "set_environment_protected", environment: { project: "shop", environment: name }, protected: true }, owner);
-  };
-});
-
-it.live(
-  "an unprotect of the default from the CLI is refused when another Environment became the default before it lands",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, session, organizationId, slug } = yield* protectedShop();
-        const store = yield* cloudStore;
-        // staging is Protected once too, so its protection reads the same as production's.
-        yield* Effect.promise(yield* protectedEnvironment(organizationId, "00000000-0000-4000-8000-000000000090", "staging"));
-        const listing = Effect.fn(function* () {
-          const environments = yield* Effect.promise(() => store.read(organizationId, { query: "environments", project: "shop" }));
-          return environments.view === "environments"
-            ? environments.environments.map((environment) => [environment.name, environment.default, environment.protected])
-            : assert.fail("no environments");
-        });
-        const toDefault = (environment: string) => async () => {
-          await store.write(organizationId, { command: "set_default_environment", environment: { project: "shop", environment } }, owner);
-        };
-
-        // The person unprotects the default, production; staging becomes the default after Cloud read it, before the write lands.
-        yield* Effect.promise(toDefault("production"));
-        // The person said yes to unprotecting production; staging becomes the default as their yes comes back.
-        const unprotect = { command: "set_environment_protected", environment: here, protected: false } as const;
-        const asked = yield* send("write", signedIn(session), unprotect);
-        const yes = signedIn(session);
-        yes.set("x-ployz-approval", asked.json.error?.details?.approval ?? assert.fail("not asked"));
-        const moved = yield* afterListing(toDefault("staging"));
-        const raced = yield* send("write", yes, unprotect);
-        // The write names the default, now staging, which Cloud didn't decide on.
-        assert.deepStrictEqual([raced.json.error?.code, raced.json.error?.message], ["conflict", "staging isn't the Environment this was decided on; read it and ask again"]);
-        assert.isTrue(moved());
-        vi.restoreAllMocks();
-        assert.deepStrictEqual(yield* listing(), [["production", false, true], ["staging", true, true]]);
-        assert.isTrue((yield* writeStoreAsMember(alice, slug, protect(true))).ok);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "an agent's unprotect of an Environment Cloud can't find is refused, even when it's created before the write lands",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, organizationId, protection } = yield* protectedShop();
-        const agent = { ...alice, via: "agent" as const };
-        const legs = [
-          ["sidebar", "staging", "00000000-0000-4000-8000-000000000091", (environment: string) =>
-            runAsAgent(agent, { ...unprotectByAgent("absent"), page: { at: "here" as const, project: "shop", environment } }).pipe(Effect.map(refusedCode))],
-          ["mcp", "qa", "00000000-0000-4000-8000-000000000092", (environment: string) =>
-            agentLogin(alice).pipe(
-              Effect.flatMap((headers) => send("write", headers, { command: "set_environment_protected", environment: { project: "shop", environment }, protected: false })),
-              Effect.map((answer) => answer.json.error?.code),
-            )],
-        ] as const;
-        for (const [surface, name, id, unprotect] of legs) {
-          const created = yield* afterListing(yield* protectedEnvironment(organizationId, id, name));
-          assert.strictEqual(yield* unprotect(name), "not_found", surface);
-          assert.isTrue(created());
-          vi.restoreAllMocks();
-          assert.deepInclude(yield* protection(), [name, true], surface);
-        }
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "an agent's unprotect is refused with the listing's own refusal when Cloud can't list Environments, and writes nothing",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { alice, protection } = yield* protectedShop();
-        const store = yield* cloudStore;
-        const read = store.read.bind(store);
-        const details = { next: "retry the listing" };
-        vi.spyOn(store, "read").mockImplementation(async (organization, query) => {
-          if (query.query === "environments") throw new RpcError({ code: "unavailable", message: "Environment listing refused", details });
-          return read(organization, query);
-        });
-        const writes = vi.spyOn(store, "write");
-
-        const sidebar = yield* runAsAgent({ ...alice, via: "agent" }, unprotectByAgent("refused-listing"));
-        assert.deepStrictEqual(sidebar, { outcome: { ok: false, refusal: { code: "unavailable", message: "Environment listing refused", details } } });
-        const mcp = yield* send("write", yield* agentLogin(alice), protect(false));
-        assert.strictEqual(mcp.status, 503);
-        assert.deepStrictEqual(
-          [mcp.json.error?.code, mcp.json.error?.message, mcp.json.error?.details],
-          ["unavailable", "Environment listing refused", details],
-        );
-        assert.strictEqual(writes.mock.calls.length, 0);
-        vi.restoreAllMocks();
-
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "someone no longer a member may not protect, and Cloud's own write still may",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { bob, organizationId, slug, protection, role } = yield* protectedShop();
-        yield* role("admin");
-        yield* activeIn(bob.userId, organizationId, slug);
-        const { drizzle } = yield* Database;
-        yield* drizzle.delete(member).where(eq(member.userId, bob.userId));
-        assert.strictEqual((yield* request("write", bob.session, protect(false))).status, 403);
-        assert.deepStrictEqual(yield* protection(), [["production", true]]);
-
-        assert.isTrue((yield* callStore(organizationId, null, { operation: "write", command: protect(false) })).ok, "Cloud itself unprotects");
-        assert.deepStrictEqual(yield* protection(), [["production", false]]);
-      }).pipe(Effect.provide(cloud));
-    }),
-  60_000,
-);
-
-it.live(
-  "a member's repository change in a Protected Environment is refused before Cloud asks GitHub about it",
-  () =>
-    Effect.gen(function* () {
-      const cloud = yield* cloudServices();
-      yield* Effect.gen(function* () {
-        const { bob, slug } = yield* protectedShop();
-        const asked = () => github.calls.filter((call) => call.path.startsWith("/repos/acme/down")).length;
-        const before = asked();
-        const down: ConfigCommand = {
-          command: "edit", environment: here, expect: null, changes: [{ op: "set", path: "web.repository", value: "acme/down" }],
-        };
-        assert.deepStrictEqual(refusalOf(yield* writeStoreAsMember(bob, slug, down)), ["forbidden", adminOnly]);
-        assert.strictEqual(asked(), before, "GitHub was never asked");
+        const { alice, session, asks } = yield* sharedShop();
+        const login = yield* send("write", yield* agentLogin(alice), setAsks({ agent_deploys: "allow" }));
+        assert.deepStrictEqual([login.status, login.json.error?.code], [403, "forbidden"]);
+        const driven = new Headers(signedIn(session));
+        driven.set("x-ployz-agent", "claude-code");
+        const cli = yield* send("write", driven, setAsks({ agent_deploys: "allow" }));
+        assert.deepStrictEqual([cli.status, cli.json.error?.code], [403, "forbidden"]);
+        assert.deepStrictEqual(yield* asks(), [["production", { agent_deploys: "ask", destructive_deploys: "ask" }]]);
+        assert.strictEqual((yield* send("write", signedIn(session), setAsks({ agent_deploys: "allow" }))).status, 200, "Alice herself changes it");
       }).pipe(Effect.provide(cloud));
     }),
   60_000,
@@ -1753,7 +1311,7 @@ it.live(
         // The Store refuses a member what their role lacks, and lands an owner's.
         const refused = yield* callStoreBy(organizationId, by(memberId, "member"), buildOrder);
         assert.isFalse(refused.ok);
-        if (!refused.ok) assert.deepInclude(refused.refusal, { code: "forbidden", message: "Needs org:settings" });
+        if (!refused.ok) assert.deepInclude(refused.refusal, { code: "forbidden", message: "You can't change this organization's settings here." });
         assert.isTrue((yield* callStoreBy(organizationId, by(owner, "owner"), buildOrder)).ok);
       }).pipe(Effect.provide(cloud));
     }),
@@ -1808,10 +1366,9 @@ it.live(
 );
 
 const CEILING_ORGANIZATION = "00000000-0000-4000-8000-000000004401";
-const protectIn = (environment: string, on: boolean): ConfigCommand => ({
-  command: "set_environment_protected", environment: { project: "shop", environment }, protected: on,
+const asksIn = (environment: string): ConfigCommand => ({
+  command: "set_environment_asks", environment: { project: "shop", environment }, agent_deploys: "allow",
 });
-/** Shop with a Protected production and a staging, and a token of `grant` minted into it. */
 const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent") {
   const userId = yield* seedStoreOrganization(CEILING_ORGANIZATION);
   const store = yield* cloudStore;
@@ -1826,41 +1383,19 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
   });
   const headers = signedIn(secret);
   const state = Effect.promise(async () =>
-    (await store.read(CEILING_ORGANIZATION, { query: "environments", project: "shop" })).environments.map(({ name, protected: on }) => [name, on]));
+    (await store.read(CEILING_ORGANIZATION, { query: "environments", project: "shop" })).environments.map(({ name, asks }) => [name, asks.agent_deploys]));
   return { secret, headers, state };
 });
 const ceilingCloud = storeTestCloudWith(AuthLive);
-const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
-it.live("a CI token that may protect only staging protects staging but can't unprotect it, and production refuses", () =>
+it.live("a token is refused changing what asks first, a CI key or an agent login, even in its own Environment", () =>
   Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "cli");
-      for (const on of [false, true]) {
-        const refused = yield* send("write", headers, protectIn("production", on));
-        assert.deepStrictEqual([refused.status, refused.json.error?.code, refused.json.error?.message], [403, "forbidden", stagingOnly]);
-      }
-      assert.strictEqual((yield* send("write", headers, protectIn("staging", true))).status, 200);
-      assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
-      // Unprotecting destroys a protection, which a CI token is refused even where it may protect.
-      const unprotect = yield* saidYes("write", headers, protectIn("staging", false));
-      assert.deepStrictEqual([unprotect.status, unprotect.json.error?.code], [403, "forbidden"]);
-      assert.deepStrictEqual(yield* state, [["production", true], ["staging", true]]);
-    }).pipe(Effect.provide(yield* ceilingCloud));
-  }), 60_000);
-
-it.live("an agent token's unprotect outside its Environments is refused naming its Environments, on the config API and the sidebar", () =>
-  Effect.gen(function* () {
-    yield* Effect.gen(function* () {
-      const { headers, state } = yield* ceilingShop({ permissions: ["environments:protect"], environment: "00000000-0000-4000-8000-000000004404" }, "agent");
-      const mcp = yield* send("write", headers, protectIn("production", false));
-      assert.deepStrictEqual([mcp.status, mcp.json.error?.code, mcp.json.error?.message], [403, "forbidden", stagingOnly]);
-      const caller = yield* resolveCaller(headers);
-      const sidebar = yield* runAsAgent({ ...caller, via: "agent" }, {
-        tool: "environment_protect", input: { protected: false }, key: "ceiling",
-        page: { at: "here", project: "shop", environment: "production" },
-      });
-      assert.deepStrictEqual(sidebar, { outcome: { ok: false, refusal: { code: "forbidden", message: stagingOnly, details: { environment: "00000000-0000-4000-8000-000000004404" } } } });
-      assert.deepStrictEqual(yield* state, [["production", true], ["staging", false]]);
-    }).pipe(Effect.provide(yield* ceilingCloud));
+    for (const kind of ["cli", "agent"] as const) {
+      yield* Effect.gen(function* () {
+        const { headers, state } = yield* ceilingShop({ permissions: ["environments:approvals"], environment: "00000000-0000-4000-8000-000000004404" }, kind);
+        const refused = yield* send("write", headers, asksIn("staging"));
+        assert.deepStrictEqual([refused.status, refused.json.error?.code], [403, "forbidden"], kind);
+        assert.deepStrictEqual(yield* state, [["production", "ask"], ["staging", "ask"]], kind);
+      }).pipe(Effect.provide(yield* ceilingCloud));
+    }
   }), 60_000);

@@ -63,7 +63,7 @@ it("passes on a failure that isn't the Store's answer, such as Cloud's own error
 
 it("notes a close waiting for the sweep apart from a removal that runs or ended", () => {
   const listing = (removal: EnvironmentListing["removal"]): EnvironmentListing =>
-    ({ id: "fix", name: "fix", default: false, copied_from: "production", removal, merged: false, protected: false, protections: 0 });
+    ({ id: "fix", name: "fix", default: false, copied_from: "production", removal, merged: false, asks: { agent_deploys: "ask", destructive_deploys: "ask" } });
   const deployment = (status: DeploymentStatus, in_flight: boolean) =>
     asTestDouble<EnvironmentRemoval>()({ kind: "deployment", status, in_flight });
   const listings = [

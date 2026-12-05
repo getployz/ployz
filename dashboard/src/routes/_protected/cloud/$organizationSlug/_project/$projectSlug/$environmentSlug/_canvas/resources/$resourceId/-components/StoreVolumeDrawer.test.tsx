@@ -10,7 +10,6 @@ import * as scopes from "#/collections/use-collection-scope";
 import { asTestDouble } from "#/lib/test-double";
 import * as mounts from "./StoreMounts";
 import * as functions from "#/modules/config-store/store.functions";
-import * as protectedAsk from "#/modules/config-store/use-protected-ask";
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { diffQuery, environmentSettingsQuery, servicesQuery, storeViewOptions, volumesQuery } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -168,13 +167,6 @@ it("grows a deployed volume, then shows the run until it ends", async () => {
   read.mockResolvedValue({ ...growing, state: "failed", message: "fsn-2 has no room to grow data to 20 GB" });
   await screen.findByText("fsn-2 has no room to grow data to 20 GB", {}, { timeout: 5_000 });
   expect(limit().hasAttribute("disabled")).toBe(false);
-});
-
-it("in a Protected environment a member can't grow it, and an owner or admin does", async () => {
-  vi.spyOn(protectedAsk, "useProtectedAsk").mockReturnValue(true);
-  await openDrawer(SETTINGS, deployed(), null, { data: { holders: holders() } });
-  screen.getByText("An owner or admin does this.");
-  expect(limit().hasAttribute("disabled")).toBe(true);
 });
 
 it.each([

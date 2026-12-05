@@ -18,7 +18,6 @@ import { syncPicks, syncSections } from "#/modules/config-store/store-sync";
 import { receivingEnvironment, servicesQuery, syncQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
 import { receivingService, receivingValues } from "#/modules/config-store/store-variables";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { useSealing } from "#/modules/sealing/use-sealing";
 
 /**
@@ -46,7 +45,6 @@ export function SyncDialog({ organizationSlug, into, from: first, places, onClos
   // The rows the last Sync found changed since they were read.
   const [clashed, setClashed] = useState<ReadonlySet<RowId>>(new Set());
   const pending = useStoreBusy(organizationSlug, into).has("syncing");
-  const asks = useProtectedAsk(organizationSlug, into);
   const rows = view.ok ? view.value.rows : [];
   const picked = syncPicks(rows, unticked);
   const pickedRows = new Set(picked.map((row) => row.row));
@@ -142,9 +140,8 @@ export function SyncDialog({ organizationSlug, into, from: first, places, onClos
         </div>
         <DialogFooter>
           {rows.length ? <>
-            {asks ? <p className="text-sm text-muted-foreground">An owner or admin does this.</p> : null}
             <Button variant="outline" onClick={onClose}>Cancel</Button>
-            <Button disabled={asks || picked.length === 0 || pending} onClick={() => void sync()}>
+            <Button disabled={picked.length === 0 || pending} onClick={() => void sync()}>
               {pending ? <><Spinner data-icon="inline-start" />Syncing…</> : `Sync ${plural(picked.length, "change")}`}
             </Button>
           </> : <Button variant="outline" onClick={onClose}>Done</Button>}

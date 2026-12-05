@@ -33,10 +33,9 @@ A mirror holds the data as of its last refresh, so restoring one loses the write
 run says when that was: `data restored on web-2 from <time>; writes after that time are lost`.
 
 Restore doesn't start your service, so deploy it next. The [agent](../account/agent-sidebar.md)
-can run the same restore. In a
-[Protected environment](../environments/environments.md#protect-an-environment), a restore from a
-member, or from a token or an agent without `environments:protect`, waits for an owner or admin to
-approve it.
+can run the same restore. A restore is destructive, so an agent's waits for a person unless the
+environment's [**Destructive deploys**](../account/permissions.md#choose-what-asks-first) is
+**Allow**.
 
 Without Ployz Cloud, the CLI runs the restore itself, with the same checks. It refuses while any
 server doesn't answer, and while another server holds a copy. Without Cloud, `ployz server rm` is

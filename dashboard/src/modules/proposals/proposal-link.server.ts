@@ -29,7 +29,6 @@ export const RefusedReview = Schema.Struct({
   approval: Schema.String,
   effects: Schema.mutable(Schema.Array(Schema.declare<DestructiveEffect>((value): value is DestructiveEffect => isEffect(value)))),
   diff: Schema.declare<DiffView>((value): value is DiffView => isDiff(value)),
-  protected: Schema.optional(Schema.Literal(true)),
   redeploy: Schema.optional(Schema.Struct({ deployment: Schema.Number, rolls_back: Schema.mutable(Schema.Array(Schema.Number)) })),
   prunes: Schema.optional(Schema.Literal(true)),
   dropped: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
@@ -127,7 +126,6 @@ export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(functi
     title: storeWriteTitle(command, `${environment.project}/${environment.name}`, services),
     effects,
     digest: approval,
-    ...(reviewed.value.protected && { protected: true }),
   };
   return yield* proposeCall(caller, { environmentId: environment.id, project: environment.project, environment: environment.name, namespace: null }, step);
 });

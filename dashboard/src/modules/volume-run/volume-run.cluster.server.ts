@@ -4,6 +4,7 @@ import { and, eq, inArray, notInArray, or, sql } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
 import { NonRetriableError } from "inngest";
 import type { OperationAsked } from "#/modules/operations/asked";
+import { VOLUME_ACTIONS } from "#/modules/operations/operations";
 import { volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { ClusterOutOfTime, clusterRead, PLAN_CLUSTER_BUDGET_MS, requireClusterTime, RUNTIME_ROWS_TIMEOUT_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
@@ -22,7 +23,7 @@ import { Database } from "#/server/database.server";
 import { listNames } from "#/lib/plural";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
-import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, PROTECTED_VERBS, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
+import { type ClusterPlan, type LaneTaker, OBSERVE_TIMEOUT, type Owed, type PlanRequest, type ResolvedVolume, type RunContext, VERBS, type VolumeRunPlan, activeLane, answered, commitment, committedTo, deletesCopy, deploymentsSeen, ended, failRun, keepsLane, laneInputOf, laneRefusal, machineNamed, namedOwedRefusal, newestFirst, openSession, originRefusal, owedTarget, pastReturn, phaseEffects, planForward, readRow, recordRemoved, refusedWhileOwed, releasePlan, requestName, requestPreview, requireOwner, resolveVolume, seedLandingRefusal, shrinkWhileDeploying, storeRefusal, takeLane, unanswered, unreachable, withSlotMachine } from "#/modules/volume-run/volume-run.rows.server";
 import { incompleteKeys, machineStorage } from "#/modules/runtime/runtime-view";
 
 /**
@@ -115,6 +116,7 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
       : undefined;
   const askedAs = (verb: OperationVerb): OperationAsked => ({
     subject: `volume:${input.volumeId}`,
+    action: VOLUME_ACTIONS[input.kind],
     verb,
     name: requestName(volume, input),
     preview: { volume: input.volumeId, copies: effects.map((effect) => effect.node), ...requestPreview(volume, input, members.value), ...(copies !== undefined && { confirms: copies }) },
@@ -122,8 +124,6 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
     ...(loses !== undefined && { loses }),
   });
   const asked = verb === null ? null : askedAs(verb);
-  const guarding = PROTECTED_VERBS[input.kind];
-  const guard = asked ?? (guarding === null ? null : askedAs(guarding));
   const ids = (members: readonly AnsweredMember[]) => members.map((member) => member.machine.id);
   // A move records its Server's id, so what guards that Server finds it by id whatever the Server is called later.
   const pinned = input.kind === "release"
@@ -131,7 +131,7 @@ export const planOnCluster = Effect.fn("VolumeRun.planOnCluster")(function* (
     : resolved.kind === "move" && (phase.kind === "move" || phase.kind === "landed")
       ? { ...resolved, args: { ...resolved.args, machine: phase.target.machine.id } }
       : resolved;
-  return { ok: true, volume, asked, guard, input: pinned, ...(copies !== undefined && { copies }) } satisfies ClusterPlan;
+  return { ok: true, volume, asked, input: pinned, ...(copies !== undefined && { copies }) } satisfies ClusterPlan;
 }, Effect.catchTag("ClusterOutOfTime", () => Effect.succeed({ ok: false, refusal: unanswered } satisfies ClusterPlan)), withClusterBudget(PLAN_CLUSTER_BUDGET_MS));
 
 /**

@@ -212,7 +212,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 ### VOL-24 Restore a Volume's writer through Ployz Cloud
 - **Surface:** CLI
 - **Reach:** signed in, `ployz volume restore data --from web-2 --wait`. Also: MCP `volume_restore`; **Use mirror** in Copies (VOL-20).
-- **Proof:** it prints a run id; `ployz volume runs data` ends done with `data restored on web-2 from <time>; writes after that time are lost`; it refuses naming the other copies when web-2 isn't the only one; in a Protected Environment a member's restore waits for an owner or admin
+- **Proof:** it prints a run id; `ployz volume runs data` ends done with `data restored on web-2 from <time>; writes after that time are lost`; it refuses naming the other copies when web-2 isn't the only one; an agent's restore asks a person while **Destructive deploys** is **Ask first**
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`); verify-volume-runs
 - **Compat:** Cloud→Server: check a 0.3.19 Server holding the copy is refused by capability
@@ -320,7 +320,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 ### VOL-36 Delete a mirror or old copy from the CLI
 - **Surface:** CLI
 - **Reach:** `ployz volume mirror rm data-web-2 --wait`; `ployz volume mirror rm data-web-1 --if-old-copy`; on the last copy, with and without `--confirm data`
-- **Proof:** the copy leaves `zfs list` into the trash; `--if-old-copy` on a copy that became the mirror prints `data-web-1 is no longer an old copy, so nothing was deleted`; the last copy is refused without `--confirm data`; in a Protected Environment a member's call waits for an owner or admin
+- **Proof:** the copy leaves `zfs list` into the trash; `--if-old-copy` on a copy that became the mirror prints `data-web-1 is no longer an old copy, so nothing was deleted`; the last copy is refused without `--confirm data`
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** Cloud→Server: a pre-`--if-old-copy` Cloud refuses the flag and deletes nothing; a beta.2 self-host Cloud can't remove a Move's old copy
@@ -416,11 +416,11 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Compat:** CLI→Cloud: 0.3.19's CLI has no `server clean`
 - **Docs:** servers/manage-servers.md#clean-up-after-a-deleted-environment
 
-### VOL-47 A Protected Environment holds a member's Volume runs for an owner
+### VOL-47 A member's Volume runs don't wait for an owner
 - **Surface:** CLI
-- **Reach:** as a member (or a token without `environments:protect`), in a Protected Environment: `ployz volume move`, `restore`, `release`, `mirror rm`, `set --size`; then `ployz volume mirror` and `sync`
-- **Proof:** each gated call is refused with **An owner or admin does this.** or waits for an owner or admin to approve; `mirror` and `sync` go through without asking. The docs disagree on which: move-a-volume.md says move, restore, release, mirror removal and resize are refused, while mirror-a-volume.md, restore-a-volume.md and volumes.md say `mirror rm`, restore and resize wait for approval. Record what each does.
+- **Reach:** as a member, in production: `ployz volume move`, `restore`, `release`, `mirror rm`, `set --size`, `mirror` and `sync`
+- **Proof:** each runs after the member's own yes where it asks one; none waits for an owner or admin or is refused for the member's role
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard SERVERS=2 for the member view
 - **Compat:** none
-- **Docs:** services/move-a-volume.md#the-old-copy-a-move-leaves
+- **Docs:** account/permissions.md

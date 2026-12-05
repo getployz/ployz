@@ -1,6 +1,6 @@
 # Environments
 
-Projects and Environments: creating, renaming and deleting Projects; empty Environments and Copies of one; what a Copy gets and keeps secret; Sync between any two Environments; shutting down and deleting; Protected Environments; an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
+Projects and Environments: creating, renaming and deleting Projects; empty Environments and Copies of one; what a Copy gets and keeps secret; Sync between any two Environments; shutting down and deleting; what asks a person first (Approvals); an Environment's region; and PR Environments (previews). Service-level behavior inside an Environment is in [services.md](services.md); Deploy itself in [deploy.md](deploy.md).
 
 Most entries are Config Store behavior, so a verify-dashboard run without Servers drives the panels (seed: project `shop` with `production`; `fix-api` (api, web) and `staging` (api, worker) copied from production, and `search` copied from staging; Ada owner, Grace admin, Linus member via `scripts/verify/as.sh`). Handles are in `.agents/skills/verify-dashboard/features/environments.md`. Add `SERVERS=1` for anything that must run, remove or wait on a Server. CLI entries also work Standalone on `verify-cluster up`, where `ployz …` means `scripts/verify-cluster cli "$run" -- …`. PR Environments need `FAKE_GITHUB=1`; whether the fake GitHub can open and merge a pull request is unconfirmed, so a verifier that can't drive one reports those entries as not run.
 
@@ -16,7 +16,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-02 Create a project
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~` → **New project** (`/cloud/ada/new`) → pick **GitHub repository**, **Docker image** or **Database**; also CLI `ployz project new demo`; MCP `project_create`
-- **Proof:** the Project opens on its `production` canvas, which shows the **Protected** lock; `ployz env ls --project demo` lists `production` as default and Protected; `ployz get @environment.region --project demo` shows the first Server's region (or none when any Server has no region); a taken name is refused
+- **Proof:** the Project opens on its `production` canvas; `ployz env ls --project demo` lists `production` as default; `ployz env asks production --project demo` reads ask first for both; `ployz get @environment.region --project demo` shows the first Server's region (or none when any Server has no region); a taken name is refused
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1 for the region)
 - **Compat:** CLI→Cloud: Config Store write
@@ -43,7 +43,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-05 Change the project's default environment
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production/settings` → **Project** → **Default environment** → `staging`; also CLI `ployz env default staging`
-- **Proof:** `/cloud/ada/shop` now redirects to `/cloud/ada/shop/staging`; `ployz env ls` marks staging default; commands without `--env` act on staging; production can now be deleted once unprotected
+- **Proof:** `/cloud/ada/shop` now redirects to `/cloud/ada/shop/staging`; `ployz env ls` marks staging default; commands without `--env` act on staging; production can now be deleted
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -52,7 +52,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-06 List a project's environments
 - **Surface:** CLI
 - **Reach:** `ployz env ls`, `ployz env ls --json`
-- **Proof:** rows for production, fix-api, staging and search with COPIED FROM, default and Protected marks; a Copy still reads its COPIED FROM after its source is deleted; a removal in flight shows the removal Deployment and its status like `#4 running` under REMOVAL
+- **Proof:** rows for production, fix-api, staging and search with COPIED FROM and default marks, and no PROTECTED column; a Copy still reads its COPIED FROM after its source is deleted; a removal in flight shows the removal Deployment and its status like `#4 running` under REMOVAL
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** none
@@ -116,32 +116,32 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Compat:** none
 - **Docs:** environments/environments.md#sync-the-change-to-production
 
-### ENV-22 Protect an environment
+### ENV-22 Choose what asks first in an environment
 - **Surface:** CLI
-- **Reach:** `ployz env protect production`, `ployz env protect production --off` (asks yes or no; `--yes` without a terminal); also dashboard **Settings → Environment → Protected**; MCP `environment_protect`
-- **Proof:** `ployz env ls` marks it Protected and the header shows the lock; `ployz env rm production` is refused while Protected; protecting a copy works and protecting a PR Environment is refused; `--off` from MCP asks a human; as Linus the switch is disabled
+- **Reach:** `ployz env asks production`; `ployz env asks production --agent-deploys allow --destructive-deploys ask`, `--json`; also dashboard **Settings → Environment → Approvals**, rows **Agent deploys** and **Destructive deploys** (**Ask first** / **Allow**); as Linus try both; through `ployz mcp` look for a tool that changes them
+- **Proof:** a new Environment (and a PR Environment) reads ask first for both; the change shows in `env asks`, in `ployz permissions --env production` and in the dashboard after reload; a flag left out keeps its value; Linus is refused; no agent tool changes them, and `environment_protect` is gone; `ployz env ls` has no PROTECTED column
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
-- **Compat:** none
-- **Docs:** environments/environments.md#protect-an-environment
+- **Compat:** CLI→Cloud
+- **Docs:** environments/environments.md#choose-what-asks-first
 
-### ENV-23 Members ask an owner or admin in a Protected environment
-- **Surface:** dashboard
-- **Reach:** `scripts/verify/as.sh linus`, open `/cloud/ada/shop/production` → **Request deploy**, inspector ⋮ → **Request restart** / **Request stop**; then as Grace, **Waiting on you** in the Agent panel → approve; also `ployz deploy` with `PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`
-- **Proof:** Linus sees **Waiting on an owner or admin.** with a link; the CLI prints the link and waits; once Grace approves it runs as Linus; Linus's **Sync** and volume **Storage limit** are disabled, and `ployz env shutdown`, `volume move`, connecting a repository or changing the deploy branch refuse with **An owner or admin does this.**
+### ENV-23 Agent deploys follow the environment's setting
+- **Surface:** MCP
+- **Reach:** with **Agent deploys** on **Ask first**, stage a change and call `deploy` through `ployz mcp`; also `ployz deploy` under `CLAUDECODE=1` with your own login, and again with `AI_AGENT=0`; switch **Agent deploys** to **Allow** and repeat; as Linus deploy to production from the dashboard and CLI
+- **Proof:** on **Ask first** the agent's deploy returns an approval link and the `CLAUDECODE=1` run exits 4 with `approval_required`, while the `AI_AGENT=0` run is treated as yours; on **Allow** the agent login and the detected CLI run deploy, and a deploy that needs a signature the agent can't make still returns a link; Linus deploys with no **Request deploy** and nothing asked
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
-- **Drive:** verify-dashboard (SERVERS=1 for the restart to run)
-- **Compat:** none
-- **Docs:** environments/environments.md#protect-an-environment
+- **Drive:** verify-server (`--cloud`); verify-dashboard SERVERS=1 for the member view
+- **Compat:** CLI→Cloud
+- **Docs:** account/permissions.md#who-counts-as-an-agent
 
-### ENV-24 A CI key in a Protected environment can't destroy
+### ENV-24 A CI key deploys without asking and can't destroy
 - **Surface:** CLI
-- **Reach:** as Ada make a CI key for production (`ployz key add --ci --env production`, run as Ada via `scripts/verify/cli-as.sh ada`); with it, `ployz deploy` a change, then a staged `ployz service rm extra` and `ployz deploy`, and `ployz deployment redeploy <N>` of a removal; as Linus try to make one
-- **Proof:** the plain deploy runs without asking; the removal is refused with `Needs changes:destroy: this deploy would remove Service extra. Have an owner or admin deploy it.`; a redeploy that removes again is refused with `An owner or admin does this.`; Linus sees `production is Protected; only an owner or admin can make a CI key for it.`
+- **Reach:** as Linus make a CI key for production (`ployz key add --ci --env production`); with it, `ployz deploy` a change, then a staged `ployz service rm extra` and `ployz deploy`
+- **Proof:** the key is made; the plain deploy runs without asking anyone; the removal is refused with `Needs changes:destroy: this deploy would remove Service extra. Have a member, owner or admin deploy it.`; **Organization → Tokens** shows no **Deploys without approval**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** none
-- **Docs:** environments/environments.md#protect-an-environment
+- **Docs:** account/permissions.md#give-ci-one-job
 
 ### ENV-25 Set an environment's region
 - **Surface:** CLI
@@ -164,7 +164,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-27 Delete an environment
 - **Surface:** CLI
 - **Reach:** `ployz env rm staging` (prompt, or `--yes`), `--expect-version <V>`, `--detach`; also dashboard **Settings → Environment → Delete this environment** (type `shop/staging`); MCP `environment_remove`
-- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while Protected or the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
+- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while it's the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
 - **Compat:** Cloud→Server: removal Deployment
@@ -173,7 +173,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-28 Shut an environment down and bring it back
 - **Surface:** CLI
 - **Reach:** `ployz env shutdown pr-142` (answer y, or `--yes`), then `ployz deploy --env pr-142`; also a preview's Sync **▾** → **Shut down until the next push** (type `shop/pr-142` when it has data)
-- **Proof:** its containers and own volumes leave the Machines while `ployz env ls` still lists it with its settings; a push doesn't redeploy it; `ployz deploy --env pr-142` starts it fresh with empty databases and setup commands running again; as a member in a Protected Environment it's refused
+- **Proof:** its containers and own volumes leave the Machines while `ployz env ls` still lists it with its settings; a push doesn't redeploy it; `ployz deploy --env pr-142` starts it fresh with empty databases and setup commands running again
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=1)
 - **Compat:** Cloud→Server: removal Deployment
@@ -182,7 +182,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-29 Turn on previews for a repository
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/shop/production/previews/<repositoryId>/settings` → **Set up previews** → **Start from**, **Limit**, **Who can deploy**, **Where previews run**; also CLI `ployz env pr acme/web --from production` for the start-from alone
-- **Proof:** Save asks for a passkey once and a reload reads **Previews are on**; `ployz env pr` lists the repository with **PREVIEWS on** and its start-from; with no GitHub-deployed service there's nothing to set up
+- **Proof:** Save asks for a passkey once and a reload reads **Previews are on**, with no Protected Environment in the project; `ployz env pr` lists the repository with **PREVIEWS on** and its start-from; with no GitHub-deployed service there's nothing to set up
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: GitHub (FAKE_GITHUB=1 covers the connection)
 - **Drive:** verify-dashboard (FAKE_GITHUB=1)
 - **Compat:** none

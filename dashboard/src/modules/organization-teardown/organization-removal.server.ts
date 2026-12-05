@@ -25,6 +25,7 @@ import { Database } from "#/server/database.server";
 /** Removing an Organization as a human approves it, named by the slug `ployz org rm` confirms. */
 export const organizationRemovalAsked = ({ id, slug }: { id: string; slug: string }): OperationAsked => ({
   subject: `organization:${id}`,
+  action: "organization.remove",
   verb: "remove",
   name: slug,
   preview: { organization: slug },

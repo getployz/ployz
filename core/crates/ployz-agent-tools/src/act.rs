@@ -110,14 +110,15 @@ pub(crate) struct Run {
     pub(crate) read: Call,
 }
 
-/// Run the call's act, then wait on its run within `wait_seconds`.
+/// Run the call's act under its request key, carrying the member's yes to what it
+/// destroys when the call has one, then wait on its run within `wait_seconds`.
 pub(crate) fn operate(
     cx: &mut Cx<'_>,
     run: Run,
-    key: Option<RequestKey>,
+    (key, approved): (Option<RequestKey>, Option<String>),
     wait_seconds: u32,
 ) -> Result<Value, Stop> {
-    let operation = cx.act(run.action, key, run.read.clone())?;
+    let operation = cx.act(run.action, key, approved, run.read.clone())?;
     let operation = cx.follow(
         wait_seconds,
         operation,

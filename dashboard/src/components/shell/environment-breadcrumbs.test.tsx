@@ -23,7 +23,7 @@ function TopBar() {
 }
 
 const listing = (name: string, extra: Partial<EnvironmentListing> = {}): EnvironmentListing =>
-  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, protected: false, protections: 0, ...extra });
+  ({ id: `id-${name}`, name, default: false, copied_from: null, removal: null, merged: false, asks: { agent_deploys: "ask", destructive_deploys: "ask" }, ...extra });
 
 async function renderAt(path: string, options: { environmentsFail?: boolean } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } } });
@@ -38,7 +38,7 @@ async function renderAt(path: string, options: { environmentsFail?: boolean } = 
     listing("fix-web", { copied_from: "production" }),
     listing("pr-142", { removal: { kind: "deployment", id: "d", number: 3, status: "running", saved: 0, services: [], ships: [], runner: null, upload: null, remove: true, admitted_by: null, admitted_at: 0, started_at: null, ended_at: null, message: null, push: null, ci: null, held: false, environment_id: "pr-142", in_flight: true, outcome: null } }),
     listing("pr-146", { merged: true }),
-    listing("production", { default: true, protected: true }),
+    listing("production", { default: true }),
     listing("staging"),
   ] });
   seed(environmentsQuery("docs"), { view: "environments", project: { id: "docs", name: "docs" }, environments: [
@@ -127,15 +127,6 @@ it("keeps every crumb but the last two in a More menu", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "More breadcrumbs" }));
   const menu = await screen.findByRole("dialog", { name: "More breadcrumbs" });
   expect(within(menu).getAllByRole("link").map((link) => link.textContent)).toEqual(["First"]);
-});
-
-it("marks a Protected Environment beside its crumb, and no other", async () => {
-  await using _app = await renderAt("/cloud/acme/store/production/logs");
-  expect(screen.getByText("Protected")).toBeTruthy();
-  fireEvent.click(screen.getByRole("button", { name: "Environment: production" }));
-  fireEvent.click(await screen.findByRole("option", { name: "staging" }));
-  await screen.findByRole("button", { name: "Environment: staging" });
-  expect(screen.queryByText("Protected")).toBeNull();
 });
 
 it("offers a retry in the Environment switcher when its Store read failed, and lists them once it answers", async () => {
