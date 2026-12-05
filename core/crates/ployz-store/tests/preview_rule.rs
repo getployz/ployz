@@ -641,7 +641,7 @@ fn a_members_preview_builds_on_its_pull_requests_push_run() {
 }
 
 #[test]
-fn a_preview_builds_only_on_github_whatever_the_build_order() {
+fn a_preview_builds_where_the_build_order_says() {
     let (store, who) = shop();
     store
         .write(
@@ -671,7 +671,7 @@ fn a_preview_builds_only_on_github_whatever_the_build_order() {
     let deployment = &automated.admitted.first().unwrap().deployment.id;
     assert_eq!(
         store.sources(deployment).unwrap().first().unwrap().builders,
-        [ployz_store::Builder::Github]
+        [ployz_store::Builder::Servers, ployz_store::Builder::Github]
     );
 }
 

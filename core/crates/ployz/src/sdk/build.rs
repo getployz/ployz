@@ -45,12 +45,15 @@ pub(super) async fn run(
                     built.source == *signed && built.namespace == source.namespace
                 })
             }
-            SourceAuthority::Rule { rule, pinned } => {
-                built.rule_built.as_ref().is_some_and(|built| {
-                    rule.open().is_ok_and(|rule| {
-                        built.claim.rule == rule.rule
-                            && built.claim.generation == rule.generation
-                            && built.claim.commit == *pinned
+            ruled @ (SourceAuthority::Rule { .. } | SourceAuthority::Preview { .. }) => {
+                ruled.ruled().is_some_and(|terms| {
+                    built.rule_built.as_ref().is_some_and(|built| {
+                        terms.rule.open().is_ok_and(|rule| {
+                            built.claim.rule == rule.rule
+                                && built.claim.generation == rule.generation
+                                && built.claim.commit == terms.pinned
+                                && built.claim.authority == terms.authority
+                        })
                     })
                 })
             }

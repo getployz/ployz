@@ -493,9 +493,17 @@ pub(super) async fn build_images(
     if targets.is_empty() {
         return Ok(crate::build::with_runners(build.image_runners(), builds));
     }
+    let ruled = source
+        .and_then(|source| source.authority.ruled())
+        .and_then(|terms| terms.rule.open().ok());
     let arrived: Vec<_> = machines
         .iter()
         .filter(|machine| !machine.unarrived())
+        .filter(|machine| {
+            ruled
+                .as_ref()
+                .is_none_or(|rule| rule.machines.contains(&machine.machine.id))
+        })
         .cloned()
         .collect();
     let selected = read(cancellation, async {

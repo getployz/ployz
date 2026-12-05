@@ -423,6 +423,15 @@ pub struct PreviewTerms {
     pub pinned: Vec<PinnedService>,
 }
 
+impl PreviewTerms {
+    /// Whether only some GitHub users' pushes deploy, which only a GitHub token's actor
+    /// shows.
+    #[must_use]
+    pub fn singles_out_pushers(&self) -> bool {
+        !self.pushers.is_empty()
+    }
+}
+
 /// A Service a preview rule runs from the image its template pins, with no build.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -587,7 +596,8 @@ impl AutoDeployRule {
     /// Whether a Container in `namespace` deploys under this rule: the rule's own
     /// Namespace, or under a preview rule a preview Namespace carrying this rule's ID and
     /// never the Parent's.
-    fn deploys_in(&self, namespace: &Namespace) -> bool {
+    #[must_use]
+    pub fn deploys_in(&self, namespace: &Namespace) -> bool {
         match self.preview {
             None => &self.namespace == namespace,
             Some(_) => {

@@ -300,7 +300,7 @@ mod tests {
         let (runtime, fake) = fake_runtime_with(FakeDocker {
             named_containers: Some(containers.clone()),
             list_named: true,
-            anonymous_mounts: Arc::new(Mutex::new(vec![DATA.to_owned()])),
+            image_volumes: Arc::new(Mutex::new(vec![DATA.to_owned()])),
             ..Default::default()
         })
         .await;

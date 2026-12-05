@@ -228,11 +228,10 @@ volume. If a server didn't answer, try again when it does, or remove it with `pl
 the service's old container is gone, start it once from its last deploy, or restore the data into
 a new volume.
 
-`ployz deploy` reads your servers' keys and containers over a route whose server answers for
-itself: `--connect`, a context, or the local daemon. Through Ployz Cloud alone it can't, so it
-warns, every mount prints in full and asks, and a volume from before this version is refused.
-Retry with `--connect ssh://<server>`. See
-[Volumes from before 0.4](#volumes-from-before-04).
+`ployz deploy` reads your servers' keys and containers the way it reaches them: through Ployz
+Cloud, as the approval page does, or over `--connect`, a context, or the local daemon. When it
+can't reach them, it warns, every mount prints in full and asks, and a volume from before this
+version is refused. See [Volumes from before 0.4](#volumes-from-before-04).
 
 The signature doesn't cover where a service runs, how many replicas it runs, its
 [count for each region](../services/regions.md#run-a-service-in-more-than-one-region), the order a
@@ -431,10 +430,6 @@ When a service builds from GitHub and no [automatic deploy rule](github.md#appro
 approves it as it stands, the page shows the rule too, and the same tap signs it. The deploy then
 builds that service, and later pushes to its branch deploy with no prompt. A deploy with only such
 services to sign still gets a link.
-
-Ployz Cloud refuses a deploy from an upload, as `ployz up` sends one, before anything uploads:
-nothing can approve an image before it's built. Push the code to Git and deploy it under an
-[automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) instead.
 
 Otherwise it's refused with what to do, and no link opens. A private tag needs its image written
 by digest. When Ployz

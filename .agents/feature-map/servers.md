@@ -71,8 +71,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Proof:** `ployz ctx` shows NAME as current; `ployz server ls --context NAME` lists the Server(s) `up`; run on the Server it prints `ployz device approve --this-device --connect ssh://root@HOST` and approves no device; the SSH form approves this computer's device (`ployz device ls`)
 - **Needs:** 1–2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server (`verify-cluster up` without `--cloud`)
-- **Compat:** CLI→daemon: `--standalone` is a hidden flag (absent from `--help`)
-- **Docs:** servers/add-a-server.md#add-a-standalone-server
+- **Compat:** CLI→daemon: `--standalone` is a hidden flag (absent from `--help`) and undocumented: a standalone Cluster has no Config Store, so it takes deploys only in the `PLOYZ_STORE` test mode. Signed out, Store commands such as `ployz deploy` say the context can't be deployed to without Cloud
 
 ### SRV-09 Approve a device on the first server
 - **Surface:** CLI

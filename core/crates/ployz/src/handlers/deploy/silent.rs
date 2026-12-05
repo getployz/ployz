@@ -152,6 +152,27 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
     ))
 }
 
+pub(in crate::handlers) fn refuse_over_cluster(matches: &ArgMatches) -> Result<(), Error> {
+    if !route::names_cluster(matches) || crate::agent_login::acting() || key(matches)?.is_none() {
+        return Ok(());
+    }
+    let store = crate::cloud::login::CredentialStore::beside(&super::super::config_path(matches)?);
+    let named = crate::cloud::account::named_cloud(
+        &store,
+        true,
+        crate::cloud::origin::CloudOrigin::named_by_env(),
+    )?;
+    match named {
+        Some(_) => Ok(()),
+        None => Err(Error::coded(
+            RpcErrorCode::InvalidArgument,
+            "A CI key deploys only through Ployz Cloud, and none is set for --connect or \
+             --context. Set PLOYZ_CLOUD_URL, or run it again without them. Nothing signed or \
+             deployed.",
+        )),
+    }
+}
+
 /// Check every Server can admit a CI or agent key's edit, as Cloud's list of them says.
 /// Cloud can only make this refuse: a Server it says can, and can't, refuses the edit
 /// itself. One Cloud saw without capabilities is named and signed past, as
@@ -165,8 +186,16 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
         return Err(Error::coded(
             RpcErrorCode::InvalidArgument,
-            "A CI or agent key deploys through Ployz Cloud. Set PLOYZ_KEY or sign in. \
-             Nothing signed or deployed.",
+            match route::names_cluster(matches) {
+                true => {
+                    "A CI or agent key signs only through Ployz Cloud, not over --connect or \
+                     --context. Run it again without them. Nothing signed or deployed."
+                }
+                false => {
+                    "A CI or agent key deploys only through Ployz Cloud, and this computer \
+                     reaches none. Nothing signed or deployed."
+                }
+            },
         ));
     };
     let answer = super::super::cloud_read::servers(&credential)?;

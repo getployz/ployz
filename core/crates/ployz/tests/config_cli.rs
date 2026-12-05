@@ -4802,16 +4802,75 @@ fn in_dir(
     (output.status.code(), result_of(&output.stdout))
 }
 
+#[test]
+fn up_through_cloud_refuses_before_creating_anything() {
+    let cloud = cloud_target();
+    let home = tempfile::tempdir().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("Dockerfile"), "FROM scratch\n").unwrap();
+    let (code, refused) = in_dir(&cloud, home.path(), dir.path(), &["up", "--yes"], &[]);
+    assert_eq!(code, Some(1), "{refused}");
+    assert_eq!(refused["error"]["code"], json!("unsupported"), "{refused}");
+    assert_eq!(ok(&cloud, &["project", "ls"])["projects"], json!([]));
+}
+
+#[test]
+fn signed_out_store_commands_name_the_context_cloud_is_needed_for() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::write(
+        home.path().join("config.yaml"),
+        "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - tcp: 127.0.0.1:1\n",
+    )
+    .unwrap();
+    for args in [&["project", "new", "demo"][..], &["deploy"]] {
+        let output = isolated(home.path())
+            .arg("--json")
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(
+            refused["error"]["code"],
+            json!("unauthenticated"),
+            "{refused}"
+        );
+        let message = refused["error"]["message"].as_str().unwrap();
+        assert!(message.contains("even with context lab"), "{refused}");
+        assert_eq!(refused["error"]["details"]["next"], json!("ployz login"));
+    }
+}
+
+#[test]
+fn a_ci_key_needs_ployz_cloud_and_never_deploys_over_connect() {
+    let (code, made) = ployz(None, &["key", "add", "--ci", "--env", "production"]);
+    assert_eq!(code, Some(1), "{made}");
+    assert_eq!(made["error"]["code"], json!("unauthenticated"), "{made}");
+    assert_eq!(made["error"]["details"]["next"], json!("ployz login"));
+
+    let home = tempfile::tempdir().unwrap();
+    for args in [&["deploy", "--yes"][..], &["deployment", "redeploy", "1"]] {
+        let output = isolated(home.path())
+            .env("PLOYZ_KEY", "11".repeat(32))
+            .env_remove("PLOYZ_CLOUD_URL")
+            .args(["--json", "--connect", "ssh://root@192.0.2.1"])
+            .args(args)
+            .output()
+            .unwrap();
+        let refused = result_of(&output.stdout);
+        assert_eq!(output.status.code(), Some(2), "{args:?}: {refused}");
+        assert_eq!(
+            refused["error"]["code"],
+            json!("invalid_argument"),
+            "{refused}"
+        );
+    }
+}
+
 /// `ployz up` in a directory without Git creates a Project named after it, links it,
 /// adds a Service, uploads it and deploys. Again, it reuses all of that; an unlinked
 /// directory of the same name is refused.
 #[test]
 fn up_ships_a_directory_without_git() {
-    // Adding a Server needs a signed-in device, and is checked before anything else.
-    let (code, unsigned) = ployz(None, &["up", "--server", "root@192.0.2.1"]);
-    assert_eq!(code, Some(1), "{unsigned}");
-    assert_eq!(unsigned["error"]["details"]["next"], json!("ployz login"));
-
     let args = [&["up"][..], &UNREACHABLE_SERVER].concat();
     let local = Target::Local(tempfile::tempdir().unwrap());
     let store = &local;
@@ -4903,105 +4962,105 @@ fn up_ships_a_directory_without_git() {
 #[test]
 fn up_into_an_existing_project_adds_the_directory_s_service() {
     let args = [&["up", "--project", "shop"][..], &UNREACHABLE_SERVER].concat();
-    for store in &targets() {
-        let home = tempfile::tempdir().unwrap();
-        let root = tempfile::tempdir().unwrap();
-        let dir = root.path().canonicalize().unwrap().join("web");
-        std::fs::create_dir(&dir).unwrap();
-        std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
-        in_dir(store, home.path(), &dir, &["project", "new", "shop"], &[]);
-        in_dir(
-            store,
-            home.path(),
-            &dir,
-            &[
-                "service",
-                "add",
-                "db",
-                "--project",
-                "shop",
-                "--image",
-                "postgres:16-alpine",
-            ],
-            &[],
-        );
+    let local = Target::Local(tempfile::tempdir().unwrap());
+    let store = &local;
+    let home = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap().join("web");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("Dockerfile"), "FROM scratch\nEXPOSE 80\n").unwrap();
+    in_dir(store, home.path(), &dir, &["project", "new", "shop"], &[]);
+    in_dir(
+        store,
+        home.path(),
+        &dir,
+        &[
+            "service",
+            "add",
+            "db",
+            "--project",
+            "shop",
+            "--image",
+            "postgres:16-alpine",
+        ],
+        &[],
+    );
 
-        let (code, up) = in_dir(store, home.path(), &dir, &args, &[]);
-        assert_eq!(code, Some(1), "{up}");
-        let (_, services) = in_dir(
-            store,
-            home.path(),
-            &dir,
-            &["service", "ls", "--project", "shop"],
-            &[],
-        );
-        let names: Vec<_> = services["services"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|service| service["name"].clone())
-            .collect();
-        assert_eq!(names, [json!("db"), json!("web")], "{services}");
-        let (_, method) = in_dir(
-            store,
-            home.path(),
-            &dir,
-            &["get", "web.buildMethod", "--project", "shop"],
-            &[],
-        );
-        assert_eq!(
-            method["settings"][0]["value"],
-            json!("dockerfile"),
-            "{method}"
-        );
+    let (code, up) = in_dir(store, home.path(), &dir, &args, &[]);
+    assert_eq!(code, Some(1), "{up}");
+    let (_, services) = in_dir(
+        store,
+        home.path(),
+        &dir,
+        &["service", "ls", "--project", "shop"],
+        &[],
+    );
+    let names: Vec<_> = services["services"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|service| service["name"].clone())
+        .collect();
+    assert_eq!(names, [json!("db"), json!("web")], "{services}");
+    let (_, method) = in_dir(
+        store,
+        home.path(),
+        &dir,
+        &["get", "web.buildMethod", "--project", "shop"],
+        &[],
+    );
+    assert_eq!(
+        method["settings"][0]["value"],
+        json!("dockerfile"),
+        "{method}"
+    );
 
-        let taken = root.path().canonicalize().unwrap().join("db");
-        std::fs::create_dir(&taken).unwrap();
-        std::fs::write(taken.join("Dockerfile"), "FROM scratch\n").unwrap();
-        let fresh = tempfile::tempdir().unwrap();
-        in_dir(
-            store,
-            fresh.path(),
-            &taken,
-            &["project", "new", "other"],
-            &[],
-        );
-        in_dir(
-            store,
-            fresh.path(),
-            &taken,
-            &[
-                "service",
-                "add",
-                "db",
-                "--project",
-                "other",
-                "--image",
-                "postgres:16-alpine",
-            ],
-            &[],
-        );
-        let (code, refused) = in_dir(
-            store,
-            fresh.path(),
-            &taken,
-            &[&["up", "--project", "other"][..], &UNREACHABLE_SERVER].concat(),
-            &[],
-        );
-        assert_eq!(code, Some(2), "{refused}");
-        assert!(
-            refused["error"]["message"]
-                .as_str()
-                .is_some_and(|message| message.starts_with("Nothing would build this directory")),
-            "{refused}"
-        );
-        let (_, status) = in_dir(store, fresh.path(), &taken, &["status"], &[]);
-        assert_ne!(
-            status.pointer("/environment/project"),
-            Some(&json!("other")),
-            "a refused up leaves the directory unlinked: {status}"
-        );
-    }
+    let taken = root.path().canonicalize().unwrap().join("db");
+    std::fs::create_dir(&taken).unwrap();
+    std::fs::write(taken.join("Dockerfile"), "FROM scratch\n").unwrap();
+    let fresh = tempfile::tempdir().unwrap();
+    in_dir(
+        store,
+        fresh.path(),
+        &taken,
+        &["project", "new", "other"],
+        &[],
+    );
+    in_dir(
+        store,
+        fresh.path(),
+        &taken,
+        &[
+            "service",
+            "add",
+            "db",
+            "--project",
+            "other",
+            "--image",
+            "postgres:16-alpine",
+        ],
+        &[],
+    );
+    let (code, refused) = in_dir(
+        store,
+        fresh.path(),
+        &taken,
+        &[&["up", "--project", "other"][..], &UNREACHABLE_SERVER].concat(),
+        &[],
+    );
+    assert_eq!(code, Some(2), "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.starts_with("Nothing would build this directory")),
+        "{refused}"
+    );
+    let (_, status) = in_dir(store, fresh.path(), &taken, &["status"], &[]);
+    assert_ne!(
+        status.pointer("/environment/project"),
+        Some(&json!("other")),
+        "a refused up leaves the directory unlinked: {status}"
+    );
 }
 
 /// A Copy of a Service `ployz up` uploaded has no source until an upload, so the

@@ -65,9 +65,12 @@ You can also deploy from **Pull requests** in Ployz: each row has a **Deploy** b
 Every push to a member's pull request redeploys its live preview. A pull request from a fork
 waits for you to approve each new commit: see [Who can deploy](#who-can-deploy).
 
-Each push to a pull request starts a **Ployz build** run on GitHub. While the pull request has no
-live preview, Ployz has nothing for that run to build, and GitHub marks the run failed. Deploying
-the preview runs it again.
+A preview builds where your other deploys do, in your [Build Order](../deploy/github.md): on your
+servers, or on GitHub when the repository has the Ployz build workflow. No workflow is needed.
+
+If the repository has the workflow, each push to a pull request starts a **Ployz build** run on
+GitHub. While the pull request has no live preview, Ployz has nothing for that run to build, and
+GitHub marks the run failed. Deploying the preview runs it again.
 
 If someone pushed after you opened the page, Deploy is refused with
 **This pull request has a newer commit. Reload to deploy it.**
@@ -100,6 +103,8 @@ A preview is a copy of the environment you picked, as it was last saved:
   in staging, as they were when you set up previews.
 - **Empty databases.** Each volume starts new and empty, and nothing is copied or seeded into it.
   Your app has to cope with an empty database, for example by running its migrations at start.
+  A folder the image keeps data in that no volume covers is in memory, and is gone when the
+  container stops.
 - **One replica** of each service, and no custom domains.
 - **Its own address.** Each service with a generated address gets its own, named after the pull
   request, like `web-3-pr-12.acme.ployz.app`. The comment and **Pull requests** link to it.
