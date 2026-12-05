@@ -1048,8 +1048,19 @@ impl Checked {
                 return Err(Error::DeployRefused(refusal));
             }
         }
-        containers.lifecycle().start(id).await?;
-        Ok(())
+        containers
+            .lifecycle()
+            .start_unless(id, |inspected| {
+                let mounts_pool = inspected.mounts_driver(ployz_core::PROVISIONED_VOLUME_DRIVER);
+                async move {
+                    if mounts_pool {
+                        self.refuse_without_pool().await
+                    } else {
+                        Ok(())
+                    }
+                }
+            })
+            .await
     }
 
     /// Start `id`, a Container this Machine already holds that no create of this request
