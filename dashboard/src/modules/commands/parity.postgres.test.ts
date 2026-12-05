@@ -24,6 +24,7 @@ import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
@@ -207,13 +208,13 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["server_upgrade_policy_show", {}],
       ["server_upgrade_policy_set", { channel: "beta" }],
       ["org_member_ls", {}],
-      ["org_invite_ls", {}],
       ["uptime_show", { service: "web" }],
     ];
+    const personOnly = ["org_invite_ls"];
     const raced = ["uptime_check"];
     const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use"];
     const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...raced, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    expect([...fixtures.map(([name]) => name), ...personOnly, ...raced, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -226,11 +227,14 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(yield* rows, name).toEqual(afterRoute);
     }
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
+    for (const name of personOnly) {
+      expect((yield* route(name, {})).status, name).toBe(403);
+      expect(yield* sidebar(name, {}), name).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
+    }
   }));
 
-// Catches the sidebar's agent changing the team without a person, or a person's own `ployz` change to the team made
-// without their yes.
-it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and presents the sidebar's for a person, so the agent never changes the team unseen", () =>
+// Catches the sidebar's agent changing the team, or a person's own `ployz` change to the team made without their yes.
+it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
@@ -254,7 +258,7 @@ it.live("changes a role, removes a member or revokes an invite through ployz onc
       const asking = chunks.flatMap((chunk) =>
         chunk.type === EventType.RUN_FINISHED && chunk.outcome?.type === "interrupt" ? chunk.outcome.interrupts : []);
       expect(asking, name).toEqual([]);
-      expect(JSON.stringify(chunks), name).toContain("Waiting for approval at");
+      expect(JSON.stringify(chunks), name).toContain(PERSON_ONLY_REFUSAL);
       expect(yield* team, name).toEqual(before);
     }
     for (const [name, input, changed] of writes) {
@@ -297,8 +301,8 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
     expect(yield* sidebar("uptime_show", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime_show" } } });
   }));
 
-// Catches an agent changing a role on its own, which only a person may approve.
-it.live("an agent's role change waits in a proposal, and changes nothing", () =>
+// Catches an agent changing a role, which only a person does.
+it.live("an agent's role change is refused, and changes nothing", () =>
   Effect.gen(function* () {
     const { provided, team, userId } = yield* parity();
     const bob = yield* provided(Effect.gen(function* () {
@@ -313,7 +317,7 @@ it.live("an agent's role change waits in a proposal, and changes nothing", () =>
     const input = { member: "bob@example.test", role: "member" };
 
     const asked = yield* provided(runAsAgent(agent, { tool: "org_member_role", input, key: "demote-ask", page: { at: "organization" } }));
-    expect(asked).toMatchObject({ outcome: { ok: true, value: { status: "presented", next: expect.stringContaining("proposal_status") } } });
+    expect(asked).toMatchObject({ outcome: { ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } } });
     expect(yield* roleOf).toBe("owner");
   }));
 

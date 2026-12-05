@@ -4,7 +4,6 @@ import type { ConfigCommand } from "@ployz/sdk";
 import { Effect } from "effect";
 import { canonicalJson } from "#/lib/json";
 import { refusal, type StoreRefusal } from "#/lib/refusal";
-import { environmentAsks } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
 import { type Asks, decide, destroys, inEnvironment, kindOf, type Lands } from "#/modules/policy/decide";
 import { serverRemovals } from "#/modules/policy/asks.server";
@@ -81,8 +80,8 @@ const yoursToAnswer = (asked: OperationAsked, digest: string): StoreRefusal => {
 /** Why an approved proposal's operation didn't run: what it would do now is not what the person approved. */
 export const OPERATION_MOVED = "What this would do changed since it was approved, so it didn't run. Ask again.";
 
-const asksAt = Effect.fn("Operations.asksAt")(function* (organizationId: string, lands: Lands) {
-  if (inEnvironment(lands)) return (yield* environmentAsks(organizationId, lands.environment)) ?? {};
+const asksAt = Effect.fn("Operations.asksAt")(function* (organizationId: string, lands: Lands, environmentAsks: Asks) {
+  if (inEnvironment(lands)) return environmentAsks;
   return { server_removals: yield* serverRemovals(organizationId) } satisfies Asks;
 }, Effect.orDie);
 
@@ -92,13 +91,13 @@ const asksAt = Effect.fn("Operations.asksAt")(function* (organizationId: string,
  * destroys something asks a person unless the setting where it lands allows it; whoever runs a destructive one outside
  * the dashboard runs it only carrying the digest of exactly this plan, their yes; the dashboard confirms in its own dialog.
  */
-export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Caller, approved: string | null, asked: OperationAsked, lands: Lands = "organization") {
+export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Caller, approved: string | null, asked: OperationAsked, lands: Lands = "organization", environmentAsks: Asks = {}) {
   if (caller.via === "dashboard" && approved !== null) {
     return approved === operationDigest(asked) ? { ok: true } satisfies Gated : { ok: false, refusal: refusal("conflict", OPERATION_MOVED) } satisfies Gated;
   }
   const destroying = destroys(asked);
   const approver = kindOf(caller) === "agent" && destroying && (yield* hasApprover(caller.organization.id));
-  const asks = approver ? yield* asksAt(caller.organization.id, lands) : undefined;
+  const asks = approver ? yield* asksAt(caller.organization.id, lands, environmentAsks) : undefined;
   const confirms = asked.effects.length > 0 || asked.alwaysAsks !== undefined;
   const decision = decide(caller, asked.action, { lands, approver, destroys: destroying, confirms, asks });
   switch (decision.effect) {

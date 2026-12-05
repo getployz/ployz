@@ -1915,7 +1915,7 @@ fn a_removal_cloud_asks_the_member_about_runs_again_carrying_their_yes() {
         &store,
         in_org(),
         "server_remove",
-        asked.retry.input.clone(),
+        asked.retry.input,
         "remove-2",
         &mut cloud,
     )

@@ -275,7 +275,7 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
   const row = effective(caller, "deploy", {
     lands: { environment: place.environment.id },
     approver: yield* hasApprover(organizationId),
-    asks: (yield* environmentAsks(organizationId, place.environment.id)) ?? {},
+    asks: (yield* environmentAsks(organizationId, place.environment.project, place.environment.id)) ?? {},
   });
   const decision = destroys && row.destroying !== null ? row.destroying : row;
   const reason = decision.effect === "deny" ? decision.reason ?? "This deploy is refused."

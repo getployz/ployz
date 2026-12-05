@@ -20,7 +20,7 @@ import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/p
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
-import { environmentIdOf } from "#/modules/config-store/store-lookup.server";
+import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
 import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
@@ -60,7 +60,9 @@ function uncovered(asked: OperationAsked, call: OperationCall) {
 const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null) => Effect.gen(function* () {
   const loss = uncovered(asked, call);
   if (loss !== null) return loss;
-  const gated = yield* gateOperation(caller, call.approved, asked, place === null ? "organization" : { environment: place.environmentId });
+  const gated = yield* place === null
+    ? gateOperation(caller, call.approved, asked)
+    : gateOperation(caller, call.approved, asked, { environment: place.environmentId }, kindOf(caller) === "agent" ? (yield* environmentAsks(caller.organization.id, place.project, place.environmentId)) ?? {} : {});
   if (gated.ok || gated.asksPerson === undefined || call.act === undefined) return gated;
   return refused(yield* proposeCall(caller, place, {
     verb: "call",

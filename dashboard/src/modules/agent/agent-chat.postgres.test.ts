@@ -411,16 +411,16 @@ it.live("two steps staged in one turn are both refused, so each lands at its own
     expect(admits(writes)).toEqual([]);
   }));
 
-// Catches a restart from the sidebar running without a person.
-it.live("a Service restart from the sidebar answers a link to a proposal and runs nothing", () =>
+// Catches a restart from the sidebar waiting on a person, when a restart only interrupts.
+it.live("a Service restart from the sidebar runs at once, with no card or link", () =>
   Effect.gen(function* () {
     const { provided, say } = yield* sidebar({ removeWeb: false });
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Waiting on a person." }]);
+    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Restarting." }]);
     const asked = yield* say("restart web", { page: architecture }, model);
     expect(asked.interrupts).toEqual([]);
-    expect(asked.results).toMatchObject([{ ok: true, value: { proposal_id: expect.any(String), status: "presented", next: expect.stringContaining("proposal_status") } }]);
-    expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toEqual([]);
+    expect(asked.results).toMatchObject([{ ok: true, value: { next: { tool: "service_status", input: { service: "web" } } } }]);
+    expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toHaveLength(1);
   }));
 
 /**

@@ -1,19 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { callerEnvironment, callerPermissions, ciGrant, FULL_GRANT, grantLabel, READ_GRANT, type TokenGrant } from "#/modules/identity/actor";
-import { permissionsOf } from "#/modules/organization/permissions";
+import { PERSON_ONLY, permissionsOf } from "#/modules/organization/permissions";
 
 const STAGING = "00000000-0000-4000-8000-0000000000a4";
 
 const READS = ["org:read", "members:read", "project:read", "variables:read", "logs:read", "metrics:read", "volumes:read", "servers:read"] as const;
+
+const keyed = (role: "owner" | "admin" | "member") => permissionsOf(role).filter((permission) => !PERSON_ONLY.includes(permission));
 
 const tokenOf = (role: "owner" | "admin" | "member", grant: TokenGrant) =>
   ({ role, support: null, credential: { kind: "token", id: "t", grant, made: "cli" } }) as const;
 
 describe("a token's effective permissions", () => {
   it.each([
-    ["member", FULL_GRANT, permissionsOf("member")],
-    ["admin", FULL_GRANT, permissionsOf("admin")],
-    ["owner", FULL_GRANT, permissionsOf("owner")],
+    ["member", FULL_GRANT, keyed("member")],
+    ["admin", FULL_GRANT, keyed("admin")],
+    ["owner", FULL_GRANT, keyed("owner")],
     ["member", READ_GRANT, READS],
     ["admin", READ_GRANT, [...READS, "audit:read"]],
     ["owner", READ_GRANT, [...READS, "audit:read"]],

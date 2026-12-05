@@ -58,8 +58,8 @@ export type Permission = (typeof LEAST_ROLE)[number][0];
 export const PERMISSIONS: ReadonlyArray<Permission> = LEAST_ROLE.map(([permission]) => permission);
 
 export const PERSON_ONLY: ReadonlyArray<Permission> = [
-  "org:settings", "org:billing", "org:delete", "members:manage", "tokens:create", "tokens:manage", "agents:manage",
-  "github:connect", "environments:approvals", "servers:add",
+  "org:billing", "org:delete", "members:manage", "tokens:create", "tokens:manage", "agents:manage", "github:connect",
+  "environments:approvals",
 ];
 
 /** Whether `permission` only reads. */

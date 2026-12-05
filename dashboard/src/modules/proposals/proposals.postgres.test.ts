@@ -665,7 +665,7 @@ it.live("an agent token revoked before the tap gets nothing run, though its owne
   Effect.gen(function* () {
     const { cluster, provided, owner, admitted } = yield* deployable();
     const minted = yield* provided(createOrganizationToken({ ...owner, via: "agent" }, { name: "agent", expiresInDays: 1, kind: "agent" }));
-    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "cli" } }, admitDeploy(production, ASKED))));
+    const id = linkedId(yield* cluster(linkDeploy({ ...owner, via: "agent", credential: { kind: "token", id: minted.id, grant: FULL_GRANT, made: "agent" } }, admitDeploy(production, ASKED))));
     yield* provided(revokeCredential(owner, minted.id));
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false, message: expect.stringContaining("is gone") });
     expect(yield* admitted(id)).toBe(0);
@@ -683,8 +683,8 @@ it.live("the CLI follows an agent's redeploy to the Deployment it admits, and st
     const read = provided(proposalsCliRoutes["GET proposals/:id"]({ caller: asker, id, request: new Request("http://cloud.test") }));
     expect(yield* read).toMatchObject({ proposal: { status: "presented", deployment_id: ASKED } });
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals)
-      .set({ status: "approved", decidedAt: new Date(), halt: { index: 0, reason: "production is Protected now." } }).where(eq(operationProposals.id, id))));
-    expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production is Protected now.", deployment_id: ASKED } });
+      .set({ status: "approved", decidedAt: new Date(), halt: { index: 0, reason: "production changed since it was approved." } }).where(eq(operationProposals.id, id))));
+    expect(yield* read).toMatchObject({ proposal: { status: "denied", reason: "production changed since it was approved.", deployment_id: ASKED } });
   }));
 
 it.live("the CLI follows an agent's shut down to the Deployment it admits", () =>

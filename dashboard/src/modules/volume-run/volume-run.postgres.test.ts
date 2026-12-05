@@ -52,7 +52,7 @@ import { appliedMirrors, observePlacement } from "#/modules/volume-placement/vol
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import { advancePlacement } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { type DeployLane, fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
-import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import { runVolume } from "#/modules/operations/operations.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { gateOperation } from "#/modules/operations/gate.server";
@@ -251,8 +251,6 @@ describe("volume runs", () => {
   let storeRefuse: ((event: SystemEvent) => InstanceType<typeof RpcError> | null) | null;
   let storeInFlight: { id: string; number: number | null }[];
   let storeLatest: number | null;
-  /** Whether the Store reads production as Protected. */
-  let storeProtected: boolean;
   /** The nodes every Deployment the Store reads back targets. */
   let deployNodes: Array<{ type: "volume" | "service"; id: string; name: string; outcome: "pending"; rows: [] }>;
   /** The status the Store reports for every Deployment. */
@@ -624,7 +622,7 @@ describe("volume runs", () => {
               return answer;
             }
             if (query.query === "deployments") return { in_flight: storeInFlight, latest: storeLatest === null ? null : { number: storeLatest } };
-            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production", protected: storeProtected }] };
+            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production" }] };
             if (query.query === "deployment") {
               return { id: query.id, status: deployStatus, namespace: "shop-production", environment: { id: "env-1", project: storeProject, name: "production" }, nodes: deployNodes };
             }
@@ -744,7 +742,6 @@ describe("volume runs", () => {
     storeRefuse = null;
     storeInFlight = [];
     storeLatest = null;
-    storeProtected = false;
     deployNodes = [{ type: "service", id: "svc-web", name: "web", outcome: "pending", rows: [] }, { type: "volume", id: volumeId, name: "data", outcome: "pending", rows: [] }];
     deployStatus = "running";
     machines = [
@@ -4585,50 +4582,6 @@ describe("volume runs", () => {
       expect(await request({ kind: "release", args: {} })).toMatchObject({ ok: true, run: { kind: "release", state: "requested" } });
 
       expect(await rows()).toMatchObject([{ id: run.id, state: "cancelled", message: "volume release took this run over" }, { kind: "release", state: "requested" }]);
-    });
-  });
-
-  describe("in a Protected Environment", () => {
-    const member: Caller = { ...caller, role: "member" };
-    const askers: ReadonlyArray<[string, Caller]> = [
-      ["a member", member],
-      ["a member's token", { ...member, credential: { kind: "token", id: "token-1", grant: FULL_GRANT, made: "cli" } }],
-      ["a member's agent", { ...member, via: "agent" }],
-      ["a member in the dashboard", { ...member, via: "dashboard" }],
-    ];
-    const as = (who: Caller, input: VolumeRunInput, approved: string | null = null) =>
-      runEffect(runVolume(who, { volumeId, environment, ...input }, { key: null, approved }));
-    const ownerOrAdmin = { ok: false, refusal: { code: "forbidden", message: "An owner or admin does this." } };
-    beforeEach(() => {
-      storeProtected = true;
-    });
-
-    it.each(askers)("%s's Release is refused: an owner or admin does it", async (_, asker) => {
-      expect(await as(asker, { kind: "release", args: {} })).toMatchObject(ownerOrAdmin);
-      expect(await rows()).toEqual([]);
-    });
-
-    it("a member seals an older second primary unasked, as Ployz's own sync would", async () => {
-      machines = [{ name: "fsn-1", pool: true, copy: writerCopy(base, 3) }, { name: "fsn-2", pool: true, copy: writerCopy(snap("20"), 5) }];
-
-      expect(await as(member, { kind: "sync", args: { full: true } })).toMatchObject({ ok: true });
-      await harness.pool.query("truncate table volume_run cascade");
-      expect(await as(member, { kind: "mirror", args: { to: "fsn-2" } })).toMatchObject({ ok: true });
-    });
-
-    describe("a grow", () => {
-      const serves = [requirements.volumeFloor.capability, requirements.volumeSize.capability, requirements.volumeShrink.capability];
-      const grow = (gigabytes: number): VolumeRunInput => ({ kind: "resize", args: { maximum_bytes: gigabytes * GB } });
-
-      beforeEach(() => {
-        storeVolumes = [{ id: volumeId, name: "data", storage: { kind: "provisioned", maximumBytes: 10 * GB }, recorded_storage: 10 * GB }];
-        machines = [{ name: "fsn-1", pool: true, copy: writerCopy(), capabilities: serves, bound: 10 * GB }];
-      });
-
-      it.each(askers)("%s's grow is refused: an owner or admin does it", async (_, asker) => {
-        expect(await as(asker, grow(20))).toMatchObject(ownerOrAdmin);
-        expect(await rows()).toEqual([]);
-      });
     });
   });
 

@@ -55,6 +55,7 @@ import * as ids from "#/test/ids";
 import { postgresTestDatabase } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
 import { withRows } from "#/test/organization-runtime";
+import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 
 const origin = "http://localhost:3000";
 
@@ -2044,14 +2045,14 @@ it.live(
         yield* goneServer(organizationId, machine);
         const cliToken = (yield* fullToken(alice, { name: "cli", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const agentToken = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
+        const personOnly = `${PERSON_ONLY_REFUSAL} No changes made.`;
         // An agent never says yes, whatever it sends: it hears where a person does it.
         const agentBearer = agentToken?.secret ?? assert.fail("no agent token");
         for (const approval of [undefined, "d".repeat(64)]) {
           const as = approval === undefined ? { bearer: agentBearer } : { bearer: agentBearer, approval };
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "forget-servers", as, { organization: slug })),
             [403, `This forget of ${slug} needs a person. Do it in Ployz Cloud (or with ployz).`]);
-          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)),
-            [403, `This remove of ${slug} needs a person. Do it in Ployz Cloud (or run \`ployz org rm ${slug}\`).`]);
+          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, personOnly]);
         }
         assert.lengthOf(yield* pairings(organizationId), 1);
         assert.lengthOf(yield* organizations(organizationId), 1);
@@ -2062,7 +2063,7 @@ it.live(
           const as = approval === undefined ? { bearer } : { bearer, approval };
           const ci = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "forget-servers", as, { organization: slug })), [403, ci]);
-          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, ci]);
+          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, personOnly]);
         }
         assert.lengthOf(yield* pairings(organizationId), 1);
 

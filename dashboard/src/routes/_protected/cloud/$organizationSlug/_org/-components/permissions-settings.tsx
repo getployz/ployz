@@ -8,7 +8,7 @@ import { serverRemovalsQueryOptions, useSetServerRemovals } from "#/modules/poli
 export function PermissionsSettings({ organizationSlug }: { organizationSlug: string }) {
   const { data: saved } = useSuspenseQuery(serverRemovalsQueryOptions(organizationSlug));
   const set = useSetServerRemovals(organizationSlug);
-  const gate = useRoleGate(organizationSlug, "org:settings", refusalFor("org:settings", "change this"));
+  const gate = useRoleGate(organizationSlug, "environments:approvals", refusalFor("environments:approvals", "change this"));
   return (
     <SettingsSection id="permissions" title="Approvals" description="For agents.">
       <AskOrAllowRow id="server-removals" label="Server removals" hint="An agent removing or forgetting a server."

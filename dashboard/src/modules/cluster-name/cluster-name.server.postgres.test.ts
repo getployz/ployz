@@ -15,7 +15,6 @@ import { OrganizationRuntime, type ScopedRuntimeClientSession } from "#/modules/
 import { PloyzProviderError, type PloyzSdkError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import type { Database } from "#/server/database.server";
 import { operationProposals } from "#/modules/proposals/tables";
-import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { testConfigLayer } from "#/test/config-environment";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { withRows } from "#/test/organization-runtime";
@@ -73,26 +72,20 @@ const founded = () => harness.pool.query(
   [ORG, JSON.stringify({ v: 1 }), "1".repeat(32)],
 );
 
-it("renames from the dashboard at once and from ployz once its person says yes, and presents an agent's rename for a person", async () => {
+it("renames from the dashboard at once, and from ployz or an agent once whoever asked says yes to it", async () => {
   expect(await as("dashboard", { name: "acme" })).toMatchObject({ ok: true, output: { name: "acme" } });
   expect(await row()).toMatchObject({ name: "acme", appliedName: null, refusal: null });
 
-  expect(await as("agent", { name: "beta" })).toMatchObject({ ok: false, refusal: {
-    code: "conflict",
-    details: { proposal_id: expect.any(String), status: "presented" },
-    writes: "none",
-  } });
-  expect((await row())?.name).toBe("acme");
-  expect(await harness.db.select({ environmentId: operationProposals.environmentId, steps: operationProposals.steps }).from(operationProposals)).toMatchObject([{
-    environmentId: null,
-    steps: [{ verb: "call", call: { command: "cluster_rename", input: { name: "beta" } }, title: "Rename the Cluster to beta" }],
-  }]);
-  // A person's own `ployz` asks them, then sends it again with the digest Cloud named.
-  const asked = await as("cli", { name: "gamma" });
-  const approval = asked.ok ? expect.fail("renamed without a yes") : asRecord(asked.refusal.details)?.["approval"];
-  expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you" } } });
-  expect(await as("cli", { name: "gamma" }, undefined, String(approval))).toMatchObject({ ok: true, output: { name: "gamma" } });
-  expect((await row())?.name).toBe("gamma");
+  // A person's own `ployz` or an agent is asked, then sends it again with the digest Cloud named.
+  for (const [via, name] of [["agent", "beta"], ["cli", "gamma"]] as const) {
+    const asked = await as(via, { name });
+    expect(asked, via).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you" }, writes: "none" } });
+    expect((await row())?.name).not.toBe(name);
+    const approval = asked.ok ? expect.fail("renamed without a yes") : asRecord(asked.refusal.details)?.["approval"];
+    expect(await as(via, { name }, undefined, String(approval)), via).toMatchObject({ ok: true, output: { name } });
+    expect((await row())?.name).toBe(name);
+  }
+  expect(await harness.db.select().from(operationProposals)).toEqual([]);
 });
 
 it("never lets a support visit rename the Cluster", async () => {
@@ -101,15 +94,13 @@ it("never lets a support visit rename the Cluster", async () => {
   expect(await row()).toBeUndefined();
 });
 
-// Catches an approved rename running though the name it renames from changed after the person saw it.
-it("runs an approved rename only from the name the person saw", async () => {
+// Catches a yes to a rename running though the name it renames from changed after it was given.
+it("runs a rename someone said yes to only from the name they saw", async () => {
   await as("dashboard", { name: "acme" });
-  await as("agent", { name: "beta" });
-  const [proposal] = await harness.db.select({ steps: operationProposals.steps }).from(operationProposals);
-  const step = proposal?.steps[0];
-  const digest = step !== undefined && step.verb === "call" ? step.digest : expect.fail("no call step");
+  const asked = await as("agent", { name: "beta" });
+  const approval = asked.ok ? expect.fail("renamed without a yes") : String(asRecord(asked.refusal.details)?.["approval"]);
   await as("dashboard", { name: "gamma" });
-  expect(await as("dashboard", { name: "beta" }, undefined, digest)).toMatchObject({ ok: false, refusal: { code: "conflict", message: OPERATION_MOVED } });
+  expect(await as("agent", { name: "beta" }, undefined, approval)).toMatchObject({ ok: false, refusal: { code: "approval_required" } });
   expect((await row())?.name).toBe("gamma");
 });
 

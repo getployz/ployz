@@ -112,11 +112,11 @@ describe("decide on a change", () => {
     expect(decide(caller("member", "agent"), "volume.restore", { ...at, destroys: true })).toMatchObject({ effect: "ask", who: "person" });
   });
 
-  it("never asks before a person's own or a CI key's change, whatever it destroys", () => {
+  it("never asks before a person's own change, whatever it destroys, nor a CI key's that destroys nothing", () => {
     const at = { lands: { environment: SHOP_STAGING }, approver: true, destroys: true };
     expect(decide(caller("member", "cli"), "deploy", at).effect).toBe("allow");
     expect(decide(caller("member", "dashboard"), "deploy", at).effect).toBe("allow");
-    expect(decide({ ...member("owner", ciGrant(SHOP_STAGING)), via: "cli" }, "deploy", at).effect).toBe("allow");
+    expect(decide({ ...member("owner", ciGrant(SHOP_STAGING)), via: "cli" }, "deploy", { ...at, destroys: false }).effect).toBe("allow");
   });
 
   it("counts a CLI session an agent drives and an agent login token as an agent, never a CI key", () => {
@@ -142,12 +142,22 @@ describe("decide on a change", () => {
   });
 
   it("refuses an agent or a key what only a person does, whatever its role or grant", () => {
-    const key: Who = { ...member("owner", { permissions: ["environments:approvals", "members:manage", "tokens:create", "org:settings"], environment: null }), via: "cli" };
-    for (const permission of ["environments:approvals", "members:manage", "tokens:create", "org:settings"] as const) {
+    const key: Who = { ...member("owner", { permissions: ["environments:approvals", "members:manage", "tokens:create", "github:connect"], environment: null }), via: "cli" };
+    for (const permission of ["environments:approvals", "members:manage", "tokens:create", "github:connect"] as const) {
       expect(decide(caller("owner", "agent"), permission)).toMatchObject({ effect: "deny", reason: PERSON_ONLY_REFUSAL, rule: { id: "person:only" } });
       expect(decide(key, permission)).toMatchObject({ effect: "deny", rule: { id: "person:only" } });
       expect(decide(caller("owner", "cli"), permission).effect).toBe("allow");
     }
+  });
+
+  it("refuses a key anything that destroys, even what its grant holds, and lets it run what destroys nothing", () => {
+    const key: Who = { ...member("owner", { permissions: null, environment: null }), via: "cli" };
+    const at = { lands: "organization", approver: true, destroys: true, confirms: true } as const;
+    for (const action of ["server.forget", "namespace.clean", "servers.forget_all"] as const) {
+      expect(decide(key, action, at)).toMatchObject({ effect: "deny", rule: { id: "key:destroys" } });
+    }
+    expect(decide(key, "remove", { lands: { environment: SHOP_STAGING }, destroys: true })).toMatchObject({ effect: "deny", rule: { id: "key:destroys" } });
+    expect(decide(key, "server.forget", { lands: "organization", approver: true, destroys: false }).effect).toBe("allow");
   });
 
   it("asks a person's passkey for a Deploy nothing its caller holds signs, whatever the settings say", () => {

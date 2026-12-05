@@ -80,6 +80,8 @@ export type Decision =
 
 export const PERSON_ONLY_REFUSAL = "Only a person does this, signed in as themselves.";
 
+export const KEY_DESTROYS_REFUSAL = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
+
 const DESTROYS = {
   removes_service: true,
   deletes_volume: true,
@@ -243,6 +245,17 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     covers: (action) => PERSON_ONLY.some((permission) => permission === action),
     holds: ({ who }) => kindOf(who) !== "full",
     reason: () => PERSON_ONLY_REFUSAL,
+  },
+  {
+    id: "key:destroys",
+    effect: "deny",
+    action: "Store changes and operations that destroy something",
+    who: "a key",
+    place: null,
+    source: "built-in",
+    covers: (action) => isStore(action) || (isOperation(action) && !NEVER_CONFIRMED.includes(action)),
+    holds: ({ who, place }) => kindOf(who) === "ci" && place.destroys === true,
+    reason: () => KEY_DESTROYS_REFUSAL,
   },
   {
     id: "unsigned:deploy",

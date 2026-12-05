@@ -35,7 +35,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   );
   if (place === null) return null;
   const asks = decide(caller, "deploy", {
-    lands: { environment: place.environment.id }, approver: true, asks: (yield* environmentAsks(caller.organization.id, place.environment.id)) ?? {},
+    lands: { environment: place.environment.id }, approver: true, asks: (yield* environmentAsks(caller.organization.id, place.environment.project, place.environment.id)) ?? {},
   });
   const asked = asks.effect === "ask" && asks.destroys !== true;
   const covered = new Set((command.versions ?? []).map(versionService));

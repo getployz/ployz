@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { EnvironmentAsks, EnvironmentRef, OwnedNamespace } from "@ployz/sdk";
+import type { EnvironmentRef, OwnedNamespace } from "@ployz/sdk";
 import { sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
@@ -106,11 +106,8 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
   return names;
 });
 
-/** Environment `environmentId`'s settings for what asks first, or null when the Organization has no such Environment. */
-export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, environmentId: string) {
-  const { drizzle } = yield* Database;
-  const [row] = yield* drizzle.execute<EnvironmentAsks>(sql`
-    select agent_deploys, destructive_deploys from config_environment
-    where organization_id = ${organizationId} and id = ${environmentId}`, "objects");
-  return row ?? null;
+/** Environment `environmentId`'s settings for what asks first, or null when Project `project` has no such Environment. */
+export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, project: string, environmentId: string) {
+  const { environments } = yield* readStore(organizationId, { query: "environments", project });
+  return environments.find(({ id }) => id === environmentId)?.asks ?? null;
 });
