@@ -29,10 +29,6 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
         .arg(positional("volume", true).help("Volume name"))
 }
 
-fn as_target(name: &MachineName) -> Result<MachineTarget, Error> {
-    MachineTarget::parse(name.as_str()).map_err(|error| Error::usage(error.to_string()))
-}
-
 struct Servers {
     client: crate::connect::Client,
     seen: Vec<Seen>,
@@ -41,12 +37,12 @@ struct Servers {
 
 impl Servers {
     /// The Server `target` names: its Machine ID, else its name.
-    fn named(&self, target: &MachineTarget) -> Result<&Seen, Error> {
-        let id = MachineId::parse(target.as_str()).ok();
+    fn named(&self, target: &str) -> Result<&Seen, Error> {
+        let id = MachineId::parse(target).ok();
         self.seen
             .iter()
             .find(|seen| Some(seen.id) == id)
-            .or_else(|| self.seen.iter().find(|seen| seen.name == target.as_str()))
+            .or_else(|| self.seen.iter().find(|seen| seen.name == target))
             .ok_or_else(|| Error::not_found(format!("No Server {target} is in this Cluster.")))
     }
 
@@ -169,7 +165,7 @@ pub(super) fn add(
             target,
             slot,
             mut mirror,
-        } = start(&servers, &volume, &docker, &as_target(to)?).await?;
+        } = start(&servers, &volume, &docker, to.as_str()).await?;
         if wait {
             let until = Instant::now() + WAIT_PATIENCE;
             while mirror.as_ref().is_none_or(|mirror| mirror.newest.is_none()) {
@@ -219,7 +215,7 @@ async fn start(
     servers: &Servers,
     volume: &ployz_store::VolumeName,
     docker: &DockerVolumeName,
-    to: &MachineTarget,
+    to: &str,
 ) -> Result<Started, Error> {
     let request = uuid::Uuid::now_v7().simple().to_string();
     let Seen {
@@ -279,7 +275,7 @@ pub(crate) async fn add_on(
     to: &MachineTarget,
 ) -> Result<Started, Error> {
     let servers = servers_on(client, volume, docker).await?;
-    start(&servers, volume, docker, to).await
+    start(&servers, volume, docker, to.as_str()).await
 }
 
 /// Stop the Mirror of `volume` on `server` over `client`, as `volume mirror rm` does, with
@@ -293,14 +289,14 @@ pub(crate) async fn remove_on(
     approval: Option<&Signed<MirrorStopStep>>,
 ) -> Result<bool, Error> {
     let servers = servers_on(client, volume, docker).await?;
-    stop(&servers, volume, docker, server, approval).await
+    stop(&servers, volume, docker, server.as_str(), approval).await
 }
 
 async fn stop(
     servers: &Servers,
     volume: &ployz_store::VolumeName,
     docker: &DockerVolumeName,
-    server: &MachineTarget,
+    server: &str,
     approval: Option<&Signed<MirrorStopStep>>,
 ) -> Result<bool, Error> {
     let target = servers.named(server)?;
@@ -693,7 +689,7 @@ pub(super) fn remove(
     let runtime = crate::handlers::runtime()?;
     let released = runtime.block_on(async {
         let servers = servers(matches, volume, &docker).await?;
-        stop(&servers, volume, &docker, &as_target(server)?, None).await
+        stop(&servers, volume, &docker, server.as_str(), None).await
     })?;
     out.reply(
         &json!({ "volume": volume, "server": server, "released": released }),
