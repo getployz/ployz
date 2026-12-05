@@ -3,7 +3,10 @@
 //! `Client::direct_client`. The entry stays the last Machine a Device mutation reaches,
 //! as the Machine-local authority of each Server asks.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use ployz_core::MachineId;
 
@@ -81,6 +84,25 @@ impl FullRoutes {
         })
     }
 
+    /// The SSH destination the person chose for each Machine a connection names, as
+    /// `--connect` takes it with its user masked.
+    pub(crate) fn chosen_ssh(&self) -> BTreeMap<MachineId, String> {
+        if self.origin != Origin::Chosen {
+            return BTreeMap::new();
+        }
+        self.connections
+            .iter()
+            .filter(|connection| matches!(connection.transport(), Transport::Ssh { .. }))
+            .filter_map(|connection| {
+                let machine = connection.machine_id()?;
+                Some((
+                    *machine,
+                    crate::context::redacted(&connection.to_string()).to_string(),
+                ))
+            })
+            .collect()
+    }
+
     /// The Machines reached with Full scope: the entry and each Machine a connection names.
     /// None at all when no connection is held.
     pub(crate) fn machines(&self, entry: Option<MachineId>) -> BTreeSet<MachineId> {
@@ -128,5 +150,38 @@ impl FullRoutes {
         self.connections.iter().any(|connection| {
             connection.machine_id() == Some(machine) && full(connection.transport())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::SshDestination;
+
+    fn ssh(destination: &str, machine: MachineId) -> Connection {
+        Connection::ssh(SshDestination::parse(destination).unwrap()).with_machine_id(machine)
+    }
+
+    #[test]
+    fn the_ssh_destination_chosen_for_a_machine_is_named_without_its_user() {
+        let (chosen, unnamed) = (MachineId::random(), MachineId::random());
+        let routes = FullRoutes::chosen(
+            vec![
+                ssh("session-token@203.0.113.9:19040", chosen),
+                Connection::unix("/run/ployz.sock")
+                    .unwrap()
+                    .with_machine_id(unnamed),
+            ],
+            false,
+        );
+        assert_eq!(
+            routes.chosen_ssh(),
+            BTreeMap::from([(chosen, "ssh://<USER>@203.0.113.9:19040".to_owned())])
+        );
+        assert!(
+            FullRoutes::from_cloud(vec![ssh("root@203.0.113.9", chosen)], false)
+                .chosen_ssh()
+                .is_empty()
+        );
     }
 }

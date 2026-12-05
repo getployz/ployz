@@ -157,6 +157,8 @@ pub(super) struct Facts {
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
+    /// The SSH destination the person chose for each Machine they connect to directly.
+    pub(super) chosen_ssh: BTreeMap<MachineId, String>,
 }
 
 fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
@@ -374,6 +376,11 @@ impl DeployPlan {
     #[cfg(test)]
     pub(super) fn with_dropped_large_packets(mut self, machines: &[MachineId]) -> Self {
         self.facts.dropped_large_packets = machines.iter().copied().collect();
+        self
+    }
+
+    pub(super) fn with_chosen_ssh(mut self, chosen_ssh: BTreeMap<MachineId, String>) -> Self {
+        self.facts.chosen_ssh = chosen_ssh;
         self
     }
 
@@ -1061,6 +1068,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 })
                 .collect(),
             image_hints: crate::image::ImageHints::Unread,
+            chosen_ssh: BTreeMap::new(),
         },
         unasked_weighed,
     }

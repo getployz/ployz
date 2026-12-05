@@ -2072,6 +2072,57 @@ async fn a_server_that_refuses_a_new_copy_keeps_every_old_copy_of_the_step_servi
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_server_too_old_to_check_a_new_copy_is_named_with_the_ssh_destination_chosen_for_it() {
+    let machine = machine('1');
+    let old = container('a');
+    let plan = crate::deploy::DeployPlan::for_execution_test(
+        vec![replacement(&machine, &old, UpdateOrder::StopFirst)],
+        test_namespace(),
+    )
+    .with_machine_names(&[machine])
+    .with_chosen_ssh(BTreeMap::from([(
+        machine,
+        "ssh://<USER>@203.0.113.9:19040".to_owned(),
+    )]));
+    let client = Scripted {
+        refused_checks: BTreeMap::from([(
+            machine,
+            RpcError::new(RpcErrorCode::Unsupported, "unknown route").with_details(
+                serde_json::json!({
+                    "target": machine.to_string(),
+                    "capability": ployz_core::CHECK_CONTAINER_CAPABILITY,
+                }),
+            ),
+        )]),
+        ..Scripted::new(vec![observed(Call::Inspect(machine, old), running())])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = super::super::execute_operation_sequence(
+        &plan,
+        &run_id(),
+        &client,
+        &CancellationToken::new(),
+        None,
+    )
+    .await;
+
+    let DeployOutcome::Failed { failed, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    let failed = format!("{failed:?}");
+    assert!(
+        failed.contains(&format!(
+            "ployz server upgrade {} machine-1 --connect ssh://<USER>@203.0.113.9:19040",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{failed}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    client.assert_done();
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_server_too_old_to_check_a_new_copy_is_named_to_upgrade_and_nothing_stops() {
     let machine = machine('1');
     let old = container('a');
