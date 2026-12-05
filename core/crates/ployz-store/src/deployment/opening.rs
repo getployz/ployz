@@ -75,8 +75,7 @@ impl Opening {
         }))
     }
 
-    /// The opening of the Parent's own latest Saved revision as a preview in `preview`: what
-    /// a preview rule is drafted from.
+    /// The opening of the Parent's own latest Saved revision as a preview in `preview`.
     pub(crate) fn sample(
         parent: EnvironmentId,
         parent_saved: SavedEnvironmentIntent,

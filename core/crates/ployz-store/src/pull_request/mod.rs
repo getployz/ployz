@@ -1104,7 +1104,7 @@ fn make(
     if let Some(parent) = review::latest_saved(tx, &start.summary.id)? {
         let opening =
             deployment::Opening::sample(start.summary.id.clone(), parent.intent, preview.clone());
-        environment.working = served_domains(environment.working, &opening);
+        environment.working = with_opened_hostnames(environment.working, &opening);
     }
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
@@ -1189,9 +1189,7 @@ fn derive(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvir
     intent
 }
 
-/// `intent` with each Service's generated domains named as `opening` deploys them, so the
-/// address Cloud shows is the one the Servers route.
-fn served_domains(
+fn with_opened_hostnames(
     mut intent: SavedEnvironmentIntent,
     opening: &deployment::Opening,
 ) -> SavedEnvironmentIntent {

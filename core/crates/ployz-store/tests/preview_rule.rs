@@ -609,8 +609,6 @@ fn a_preview_of_settings_its_rule_does_not_cover_is_not_deployed() {
     );
 }
 
-/// The address a preview shows, in its domains and once Live on its pull request's row, is
-/// the hostname its Servers route.
 #[test]
 fn a_preview_links_the_hostname_its_servers_route() {
     let (store, who) = shop();
