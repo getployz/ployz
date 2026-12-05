@@ -301,11 +301,12 @@ pub fn uncovered_image_volumes<'a>(
         .collect::<Vec<_>>();
     let mut uncovered = Vec::new();
     for path in declared {
-        let parsed = super::service_graph::clean_target(path).ok_or_else(|| {
-            PreviewRefusal::ImageVolume {
+        let parsed = ContainerPath::parse(path)
+            .ok()
+            .and_then(|path| super::service_graph::clean_target(path.as_str()))
+            .ok_or_else(|| PreviewRefusal::ImageVolume {
                 target: path.to_owned(),
-            }
-        })?;
+            })?;
         if !mounted.contains(&&parsed) && !uncovered.contains(&parsed) {
             uncovered.push(parsed);
         }

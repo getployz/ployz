@@ -256,12 +256,14 @@ fn a_preview_mounts_a_tmpfs_at_each_image_volume_no_mount_covers() {
         Ok(vec![path("/var/lib/postgresql")])
     );
     assert_eq!(image(&["/tmp/./", "//tmp/x/.."]), Ok(vec![]));
-    assert_eq!(
-        image(&["/"]),
-        Err(PreviewRefusal::ImageVolume {
-            target: "/".to_owned()
-        })
-    );
+    for unmountable in ["/", "data", "/da\0ta"] {
+        assert_eq!(
+            image(&[unmountable]),
+            Err(PreviewRefusal::ImageVolume {
+                target: unmountable.to_owned()
+            })
+        );
+    }
     assert_eq!(
         image(&["/data/db", "/data/configdb"]),
         Ok(vec![path("/data/db"), path("/data/configdb")])
