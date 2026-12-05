@@ -47,7 +47,7 @@ How serious a report is depends on which of these lines it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, Device or key, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.
