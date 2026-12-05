@@ -2805,6 +2805,15 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
         .restore
         .unwrap();
     assert_eq!(
+        (&restore.source, &restore.source_birth, &restore.into),
+        (
+            &Some(staged.source.clone()),
+            &staged.source_birth,
+            &Some(staged.into.clone())
+        ),
+        "a pending restore's listing names what its step names, so it can be retried"
+    );
+    assert_eq!(
         (
             restore.from.unwrap().as_str(),
             restore.at,

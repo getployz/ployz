@@ -323,7 +323,7 @@ pub(crate) fn stage_restore(
     };
     let summary = environment.summary.clone();
     drop(environment);
-    let namespace = crate::deployment::namespace(tx, who, &summary)?;
+    let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
     let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
     let created = create_volume(
         tx,

@@ -82,6 +82,19 @@ pub struct RestoreListing {
     /// refused for it.
     pub moved: bool,
     pub state: RestoreState,
+    /// The source Volume's physical name, which a pending restore's step names again
+    /// when it is retried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub source: Option<ployz_core::DockerVolumeName>,
+    /// The birth the source's points carry; none for data from before births.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_birth: Option<ployz_core::VolumeBirth>,
+    /// This Volume's physical name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "string")]
+    pub into: Option<ployz_core::DockerVolumeName>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -239,6 +252,16 @@ fn listed(
     let review = review::review(tx, environment)?;
     let locked = crate::volume::locked_storage(tx, &environment.summary.id)?;
     let born = crate::volume::birth::born(tx, &environment.summary.id)?;
+    let namespace = crate::deployment::kept_namespace(tx, &environment.summary)?;
+    let physical = |resource_id: &str| {
+        namespace
+            .as_ref()
+            .map(|namespace| {
+                crate::volume::birth::declared(resource_id)
+                    .map(|declared| namespace.volume_name(&declared))
+            })
+            .transpose()
+    };
     let working = &environment.working;
     let removed = review
         .head
@@ -281,19 +304,28 @@ fn listed(
                     .map(|change| change.lifecycle),
                 restore: None,
             };
-            let restore = node.restored_from.as_ref().map(|from| RestoreListing {
-                from: working
-                    .volumes
-                    .iter()
-                    .find(|source| source.resource_id == from.volume)
-                    .and_then(|source| VolumeName::parse(&source.name).ok()),
-                at: from.at,
-                moved: from.moved.is_some(),
-                state: match listing.born || listing.deployed {
-                    true => RestoreState::Ready,
-                    false => RestoreState::Pending,
-                },
-            });
+            let restore = node
+                .restored_from
+                .as_ref()
+                .map(|from| {
+                    Ok::<_, RpcError>(RestoreListing {
+                        from: working
+                            .volumes
+                            .iter()
+                            .find(|source| source.resource_id == from.volume)
+                            .and_then(|source| VolumeName::parse(&source.name).ok()),
+                        at: from.at,
+                        moved: from.moved.is_some(),
+                        state: match listing.born || listing.deployed {
+                            true => RestoreState::Ready,
+                            false => RestoreState::Pending,
+                        },
+                        source: physical(&from.volume)?,
+                        source_birth: born.get(&from.volume).cloned(),
+                        into: physical(&node.resource_id)?,
+                    })
+                })
+                .transpose()?;
             let listing = VolumeListing { restore, ..listing };
             Ok((listing, node))
         })
