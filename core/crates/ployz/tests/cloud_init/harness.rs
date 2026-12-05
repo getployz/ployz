@@ -1004,6 +1004,13 @@ impl FakeMachine for JoinDaemon {
         reply(VolumeInventory::default())
     }
 
+    async fn check_container(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::ContainerAdmitted {})
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,

@@ -10,17 +10,17 @@ use super::{
     operation_at, remove_by_id, stop,
 };
 use crate::deploy::cleanup::{EmptyPolicy, NotIn, ProxyWait, RotationFailure};
-use crate::deploy::machine_calls::MachineOperations;
+use crate::deploy::machine_calls::{MachineOperations, naming_machine};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerObservation,
-    ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant, CopyRotation,
-    DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, OperationPhase,
-    QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode,
-    RunRotation, RunTarget, SlotKey,
+    AnonymousVolumes, AnswerWhen, CHECK_CONTAINER_CAPABILITY, ContainerId, ContainerKind,
+    ContainerLocator, ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation,
+    ContainerWant, CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId,
+    NewContainer, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
+    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -891,6 +891,15 @@ impl<'a> StopFirstSteps<'a> {
                         };
                     old.insert(*task, observed);
                 }
+                if let Some(refused) =
+                    refused_replacement(client, shared, &step.tasks, &handoffs).await
+                {
+                    return Inspected {
+                        old,
+                        failed: Some(refused),
+                        withdrawn: std::sync::Mutex::new(BTreeMap::new()),
+                    };
+                }
                 withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
@@ -949,6 +958,81 @@ impl<'a> StopFirstSteps<'a> {
         )
         .await;
     }
+}
+
+fn upgrade_first(shared: &Shared<'_>, machine_id: &MachineId) -> RpcError {
+    let name = shared
+        .plan
+        .facts
+        .machine_names
+        .get(machine_id)
+        .map_or_else(|| machine_id.to_string(), ToString::to_string);
+    let next = format!(
+        "ployz server upgrade {} {name} --connect ssh://root@<{name}'s address>",
+        env!("CARGO_PKG_VERSION")
+    );
+    RpcError::new(
+        RpcErrorCode::Unsupported,
+        format!(
+            "Upgrade {name} first: its Ployz can't check a new container before this deploy stops the old one, so nothing stopped. Run {next}."
+        ),
+    )
+    .with_details(serde_json::json!({
+        "capability": CHECK_CONTAINER_CAPABILITY,
+        "next": next,
+    }))
+}
+
+async fn refused_replacement<C: MachineOperations>(
+    client: &C,
+    shared: &Shared<'_>,
+    tasks: &[(usize, &ReplacementOperation)],
+    handoffs: &BTreeMap<usize, SlotKey>,
+) -> Option<ExecutionError> {
+    let r#gen = match shared.gens.r#gen() {
+        Ok(r#gen) => r#gen,
+        Err(error) => return Some(error),
+    };
+    let checks = join_all(tasks.iter().map(|(task, operation)| {
+        let want = ContainerWant::Running {
+            container: RunTarget::New(NewContainer {
+                r#gen,
+                slot: handoffs[task].clone(),
+                resolved_spec: operation.spec.clone(),
+                deployment_id: Some(shared.plan.run().clone()),
+                registry_auth: None,
+                registry_login: None,
+                image_prepared: true,
+                answer: AnswerWhen::Started,
+                image_id: None,
+                replaces: Some(operation.old_container_id),
+                source_built: None,
+            }),
+            rotation: RunRotation::Pending,
+            run: None,
+        };
+        client.check_new(&operation.machine_id, want)
+    }))
+    .await;
+    tasks
+        .iter()
+        .zip(checks)
+        .find_map(|((_, operation), checked)| {
+            checked.err().map(|error| {
+                let error = if error
+                    .refusal()
+                    .is_some_and(|refusal| refusal.capability == CHECK_CONTAINER_CAPABILITY)
+                {
+                    upgrade_first(shared, &operation.machine_id)
+                } else {
+                    error
+                };
+                machine_error(
+                    MachineAction::CreateContainer,
+                    naming_machine(error, &operation.machine_id),
+                )
+            })
+        })
 }
 
 /// Withdraw every old copy of a stop-first step together. If one is not

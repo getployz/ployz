@@ -484,6 +484,7 @@ define_responses! {
     ContainerList(ContainerList) => "container_list";
     ContainerDetails(ContainerDetails) => "container_details";
     EnsuredContainer(EnsuredContainer) => "ensured_container";
+    ContainerAdmitted(ContainerAdmitted) => "container_admitted";
     StorageCapacity(crate::StorageCapacity) => "storage_capacity";
     PreparedVolumes(PreparedVolumes) => "prepared_volumes";
     VolumeInventory(VolumeInventory) => "volume_inventory";

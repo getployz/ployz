@@ -121,6 +121,7 @@ macro_rules! rpc_catalog {
                 SetClusterName: (set_cluster_name, SetClusterNameRequest, ClusterNamed, SET_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.v1", Cluster, Operator),
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator),
                 MetricsLive: (metrics_live, MetricsLiveRequest, MetricsLiveReply, METRICS_LIVE_CAPABILITY, "ployz.metrics.live.v1", Container, Operator),
+                CheckContainer: (check_container, EnsureContainerRequest, ContainerAdmitted, CHECK_CONTAINER_CAPABILITY, "ployz.container.check.v1", Container, Operator),
             }
             progress_streaming {
                 EnsureContainer: (ensure_container, EnsureContainerRequest, EnsuredContainer, ENSURE_CONTAINER_CAPABILITY, "ployz.container.ensure.v1", Container, Operator),

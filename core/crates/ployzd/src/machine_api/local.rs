@@ -764,6 +764,37 @@ impl MachineRpc for MachineService {
         respond(MetricsLiveReply { containers })
     }
 
+    async fn check_container(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::CheckContainer>(request)?;
+        if !matches!(
+            request.want,
+            ployz_core::ContainerWant::Running {
+                container: ployz_core::RunTarget::New(_),
+                ..
+            }
+        ) {
+            return respond(RpcError::invalid_argument(
+                "a check names a new Container to create",
+            ));
+        }
+        if let Some(refusal) = pin_on_ensure(&request.want) {
+            return respond(refusal);
+        }
+        match local
+            .admit_spec(
+                &request.want,
+                request.rule.as_deref(),
+                &request.versions,
+                crate::machine::Admit::CheckWithoutPull,
+            )
+            .await
+        {
+            Ok(_) => respond(ployz_core::ContainerAdmitted {}),
+            Err(error) => local_error(error),
+        }
+    }
+
     async fn tail_logs(
         &self,
         request: Request<OpaquePayload>,

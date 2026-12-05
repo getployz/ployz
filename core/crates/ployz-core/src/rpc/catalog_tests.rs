@@ -479,6 +479,14 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "CheckContainer",
+        "check_container",
+        "ployz.container.check.v1",
+        "Container",
+        "Operator",
+        "Unary",
+    ),
+    (
         "EnsureContainer",
         "ensure_container",
         "ployz.container.ensure.v1",

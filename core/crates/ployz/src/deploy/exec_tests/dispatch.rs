@@ -792,6 +792,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                         })
                     }
                     other @ (RpcRequestBody::DescribeContract(_)
+                    | RpcRequestBody::CheckContainer(_)
                     | RpcRequestBody::UpdateContainerLimits(_)
                     | RpcRequestBody::UpdateContainerPlacement(_)
                     | RpcRequestBody::Inspect(_)
@@ -1141,6 +1142,9 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                     }),
                     RpcRequestBody::PullImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())
+                    }
+                    RpcRequestBody::CheckContainer(_) => {
+                        RpcResponse::from(ployz_core::ContainerAdmitted {})
                     }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
                         containers: remote.clone(),
