@@ -95,8 +95,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
         return Err(failed(
             service,
             format!(
-                "{to_name} holds no mirror of {service}'s volume, so it can't move there yet. Add one with `ployz volume mirror {} --to {to_name}`, then deploy again.",
-                hand_over.old_volume
+                "{to_name} holds no mirror of {service}'s volume, so it can't move there yet. Mirror the volume onto {to_name} with ployz volume mirror VOLUME --to {to_name}, then deploy again."
             ),
         ));
     };
