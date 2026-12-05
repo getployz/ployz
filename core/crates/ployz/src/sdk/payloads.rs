@@ -103,6 +103,9 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::SkippedHolder>();
     declarations.add::<ployz_core::authority::ConfirmedVolume>();
     declarations.add::<ployz_core::authority::ConfirmedMirror>();
+    declarations.add::<ployz_core::authority::RetireStep>();
+    declarations.add::<ployz_core::authority::RetireTerms>();
+    declarations.add::<ployz_core::authority::RetireDraft>();
     declarations.add::<ployz_core::baton::ServiceBirth>();
     declarations.add::<crate::failover::FailoverChoice>();
     declarations.add::<crate::failover::ConfirmedStart>();

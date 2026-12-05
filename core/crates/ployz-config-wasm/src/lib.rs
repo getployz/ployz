@@ -6,8 +6,9 @@ use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
     JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RetireStep, RetireTerms, RuleBasis,
+    RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -245,6 +246,20 @@ pub fn confirmation_step(input: &str) -> Result<String, JsError> {
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     let draft =
         ConfirmationStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// A Retire of a Server a confirmation went past, as step 0 of a bundle a passkey answers,
+/// as [`RetireStep::passkey_step`] builds it: the step body and the bundle, each canonical.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn retire_step(input: &str) -> Result<String, JsError> {
+    let terms: RetireTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft =
+        RetireStep::passkey_step(&terms).map_err(|error| JsError::new(&error.to_string()))?;
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 

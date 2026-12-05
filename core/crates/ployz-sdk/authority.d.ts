@@ -28,6 +28,9 @@ export type {
   ProposalRef,
   ProposalStep,
   RegistrySource,
+  RetireDraft,
+  RetireStep,
+  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleServiceSummary,
@@ -76,6 +79,8 @@ import type {
   RequestedServiceSpec,
   RegistryAuth,
   RegistrySource,
+  RetireDraft,
+  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleSourceView,
@@ -141,6 +146,14 @@ export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
  * for malformed terms.
  */
 export function confirmationStep(terms: ConfirmationTerms): ConfirmationDraft;
+
+/**
+ * A Retire of `terms.machine`, a Server a confirmation went past, for `terms.birth` at Baton `terms.number`, as the one
+ * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the Server is handed with it. What runs there on the Service's
+ * volumes stops for good. Throws an Error for malformed terms.
+ */
+export function retireStep(terms: RetireTerms): RetireDraft;
 
 /**
  * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one

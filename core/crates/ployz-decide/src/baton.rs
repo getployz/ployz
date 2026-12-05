@@ -522,6 +522,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                     .before
                     .iter()
                     .chain([&confirmation.skipped])
+                    .chain(&confirmation.handing_to)
                     .cloned()
                     .collect(),
                 (take.service.clone(), take.service.is_some()),

@@ -954,27 +954,21 @@ impl Client {
         to_json(&confirmed)
     }
 
-    /// Retire Baton `number` of `birth` on `machine`, a Server a confirmation went past:
-    /// what runs there on its Volumes stops, and they stay read-only, Not in use.
+    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
+    /// past: what runs there on the Service's Volumes stops, and they stay read-only, Not
+    /// in use.
     ///
     /// # Errors
     ///
-    /// Returns a generated [`RpcError`] JSON payload when `birth` is not a `ServiceBirth`,
-    /// the session is closed, or the Server refuses.
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `RetireStep`, the session is closed, or the Server refuses.
     #[napi(ts_return_type = "Promise<Retired>")]
     pub async fn retire(
         &self,
-        machine: String,
-        #[napi(ts_arg_type = "ServiceBirth")] birth: serde_json::Value,
-        number: i64,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
     ) -> Result<serde_json::Value> {
-        let birth = from_js(birth).map_err(invalid_argument)?;
-        let number = u64::try_from(number).map_err(invalid_argument)?;
-        let retired = self
-            .inner
-            .retire(&machine, birth, number)
-            .await
-            .map_err(rpc_to_napi)?;
+        let step = from_js(step).map_err(invalid_argument)?;
+        let retired = self.inner.retire(step).await.map_err(rpc_to_napi)?;
         to_json(&retired)
     }
 

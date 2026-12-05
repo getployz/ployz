@@ -4,11 +4,10 @@
 
 use ployz_core::{
     RpcError,
-    authority::{ConfirmationStep, Signed},
-    baton::ServiceBirth,
+    authority::{ConfirmationStep, RetireStep, Signed},
 };
 
-use super::{PlacesQuery, Session, resolve_target, visible_machine_id};
+use super::{PlacesQuery, Session};
 use crate::failover::{ConfirmedStart, FailoverChoice, Retired};
 
 impl Session {
@@ -45,25 +44,17 @@ impl Session {
             .await
     }
 
-    /// Retire Baton `number` of `birth` on `machine`, a Server a confirmation went past:
-    /// whatever runs there on its Volumes stops, and they stay read-only, Not in use.
+    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
+    /// past: whatever runs there on the Service's Volumes stops, and they stay read-only,
+    /// Not in use.
     ///
     /// # Errors
     ///
-    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
-    /// visible Machine Target, or it refuses.
-    pub async fn retire(
-        &self,
-        machine: &str,
-        birth: ServiceBirth,
-        number: u64,
-    ) -> Result<Retired, RpcError> {
-        let target = resolve_target(machine)?;
-        let mut client = self.client()?;
-        self.until_closed(async {
-            let id = visible_machine_id(&mut client, &target).await?;
-            crate::failover::retire(&client, id, birth, number).await
-        })
-        .await
+    /// Returns a generated [`RpcError`] when the session is closed, `step` doesn't open, or
+    /// the Server refuses.
+    pub async fn retire(&self, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
+        let client = self.client()?;
+        self.until_closed(crate::failover::retire(&client, step))
+            .await
     }
 }

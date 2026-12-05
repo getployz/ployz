@@ -51,6 +51,7 @@ fn terms() -> ConfirmationTerms {
             number: 7,
         },
         before: Vec::new(),
+        handing_to: None,
         target: target(),
         volumes: vec![ConfirmedVolume {
             name: DockerVolumeName::parse("app_vol-data-db-2").unwrap(),
@@ -154,6 +155,20 @@ fn a_confirmation_starts_only_its_target_inside_its_namespace() {
     itself.skipped.machine = target();
     assert_eq!(
         verify(&signed(&itself, &device()), &facts(&trusted, target(), now)),
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Confirmation
+        })
+    );
+    let mut moving_here = terms();
+    moving_here.handing_to = Some(SkippedHolder {
+        machine: target(),
+        number: 8,
+    });
+    assert_eq!(
+        verify(
+            &signed(&moving_here, &device()),
+            &facts(&trusted, target(), now)
+        ),
         Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Confirmation
         })

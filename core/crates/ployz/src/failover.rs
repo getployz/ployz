@@ -6,7 +6,7 @@
 use futures_util::{StreamExt as _, stream};
 use ployz_core::{
     DockerVolumeName, MachineId, MachineTarget, RpcError, SlotId, SnapshotGuid,
-    authority::{ConfirmationStep, Signed, SkippedHolder, Timestamp},
+    authority::{ConfirmationStep, RetireStep, Signed, SkippedHolder, Timestamp},
     baton::{BatonAsk, BatonHandRequest, BatonHanded, BatonStatusRequest, Number, ServiceBirth},
     op,
 };
@@ -146,22 +146,21 @@ pub async fn confirm(
     }
 }
 
-/// Pass Baton `number` of `birth` on `machine` to nobody.
+/// Hand a person's signed Retire to the Server it names, which passes the Baton number it
+/// names to nobody.
 ///
 /// # Errors
-/// Returns the Server's refusal.
-pub async fn retire(
-    client: &Client,
-    machine: MachineId,
-    birth: ServiceBirth,
-    number: u64,
-) -> Result<Retired, RpcError> {
+/// Returns a body that doesn't open, or the Server's refusal.
+pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
+    let machine = step
+        .open()
+        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?
+        .machine;
     match hand(
         client,
         machine,
         BatonAsk::Retire {
-            birth,
-            number: Number(number),
+            step: Box::new(step),
         },
     )
     .await?
