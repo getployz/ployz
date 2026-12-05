@@ -246,6 +246,7 @@ impl LocalMachine {
                 proof: Proof::Receipt(carried.clone()),
                 run: carried.run.clone(),
                 me,
+                service: None,
             };
             match take(record.as_ref(), &asked) {
                 Ok(held) => {

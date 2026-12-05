@@ -17,6 +17,8 @@ pub trait Ids: Clone + Debug + Eq + Hash + 'static {
     type Run: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
     /// The digest of the Data Loss Confirmation a branch began from.
     type Branch: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
+    /// A Service as its signed versions name it.
+    type Service: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
 }
 
 /// A Baton's number. Each pass moves it on by one.
@@ -80,6 +82,13 @@ pub struct Held<I: Ids> {
     /// A Container went In on these Volumes since this Server took the Baton.
     #[serde(default)]
     pub served: bool,
+    /// The Service whose Container last started under the Baton.
+    #[serde(default)]
+    pub service: Option<I::Service>,
+    /// The Baton came from another Server and nothing started here since, so the first
+    /// start must be `service`'s.
+    #[serde(default)]
+    pub moved: bool,
 }
 
 impl<I: Ids> Held<I> {
@@ -185,6 +194,8 @@ pub struct Passed<I: Ids> {
     /// The Volumes this Machine held before the pass.
     #[serde(default)]
     pub gave: Vec<I::Volume>,
+    #[serde(default)]
+    pub service: Option<I::Service>,
 }
 
 impl<I: Ids> Passed<I> {
@@ -198,6 +209,7 @@ impl<I: Ids> Passed<I> {
             successor: self.successor.clone()?,
             volumes: self.volumes.clone(),
             skipped: self.skipped.clone(),
+            service: self.service.clone(),
         })
     }
 }
@@ -212,6 +224,9 @@ pub struct Receipt<I: Ids> {
     pub successor: I::Machine,
     pub volumes: Vec<Mount<I>>,
     pub skipped: Vec<Skipped<I>>,
+    /// Only this Service's Container may make the first start on `volumes`.
+    #[serde(default)]
+    pub service: Option<I::Service>,
 }
 
 /// A person's signed yes to go past a holder that can't answer, as the target reads it once
@@ -267,6 +282,7 @@ impl Ids for MachineIds {
     type Container = crate::ContainerId;
     type Run = crate::DeploymentLogId;
     type Branch = crate::authority::StepDigest;
+    type Service = crate::QualifiedService;
 }
 
 /// A Receipt as the runner carries it from the giver to the successor: the giver MACs the

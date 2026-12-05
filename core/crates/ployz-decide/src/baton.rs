@@ -48,6 +48,7 @@ pub enum Starter<I: Ids> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct Start<I: Ids> {
     pub by: Starter<I>,
+    pub service: I::Service,
     pub container: I::Container,
     pub kind: Kind,
     /// The governed Volumes the Container mounts, each with its newest snapshot here.
@@ -76,6 +77,10 @@ pub enum StartRefused<I: Ids> {
     },
     /// The supervisor restarts only the Service Container the record names.
     Unnamed,
+    /// The Baton came from another Server for another Service.
+    Service {
+        moved: I::Service,
+    },
     Beside {
         running: I::Container,
     },
@@ -95,6 +100,14 @@ pub fn admit_start<I: Ids>(
     let mounted = start.volumes.iter().map(|(volume, _)| volume);
     if !same_set(mounted, held.volumes.iter().map(|mount| &mount.volume)) {
         return Err(StartRefused::Volumes);
+    }
+    if held.moved
+        && let Some(moved) = &held.service
+        && *moved != start.service
+    {
+        return Err(StartRefused::Service {
+            moved: moved.clone(),
+        });
     }
     match &start.by {
         Starter::Run { number, run } => {
@@ -133,6 +146,8 @@ pub fn admit_start<I: Ids>(
         });
     }
     let mut admitted = held.clone();
+    admitted.service = Some(start.service.clone());
+    admitted.moved = false;
     admitted
         .started
         .retain(|started| started.container != start.container);
@@ -304,6 +319,8 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             skipped: held.skipped.clone(),
             fault,
             served: held.served,
+            service: held.service.clone(),
+            moved: held.moved,
         })
     };
     let newest = match steps {
@@ -370,6 +387,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
                 .iter()
                 .map(|mount| mount.volume.clone())
                 .collect(),
+            service: held.service.clone(),
         }),
         To::Nobody => Record::Passed(Passed {
             number: held.number,
@@ -379,6 +397,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             volumes: Vec::new(),
             skipped: held.skipped.clone(),
             gave: Vec::new(),
+            service: held.service.clone(),
         }),
     }
 }
@@ -388,6 +407,8 @@ pub struct Take<I: Ids> {
     pub proof: Proof<I>,
     pub run: I::Run,
     pub me: I::Machine,
+    /// The Service a genesis starts.
+    pub service: Option<I::Service>,
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -414,7 +435,7 @@ pub enum TakeRefused<I: Ids> {
 /// # Errors
 /// The first rule the take breaks.
 pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I>, TakeRefused<I>> {
-    let fresh = |number, branch, volumes, skipped| Held {
+    let fresh = |number, branch, volumes, skipped, (service, moved)| Held {
         number,
         branch,
         owner: take.run.clone(),
@@ -423,6 +444,8 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
         skipped,
         fault: None,
         served: false,
+        service,
+        moved,
     };
     let wanted = match &take.proof {
         Proof::Genesis(volumes) => {
@@ -441,7 +464,13 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                     point: None,
                 })
                 .collect();
-            return Ok(fresh(Number::FIRST, None, mounts, Vec::new()));
+            return Ok(fresh(
+                Number::FIRST,
+                None,
+                mounts,
+                Vec::new(),
+                (take.service.clone(), false),
+            ));
         }
         Proof::Receipt(receipt) => {
             if receipt.successor != take.me {
@@ -452,6 +481,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                 receipt.branch.clone(),
                 receipt.volumes.clone(),
                 receipt.skipped.clone(),
+                (receipt.service.clone(), true),
             )
         }
         Proof::Confirmation(confirmation) => {
@@ -463,6 +493,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                 Some(confirmation.branch.clone()),
                 confirmation.volumes.clone(),
                 vec![confirmation.skipped.clone()],
+                (take.service.clone(), false),
             );
             if record.is_some_and(|record| record.branch() == Some(&confirmation.branch))
                 && record.and_then(Record::held) != Some(&wanted)
@@ -515,4 +546,63 @@ fn same_set<'a, T: Eq + 'a>(
     left.clone()
         .all(|item| right.clone().any(|other| other == item))
         && right.all(|item| left.clone().any(|other| other == item))
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{
+        ContainerId, DeploymentLogId, MachineId, QualifiedService, SnapshotGuid, VolumeOrigin,
+        baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
+    };
+
+    use super::{Start, StartRefused, Starter, Take, admit_start, take};
+
+    #[test]
+    fn data_moved_in_for_one_service_starts_no_other_service() {
+        let b = MachineId::random();
+        let run = DeploymentLogId::parse("run-1").unwrap();
+        let landed = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let point = SnapshotGuid::new(7);
+        let s = QualifiedService::parse("app/db").unwrap();
+        let t = QualifiedService::parse("app/files").unwrap();
+        let receipt = Receipt::<MachineIds> {
+            number: Number::FIRST,
+            branch: None,
+            run: run.clone(),
+            successor: b,
+            volumes: vec![Mount {
+                volume: landed,
+                point: Some(point),
+            }],
+            skipped: Vec::new(),
+            service: Some(s.clone()),
+        };
+        let held = take(
+            None,
+            &Take {
+                proof: Proof::Receipt(receipt),
+                run: run.clone(),
+                me: b,
+                service: None,
+            },
+        )
+        .unwrap();
+        let record = Record::Held(held);
+        let start = |service: &QualifiedService| Start::<MachineIds> {
+            by: Starter::Run {
+                number: Number::FIRST.next(),
+                run: run.clone(),
+            },
+            service: service.clone(),
+            container: ContainerId::parse("c".repeat(64)).unwrap(),
+            kind: Kind::Service,
+            volumes: vec![(landed, Some(point))],
+            beside: None,
+        };
+        assert_eq!(
+            admit_start(Some(&record), &start(&t)),
+            Err(StartRefused::Service { moved: s.clone() })
+        );
+        assert!(admit_start(Some(&record), &start(&s)).is_ok());
+    }
 }

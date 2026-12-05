@@ -72,6 +72,9 @@ fn start_refusal(governed: &Governed, refusal: &StartRefused<MachineIds>) -> Str
         StartRefused::Beside { running } => {
             format!("{running} still runs on the data Volumes of {service}; stop it first")
         }
+        StartRefused::Service { moved } => format!(
+            "{service} doesn't start on these Volumes: they came from another Server with {moved}'s data. A rename and a move go in separate deploys."
+        ),
     }
 }
 
@@ -147,6 +150,7 @@ impl LocalMachine {
             volumes.push((*origin, newest));
         }
         let start = Start {
+            service: governed.service.clone(),
             by: Starter::Run {
                 number: held.number,
                 run,
@@ -200,6 +204,7 @@ impl LocalMachine {
                 proof: Proof::Genesis(volumes),
                 run: run.clone(),
                 me: self.record().id(),
+                service: Some(governed.service.clone()),
             },
         )
         .map_err(|refusal| refused(format!("the Baton's genesis was refused: {refusal:?}")))?;
@@ -912,6 +917,7 @@ impl LocalMachine {
                 .map(|(id, _)| id);
             let start = Start {
                 by: Starter::Supervisor,
+                service: now.service.clone(),
                 container: now.container,
                 kind: now.kind,
                 volumes: now.origins().into_iter().map(|origin| (origin, None)).collect(),

@@ -318,6 +318,8 @@ mod tests {
             skipped: Vec::new(),
             fault: None,
             served: false,
+            service: None,
+            moved: false,
         });
         let pass = Pass {
             number: Number::FIRST,
