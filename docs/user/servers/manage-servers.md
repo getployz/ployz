@@ -763,6 +763,13 @@ route traffic to apps on a server still on `0.3.0-beta.6` until it upgrades too
 ([#2892](https://github.com/getployz/ployz/issues/2892)). As each server restarts, its domains can
 answer `503` briefly, for about 6 seconds when the app runs on another server.
 
+An upgrade also brings a `ployz` CLI installed on the server, as the install line or
+`curl -fsSL https://ployz.sh | sh` puts it in `/usr/local/bin`, to the server's new release.
+
+A replica whose volume couldn't mount while the upgrade ran, say because Docker restarted then,
+starts again once the upgrade is over. If one still won't start, the upgrade reports it as failed
+and names the `ployz service start` command for each service still down.
+
 Containers already running keep starting and stopping after an upgrade. Redeploy each service that ran unsigned before it, so it's signed.
 See [After a server upgrade, deploy each unsigned service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once).
 

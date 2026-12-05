@@ -280,6 +280,13 @@ async fn run(args: Args) -> Result<ExitCode, Error> {
     }) = &args.command
     {
         ployzd::installer::write_units(bin_dir, run_dir, systemd_dir).map_err(io::Error::other)?;
+        if let Err(error) = ployzd::installer::update_cli(bin_dir).await {
+            eprintln!(
+                "{} stays on its release: {error}",
+                bin_dir.join("ployz").display(),
+                error = ployz_core::error_chain::inline(&error),
+            );
+        }
         return Ok(ExitCode::SUCCESS);
     }
     if let Some(Command::ArmFirstKey { line }) = &args.command {
