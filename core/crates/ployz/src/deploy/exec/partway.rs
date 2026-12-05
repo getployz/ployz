@@ -31,7 +31,14 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         let ended = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
             passed.run != *this_run
         };
-        if let Err(why) = super::hand_over::bring_home(client, *machine_id, ended, volumes).await {
+        if let Err(why) = Box::pin(super::hand_over::bring_home(
+            client,
+            *machine_id,
+            ended,
+            volumes,
+        ))
+        .await
+        {
             return Some(StopAt {
                 operation,
                 error: ExecutionError::Move {
@@ -74,7 +81,13 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             .map_or(&[][..], Vec::as_slice);
         let this_run =
             |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| passed.run == *run;
-        if let Err(why) = super::hand_over::bring_home(client, *machine_id, this_run, volumes).await
+        if let Err(why) = Box::pin(super::hand_over::bring_home(
+            client,
+            *machine_id,
+            this_run,
+            volumes,
+        ))
+        .await
         {
             return Err(ployz_core::RpcError::new(
                 ployz_core::RpcErrorCode::Unavailable,

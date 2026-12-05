@@ -69,7 +69,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
         let earlier = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
             passed.volumes.iter().any(|mount| mount.volume == new)
         };
-        if let Err(why) = bring_home(client, hand_over.from, earlier, old_volumes).await {
+        if let Err(why) = Box::pin(bring_home(client, hand_over.from, earlier, old_volumes)).await {
             return Err(failed(
                 service,
                 format!("{service}'s data couldn't come back from an earlier move: {why}"),
