@@ -516,7 +516,6 @@ impl VolumeStorage {
         if let Some(copy) = copy
             && slot
         {
-            let step = self.marks(&parent).get(Mark::CopyStep).await?;
             let newest = match &fs {
                 Some(fs) => self.newest_snapshot(fs).await?.map(|newest| newest.name),
                 None => None,
@@ -524,7 +523,7 @@ impl VolumeStorage {
             let carried = self
                 .origin_of(Some(&parent), fs.as_deref().map(|fs| (fs, newest.as_ref())))
                 .await?;
-            if step != Some(copy.step.to_string()) || carried != Some(copy.birth) {
+            if carried != Some(copy.birth) {
                 return Ok(SeedProgress::Taken);
             }
         }
