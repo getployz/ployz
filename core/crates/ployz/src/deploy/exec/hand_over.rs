@@ -1,10 +1,11 @@
 //! A stateful Service's move to the Server of its Mirror. Before anything changes, the
 //! runner pulls the Mirror until its estimate of the gap fits the move's downtime budget,
-//! or fails the Deploy. Then it stops the old copy, which passes the Baton to itself at a
-//! fixed point, pulls that point, passes the Baton to the new Server with a receipt, takes
-//! it there, lands the Mirror as the new Volume and starts the new copy. Until the new copy
-//! starts, a failure goes back: the new Server passes the Baton back, the old Server takes
-//! it, and the old copy starts again on its own data.
+//! or fails the Deploy. Then it stops the old copy, pulls until the Volume's newest point
+//! has landed, passes the Baton to the new Server with a receipt, takes it there, lands the
+//! Mirror as the new Volume and starts the new copy. Until the new copy serves, a failure
+//! goes back: the new Server passes the Baton back, the old Server takes it, and the old
+//! copy starts again on its own data. A run that died partway is brought back the same way
+//! by the next one.
 
 use std::time::{Duration, Instant};
 
@@ -576,6 +577,109 @@ async fn go_back<C: MachineOperations>(
     client
         .baton_hand(
             &hand_over.from,
+            BatonHandRequest {
+                ask: BatonAsk::Take {
+                    receipt,
+                    lands: Vec::new(),
+                },
+            },
+        )
+        .await
+        .map_err(why)?;
+    Ok(())
+}
+
+/// Bring back the Baton `run` handed from `home` to another Server, so the copy it stopped
+/// on `home` can start again on `volumes`, its own data there. Nothing to do when `home`
+/// passed nothing for `run`.
+pub(super) async fn bring_home<C: MachineOperations>(
+    client: &C,
+    home: MachineId,
+    run: &ployz_core::DeploymentLogId,
+    volumes: &[VolumeOrigin],
+) -> Result<(), String> {
+    if volumes.is_empty() {
+        return Ok(());
+    }
+    let why = |error: RpcError| ployz_core::error_chain::row(&error);
+    let Some((birth, passed)) = client
+        .baton_status(&home)
+        .await
+        .map_err(why)?
+        .batons
+        .into_iter()
+        .find_map(|kept| match kept.record {
+            Record::Passed(passed) if passed.run == *run => Some((kept.birth, passed)),
+            Record::Passed(_) | Record::Held(_) | Record::Passing(_) => None,
+        })
+    else {
+        return Ok(());
+    };
+    let (Some(to), Some(first), Some(mine)) =
+        (passed.successor, passed.volumes.first(), volumes.first())
+    else {
+        return Ok(());
+    };
+    let there = client
+        .baton_status(&to)
+        .await
+        .map_err(why)?
+        .batons
+        .into_iter()
+        .find(|kept| kept.birth == birth)
+        .map(|kept| kept.record);
+    let number = match there {
+        Some(Record::Held(held)) => held.number,
+        Some(Record::Passing(_) | Record::Passed(_)) | None => {
+            let resent = BatonHandRequest {
+                ask: BatonAsk::Pass {
+                    volume: *mine,
+                    number: passed.number,
+                    to,
+                    run: run.clone(),
+                    successor: passed.volumes.clone(),
+                    back: false,
+                },
+            };
+            let BatonHanded::Passed { receipt } =
+                client.baton_hand(&home, resent).await.map_err(why)?
+            else {
+                return Err("a pass answered a take".to_owned());
+            };
+            let take = BatonHandRequest {
+                ask: BatonAsk::Take {
+                    receipt,
+                    lands: Vec::new(),
+                },
+            };
+            match client.baton_hand(&to, take).await.map_err(why)? {
+                BatonHanded::Taken { number } => number,
+                BatonHanded::Passed { .. } => return Err("a take answered a pass".to_owned()),
+            }
+        }
+    };
+    let back = BatonHandRequest {
+        ask: BatonAsk::Pass {
+            volume: first.volume,
+            number,
+            to: home,
+            run: run.clone(),
+            successor: volumes
+                .iter()
+                .map(|volume| Mount {
+                    volume: *volume,
+                    point: None,
+                })
+                .collect(),
+            back: true,
+        },
+    };
+    let BatonHanded::Passed { receipt } = client.baton_hand(&to, back).await.map_err(why)? else {
+        return Err("a pass answered a take".to_owned());
+    };
+    client
+        .baton_hand(
+            &home,
             BatonHandRequest {
                 ask: BatonAsk::Take {
                     receipt,

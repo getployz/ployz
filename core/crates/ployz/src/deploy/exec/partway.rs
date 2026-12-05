@@ -44,8 +44,25 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
             error: ExecutionError::Cancelled,
         });
     }
-    let answers = join_all(held.iter().map(|(machine_id, service, run)| {
-        client.restore_and_fence_handoff(machine_id, run, service)
+    let answers = join_all(held.iter().map(|(machine_id, service, run)| async move {
+        let volumes = shared
+            .plan
+            .facts
+            .handed_volumes
+            .get(&(*machine_id, run.clone()))
+            .map_or(&[][..], Vec::as_slice);
+        if let Err(why) = super::hand_over::bring_home(client, *machine_id, run, volumes).await {
+            return Err(ployz_core::RpcError::new(
+                ployz_core::RpcErrorCode::Unavailable,
+                format!(
+                    "{} couldn't get its data back from the Server it was moving to: {why}",
+                    service.name
+                ),
+            ));
+        }
+        client
+            .restore_and_fence_handoff(machine_id, run, service)
+            .await
     }))
     .await;
     let mut ended: BTreeMap<&ServiceName, PartwayService> = BTreeMap::new();
