@@ -268,7 +268,6 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     source: "built-in",
     covers: (action) => action === "deploy",
     holds: ({ place }) => place.unsigned === true,
-    reason: () => "Nothing here can sign this deploy, so a person signs it.",
   },
   ...setting({
     id: "agent:deploys",
