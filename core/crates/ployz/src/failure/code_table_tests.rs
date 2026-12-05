@@ -455,7 +455,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::CannotMove {
                 service: ServiceName::parse("db").unwrap(),
                 to: machine_name(),
-                why: "it runs more than one replica".to_owned(),
+                why: "it runs more than one replica",
             },
         ),
         row(
