@@ -158,12 +158,19 @@ pub(super) struct Facts {
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
     pub(super) handed_volumes:
         BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
-    pub(super) stranded: Vec<(MachineId, QualifiedService, Vec<ployz_core::VolumeOrigin>)>,
+    pub(super) stranded: Vec<StrandedCopy>,
     pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
     pub(super) asked: BTreeMap<ServiceName, Asked>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StrandedCopy {
+    pub(super) server: MachineId,
+    pub(super) service: QualifiedService,
+    pub(super) volumes: Vec<ployz_core::VolumeOrigin>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1165,7 +1172,11 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 })
                 .filter_map(|copy| {
                     let volumes = born_volumes(copy);
-                    (!volumes.is_empty()).then(|| (copy.machine_id, copy.identity(), volumes))
+                    (!volumes.is_empty()).then(|| StrandedCopy {
+                        server: copy.machine_id,
+                        service: copy.identity(),
+                        volumes,
+                    })
                 })
                 .collect(),
             copy_volumes: snapshot

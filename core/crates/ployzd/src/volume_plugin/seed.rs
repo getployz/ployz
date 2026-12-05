@@ -247,7 +247,7 @@ impl Stale {
 struct Source {
     root: String,
     point: Snapshot,
-    sent: String,
+    own_name: String,
     /// The point's own origin, which a copy no Copy step binds records.
     record: Origin,
     bound: u64,
@@ -595,10 +595,10 @@ impl VolumeStorage {
             .await?
             .into_iter()
             .find(|snapshot| snapshot.guid == guid);
-        let (point, sent) = match run {
+        let (point, own_name) = match run {
             Some(point) => {
-                let sent = point.name.to_string();
-                (point, sent)
+                let own_name = point.name.to_string();
+                (point, own_name)
             }
             None if copy.is_some() => self.named_point(&root, guid).await?.ok_or_else(|| {
                 SwitchError::RestorePointGone.rpc_error(format!(
@@ -615,7 +615,7 @@ impl VolumeStorage {
             return Err(SwitchError::Precondition
                 .rpc_error(format!("Volume {name} has no bound to seed {into} with")));
         }
-        let read = self.point(&root, &sent).await.map_err(|error| {
+        let read = self.point(&root, &own_name).await.map_err(|error| {
             if let PluginError::Unstamped(message) = error {
                 SwitchError::Precondition.rpc_error(message)
             } else {
@@ -631,7 +631,7 @@ impl VolumeStorage {
             return Ok(Source {
                 root,
                 point,
-                sent,
+                own_name,
                 record: read.origin,
                 bound,
             });
@@ -648,7 +648,7 @@ impl VolumeStorage {
         Ok(Source {
             root,
             point,
-            sent,
+            own_name,
             record: read.origin,
             bound,
         })
@@ -722,13 +722,13 @@ impl VolumeStorage {
         let Source {
             root,
             point,
-            sent,
+            own_name,
             bound,
             ..
         } = source;
         let storage = self.clone();
-        let snapshot = format!("{root}@{sent}");
-        let target = match sent == point.name.as_str() {
+        let snapshot = format!("{root}@{own_name}");
+        let target = match own_name == point.name.as_str() {
             true => fs.clone(),
             false => format!("{fs}@{}", point.name),
         };

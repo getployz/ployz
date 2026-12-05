@@ -5,6 +5,7 @@ use ployz_core::{ExecutionError, HandoffOutcome, PartwayService, ServiceName};
 use tokio_util::sync::CancellationToken;
 
 use super::{MachineOperations, Progress, Shared};
+use crate::deploy::planning::StrandedCopy;
 
 pub(super) struct StopAt {
     pub(super) operation: usize,
@@ -24,7 +25,12 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         }
     }
     let this_run = shared.plan.run();
-    for (machine_id, service, volumes) in &shared.plan.facts.stranded {
+    for StrandedCopy {
+        server: machine_id,
+        service,
+        volumes,
+    } in &shared.plan.facts.stranded
+    {
         let Some(operation) = first.get(&service.name).copied() else {
             continue;
         };

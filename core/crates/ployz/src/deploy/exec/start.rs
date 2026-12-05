@@ -470,7 +470,7 @@ pub(super) struct Unstarted {
 }
 
 impl Unstarted {
-    pub(super) const fn before(error: ExecutionError) -> Self {
+    pub(super) const fn before_any_container(error: ExecutionError) -> Self {
         Self {
             error,
             origin: Origin::Made,

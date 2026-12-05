@@ -285,30 +285,7 @@ pub(in crate::handlers) fn rollback(
             },
             step: step.clone(),
         };
-        loop {
-            let seeded = writer
-                .client
-                .call_shared::<op::SeedCopy>(
-                    request.clone(),
-                    Call::once()
-                        .to(&MachineTarget::from(&writer.id))
-                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-                )
-                .await
-                .map_err(crate::connect::rpc_error)?;
-            match seeded.copy {
-                Some(VolumeCopy::Root { .. }) => break,
-                Some(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
-                None => {
-                    return Err(Error::coded(
-                        RpcErrorCode::Unavailable,
-                        format!(
-                            "{server} no longer holds the copy of {volume}. Roll back again."
-                        ),
-                    ));
-                }
-            }
-        }
+        send_until_landed(&writer, &request, &volume).await?;
         store.write(&ployz_store::RecordRestore { environment, step })?;
         Ok::<_, Error>(staged.name)
     })?;
@@ -321,6 +298,36 @@ pub(in crate::handlers) fn rollback(
             crate::ui::note("Deploy to start on the restored data.");
         },
     )
+}
+
+async fn send_until_landed(
+    writer: &Writer,
+    request: &ployz_core::SeedCopyRequest,
+    volume: &ployz_store::VolumeName,
+) -> Result<(), Error> {
+    let server = &writer.name;
+    loop {
+        let seeded = writer
+            .client
+            .call_shared::<op::SeedCopy>(
+                request.clone(),
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        match seeded.copy {
+            Some(VolumeCopy::Root { .. }) => return Ok(()),
+            Some(_) => tokio::time::sleep(std::time::Duration::from_secs(1)).await,
+            None => {
+                return Err(Error::coded(
+                    RpcErrorCode::Unavailable,
+                    format!("{server} no longer holds the copy of {volume}. Roll back again."),
+                ));
+            }
+        }
+    }
 }
 
 struct Restoring {
