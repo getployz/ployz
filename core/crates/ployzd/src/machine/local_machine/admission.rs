@@ -1062,16 +1062,14 @@ impl Checked {
         if !crate::docker::volume_driver_failed(&error.to_string()) {
             return None;
         }
-        let error = (self.plugin())
+        let mut missing = (self.plugin())
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
             .await
             .err()
             .filter(ployz_core::StorageCapacityError::pool_missing)?;
-        Some(Error::StoragePreparation(ployz_core::RpcError {
-            message: "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".to_owned(),
-            cause: Vec::new(),
-            ..error
-        }))
+        "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".clone_into(&mut missing.message);
+        missing.cause.clear();
+        Some(Error::StoragePreparation(missing))
     }
 
     /// Start `id`, a Container this Machine already holds that no create of this request
