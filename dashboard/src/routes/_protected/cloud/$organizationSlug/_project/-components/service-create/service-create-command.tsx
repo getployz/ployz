@@ -298,7 +298,6 @@ function useServiceCreateActions({
       try {
         await created.persisted;
       } catch (error) {
-        // The writer still says Sign in itself.
         if (!isUnauthorized(error)) {
           toast.error(`${target.projectSlug} was created, but its ${kind} wasn’t added. Add it from the canvas.`,
             { description: toErrorMessage(error, "Ployz Cloud couldn’t save it.") });

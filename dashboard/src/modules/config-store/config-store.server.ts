@@ -298,10 +298,6 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
   return { ...result, answers: answers.flat() } satisfies StoreWriteResult;
 }).pipe(Effect.map((answer): StoreWriteResult => answer), Effect.withSpan("ConfigStore.writeAsMember"));
 
-/**
- * Deleting an Environment or a Project takes its delete permission, what asks first there its own, the Build Order the
- * Organization's settings, and naming a region operating Servers, as the Store asks; every other write only staging.
- */
 export const writePermission = (command: ConfigCommand): Permission => {
   if (command.command === "set_environment_asks") return "environments:approvals";
   if (command.command === "set_build_order") return "org:settings";

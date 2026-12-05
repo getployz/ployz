@@ -10,7 +10,6 @@ import { organizationAsks } from "#/modules/policy/tables";
 import { Database } from "#/server/database.server";
 import { Forbidden } from "#/server/public-error";
 
-/** The Organization's own setting: whether an agent's Server removal asks a person first. */
 export const serverRemovals = Effect.fn("Policy.serverRemovals")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ serverRemovals: organizationAsks.serverRemovals }).from(organizationAsks)
@@ -31,10 +30,6 @@ export const setServerRemovals = Effect.fn("Policy.setServerRemovals")(function*
 
 const NO_REF = { project: null, environment: null };
 
-/**
- * The Environments a Store change lands in, with their settings: a Sync's destination, a Retry's or a Cancel's
- * Deployment's, each of a removed Project's, or the command's own, which the Store fills with the defaults when left out.
- */
 const landing = Effect.fn("Policy.landing")(function* (organizationId: string, command: ConfigCommand) {
   const store = yield* cloudStore;
   const listed = (project: string, only?: string) => storeTry(() => store.read(organizationId, { query: "environments", project })).pipe(
@@ -62,7 +57,6 @@ const landing = Effect.fn("Policy.landing")(function* (organizationId: string, c
   }
 });
 
-/** How far a decision holds a change back: a refusal, an ask whatever the change destroys, an ask if it destroys, none. */
 const weight = (decision: Decision) => {
   if (decision.effect === "deny") return 3;
   if (decision.effect === "ask") return decision.destroys === true ? 1 : 2;

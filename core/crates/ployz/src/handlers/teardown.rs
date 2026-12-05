@@ -715,8 +715,6 @@ fn swept_by_cloud(
 /// How long `swept_by_cloud` waits before saying Cloud is still at it.
 const SLOW: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What goes before an Environment of `project` the Store won't remove alone: for a
-/// Default Environment, another Default.
 fn goes_first(error: &StoreCallError, project: &ProjectName) -> Option<String> {
     let StoreCallError::Refused(refusal) = error else {
         return None;

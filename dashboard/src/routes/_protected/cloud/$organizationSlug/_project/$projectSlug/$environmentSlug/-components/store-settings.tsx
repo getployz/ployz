@@ -19,7 +19,6 @@ import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-/** An Environment's settings over the Config Store: what it was copied from, what agents ask first, automatic deploys, and deleting it once it is not the Default. */
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
@@ -67,7 +66,6 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   );
 }
 
-/** What an agent asks a person before it deploys here. Saved at once. */
 function StoreApprovals({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: EnvironmentAsks }) {
   const writer = useStoreWriter(organizationSlug);
   const [agentDeploys, holdAgentDeploys] = useCommitHold(saved.agent_deploys);

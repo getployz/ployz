@@ -1,4 +1,4 @@
-import type { AskOrAllow, ConfigCommand, DestructiveEffect, DestructiveKind } from "@ployz/sdk";
+import type { AskOrAllow, ConfigCommand, DestructiveKind } from "@ployz/sdk";
 import { type Caller, type Credential, OUTSIDE_ENVIRONMENT, throughAgent } from "#/modules/identity/actor";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { can, PERMISSIONS, PERSON_ONLY, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
@@ -17,10 +17,8 @@ export type Who = Pick<Caller, "role" | "support"> & {
 export const STORE_CHANGES = ["deploy", "retry", "save", "sync", "remove", "cancel", "shut_down"] as const;
 export type StoreChange = (typeof STORE_CHANGES)[number];
 
-/** The Cloud operations, and the member changes published commands make. */
 export type Operation = keyof typeof OPERATIONS | "member.role" | "member.remove" | "invite.revoke" | "organization.remove";
 
-/** A change may ask someone first. Its permission is checked where it lands: the gate, or the Store. */
 export type Change = StoreChange | Operation;
 
 export type Action = Permission | Change;
@@ -36,7 +34,6 @@ export type Lands = "reads" | "store" | "organization" | { readonly environment:
 export type Kind = "full" | "agent" | "ci";
 export const KINDS: ReadonlyArray<Kind> = ["full", "agent", "ci"];
 
-/** `who`'s kind: anyone whose call came through an agent is one, a token made for CI is CI, and anyone else is you. */
 export const kindOf = (who: Pick<Who, "credential" | "via">): Kind =>
   throughAgent(who) ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
 
@@ -57,16 +54,9 @@ export type Place = {
   readonly lands?: Lands | undefined;
   /** A person could answer an ask in this Organization: an Agent sandbox nobody claimed has only agents. */
   readonly approver?: boolean | undefined;
-  /**
-   * It destroys something, as `destroys` decides from its plan. Undefined when Cloud doesn't know yet, because the
-   * Store reviews the write: then an ask that holds only when it destroys something holds once the Store's plan does.
-   */
   readonly destroys?: boolean | undefined;
-  /** It destroys or interrupts something its caller confirms first: a removal, a restore, the last web door, a rename. */
   readonly confirms?: boolean | undefined;
-  /** The settings where it lands. */
   readonly asks?: Asks | undefined;
-  /** It deploys something its caller holds no key or signed rule for, so a person's passkey signs it. */
   readonly unsigned?: boolean | undefined;
 };
 
@@ -85,17 +75,11 @@ export type Rule = {
 
 export type Decision =
   | { readonly effect: "allow"; readonly rule: Rule }
-  /** `destroys`: it asks only if the write destroys something, which its plan decides. */
   | { readonly effect: "ask"; readonly who: Answerer; readonly destroys?: true; readonly rule: Rule }
   | { readonly effect: "deny"; readonly reason: string; readonly rule: Rule };
 
-/** What an agent hears when it asks for something only a person does. */
 export const PERSON_ONLY_REFUSAL = "Only a person does this, signed in as themselves.";
 
-/**
- * What each Destructive Effect's kind does to what runs: destroy it for good, or interrupt or change it. A detach that
- * moves a Service onto a restored Volume destroys too, as `lost_after` says.
- */
 const DESTROYS = {
   removes_service: true,
   deletes_volume: true,
@@ -115,13 +99,13 @@ const DESTROYS = {
  * Whether a plan destroys something: removes a Service, a Volume or a Server, restores a Volume, or loses writes no
  * effect names. A stop, a restart, a domain or a detach without a restore only interrupts.
  */
-export const destroys = (plan: { readonly effects: ReadonlyArray<DestructiveEffect>; readonly loses?: string | undefined }) =>
-  plan.loses !== undefined || plan.effects.some((effect) => DESTROYS[effect.kind] || effect.lost_after !== undefined);
+export const destroys = (plan: { readonly effects: ReadonlyArray<{ readonly kind: string; readonly lost_after?: unknown }>; readonly loses?: string | undefined }) =>
+  plan.loses !== undefined || plan.effects.some((effect) => (isDestructiveKind(effect.kind) && DESTROYS[effect.kind]) || effect.lost_after !== undefined);
 
-/** The operations that take Servers or what only they hold out of the Organization, which its Server removals setting decides. */
+const isDestructiveKind = (kind: string): kind is DestructiveKind => Object.hasOwn(DESTROYS, kind);
+
 const SERVER_REMOVALS: ReadonlyArray<Action> = ["server.remove", "server.forget", "servers.forget_all", "namespace.clean"];
 
-/** The operations a caller's own confirm never stops, even when they interrupt something. */
 const NEVER_CONFIRMED: ReadonlyArray<Action> = [
   "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
   "service.start", "service.stop", "service.restart", "service.move",
@@ -142,7 +126,6 @@ const isPermission = (action: Action): action is Permission => PERMISSIONS.some(
 const isStore = (action: Action): action is StoreChange => STORE_CHANGES.some((change) => change === action);
 const isOperation = (action: Action): action is Operation => !isPermission(action) && !isStore(action);
 
-/** An operation on a Service or a Volume, which lands in its Environment. */
 export const inEnvironmentOperation = (action: Action) => isOperation(action) && (action.startsWith("service.") || action.startsWith("volume."));
 
 const roleOf = (who: Who): PermissionRole | null => who.role ?? (who.support === null ? null : "support");
@@ -197,10 +180,6 @@ const CHANGE_DEFAULT: Built = {
   holds: () => true,
 };
 
-/**
- * A setting that asks a person before an agent's change: its built-in ask while the setting reads ask, and the
- * setting's own allow once a person allowed it. Where no person could answer, an agent asks no one.
- */
 const setting = (spec: {
   readonly id: string;
   readonly setting: Setting;
@@ -221,7 +200,6 @@ const setting = (spec: {
 
 const deploys = (action: Action) => action === "deploy" || action === "retry";
 
-/** The Store changes that may destroy what runs, as the Store's plan of each says. */
 const DESTROYING_CHANGES: ReadonlyArray<Action> = ["deploy", "retry", "save", "shut_down", "remove"];
 
 /**

@@ -1693,8 +1693,6 @@ fn a_shutdown_that_takes_services_off_asks_a_human() {
     assert!(due(&store, &who).is_empty());
 }
 
-/// `who` as a person holding every permission, as an `admin` does, or every one but
-/// `environments:approvals`.
 fn person(who: &Actor, admin: bool, approval: Approval) -> (Actor, Trusted) {
     calling(who, admin, (approval, ployz_store::Asks::Destroys))
 }

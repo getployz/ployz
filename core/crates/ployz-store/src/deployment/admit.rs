@@ -21,7 +21,7 @@ use crate::id::{CommitSha, DeploymentId, EnvironmentId, Hostname, Revision, Volu
 use crate::review;
 use crate::scope::{self, EnvironmentRef};
 use crate::storage::Tx;
-use crate::{Actor, Approval, Trusted};
+use crate::{Actor, Approval, Permission, Trusted};
 
 /// Queue a Deployment: a Deploy of Saved State, a retry of an ended Deployment, or
 /// the removal of an Environment from the Servers.
@@ -365,7 +365,11 @@ fn retry_review<'a>(
     scope::lock_all(tx, [id.clone()])?;
     let gate = review::Gate::new(trusted);
     // Where Cloud requires approval, a retry that takes something off asks too.
-    if !summary.remove && !gate.asks_retry() && trusted.approval == Approval::NotRequired {
+    if !summary.remove
+        && !gate.asks_retry()
+        && trusted.approval == Approval::NotRequired
+        && trusted.holds(Permission::ChangesDestroy)
+    {
         return Ok(Asked::Nothing);
     }
     let environment = scope::load_by_id(tx, &id)?;

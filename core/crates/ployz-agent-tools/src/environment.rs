@@ -13,7 +13,7 @@ use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Writes, from_store};
 use super::service::source;
-use super::step::{Ask, CloudQuery, DashboardPage, Gate};
+use super::step::{Ask, CloudQuery, DashboardPage};
 use ployz_core::Region;
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{

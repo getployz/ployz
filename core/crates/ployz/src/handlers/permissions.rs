@@ -1,6 +1,3 @@
-//! `ployz permissions`: what Cloud's rules and settings let you, an agent acting as you,
-//! or a token you can see do. Cloud evaluates every rule; this only shows its answer.
-
 use std::io::Write as _;
 
 use clap::{ArgMatches, Command};
@@ -52,7 +49,6 @@ struct Answer {
     #[serde(rename = "as")]
     who: Who,
     environment: Option<Environment>,
-    /// The Organization's Server removals setting.
     server_removals: AskOrAllow,
     rules: Vec<Effective>,
 }
@@ -228,8 +224,6 @@ pub(super) struct Decision {
     pub(super) reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) rule: Option<String>,
-    /// Allowed by a choice someone made: a setting, or a Config Store this computer runs.
-    /// A built-in allow is only the default.
     #[serde(skip)]
     pub(super) chosen: bool,
 }

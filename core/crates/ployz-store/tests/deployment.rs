@@ -7281,7 +7281,6 @@ fn a_raw_tail_stored_before_scrubbing_is_never_shown() {
     assert!(matches!(empty, RowState::Failed { log: None, .. }));
 }
 
-/// Cloud's evidence for a member: every permission but `environments:approvals`.
 fn without_approvals(approval: Approval) -> Trusted {
     Trusted {
         approval,
@@ -7319,8 +7318,6 @@ fn a_members_retry_into_production_ships_unasked_when_cloud_requires_nothing() {
     assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
-/// Cloud's evidence for a Deploy token whose grant leaves out `changes:destroy`.
-/// Nothing runs that a prune removes.
 fn cannot_destroy(approval: Approval) -> Trusted {
     Trusted {
         running: Some(RunningObservation::default()),
@@ -7371,7 +7368,6 @@ fn an_agents_retry_whose_revision_removes_a_domain_names_it() {
     );
 }
 
-/// Cloud's evidence for an agent acting as an admin: every Deploy asks.
 fn agent() -> Trusted {
     admin(Approval::Required, Asks::EveryDeploy)
 }
@@ -8132,9 +8128,6 @@ fn verifier_failed_retry_of_a_pre_0022_upload_does_not_replace_current_upload() 
     );
 }
 
-/// Cloud's evidence for a caller who holds every permission, as an owner's or
-/// admin's sign-in or token does, asking as `asks` does: `EveryDeploy` for an
-/// agent's.
 fn admin(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         approval,
@@ -8145,7 +8138,6 @@ fn admin(approval: Approval, asks: Asks) -> Trusted {
     }
 }
 
-/// [`without_approvals`], a member's sign-in or token, asking as `asks` does.
 fn member(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         asks,
@@ -8701,8 +8693,6 @@ fn a_deploy_tokens_rollback_that_destroys_names_what_and_who_can() {
     store
         .record(&id(2), &a, succeeded(&["web", "api", "extra"]))
         .unwrap();
-    // Rolling back to #1 takes extra off, which this Deploy token can't destroy: it
-    // names what and who can, rather than a bare permission.
     let token = Trusted {
         running: running(&["web", "api", "extra"]),
         ..cannot_destroy(Approval::NotRequired)
@@ -11121,7 +11111,6 @@ fn a_yes_to_cancel_one_deployment_cancels_no_other() {
     assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
     assert_ne!(stale.details["approval"], asked.details["approval"]);
     assert_eq!(status(&store, &system, 2), DeploymentStatus::Queued);
-    // Without a yes, cancelling asks nothing.
     let cancelled = cancel_as(2, &mine(Approval::Required)).unwrap();
     assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
 }

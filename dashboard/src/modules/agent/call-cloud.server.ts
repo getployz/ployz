@@ -316,8 +316,6 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
 
 const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null) {
   const organizationId = caller.organization.id;
-  // An agent's act that needs a person becomes a proposal holding it, without the key it came with. Its own yes to
-  // what the act destroys is the digest Cloud handed back, which answers no person's ask.
   const call: OperationCall = {
     key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }),
   };

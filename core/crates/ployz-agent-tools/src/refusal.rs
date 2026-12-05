@@ -423,18 +423,13 @@ pub(crate) fn retry_accepting(confirmation: &Confirmation, call: &Call, accept: 
     Call::new(&call.tool, input)
 }
 
-/// Cloud's ask of the member about an act, as its `approval_required` refusal carries
-/// it when the member answers it: `who` is `you`.
 #[derive(Deserialize)]
 struct AskedYou {
     who: String,
-    /// The digest of the plan Cloud asks about, which the call is sent again with.
     approval: String,
-    /// What Cloud calls the operation: `this removal of fra-1`.
     asked: String,
     #[serde(default)]
     effects: Vec<Value>,
-    /// Writes it loses that no effect names.
     #[serde(default)]
     loses: Option<String>,
 }

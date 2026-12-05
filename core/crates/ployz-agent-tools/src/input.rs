@@ -97,7 +97,7 @@ macro_rules! tool_input {
     };
     (@fields $head:tt [$($out:tt)*] $impls:tt @approve, $($rest:tt)*) => {
         tool_input!(@fields $head [$($out)*
-            /// The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.
+            /// From its refusal.
             #[serde(default)]
             approve: Option<String>,
         ] $impls $($rest)*);

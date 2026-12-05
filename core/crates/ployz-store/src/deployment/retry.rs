@@ -305,9 +305,6 @@ pub(crate) struct Rollback {
     /// Service that runs, or may. None for one of some Services, which leaves the
     /// rest as they are.
     pub(crate) ships: Option<Vec<ServiceLineageId>>,
-    /// What it may destroy, as its source's review accepted: each Service it removes,
-    /// Volume it deletes or detaches, and domain it drops, of what the Servers may hold
-    /// now.
     pub(crate) replays: BTreeSet<crate::review::DestructiveEffect>,
 }
 

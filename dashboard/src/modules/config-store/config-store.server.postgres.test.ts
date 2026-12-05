@@ -331,7 +331,6 @@ it.live(
   60_000,
 );
 
-/** Alice owns Project shop, which runs `web` from acme/web; Bob is a member of her Organization. */
 const sharedShop = Effect.fn(function* () {
   const session = yield* signUp("alice");
   const alice = yield* resolveCaller(signedIn(session));
@@ -370,8 +369,6 @@ const setAsks = (asks: { agent_deploys?: "ask" | "allow"; destructive_deploys?: 
 });
 const adminOnly = "Only an owner or admin of this Organization can do this.";
 
-// Catches a new Environment letting agents deploy unasked, a member changing what asks first, or a setting a write
-// leaves out reset to its default.
 it.live(
   "a new Environment asks first for agent and destructive deploys, and only an owner or admin changes that",
   () =>
@@ -394,7 +391,6 @@ it.live(
   60_000,
 );
 
-// Catches an agent changing what asks it first: from an agent login or a CLI session a coding agent drives.
 it.live(
   "an agent is refused changing what asks first, whatever its person's role",
   () =>
@@ -1373,7 +1369,6 @@ const CEILING_ORGANIZATION = "00000000-0000-4000-8000-000000004401";
 const asksIn = (environment: string): ConfigCommand => ({
   command: "set_environment_asks", environment: { project: "shop", environment }, agent_deploys: "allow",
 });
-/** Shop with a production and a staging, and a token of `grant` minted into it. */
 const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent") {
   const userId = yield* seedStoreOrganization(CEILING_ORGANIZATION);
   const store = yield* cloudStore;
@@ -1392,9 +1387,7 @@ const ceilingShop = Effect.fn(function* (grant: TokenGrant, kind: "cli" | "agent
   return { secret, headers, state };
 });
 const ceilingCloud = storeTestCloudWith(AuthLive);
-const stagingOnly = "This token can deploy only to the Environment it was made for.";
 
-// Catches a key changing what asks first: only a person signed in as themselves does, whatever the key's grant names.
 it.live("a token is refused changing what asks first, a CI key or an agent login, even in its own Environment", () =>
   Effect.gen(function* () {
     for (const kind of ["cli", "agent"] as const) {

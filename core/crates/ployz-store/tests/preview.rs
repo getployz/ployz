@@ -43,9 +43,6 @@ fn machine(byte: char) -> MachineId {
     MachineId::parse(byte.to_string().repeat(32)).unwrap()
 }
 
-/// Project `shop`: `production` runs `web` from `acme/web`'s `main`, root
-/// `staging` runs `web` and `api` from its `staging` branch, and root `stage2` runs `web`
-/// from it too, each published.
 fn shop() -> (ConfigStore, Actor) {
     shop_in(backend::open())
 }

@@ -2543,7 +2543,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -2600,7 +2600,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -2657,7 +2657,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -2726,7 +2726,7 @@
             "type": "boolean"
           },
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "build_concurrency": {
@@ -2815,7 +2815,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "request_key": {
@@ -2857,7 +2857,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "request_key": {
@@ -2906,7 +2906,7 @@
             "type": "array"
           },
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "leftover": {
@@ -2945,7 +2945,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -3013,7 +3013,7 @@
             "type": "array"
           },
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -3063,7 +3063,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -3128,7 +3128,7 @@
             "type": "array"
           },
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -3184,7 +3184,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "environment": {
@@ -3356,7 +3356,7 @@
             "type": "array"
           },
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "request_key": {
@@ -3396,7 +3396,7 @@
         "additionalProperties": false,
         "properties": {
           "approve": {
-            "description": "The approval a refusal handed back, sent only after the member said yes to what it destroys. Never set it otherwise.",
+            "description": "From its refusal.",
             "type": "string"
           },
           "request_key": {

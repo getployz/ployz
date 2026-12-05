@@ -94,7 +94,7 @@ export function useNameRegion(organizationSlug: string) {
 
 /**
  * Says a region's name wasn't saved, when its Servers' label already was: the region then shows its key until someone
- * renames it. The writer says sign-in itself.
+ * renames it.
  */
 export function nameNotSaved<Cause>(region: NamedRegion, error: Cause) {
   if (isUnauthorized(error)) return;

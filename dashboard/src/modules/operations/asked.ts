@@ -5,16 +5,11 @@ import type { Operation } from "#/modules/policy/decide";
 export type OperationAsked = {
   /** `<kind>:<key>`, such as `server:<machine id>` or `service:<environment id>/<name>`. */
   subject: string;
-  /** What `decide` weighs it as. */
   action: Operation;
   verb: OperationVerb;
   name: string;
   preview: JsonValue;
   effects: DestructiveEffect[];
-  /**
-   * Its caller confirms it though no effect names what it changes: a Cluster rename, whose old private names stop
-   * answering, or a restore, which drops the writes since its copy's last sync.
-   */
   alwaysAsks?: true;
   /** The `ployz` command a person runs to do it, which an agent's refusal names. */
   ployz?: string;

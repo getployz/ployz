@@ -433,11 +433,6 @@ export function phaseEffects(volume: ResolvedVolume, phase: PlannedPhase, forget
   }
 }
 
-/**
- * The verb a run asks under: a release or a mirror removal can discard a copy's own writes, and a restore drops the
- * writes since its copy's last sync, so each confirms with its caller. Every other run leaves what runs alone or only
- * interrupts it.
- */
 export const VERBS = {
   release: "release",
   delete_mirror: "remove_mirror",
@@ -497,7 +492,6 @@ export function requestName(volume: ResolvedVolume, input: VolumeRunInput): stri
 
 export type PlanRequest = { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput;
 
-/** `input` is the request to insert: a Release carries the plan its approval showed. `asked` is what its caller confirms. */
 export type ClusterPlan =
   | {
       readonly ok: true; readonly volume: ResolvedVolume; readonly asked: OperationAsked | null; readonly input: PlanRequest;

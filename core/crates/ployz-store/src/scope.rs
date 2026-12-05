@@ -789,7 +789,6 @@ pub(crate) enum WorkingWrite {
     Validated(Checked),
 }
 
-/// Write `environment` as `write` says.
 pub(crate) fn write_working(
     tx: &mut dyn Tx,
     environment: &mut Environment,

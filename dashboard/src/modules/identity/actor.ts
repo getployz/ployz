@@ -81,7 +81,6 @@ export type AgentCaller = Omit<Caller, "via"> & { readonly via: "agent" };
 
 type Holder = Pick<Caller, "role" | "support"> & Partial<Pick<Caller, "credential" | "via">>;
 
-/** Whether `caller` acts through an agent: its call came through one, or its token was made for one. */
 export const throughAgent = (caller: Partial<Pick<Caller, "credential" | "via">>) =>
   caller.credential?.kind === "token" ? caller.credential.made === "agent" : caller.via === "agent";
 

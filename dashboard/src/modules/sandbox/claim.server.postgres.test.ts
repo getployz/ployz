@@ -93,7 +93,6 @@ const membersOf = Effect.fn(function* (organizationId: string) {
 
 const bearer = (token: string) => new Headers({ authorization: `Bearer ${token}` });
 
-/** A Server's removal: destructive, so a claimed Organization's agent must ask a person. */
 const REMOVAL: OperationAsked = {
   subject: `server:${machineId("a")}`,
   verb: "remove",

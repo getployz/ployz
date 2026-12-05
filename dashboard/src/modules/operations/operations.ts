@@ -55,7 +55,6 @@ export const OPERATIONS = {
 } as const;
 
 
-/** What each Volume Run kind a caller requests is called where `decide` weighs it. */
 export const VOLUME_ACTIONS = {
   mirror: "volume.mirror",
   sync: "volume.sync",

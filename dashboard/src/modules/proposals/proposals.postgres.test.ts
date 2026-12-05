@@ -322,7 +322,6 @@ it.live("a first step that can't start hands the proposal back to waiting", () =
     expect(row).toEqual({ halt: null });
   }));
 
-// Catches a member who asked for a production stop by mistake being unable to take it back.
 it.live("the member who asked withdraws their own stop, and it runs nothing", () =>
   Effect.gen(function* () {
     const { provided, cluster, agent, owner } = yield* shop();

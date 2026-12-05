@@ -22,14 +22,6 @@ export type DeployLinked = { readonly proposal_id: string; readonly status: "pre
 /** `null`: the Deploy goes on as it always did. A refusal: why it can't ask a person. Linked: it waits for one. */
 export type DeployLink = null | { readonly refused: StoreRefusal } | { readonly linked: DeployLinked };
 
-/**
- * The one place a Deploy becomes a proposal: an agent's that its Environment's Agent deploys asks a person about, and
- * one from a caller without a key that signs it. A caller that can sign, a Deploy that nothing holds, a dashboard
- * Deploy, and a Deploy the Store or this plan can't take all go on as they were; one that asks only because it destroys
- * something asks when the Store's plan says it does. Everything else waits on one person: unsigned Services the Servers
- * need a passkey for, the agent gate, a Volume-loss review, a Pending value. Its command is bound to the review it was
- * asked against.
- */
 export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller, command: AdmitDeploy) {
   if (caller.role === null) return null;
   const inSandbox = !(yield* hasApprover(caller.organization.id));
@@ -42,7 +34,6 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
     Effect.catchTag("StoreRefused", () => Effect.succeed(null)),
   );
   if (place === null) return null;
-  // An agent's Deploy waits on a person unless its Environment allows agent deploys.
   const asks = decide(caller, "deploy", {
     lands: { environment: place.environment.id }, approver: true, asks: (yield* environmentAsks(caller.organization.id, place.environment.id)) ?? {},
   });

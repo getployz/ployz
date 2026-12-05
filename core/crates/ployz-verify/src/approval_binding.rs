@@ -101,14 +101,6 @@
 //! reads refuses after services went off: the refusal says so, and the model counts it as
 //! no effect, as bet 4 reports a prefix.
 //!
-//! Out of scope: a yes the dashboard gives itself (a dashboard confirm, including the Drain
-//! dialog's Volume forecast, `previewServerDrain`), a Deploy that waits
-//! at an approval link, an Organization with no approver (Cloud then sends `not_required`), what a yes or its absence lets
-//! through when it is not carried, a Project-wide removal, Cloud's other planned
-//! operations (`cleanNamespace`, `setServer`'s ingress-off), a Container creation's
-//! signed version (`AdmittedSpec::still_holds`, checked under the create lock), and
-//! Device enforcement switching on, which no longer exists: since a03ef88eea every daemon
-//! enforces.
 
 use std::fmt::Write as _;
 
@@ -274,8 +266,6 @@ enum Signer {
 /// What stays fixed while the request runs.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Facts {
-    /// The cancelled Deployment is someone else's. The gate weighs a carried yes either
-    /// way.
     theirs: bool,
     signer: Signer,
 }
@@ -368,8 +358,6 @@ enum Exec {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Wrote {
     plan: Plan,
-    /// The yes counted when the effect ran: a person's, from a key the Machine still
-    /// accepts.
     valid: bool,
 }
 
@@ -781,8 +769,6 @@ impl ApprovalBinding {
         }
     }
 
-    /// Whether the yes counts now, for an effect about to run on `state.live`: never an
-    /// agent's; on a Machine, only while it accepts the caller's key.
     fn valid(&self, state: &State) -> bool {
         let person = state.facts.signer == Signer::Person;
         match self.command {
@@ -1678,19 +1664,12 @@ mod tests {
         breaks_where(model, BOUND, move |path| ends(&last(path)))
     }
 
-    /// The first path on which a person's yes lets `plan` run under `model`.
     fn person_runs(model: ApprovalBinding, plan: Plan) -> State {
         last(&breaks_ending(model, move |state| {
             state.facts.signer == Signer::Person && state.wrote == Some(Wrote { plan, valid: true })
         }))
     }
 
-    /// Every gate as it ships binds a yes to its plan and its moment, and reaches every
-    /// branch the code handles: a yes runs its plan, an edited plan asks again, an agent's
-    /// yes is refused, a Drain refuses a plan
-    /// that changed after its gate and runs after a retry, and a turn refuses a key revoked
-    /// while its call waited. The changes `open_paths` adds are the open paths at the end of
-    /// this module.
     #[test]
     fn the_code_binds_every_yes_to_its_plan_and_moment() {
         for command in Command::ALL {

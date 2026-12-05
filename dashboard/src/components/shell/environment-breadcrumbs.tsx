@@ -83,9 +83,6 @@ export function SwitcherLoading({ isPending, retry, children }: { isPending: boo
   return children;
 }
 
-/**
- * `project / environment`, each crumb a switcher; places other than Architecture add their name.
- */
 export function EnvironmentCrumbs({ scope }: { scope: EnvironmentScope }) {
   const section = useDashboardSection();
   return <Crumbs flush items={[

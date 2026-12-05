@@ -13,7 +13,6 @@ export const readStoreViewServerFn = createServerFn({ method: "GET" })
     return await runActor(context, callStoreAsMember(context.actor, data.organizationSlug, { operation: "read", query: data.query }));
   });
 
-/** One Store command, committed or refused. Write through `store-write.ts`, never directly. */
 export const writeStoreServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(storeWriteInput))

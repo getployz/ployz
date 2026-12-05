@@ -70,7 +70,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
   if (sealing !== undefined && sealing.state !== "ready") return Response.json(sealing, { headers: { "cache-control": "no-store" } });
   const byAgent = kindOf(caller) === "agent";
   const decision = call.operation === "write" ? yield* changeDecision(caller.organization.id, caller, call.command, { approver: yield* hasApprover(caller.organization.id) }) : null;
-  // A Deploy this caller can't sign, or an agent's that its Environment asks a person about, waits at a link. A CLI that predates links reads the link in the refusal.
   if (call.operation === "write" && call.command.command === "admit" && call.command.admit === "deploy") {
     const link = yield* linkDeploy(caller, call.command);
     if (link !== null) {
@@ -82,7 +81,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     approval, asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller), from_cli: true,
   } as const);
   const { result } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, gate(approval)));
-  // An agent's write that needs a person waits in a proposal holding it, which the refusal links.
   if (!result.ok && result.refusal.code === "approval_required" && byAgent && call.operation === "write") {
     return cliRefusalResponse((yield* proposeStoreWrite(caller, call.command, result.refusal)) ?? needsPerson(call.command));
   }
@@ -90,7 +88,6 @@ export const handleConfigRequest = Effect.fn("ConfigStore.handle")(function* (re
     const answer = sealing === undefined ? result.value : { state: "ready", publicKey: sealing.publicKey, targets: result.value };
     return Response.json(answer, { headers: { "cache-control": "no-store" } });
   }
-  // The Store's ask to delete Volume data is answered by whoever runs `ployz`, as Cloud's own asks are.
   const yours = result.refusal.code === "confirmation_required";
   return cliRefusalResponse(yours ? { ...result.refusal, details: { ...asRecord(result.refusal.details), who: "you" } } : result.refusal);
 });

@@ -156,8 +156,6 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
     Ok(())
 }
 
-/// The terms of `rule` when it fits `plan` for `repository_id`: a preview rule of that
-/// repository whose Parent is the plan's start-from, in its Namespace, and not a preview.
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,

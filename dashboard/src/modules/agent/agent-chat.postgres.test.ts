@@ -63,11 +63,6 @@ const drain = (stream: AsyncIterable<StreamChunk>) => Effect.promise(async () =>
   return { chunks, results, heard, said, interrupts, errors, shown: JSON.stringify(shown ?? []) };
 });
 
-/**
- * Shop with `web` deployed (its Applied State written as a finished Deployment would), and Ada talking to the stub
- * model in her sidebar. `removeWeb` stages web's removal, so the next Deploy destroys it. With `asks`, Bea, a member,
- * talks instead: her agent's Deploy asks through an approval card, and Ada decides it as `decider`.
- */
 const sidebar = Effect.fn(function* (options: { removeWeb: boolean; asks?: true }) {
   const stub = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PLOYZ_AGENT_STUB: "1" } }));
   const services = yield* storeTestCloudWith(Layer.merge(AuthLive, stub));

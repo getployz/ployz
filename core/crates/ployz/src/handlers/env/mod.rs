@@ -330,7 +330,6 @@ pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
     out.fields(&answer, &record)
 }
 
-/// Which listing `env asks` shows.
 enum Chosen {
     Id(EnvironmentId),
     Name(EnvironmentName),
@@ -347,7 +346,6 @@ impl Chosen {
     }
 }
 
-/// How a setting reads to a person.
 pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
     match setting {
         AskOrAllow::Ask => "ask first",
@@ -355,7 +353,6 @@ pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
     }
 }
 
-/// An Environment's two settings, as one line reads them.
 pub(super) fn asks_line(asks: EnvironmentAsks) -> String {
     format!(
         "Agent deploys: {}, Destructive deploys: {}",

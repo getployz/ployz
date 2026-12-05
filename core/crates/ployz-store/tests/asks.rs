@@ -2,10 +2,6 @@
     clippy::indexing_slicing,
     reason = "Fixed test fixtures use indexing; missing entries must fail the test."
 )]
-//! What asks a person first, on SQLite and on Postgres (see `backend`): an
-//! Environment's settings for agents, which only a caller holding
-//! `environments:approvals` changes, and a yes Cloud carries, which binds the plan as
-//! it stands.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -33,7 +29,6 @@ fn at(environment: &str) -> EnvironmentRef {
     }
 }
 
-/// Cloud's evidence for `acme/web`, with a `dev` branch, for a caller holding `held`.
 fn acme(held: impl IntoIterator<Item = Permission>) -> Trusted {
     Trusted {
         repositories: vec![AuthorizedRepository {
@@ -48,12 +43,10 @@ fn acme(held: impl IntoIterator<Item = Permission>) -> Trusted {
     }
 }
 
-/// [`acme`] for an owner or admin, who holds every permission.
 fn admin() -> Trusted {
     acme(Permission::ALL.iter().copied())
 }
 
-/// [`acme`] for a member, who holds every permission but `environments:approvals`.
 fn member() -> Trusted {
     acme(
         Permission::ALL
@@ -63,7 +56,6 @@ fn member() -> Trusted {
     )
 }
 
-/// [`admin`] carrying a yes to `approval`.
 fn carrying(approval: &str) -> Trusted {
     Trusted {
         approval: Approval::Approved(ApprovalDigest::parse(approval).unwrap()),
@@ -71,11 +63,8 @@ fn carrying(approval: &str) -> Trusted {
     }
 }
 
-/// A yes to nothing this Store asked about.
 const UNRELATED: &str = "0:0000000000000000";
 
-/// Project `shop`: Default `production` runs Git Service `web` from `acme/web`'s `main`,
-/// published, beside an empty `staging`. The second Actor is a person.
 fn shop() -> (ConfigStore, Actor) {
     let store = backend::open();
     let system = Actor::system(OrganizationId::parse("org").unwrap());
@@ -125,7 +114,6 @@ fn shop() -> (ConfigStore, Actor) {
     (store, person)
 }
 
-/// Each Environment's name and settings for agents.
 fn asks(store: &ConfigStore, who: &Actor) -> Vec<(String, EnvironmentAsks)> {
     store
         .read(who, &EnvironmentsQuery::default())
@@ -195,7 +183,6 @@ fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
     );
 }
 
-/// Stage `changes` in `environment` as an admin.
 fn edit(store: &ConfigStore, who: &Actor, environment: &str, changes: &[(&str, Value)]) {
     let changes = changes
         .iter()
@@ -212,7 +199,6 @@ fn edit(store: &ConfigStore, who: &Actor, environment: &str, changes: &[(&str, V
     store.write_trusted(who, &edit, &admin()).unwrap();
 }
 
-/// Sync everything `fix-web` changed into production.
 fn sync_up(store: &ConfigStore, who: &Actor, trusted: &Trusted) -> Result<(), RpcError> {
     let view = store
         .read(
@@ -237,7 +223,6 @@ fn sync_up(store: &ConfigStore, who: &Actor, trusted: &Trusted) -> Result<(), Rp
         .map(drop)
 }
 
-/// Production's staged `web.env.FLAG`, if any.
 fn production_flag(store: &ConfigStore, who: &Actor) -> Option<Value> {
     let query = ployz_store::EnvironmentQuery {
         environment: at("production"),

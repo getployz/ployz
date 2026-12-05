@@ -278,7 +278,6 @@ export const presentDeployProposal = Effect.fn("Proposals.presentDeploy")(functi
   }));
 });
 
-/** What the Store weighs about who asks a Deploy: what they hold, and where. */
 export type AskerGate = Pick<ConfigTrusted, "permissions" | "environment">;
 
 const LossAsked = Schema.Struct({ accept: Schema.Array(Schema.String), version: Schema.String });
@@ -529,7 +528,6 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   return started;
 });
 
-/** Send a call step's Store write, bound to the review the person approved. */
 const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
   return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: "every_deploy" });
 });
@@ -720,7 +718,6 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   const decided = { decidedByUserId: decider.userId, decidedAt: sql`now()`, updatedAt: sql`now()` };
   const deny = (reason: string | null, withdrawn = false) => drizzle.update(operationProposals).set({ status: "denied", reason, withdrawn, ...decided })
     .where(and(eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"))).returning();
-  // The one who asked withdraws it by rejecting their own request, which runs nothing.
   const withdraws = "reject" in decision && row.requestedByUserId !== null && row.requestedByUserId === decider.userId;
   if ("reject" in decision) {
     const [denied] = yield* deny(decision.reject.reason?.trim() || null, withdraws);

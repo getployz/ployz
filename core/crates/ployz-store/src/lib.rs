@@ -135,9 +135,9 @@ pub use settings::{
 pub use storage::Converted;
 pub use tag_follow::TagObserved;
 pub use teardown::{
-    AppliedVolume, AskOrAllow, EnvironmentAsks, EnvironmentAsksView, EnvironmentRemoval,
-    EnvironmentsQuery, EnvironmentsView, OrganizationRemoved, ProjectsQuery, ProjectsView,
-    RemovedBecause, SetDefaultEnvironment, SetEnvironmentAsks,
+    AppliedVolume, AskOrAllow, EnvironmentAsks, EnvironmentAsksView, EnvironmentListing,
+    EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView, OrganizationRemoved, ProjectsQuery,
+    ProjectsView, RemovedBecause, SetDefaultEnvironment, SetEnvironmentAsks,
 };
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,

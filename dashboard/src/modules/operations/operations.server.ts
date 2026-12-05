@@ -57,10 +57,6 @@ function uncovered(asked: OperationAsked, call: OperationCall) {
   });
 }
 
-/**
- * Whether `asked` runs now for `caller`, where it `lands`. An agent's act that needs a person becomes a proposal holding
- * it, in `place`, and the agent hears the link to it.
- */
 const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null) => Effect.gen(function* () {
   const loss = uncovered(asked, call);
   if (loss !== null) return loss;
@@ -90,10 +86,6 @@ export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) =
     : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
-/**
- * `run`, unless `caller` may not run `action`: its permission, then what `decide` says of it where it lands, checked
- * before a request key replays what it started, which never reaches the gate.
- */
 const holding = <A, E, R>(caller: Caller, action: Operation & keyof typeof OPERATIONS, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const lands = landsIn(environment);
@@ -223,8 +215,6 @@ export const runVolume = (
   Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_ACTIONS[input.kind], environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
-    // A restore drops the writes since its copy's last sync, and a release or a mirror removal can discard a copy's own
-    // writes, though none may delete a copy outright, so each is confirmed.
     const asked = planned.asked === null ? null : {
       ...planned.asked,
       alwaysAsks: true,

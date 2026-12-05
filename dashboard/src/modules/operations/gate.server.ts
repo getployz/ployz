@@ -44,7 +44,6 @@ const storeWriteWord = (command: ConfigCommand) => {
   }
 };
 
-/** An agent's Store write that needs a person and that no proposal could hold, refused with where a person does it. */
 export const needsPerson = (command: ConfigCommand): StoreRefusal =>
   refusal("forbidden", `This ${storeWriteWord(command)} needs a person. Do it in Ployz Cloud (or with ployz).`);
 
@@ -82,7 +81,6 @@ const yoursToAnswer = (asked: OperationAsked, digest: string): StoreRefusal => {
 /** Why an approved proposal's operation didn't run: what it would do now is not what the person approved. */
 export const OPERATION_MOVED = "What this would do changed since it was approved, so it didn't run. Ask again.";
 
-/** The settings that decide whether an agent's `action` asks a person first where it `lands`. */
 const asksAt = Effect.fn("Operations.asksAt")(function* (organizationId: string, lands: Lands) {
   if (inEnvironment(lands)) return (yield* environmentAsks(organizationId, lands.environment)) ?? {};
   return { server_removals: yield* serverRemovals(organizationId) } satisfies Asks;

@@ -755,8 +755,6 @@ fn github() -> Trusted {
     }
 }
 
-/// What the fake Cloud took and ran. It records each `x-ployz-approval` a request
-/// carried.
 #[derive(Default)]
 struct Seen {
     /// The Volume whose data a Deploy deletes. As the Store does, Cloud refuses the
@@ -8134,8 +8132,6 @@ fn an_unreadable_input_keeps_its_error_code() {
     assert_eq!(refused["message"], "stdin: an env file is UTF-8 text");
 }
 
-/// `env default`, `asks`, `rm` and `shutdown` judge the Environment name before the
-/// Project, so a name that is no name is refused even where the Project is no name either.
 #[test]
 fn an_environment_name_is_judged_before_the_project_it_is_in() {
     let store = &Target::Local(tempfile::tempdir().unwrap());

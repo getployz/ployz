@@ -1,6 +1,3 @@
-//! Every way the Store writes Working State, for a caller who holds no permission:
-//! which writes validate, and which leave the Working State alone.
-
 use std::collections::BTreeSet;
 
 use ployz_core::config::{ServiceGitAccess, ServiceGitBranch, ServiceSource};
@@ -37,8 +34,6 @@ struct Observed {
     removed: bool,
 }
 
-/// Project `shop` with Default `production` running Git Service `web` from `acme/web`'s
-/// `main`, published.
 fn shop() -> (ConfigStore, EnvironmentId) {
     let store = ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap();
     let who = Actor::system(OrganizationId::parse("org").unwrap());
@@ -156,7 +151,6 @@ fn observe(
 
 #[test]
 fn each_write_of_working_state_validates_as_it_always_did() {
-    // edit -> what the write left behind, against the state before it.
     let table = [
         (Edit::Source, None, 1, "dev", "web", false),
         (

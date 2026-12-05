@@ -874,10 +874,6 @@ pub(crate) fn cancel(
     id: &DeploymentId,
     trusted: &Trusted,
 ) -> Result<DeploymentSummary, RpcError> {
-    // Read it and the removal it may stop under the locks the cancel writes under, so
-    // neither can change between the ask and the cancel: its Project, then the
-    // Environment and every member of that removal, in ID order. The Project lock holds
-    // the removal's members still, as `remove` takes it too.
     let environment = deployment::owned(tx, who, id)?.summary.environment_id;
     scope::lock_project_of(tx, &environment)?;
     let mut stopping = vec![environment.clone()];

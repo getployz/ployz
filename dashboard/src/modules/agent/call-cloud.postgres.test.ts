@@ -802,8 +802,6 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  // Catches web traffic turned off on the last Server that takes it without whoever asked confirming the domains it
-  // drops: a person's `ployz server set` and an agent alike confirm by the plan's digest, and nothing waits on another person.
   it.live("turns web traffic off on the last Server once whoever asked confirms it, an agent as a person does", () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
@@ -863,7 +861,6 @@ describe("callCloud", () => {
     return { services, drizzle, caller, send, store };
   });
 
-  // Catches an agent's stop, restart or start held for a person's yes: they interrupt, they lose nothing.
   it.live("runs an agent's stop, restart and start straight away", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller, send } = yield* deployedWeb;
@@ -935,8 +932,6 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  // Catches Server removals set to Allow still sending an agent's Forget to a person, or letting it forget without
-  // confirming what the Server loses.
   it.live("lets an agent forget a Server where Server removals allows it, once it confirms what goes", () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
@@ -976,7 +971,6 @@ describe("callCloud", () => {
       expect(send).toHaveBeenCalledTimes(1);
     }));
 
-  // Catches an agent's drain or services off held for a person's yes: they move Services, they lose nothing.
   it.live("runs an agent's drain or services off straight away, and only while Cloud sees the Server", () =>
     Effect.gen(function* () {
       const { services, drizzle, caller: agent, send } = yield* deployedWeb;

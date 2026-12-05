@@ -396,7 +396,6 @@ impl<'a> Gate<'a> {
         self.trusted.asks == Asks::EveryDeploy && self.trusted.approval != Approval::NotRequired
     }
 
-    /// Refuse unless Cloud approved `bound` at `diff`'s version.
     fn require(
         &self,
         bound: serde_json::Value,
@@ -435,8 +434,6 @@ impl<'a> Gate<'a> {
     }
 }
 
-/// Refuse a caller who can't destroy `effects`, naming what `what` destroys and who
-/// can `then` instead.
 fn refuse_destroying(
     gate: &Gate<'_>,
     effects: &BTreeSet<DestructiveEffect>,

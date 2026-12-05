@@ -5,7 +5,6 @@ import type { RoleGate } from "#/modules/organization/members.queries";
 
 const LABELS = { ask: "Ask first", allow: "Allow" } satisfies Record<AskOrAllow, string>;
 
-/** One setting that asks a person before an agent acts, or lets the agent go ahead. */
 export function AskOrAllowRow({ id, label, hint, value, gate, onChange }: {
   id: string;
   label: string;
