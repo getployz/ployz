@@ -53,6 +53,8 @@ pub enum StepKind {
     /// A [`super::CopyStep`]. One-shot: it starts a copy only inside the bundle's window,
     /// and a copy it started may finish after.
     Copy,
+    /// A [`super::MirrorStopStep`]. One-shot: only inside the bundle's window.
+    MirrorStop,
 }
 
 /// One step of a proposal: its place in the order, what it runs, and the digest of the

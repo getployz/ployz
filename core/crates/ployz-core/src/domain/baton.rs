@@ -410,6 +410,10 @@ pub struct VolumeRolledBack {
 pub struct MirrorVolumeRequest {
     pub name: crate::DockerVolumeName,
     pub ask: MirrorAsk,
+    /// A person's approval of removing the Mirror, which an Operator's stop or forget
+    /// needs and a Full caller's doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::authority::Signed<crate::authority::MirrorStopStep>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

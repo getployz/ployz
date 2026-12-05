@@ -99,6 +99,9 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::TrashTerms>();
     declarations.add::<ployz_core::authority::RemovalApproval>();
     declarations.add::<ployz_core::authority::RemovalTerms>();
+    declarations.add::<ployz_core::authority::MirrorStopStep>();
+    declarations.add::<ployz_core::authority::MirrorStopTerms>();
+    declarations.add::<ployz_core::authority::MirrorStopDraft>();
     declarations.add::<ployz_core::TrashList>();
     declarations.add::<ployz_core::TrashEmptied>();
     declarations.add::<super::TrashRestores>();

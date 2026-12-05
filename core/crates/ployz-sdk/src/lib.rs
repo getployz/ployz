@@ -899,7 +899,8 @@ impl Client {
     }
 
     /// Stop the Mirror of `volume` on the Server named `server`; its copy goes to that
-    /// Server's Trash.
+    /// Server's Trash. `approval` is the person's signed removal step a Management Client
+    /// needs; the Servers refuse a removal from one without it.
     ///
     /// # Errors
     ///
@@ -910,11 +911,16 @@ impl Client {
         &self,
         #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
         server: String,
+        #[napi(ts_arg_type = "Signed | null")] approval: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
         let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let approval = approval
+            .map(from_js)
+            .transpose()
+            .map_err(invalid_argument)?;
         let removed = self
             .inner
-            .remove_mirror(volume, &server)
+            .remove_mirror(volume, &server, approval)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&removed)
