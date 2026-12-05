@@ -26,9 +26,14 @@ use crate::docker::{
 
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-const SETTLED: Duration = Duration::from_secs(10);
+const BACKOFF_RESET_AFTER: Duration = Duration::from_secs(10);
 
 type Kept = (ServiceBirth, Record<MachineIds>);
+
+enum Restart {
+    Done,
+    Skipped,
+}
 
 fn refused(message: String) -> Error {
     Error::Docker(crate::docker::Error::BatonRefused(message))
@@ -404,10 +409,10 @@ impl LocalMachine {
             let containers = self.docker()?;
             let lifecycle = containers.lifecycle();
             let Some(governed) = lifecycle.governed(&id).await? else {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             };
             if !self.names_service_container(containers, &governed).await? {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             }
             let count = {
                 let mut restarts = restarts
@@ -415,7 +420,7 @@ impl LocalMachine {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let now = tokio::time::Instant::now();
                 let entry = restarts.entry(id).or_insert((0, now));
-                if now.duration_since(entry.1) > SETTLED + Duration::from_secs(60) {
+                if now.duration_since(entry.1) > BACKOFF_RESET_AFTER + Duration::from_secs(60) {
                     entry.0 = 0;
                 }
                 let count = entry.0;
@@ -423,19 +428,19 @@ impl LocalMachine {
                 count
             };
             let Some(policy) = governed.restart else {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             };
             let Some(wait) = restart_after(policy, exit, count) else {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             };
             tokio::time::sleep(wait).await;
             self.restart_named(&governed).await
         };
         match supervised.await {
-            Ok(Some(())) => {
+            Ok(Restart::Done) => {
                 tracing::info!(container = %id, exit, "the Baton's supervisor restarted a Service Container")
             }
-            Ok(None) => {}
+            Ok(Restart::Skipped) => {}
             Err(error) => {
                 tracing::warn!(container = %id, error = %inline(&error), "the Baton's supervisor couldn't restart a Service Container")
             }
@@ -454,19 +459,19 @@ impl LocalMachine {
             .is_some_and(|held| held.service_container() == Some(&governed.container)))
     }
 
-    async fn restart_named(&self, governed: &Governed) -> Result<Option<()>, Error> {
+    async fn restart_named(&self, governed: &Governed) -> Result<Restart, Error> {
         let governed = governed.clone();
         self.finish_service(&governed.service.clone(), move |local| async move {
             let containers = local.docker()?;
             let lifecycle = containers.lifecycle();
             if lifecycle.departing() {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             }
             let Some(now) = lifecycle.governed(&governed.container).await? else {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             };
             if now.running || !local.names_service_container(containers, &now).await? {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             }
             let held = {
                 let _records = RECORDS.lock().await;
@@ -474,7 +479,7 @@ impl LocalMachine {
                 naming(&batons, &now.origins()).cloned()
             };
             let Some(KeptBaton { record, .. }) = held else {
-                return Ok(None);
+                return Ok(Restart::Skipped);
             };
             let beside = lifecycle
                 .active_on(&now.names(), Some(&now.container))
@@ -491,10 +496,10 @@ impl LocalMachine {
             };
             if let Err(refusal) = admit_start(Some(&record), &start) {
                 tracing::warn!(container = %now.container, ?refusal, "the Baton's supervisor won't restart a Service Container");
-                return Ok(None);
+                return Ok(Restart::Skipped);
             }
             lifecycle.start(&now.container).await?;
-            Ok(Some(()))
+            Ok(Restart::Done)
         })
         .await
     }
@@ -559,10 +564,10 @@ impl LocalMachine {
                 continue;
             }
             match self.restart_named(&governed).await {
-                Ok(Some(())) => {
+                Ok(Restart::Done) => {
                     tracing::info!(container = %governed.container, "the Baton's reconcile started a Service Container")
                 }
-                Ok(None) => {}
+                Ok(Restart::Skipped) => {}
                 Err(error) => {
                     tracing::warn!(container = %governed.container, error = %inline(&error), "the Baton's reconcile couldn't start a Service Container")
                 }
