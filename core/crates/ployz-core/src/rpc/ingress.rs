@@ -502,10 +502,7 @@ impl RoutesRead {
             .iter()
             .filter(|(machine, _)| !self.down.contains(*machine))
             .filter_map(move |(machine, routed)| {
-                routed
-                    .as_ref()
-                    .is_some_and(|routed| satisfied(routed))
-                    .then_some(*machine)
+                routed.as_ref().is_some_and(&satisfied).then_some(*machine)
             })
     }
 }

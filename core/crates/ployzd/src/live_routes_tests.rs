@@ -69,7 +69,6 @@ enum Mode {
     Hangs,
     Gated(Arc<Semaphore>),
     UnreachedAfter(Arc<Semaphore>),
-    Slow(Duration),
 }
 
 #[derive(Clone)]
@@ -203,7 +202,6 @@ impl Transport for Fake {
                 }
                 Mode::Hangs => std::future::pending().await,
                 Mode::Gated(gate) => gate.acquire().await.unwrap().forget(),
-                Mode::Slow(took) => tokio::time::sleep(took).await,
                 Mode::Answers | Mode::Unreached | Mode::UnreachedAfter(_) => {}
             }
             guard.finished = true;
@@ -878,11 +876,12 @@ async fn a_reused_token_keeps_its_earlier_expiry() {
 async fn an_out_behind_a_read_it_cannot_count_still_hears_a_slow_proxy() {
     let fake = Fake::new();
     let (live, _, _published) = lanes(&fake);
+    let gate = Arc::new(Semaphore::new(0));
     let proxy = fake.add(
         MachineId::random(),
         1,
         Some(routes(&[1])),
-        Mode::Slow(Duration::from_secs(3)),
+        Mode::Gated(Arc::clone(&gate)),
     );
     let waits = Waits::new(live.clone());
     let deploy = polling(live.watch(
@@ -891,17 +890,28 @@ async fn an_out_behind_a_read_it_cannot_count_still_hears_a_slow_proxy() {
         Instant::now() + Duration::from_secs(60),
     ));
     fake.asked(1).await;
+    let sent = Instant::now();
     tokio::time::sleep(Duration::from_millis(100)).await;
+    let slow = Duration::from_secs(3);
+    let proxy_answers = async {
+        tokio::time::sleep_until(sent + slow).await;
+        gate.add_permits(1);
+        fake.asked(2).await;
+        tokio::time::sleep(slow).await;
+        gate.add_permits(1);
+    };
 
-    let heard = waits
-        .read_out(
+    let proxies = [proxy];
+    let (heard, ()) = tokio::join!(
+        waits.read_out(
             api(),
             Asked::Copies(BTreeSet::from([copy(1)])),
-            &[proxy],
+            &proxies,
             |heard| heard.routes_in(&api(), &copy(1)),
             |heard| heard.values().all(Heard::answered),
-        )
-        .await;
+        ),
+        proxy_answers,
+    );
 
     assert!(answered_in(&heard[&proxy.id], &[1]), "{heard:?}");
     drop(deploy);
