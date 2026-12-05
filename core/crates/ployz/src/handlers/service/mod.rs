@@ -697,14 +697,16 @@ async fn apply_service_action(
             }
         }
         for failure in outcomes.failures {
-            crate::ui::warn_cause(
-                format_args!(
-                    "Could not {action} {} on {}",
-                    service.identity,
-                    server(names, &failure.machine_id)
-                ),
-                &failure.error.error,
+            let what = format!(
+                "Could not {action} {} on {}",
+                service.identity,
+                server(names, &failure.machine_id)
             );
+            if ployz_core::StorageCapacityError::pool_missing(&failure.error.error) {
+                crate::ui::warn(format!("{what}: {}", failure.error.error.message));
+            } else {
+                crate::ui::warn_cause(what, &failure.error.error);
+            }
             container_failures.push(ContainerFailure {
                 machine_id: failure.machine_id,
                 container_id: failure.error.container_id,
