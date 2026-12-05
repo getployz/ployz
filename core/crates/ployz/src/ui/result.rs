@@ -552,8 +552,26 @@ impl Gaps {
         missing: &str,
     ) -> (String, Option<Under>) {
         let name = self.name(&failure.machine_id);
+        if failure.error.is_docker_down() {
+            return (
+                format!("Docker isn't running on {name}; {missing}."),
+                Some(Under::Next(format!(
+                    "start it there with {}",
+                    ployz_core::START_DOCKER
+                ))),
+            );
+        }
         if self.down.contains_key(&failure.machine_id) {
             return (self.silence(&failure.machine_id, missing), None);
+        }
+        if failure.error.daemon_refused() && self.dead_link(&failure.machine_id).is_none() {
+            return (
+                format!("ployzd isn't running on {name}; {missing}."),
+                Some(Under::Next(format!(
+                    "start it there with {}",
+                    ployz_core::START_PLOYZD
+                ))),
+            );
         }
         if let Some(refusal) = failure.error.refusal() {
             return (refusal.naming(name).to_string(), None);
@@ -1044,6 +1062,44 @@ mod tests {
                 { "machine_id": silent.machine.id, "reason": "unanswered" },
                 { "machine_id": joining.machine.id, "reason": "down" },
             ]))
+        );
+    }
+
+    #[test]
+    fn an_up_server_with_docker_or_ployzd_stopped_names_what_to_start_and_never_forget() {
+        let mut machine = crate::global_fixtures::machine('2', "q2");
+        machine.runtime.daemon_version = "0.4.0".into();
+        let up = ployz_core::MachineObservation::new(machine, MembershipObservation::Up);
+        let gaps = Gaps::from_parts(Vec::new(), Vec::new()).observed(&[up.clone()]);
+        let docker = MachineFailure {
+            machine_id: up.machine.id,
+            error: RpcError::docker_down(),
+        };
+        assert_eq!(
+            gaps.warning(&docker, ROWS_MISSING),
+            (
+                "Docker isn't running on q2; its rows are missing.".to_owned(),
+                Some(Under::Next(
+                    "start it there with sudo systemctl start docker".into()
+                )),
+            )
+        );
+        let ployzd = MachineFailure {
+            machine_id: up.machine.id,
+            error: RpcError::unanswered_target(
+                ployz_core::RpcErrorCode::Unavailable,
+                "target Machine RPC failed".into(),
+            )
+            .with_causes(vec!["Connection refused (os error 111)".into()]),
+        };
+        assert_eq!(
+            gaps.warning(&ployzd, ROWS_MISSING),
+            (
+                "ployzd isn't running on q2; its rows are missing.".to_owned(),
+                Some(Under::Next(
+                    "start it there with sudo systemctl start ployz.socket ployz".into()
+                )),
+            )
         );
     }
 }

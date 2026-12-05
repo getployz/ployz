@@ -153,8 +153,7 @@ impl LocalDocker {
     /// Connect as Bollard's `connect_with_defaults` does: `DOCKER_HOST`, or Docker's
     /// default socket. Peer pulls' Docker CLI is aimed at the same host.
     pub fn connect() -> Result<Self, Error> {
-        let host = std::env::var("DOCKER_HOST")
-            .unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned());
+        let host = host();
         Ok(Self::from_client(Docker::connect_with_host(&host)?, host))
     }
 
@@ -1839,6 +1838,23 @@ impl Error {
             | Self::Observation(_) => RpcErrorCode::Internal,
         }
     }
+}
+
+fn host() -> String {
+    std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned())
+}
+
+/// Whether this Machine's Docker refuses connections or has no socket, as once
+/// `systemctl stop docker` ran. A TCP `DOCKER_HOST` is never judged down.
+pub(crate) fn down() -> bool {
+    host().strip_prefix("unix://").is_some_and(|socket| {
+        std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
 }
 
 impl From<&Error> for RpcError {

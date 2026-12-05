@@ -240,6 +240,8 @@ pub struct Held {
     containers: Vec<HeldContainer>,
     /// Each Server that failed or didn't answer, by name.
     unanswered: Vec<String>,
+    /// Each Server that answered that Docker isn't running on it, by name.
+    docker_down: Vec<String>,
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -274,6 +276,16 @@ impl Held {
         Self {
             containers,
             unanswered,
+            docker_down: Vec::new(),
+        }
+    }
+
+    /// `self` with the Servers in `docker_down` that answered that Docker isn't running.
+    #[must_use]
+    pub fn with_docker_down(self, docker_down: Vec<String>) -> Self {
+        Self {
+            docker_down,
+            ..self
         }
     }
 
@@ -809,7 +821,17 @@ fn witness(holder: &HeldContainer) -> Shown {
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered),
+        Some(held) => missing(&held.unanswered).and(stopped(&held.docker_down)),
+    }
+}
+
+fn stopped(names: &[String]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; Docker isn't running on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Start it there with ")
+            .and_text(crate::START_DOCKER),
     }
 }
 

@@ -287,7 +287,7 @@ async fn inspect(
     let details = match details {
         Ok(details) => details,
         Err(error) => {
-            let message = if error.target_unanswered() {
+            let (message, linked) = if error.target_unanswered() {
                 // One listing from the entry explains a silent target both ways.
                 let machines =
                     tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, client.machines())
@@ -313,11 +313,15 @@ async fn inspect(
                 let link = crate::deploy::dead_links(&machines, client.entry_machine())
                     .into_iter()
                     .find(|link| Some(link.machine) == target);
-                unshown(selector, link.as_ref())
+                (unshown(selector, link.as_ref()), link.is_some())
             } else {
-                unshown(selector, None)
+                (unshown(selector, None), false)
             };
-            return Err(Error::from(crate::connect::rpc_error(error)).context(message));
+            let error = crate::connect::rpc_error(error);
+            if let Some(message) = stopped(selector, &error, linked) {
+                return Err(Error::from(ployz_core::RpcError { message, ..error }));
+            }
+            return Err(Error::from(error).context(message));
         }
     };
     let mut server = serde_json::to_value(&details)?;
@@ -364,6 +368,20 @@ async fn inspect(
             }
         },
     )
+}
+
+fn stopped(selector: &MachineTarget, error: &ployz_core::RpcError, linked: bool) -> Option<String> {
+    let (what, start) = if error.is_docker_down() {
+        ("Docker", ployz_core::START_DOCKER)
+    } else if error.daemon_refused() && !linked {
+        ("ployzd", ployz_core::START_PLOYZD)
+    } else {
+        return None;
+    };
+    Some(format!(
+        "{what} isn't running on Server {}, so it can't be shown. Start it there with {start}.",
+        selector.as_str()
+    ))
 }
 
 /// Why Server `selector` can't be shown: the link the entry sees down, when there is one, and

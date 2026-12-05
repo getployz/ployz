@@ -265,8 +265,16 @@ pub(in crate::handlers) fn sign(
     );
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
-        let unanswered = unanswered(&enforcing, evidence, listing);
-        Some(Held::of(&namespace, &listing.containers, unanswered))
+        let (docker_down, unanswered): (Vec<_>, Vec<_>) = unanswered(&enforcing, evidence, listing)
+            .into_iter()
+            .partition(|(id, _)| listing.docker_down.contains(id));
+        let names = |servers: Vec<(&MachineId, String)>| {
+            servers.into_iter().map(|(_, name)| name).collect()
+        };
+        Some(
+            Held::of(&namespace, &listing.containers, names(unanswered))
+                .with_docker_down(names(docker_down)),
+        )
     });
     let mounts = Mounts {
         namespace: &namespace,
@@ -1287,6 +1295,8 @@ struct Evidence {
 struct Listing {
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
+    /// The Servers that answered that Docker isn't running on them.
+    docker_down: BTreeSet<MachineId>,
     containers: Vec<ContainerObservation>,
 }
 
@@ -1329,6 +1339,10 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         Some(Listing {
             answered: (live.successes.iter())
                 .map(|success| success.machine_id)
+                .collect(),
+            docker_down: (live.failures.iter())
+                .filter(|failure| failure.error.is_docker_down())
+                .map(|failure| failure.machine_id)
                 .collect(),
             containers: (live.successes.into_iter())
                 .flat_map(|success| success.value)
@@ -1392,7 +1406,11 @@ fn bases(
 
 /// Each Server the probe or `evidence`'s route knew of whose listing didn't come back, by
 /// name. The two may enter through different Servers, so either roster may miss one.
-fn unanswered(enforcing: &Enforcing, evidence: &Evidence, listing: &Listing) -> Vec<String> {
+fn unanswered<'a>(
+    enforcing: &'a Enforcing,
+    evidence: &'a Evidence,
+    listing: &Listing,
+) -> Vec<(&'a MachineId, String)> {
     let known: BTreeSet<&MachineId> = (enforcing.machines.iter())
         .chain(evidence.names.keys())
         .collect();
@@ -1400,9 +1418,10 @@ fn unanswered(enforcing: &Enforcing, evidence: &Evidence, listing: &Listing) -> 
         .into_iter()
         .filter(|id| !listing.answered.contains(id))
         .map(|id| {
-            (enforcing.names.get(id))
+            let name = (enforcing.names.get(id))
                 .or_else(|| evidence.names.get(id))
-                .map_or_else(|| id.to_string(), Clone::clone)
+                .map_or_else(|| id.to_string(), Clone::clone);
+            (id, name)
         })
         .collect()
 }

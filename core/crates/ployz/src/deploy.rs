@@ -1078,6 +1078,19 @@ fn servers_away(region: &str, servers: &[(MachineName, ServerAway)]) -> String {
     clauses.join(", ")
 }
 
+fn copies_unknown(name: &str, machine: &MachineName, docker_down: bool) -> String {
+    if docker_down {
+        format!(
+            "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
+            ployz_core::START_DOCKER
+        )
+    } else {
+        format!(
+            "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
+        )
+    }
+}
+
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum PlanError {
     #[error("Storage on Machine {machine} cannot admit this Deploy.")]
@@ -1224,14 +1237,14 @@ pub enum PlanError {
         home: Box<SharedHome>,
     },
     /// No observed copy is a writer, and a silent Machine may hold it.
-    #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    #[error("{}", copies_unknown(name, machine, *docker_down))]
     CopiesUnknown {
         /// The Volume, as its owner named it.
         name: String,
         /// The Machine whose storage was not read.
         machine: MachineName,
+        /// It answered that Docker isn't running on it.
+        docker_down: bool,
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.

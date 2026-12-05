@@ -418,6 +418,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::CopiesUnknown {
                 name: "v".into(),
                 machine: machine_name(),
+                docker_down: false,
             },
         ),
         row(

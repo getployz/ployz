@@ -337,6 +337,13 @@ enum Unseen {
     RollingOut(String),
     Unlisted(Error),
     Unanswered(Vec<MachineId>),
+    /// Servers that answered, or refused the connection, because Docker or ployzd
+    /// isn't running on them, with what starts it.
+    Stopped {
+        what: &'static str,
+        start: &'static str,
+        machines: Vec<MachineId>,
+    },
     Unreported(BTreeSet<MachineId>),
     /// Live Machines whose daemon can't confirm what their proxy serves.
     Unconfirmed(BTreeSet<MachineId>),
@@ -461,8 +468,32 @@ fn judge(
         }
         check.attention.extend(left);
     }
-    if !unanswered.is_empty() {
-        check.unseen.push(Unseen::Unanswered(unanswered.clone()));
+    let judged = |judge: fn(&RpcError) -> bool| -> Vec<MachineId> {
+        (live.containers.failures.iter())
+            .filter(|failure| judge(&failure.error) && unanswered.contains(&failure.machine_id))
+            .map(|failure| failure.machine_id)
+            .collect()
+    };
+    let docker = judged(RpcError::is_docker_down);
+    let daemon = judged(RpcError::daemon_refused);
+    let silent: Vec<MachineId> = (unanswered.iter())
+        .filter(|machine| !docker.contains(machine) && !daemon.contains(machine))
+        .copied()
+        .collect();
+    for (what, start, machines) in [
+        ("Docker", ployz_core::START_DOCKER, docker),
+        ("ployzd", ployz_core::START_PLOYZD, daemon),
+    ] {
+        if !machines.is_empty() {
+            check.unseen.push(Unseen::Stopped {
+                what,
+                start,
+                machines,
+            });
+        }
+    }
+    if !silent.is_empty() {
+        check.unseen.push(Unseen::Unanswered(silent));
     }
     let mut unconfirmed = BTreeSet::new();
     let mut confirmed = BTreeMap::new();
@@ -1054,6 +1085,14 @@ impl Check {
                 Unseen::Unlisted(error) => crate::ui::warn_cause(UNCHECKED, error),
                 Unseen::Unanswered(machines) => crate::ui::warn(format!(
                     "{} did not answer, so status may miss copies that do not serve and Servers that have not picked up the new copies.",
+                    self.names(machines)
+                )),
+                Unseen::Stopped {
+                    what,
+                    start,
+                    machines,
+                } => crate::ui::warn(format!(
+                    "{what} isn't running on {}, so status may miss copies that do not serve. Start it there with {start}.",
                     self.names(machines)
                 )),
                 Unseen::Unreported(machines) => {

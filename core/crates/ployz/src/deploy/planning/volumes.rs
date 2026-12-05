@@ -268,6 +268,10 @@ impl<'snapshot> VolumePlan<'snapshot> {
                         return Err(PlanError::CopiesUnknown {
                             name: authored.to_owned(),
                             machine: silent.machine.name.clone(),
+                            docker_down: matches!(
+                                self.snapshot.storage_capacity.get(&silent.machine.id),
+                                Some(Err(error)) if error.is_docker_down()
+                            ),
                         });
                     }
                     return Err(PlanError::NoWriter {
@@ -323,7 +327,11 @@ impl<'snapshot> VolumePlan<'snapshot> {
             volume.source.kind(),
             ployz_core::RawVolumeSource::Provisioned { .. }
         ) {
-            PlanError::CopiesUnknown { name, machine }
+            PlanError::CopiesUnknown {
+                name,
+                machine,
+                docker_down: false,
+            }
         } else {
             PlanError::VolumeHolderUnknown { name, machine }
         }

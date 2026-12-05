@@ -1256,8 +1256,24 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
+/// Whether `error` is one a stopped Docker explains: Docker's own calls, and Corrosion's,
+/// which runs in Docker.
+fn docker_explains(error: &LocalMachineError) -> bool {
+    matches!(
+        error,
+        LocalMachineError::Docker(crate::docker::Error::Docker(_))
+            | LocalMachineError::Cluster(_)
+            | LocalMachineError::DockerUnavailable
+            | LocalMachineError::ClusterStoreUnavailable
+            | LocalMachineError::ClusterUnavailable
+    )
+}
+
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
+    if docker_explains(&error) && crate::docker::down() {
+        return Ok(RpcError::docker_down());
+    }
     match error {
         // A source that fails the call outright has no details to mark.
         LocalMachineError::Departing { server, source } => {
@@ -1657,6 +1673,9 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
+    if error.transient() && crate::docker::down() {
+        return RpcError::docker_down();
+    }
     let code = if error.transient() {
         RpcErrorCode::Unavailable
     } else {
