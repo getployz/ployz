@@ -743,15 +743,21 @@ server's DNS can't resolve it.
 
 ## My server's disk is full
 
-**Failed at pull**, with `Server machine-3's disk is full: 48 MB free under /var/lib/containerd`
+**Failed at full disk**, with `Server machine-3's disk is full: 48 MB free under /var/lib/containerd. Free space there, then deploy again`
 
-The named server ran out of disk space while it downloaded an image, from its registry or from
-another server that already had it. A deploy downloads every image it
-needs before it changes any service, so none of the deploy's services changed and the versions
-already running keep running. The cause line under it is Docker's own error.
+The named server ran out of disk space during the deploy: while it downloaded an image, created a
+container, or wrote Ployz's own records under `/var/lib/ployz`. A service whose deploy failed
+before it stopped or replaced its old copies keeps running its current version on every server,
+including the servers with room. A Stop first service can be left with its old copy stopped; once
+there's room, deploy it again, as in [A stopped replica won't start](#a-stopped-replica-wont-start).
+The cause line under it is the error that ran out of room. The deploy suggests
+`ployz server show machine-3`, then a retry. `server show` reports free space under Docker's
+root directory; when the named directory is on another disk, check that disk on the server, for
+example with `df -h /var/lib/containerd`.
 
-The directory is the one on the full disk. Docker keeps images under `/var/lib/containerd`, and
-everything else under `/var/lib/docker`. These can be on different disks.
+The directory is the one on the full disk. Docker keeps images under `/var/lib/containerd`,
+everything else under `/var/lib/docker`, and Ployz keeps its records under `/var/lib/ployz`. These
+can be on different disks.
 
 - Free space on that server: remove files you don't need, or remove old images with
   `docker image prune`.

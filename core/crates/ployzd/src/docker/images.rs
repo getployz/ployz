@@ -30,7 +30,7 @@ const HOLD_SECONDS: i64 = 60 * 60;
 /// Below this free share of the Docker root, keep only [`KEEP_UNDER_PRESSURE`].
 const PRESSURE_FREE_PERCENT: u64 = 20;
 /// ENOSPC, as Docker words it.
-const OUT_OF_SPACE: &str = "no space left on device";
+pub(crate) const OUT_OF_SPACE: &str = "no space left on device";
 /// The steps in which containerd writes a pulled layer to disk.
 const LAYER_WRITES: [&str; 3] = [
     "failed to extract layer",
@@ -541,10 +541,7 @@ fn pull_failure(
             if sign == DiskSign::OutOfSpace || free_bytes < DOCKER_ROOT_NEARLY_FULL_BYTES =>
         {
             Error::DiskFull {
-                full: DiskFull {
-                    docker_root: dir,
-                    free_bytes,
-                },
+                full: DiskFull { dir, free_bytes },
                 source: if let Error::ImagePull(docker) = error {
                     Box::new(docker)
                 } else {
@@ -902,7 +899,7 @@ mod tests {
         let failure = failed_pull(48_000_000);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
@@ -936,7 +933,7 @@ mod tests {
         let failure = failed_peer_pull(PEER_EXTRACT, 0);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 0 MB free under /var/lib/docker"
+            "The Server's disk is full: 0 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
@@ -974,7 +971,7 @@ mod tests {
         assert_eq!(
             answered.disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/docker".into(),
+                dir: "/var/lib/docker".into(),
                 free_bytes: 0,
             })
         );
@@ -994,7 +991,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 0,
             })
         );
@@ -1038,7 +1035,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 500_000_000,
             })
         );
@@ -1095,7 +1092,7 @@ mod tests {
                 },
                 48_000_000
             ),
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 
@@ -1142,7 +1139,7 @@ mod tests {
     #[test]
     fn docker_saying_the_disk_is_out_of_space_names_the_disk() {
         let out_of_space = "write /var/lib/docker/tmp/GetImageBlob1: no space left on device";
-        let full = "The Server's disk is full: 48 MB free under /var/lib/docker";
+        let full = "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again";
         assert_eq!(reason(streamed(out_of_space), 48_000_000), full);
         assert_eq!(
             reason(
@@ -1165,7 +1162,7 @@ mod tests {
                 ),
                 74_000_000
             ),
-            "The Server's disk is full: 74 MB free under /var/lib/docker"
+            "The Server's disk is full: 74 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 

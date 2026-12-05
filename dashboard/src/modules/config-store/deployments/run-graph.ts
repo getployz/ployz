@@ -60,7 +60,7 @@ const waitLabel = (wait: ServerWait) =>
 
 export const failedAtLabels = {
   build: "build", pull: "pull", create: "create", start: "start", health: "health check", hook: "hook", stop: "stop", remove: "remove",
-  volume: "volume", unrecognized: "another step",
+  volume: "volume", disk_full: "full disk", unrecognized: "another step",
 } satisfies Record<FailedAt, string>;
 
 /** Work Ployz stopped rather than work that failed: the Deployment's cancel, or the Deployment losing its runner. */

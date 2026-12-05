@@ -392,12 +392,12 @@ const REGISTRY_REFUSALS: [&str; 3] = [
     "unauthorized: ",
 ];
 
-/// A pull failed while a disk it writes to had almost no free space.
+/// A write on a Server failed while the disk under it had almost no free space.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DiskFull {
-    /// The directory on the full disk: the Docker root, or containerd's image store
-    /// when that is the fuller. The wire keeps the name it shipped with.
-    pub docker_root: String,
+    /// The directory on the full disk.
+    #[serde(rename = "docker_root")]
+    pub dir: String,
     pub free_bytes: u64,
 }
 
@@ -408,7 +408,7 @@ impl DiskFull {
         format!(
             "{server}'s disk is full: {} MB free under {}",
             self.free_bytes / 1_000_000,
-            self.docker_root
+            self.dir
         )
     }
 }
