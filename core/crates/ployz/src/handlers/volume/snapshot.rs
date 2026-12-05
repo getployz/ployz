@@ -1,10 +1,7 @@
 use clap::{ArgMatches, Command};
 use ployz_core::{
     MachineId, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{
-        ListSnapshotsRequest, RollbackVolumeRequest, SnapshotAsk, SnapshotKind,
-        SnapshotVolumeRequest,
-    },
+    baton::{ListSnapshotsRequest, SnapshotAsk, SnapshotKind, SnapshotVolumeRequest},
     op,
 };
 use ployz_store::VolumeQuery;
@@ -29,9 +26,11 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn rollback_command(command: Command) -> Command {
-    store::scoped(command.about(
-        "Put a Volume back to one of its snapshots; its data now goes to the Server's Trash",
-    ))
+    store::scoped(
+        command.about(
+            "Restore a Volume to one of its snapshots as a new Volume, mounted in its place",
+        ),
+    )
     .arg(positional("volume", true).help("Volume name"))
     .arg(
         value("to", None)
@@ -202,7 +201,7 @@ pub(in crate::handlers) fn rollback(
     if !matches.get_flag("yes") {
         crate::ui::confirm(
             &format!(
-                "Put {volume} on {server} back to {snapshot}? Its data now goes to {server}'s Trash."
+                "Restore {volume} on {server} to {snapshot} as a new volume, and mount it in its place? {volume} stays, not in use."
             ),
             |why| {
                 Error::coded(
@@ -214,30 +213,163 @@ pub(in crate::handlers) fn rollback(
             "Nothing changed.",
         )?;
     }
-    let rolled = runtime.block_on(async {
-        writer
+    let signer = device_signer(root)?;
+    let store = store::store(root)?;
+    let environment = store::environment(matches)?;
+    let restored = runtime.block_on(async {
+        let listed = writer
             .client
-            .call_shared::<op::RollbackVolume>(
-                RollbackVolumeRequest {
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
                     name: docker.clone(),
-                    snapshot: snapshot.clone(),
                 },
                 Call::once()
                     .to(&MachineTarget::from(&writer.id))
                     .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
             )
             .await
-            .map_err(crate::connect::rpc_error)
+            .map_err(crate::connect::rpc_error)?;
+        let point = listed
+            .snapshots
+            .into_iter()
+            .find(|listed| listed.snapshot == snapshot)
+            .ok_or_else(|| {
+                Error::not_found(format!(
+                    "{volume} has no snapshot {snapshot} on {server}. See them with ployz volume snapshots {volume}."
+                ))
+            })?;
+        let details = writer
+            .client
+            .call_shared::<op::Inspect>(
+                ployz_core::InspectRequest::default(),
+                Call::once().to(&MachineTarget::from(&writer.id)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        let cluster = details
+            .sealing
+            .and_then(ployz_core::Sealing::held_key)
+            .ok_or_else(|| {
+                Error::coded(
+                    RpcErrorCode::Unavailable,
+                    format!("{server} holds no Cluster key yet, so it can't restore {volume}."),
+                )
+            })?;
+        let at = u64::try_from(point.created_unix_seconds).unwrap_or(0);
+        let staged = store.write(&ployz_store::RestoreVolume {
+            id: ployz_store::VolumeId::parse(store::mint())?,
+            environment: environment.clone(),
+            volume: volume.clone(),
+            at,
+            name: None,
+            keep_as_new: false,
+        })?;
+        let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
+        writer
+            .client
+            .call_shared::<op::SeedCopy>(
+                ployz_core::SeedCopyRequest {
+                    seed: ployz_core::SeedVolumeRequest {
+                        name: staged.source.clone(),
+                        into: staged.into.clone(),
+                        guid: point.guid,
+                        r#gen: None,
+                    },
+                    step: step.clone(),
+                },
+                Call::once()
+                    .to(&MachineTarget::from(&writer.id))
+                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        store.write(&ployz_store::RecordRestore { environment, step })?;
+        Ok::<_, Error>(staged.volume.name)
     })?;
     out.reply(
-        &json!({ "volume": volume, "server": server, "snapshot": rolled.snapshot, "trash": rolled.trash }),
+        &json!({ "volume": volume, "server": server, "snapshot": snapshot, "restored": restored }),
         || {
-            crate::ui::stream(match rolled.trash {
-                Some(id) => format!(
-                    "Put {volume} back to {snapshot} on {server}. Its data from before is in {server}'s Trash as {id}."
-                ),
-                None => format!("Put {volume} back to {snapshot} on {server}."),
-            });
+            crate::ui::stream(format!(
+                "Restored {volume} to {snapshot} on {server} as new volume {restored}, mounted in its place. {volume} stays, not in use."
+            ));
+            crate::ui::note("Deploy to start on the restored data.");
         },
     )
+}
+
+/// This CLI's Device signer, which signs a restore's step.
+fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Error> {
+    let key = crate::device::key::path(&crate::handlers::config_path(root)?);
+    match crate::device::key::load(&key)? {
+        Some(secret) => Ok(ployz_core::authority::Signer::from_seed(&secret)),
+        None => Err(Error::coded(
+            RpcErrorCode::Unauthenticated,
+            "This CLI has no device key, so it can't sign a restore. Run ployz login \
+             and approve this computer with your passkey.",
+        )),
+    }
+}
+
+/// The Restore step for `staged`, of the point `guid` taken at `at` on `machine`, as step
+/// 0 of a bundle this CLI's Device signed.
+fn restore_step(
+    signer: &ployz_core::authority::Signer,
+    cluster: ployz_core::SealingPublicKey,
+    staged: &ployz_store::RestoreStaged,
+    (machine, guid, at): (MachineId, ployz_core::SnapshotGuid, u64),
+) -> Result<ployz_core::authority::Signed<ployz_core::authority::CopyStep>, Error> {
+    use ployz_core::authority::{
+        CopyStep, ProposalApproval, ProposalRef, ProposalStep, Signed, SignerKey, StepDigest,
+        StepKind, Timestamp,
+    };
+    let now = Timestamp::now();
+    let mut nonce = [0u8; 16];
+    getrandom::fill(&mut nonce).map_err(Error::command)?;
+    let operation = ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+        .map_err(Error::command)?;
+    let signer_key = SignerKey::Device(signer.public().into());
+    let source = staged.source.clone();
+    let body = CopyStep {
+        cluster,
+        namespace: staged.namespace.clone(),
+        proposal: ProposalRef {
+            operation,
+            index: 0,
+        },
+        signer: signer_key,
+        machine,
+        origin: match &staged.source_birth {
+            Some(birth) => ployz_core::VolumeOrigin::of(birth).map_err(Error::command)?,
+            None => ployz_core::VolumeOrigin::legacy(&source),
+        },
+        source,
+        point: guid,
+        taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
+        into: staged.into.clone(),
+        birth: ployz_core::VolumeBirth {
+            namespace: staged.namespace.clone(),
+            name: staged.volume.name.to_string(),
+            made_at: now,
+            nonce: ployz_core::BirthNonce::from_bytes(nonce),
+        },
+    };
+    let unsigned = Signed::unsigned(&body).map_err(Error::command)?;
+    let bundle = Signed::sign(
+        &ProposalApproval {
+            cluster,
+            environment: staged.namespace.clone(),
+            operation,
+            steps: vec![ProposalStep {
+                index: 0,
+                kind: StepKind::Copy,
+                digest: StepDigest::of(&unsigned.body),
+            }],
+            issued_at: now,
+            expires_at: now.plus(10 * 60 * 1000),
+            signer: signer_key,
+        },
+        signer,
+    )
+    .map_err(Error::command)?;
+    Signed::proposed(&body, bundle).map_err(Error::command)
 }

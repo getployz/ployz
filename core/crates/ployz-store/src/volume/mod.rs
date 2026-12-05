@@ -228,6 +228,209 @@ pub(crate) fn stage_move(
     })
 }
 
+/// Stage a restore of `volume`'s point taken at `at` into a new Volume, made on the Server
+/// that holds `volume` by a clone, and mounted where `volume` was unless `keep_as_new`.
+/// `volume` stays, Not in use. The restore runs once its Restore step lands; a Deploy
+/// naming the new Volume before then is refused.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreVolume {
+    /// The new Volume's ID, also its lineage.
+    pub id: VolumeId,
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    pub volume: VolumeName,
+    /// When the point was taken, in Unix seconds, as the snapshot list shows it.
+    #[ts(type = "number")]
+    pub at: u64,
+    /// The new Volume's name; the old name with `-restored` when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub name: Option<VolumeName>,
+    /// Leave every mount on `volume`.
+    #[serde(default)]
+    #[ts(as = "Option<bool>", optional)]
+    pub keep_as_new: bool,
+}
+
+/// A staged restore, with what its Restore step names.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreStaged {
+    pub volume: VolumeSummary,
+    pub environment: EnvironmentSummary,
+    pub staged: Vec<SettingPath>,
+    pub namespace: ployz_core::Namespace,
+    /// The restored Volume's physical name.
+    #[ts(type = "string")]
+    pub source: ployz_core::DockerVolumeName,
+    /// The birth the restored Volume's points carry; none for data from before births.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_birth: Option<ployz_core::VolumeBirth>,
+    /// The new Volume's physical name.
+    #[ts(type = "string")]
+    pub into: ployz_core::DockerVolumeName,
+}
+
+pub(crate) fn stage_restore(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    restore: &RestoreVolume,
+    trusted: &Trusted,
+) -> Result<RestoreStaged, RpcError> {
+    let environment = scope::lock(tx, who, &restore.environment)?;
+    let old = environment.volume(&restore.volume)?.clone();
+    if old.shared_writes {
+        return Err(error::invalid(
+            format!(
+                "{} lets more than one container write it, so it can't be restored into a new volume.",
+                restore.volume
+            ),
+            json!({ "volume": restore.volume }),
+        ));
+    }
+    let mounted = environment
+        .working
+        .services
+        .iter()
+        .flat_map(|service| {
+            service
+                .volume_attachments
+                .iter()
+                .filter(|mount| mount.volume_resource_id == old.resource_id)
+                .map(|mount| (service.slug.clone(), mount.mount_path.clone()))
+        })
+        .collect::<Vec<_>>();
+    let name = match &restore.name {
+        Some(name) => name.clone(),
+        None => {
+            let taken = |name: &str| {
+                environment
+                    .working
+                    .volumes
+                    .iter()
+                    .any(|volume| volume.name == name)
+            };
+            let free = (1..)
+                .map(|n| match n {
+                    1 => format!("{}-restored", old.name),
+                    n => format!("{}-restored-{n}", old.name),
+                })
+                .find(|name| !taken(name))
+                .expect("some name is free");
+            VolumeName::parse(free)?
+        }
+    };
+    let summary = environment.summary.clone();
+    drop(environment);
+    let namespace = crate::deployment::namespace(tx, who, &summary)?;
+    let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
+    let created = create_volume(
+        tx,
+        who,
+        &CreateVolume {
+            id: restore.id.clone(),
+            environment: restore.environment.clone(),
+            name: name.clone(),
+            storage: old.storage,
+            mounts: Vec::new(),
+            shared_writes: false,
+            storage_locked: true,
+            restored_from: Some(RestoredFrom {
+                volume: old.resource_id.clone(),
+                at: restore.at,
+                moved: None,
+            }),
+        },
+        trusted,
+    )?;
+    let mut staged = created.staged;
+    let mut environment = created.environment;
+    if !restore.keep_as_new && !mounted.is_empty() {
+        let old_name = VolumeName::parse(old.name.clone())?;
+        let mut changes = Vec::new();
+        for (service, path) in &mounted {
+            let mount =
+                |volume: &VolumeName| SettingPath::parse(&format!("{service}.mounts.{volume}"));
+            changes.push(crate::settings::edit::Change::Unset {
+                path: mount(&old_name)?,
+            });
+            changes.push(crate::settings::edit::Change::Set {
+                path: mount(&name)?,
+                value: json!(path),
+            });
+        }
+        let edited = crate::settings::edit::edit(
+            tx,
+            who,
+            &crate::settings::edit::Edit {
+                environment: restore.environment.clone(),
+                expect: None,
+                changes,
+            },
+            trusted,
+        )?;
+        staged.extend(edited.staged);
+        environment = edited.environment;
+    }
+    Ok(RestoreStaged {
+        into: namespace.volume_name(&birth::declared(restore.id.as_str())?),
+        source: namespace.volume_name(&birth::declared(&old.resource_id)?),
+        volume: created.volume,
+        environment,
+        staged,
+        namespace,
+        source_birth,
+    })
+}
+
+/// Record a staged restore's Restore step once it landed on its Server, so a Deploy can
+/// mount the new Volume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RecordRestore {
+    #[serde(default)]
+    pub environment: EnvironmentRef,
+    #[ts(as = "ployz_core::authority::Signed<ployz_core::authority::CopyStep>")]
+    pub step: ployz_core::authority::Signed<ployz_core::authority::CopyStep>,
+}
+
+pub(crate) fn record_restore(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    record: &RecordRestore,
+    _trusted: &Trusted,
+) -> Result<VolumeStaged, RpcError> {
+    let environment = scope::lock(tx, who, &record.environment)?;
+    let step = ployz_core::authority::copy::open_listed(&record.step).map_err(|refusal| {
+        error::invalid(
+            format!("The restore isn't a step of the approval it rides in: {refusal}."),
+            json!({}),
+        )
+    })?;
+    let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
+    birth::record_copies(
+        tx,
+        (&environment.summary.id, &namespace),
+        &environment.working,
+        std::slice::from_ref(&step),
+    )?;
+    let node = environment
+        .working
+        .volumes
+        .iter()
+        .find(|volume| {
+            birth::declared(&volume.resource_id)
+                .is_ok_and(|declared| namespace.volume_name(&declared) == step.into)
+        })
+        .ok_or_else(|| error::not_found("The restored volume is gone.", json!({})))?;
+    Ok(VolumeStaged {
+        volume: summary(node)?,
+        environment: environment.summary.clone(),
+        staged: Vec::new(),
+    })
+}
+
 /// One Service mounting a Volume at a path.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
@@ -482,6 +685,52 @@ pub(crate) fn check_admitted(
     intent: &SavedEnvironmentIntent,
 ) -> Result<(), RpcError> {
     check_storage(tx, environment, &intent.volumes, StorageRule::Replay)
+}
+
+/// Refuse a run while a Volume one of the Services it ships mounts waits on its
+/// restore: a restore made it, nothing holds its data yet, and no Copy recorded its birth.
+pub(crate) fn check_restored(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &SavedEnvironmentIntent,
+    ships: impl Fn(&str) -> bool,
+) -> Result<(), RpcError> {
+    let waiting = intent
+        .volumes
+        .iter()
+        .filter(|volume| {
+            volume
+                .restored_from
+                .as_ref()
+                .is_some_and(|from| from.moved.is_none())
+        })
+        .filter(|volume| {
+            intent.services.iter().any(|service| {
+                ships(&service.lineage_id)
+                    && service
+                        .volume_attachments
+                        .iter()
+                        .any(|mount| mount.volume_resource_id == volume.resource_id)
+            })
+        })
+        .collect::<Vec<_>>();
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let born = birth::born(tx, environment)?;
+    let deployed = crate::deployment::deployed_volumes(tx, environment, intent)?;
+    match waiting.into_iter().find(|volume| {
+        !born.contains_key(&volume.resource_id) && !deployed.contains(&volume.resource_id)
+    }) {
+        Some(volume) => Err(error::conflict(
+            format!(
+                "{} hasn't been restored yet. Restore it again, or discard it.",
+                volume.name
+            ),
+            json!({ "volume": volume.name }),
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Fix the storage of each Volume of `intent` that the Deploy Preview a run is about to

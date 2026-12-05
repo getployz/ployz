@@ -31,8 +31,9 @@ pub use crate::settings::edit::{
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
-    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, Mount, RemoveVolume, RenameVolume,
-    SetVolumeSharedWrites, SetVolumeStorage, StageMove, VolumeStaged, VolumeSummary,
+    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, Mount, RecordRestore, RemoveVolume, RenameVolume,
+    RestoreStaged, RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove, VolumeStaged,
+    VolumeSummary,
 };
 
 use crate::error;
@@ -148,6 +149,8 @@ in_environment!(
     crate::CreateGitService,
     CreateVolume,
     StageMove,
+    RestoreVolume,
+    RecordRestore,
     CreateConfig,
     PutConfigFile,
     RemoveConfigFile,
@@ -371,6 +374,18 @@ commands! {
         needs ChangesStage
         agent none "A move is staged from the CLI or the dashboard."
         => crate::volume::stage_move(tx, who, c, trusted);
+    /// Stage a restore of a Volume's point into a new Volume on the Server that holds it,
+    /// mounted where the old one was unless kept as new.
+    RestoreVolume(RestoreVolume) -> Restored(RestoreStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ChangesStage
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_restore(tx, who, c, trusted);
+    /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.
+    RecordRestore(RecordRestore) -> Volume(VolumeStaged)
+        needs ChangesStage
+        agent none "A restore is recorded by the client that sent its step."
+        => crate::volume::record_restore(tx, who, c, trusted);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
@@ -627,6 +642,8 @@ batch_commands! {
     CreateVolume(CreateVolume);
     /// See [`Command::StageMove`].
     StageMove(StageMove);
+    /// See [`Command::RestoreVolume`].
+    RestoreVolume(RestoreVolume);
     /// See [`Command::CreateConfig`].
     CreateConfig(CreateConfig);
     /// See [`Command::PutConfigFile`].
@@ -719,6 +736,8 @@ written! {
     ServiceRemoved(ServiceStaged),
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
+    /// A restore was staged, with what its Restore step names.
+    Restored(RestoreStaged),
     /// A Volume was removed from Working State.
     VolumeRemoved(VolumeStaged),
     VolumeRenamed(VolumeStaged),
@@ -828,6 +847,7 @@ touched! {
     EnvironmentCreated => |it| [Touched::Config(&it.environment.id)];
     ServiceStaged => |it| [Touched::Config(&it.environment.id)];
     VolumeStaged => |it| [Touched::Config(&it.environment.id)];
+    RestoreStaged => |it| [Touched::Config(&it.environment.id)];
     ConfigStaged => |it| [Touched::Config(&it.environment.id)];
     Edited => |it| [Touched::Config(&it.environment.id)];
     Published => |it| [Touched::Config(&it.environment.id)];

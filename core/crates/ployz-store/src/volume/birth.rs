@@ -230,7 +230,7 @@ fn insert(
 }
 
 /// The name a Volume's specs declare it under.
-fn declared(resource_id: &str) -> Result<DockerVolumeName, RpcError> {
+pub(crate) fn declared(resource_id: &str) -> Result<DockerVolumeName, RpcError> {
     DockerVolumeName::for_resource(resource_id).map_err(|_| error::corrupt("Volume"))
 }
 
