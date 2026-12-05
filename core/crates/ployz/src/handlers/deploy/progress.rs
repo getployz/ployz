@@ -891,6 +891,15 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
     let mut bad_image = false;
     let mut primary_seen = false;
     let mut full = std::collections::BTreeSet::new();
+    let disk_full_anywhere = (view.nodes.iter()).flat_map(|node| &node.rows).any(|row| {
+        matches!(
+            row.state,
+            RowState::Failed {
+                step: Some(FailedAt::DiskFull),
+                ..
+            }
+        )
+    });
     for node in &view.nodes {
         let DeployedNode::Service { name, .. } = &node.node else {
             continue;
@@ -947,7 +956,7 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
                     | FailedAt::Remove,
                 ) => logs = true,
                 // A pull whose answer was lost may have worked: nothing says the image is bad.
-                Some(FailedAt::Pull) => pulled |= !unanswered,
+                Some(FailedAt::Pull) => pulled |= !unanswered && !disk_full_anywhere,
                 Some(FailedAt::Build) => build_failed = true,
                 Some(FailedAt::DiskFull) => {
                     full.insert(row.server.clone());
@@ -2220,6 +2229,34 @@ mod tests {
                 "next: ployz server show edge",
                 "retry: ployz deploy --project shop --env production",
             ]
+        );
+    }
+
+    #[test]
+    fn a_full_disk_beside_a_failed_pull_still_says_to_free_space_never_to_undo() {
+        let mut view = view();
+        for row in failed_rows(&mut view) {
+            *row = Some(FailedAt::Pull);
+        }
+        if let Some(row) = failed_rows(&mut view).next() {
+            *row = Some(FailedAt::DiskFull);
+        }
+        let hints = hints(&failure(&view, Again::Services(&[]), command));
+        assert!(
+            hints
+                .iter()
+                .all(|hint| !hint.contains("undo") && !hint.contains(".image")),
+            "{hints:?}"
+        );
+        assert!(
+            hints
+                .iter()
+                .any(|hint| hint.starts_with("next: ployz server show")),
+            "{hints:?}"
+        );
+        assert!(
+            hints.iter().any(|hint| hint.starts_with("retry:")),
+            "{hints:?}"
         );
     }
 

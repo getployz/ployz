@@ -7894,11 +7894,11 @@ fn a_machine_database_out_of_room_answers_as_the_full_disk() {
     let disk = answered
         .disk_full()
         .expect("the answer names the full disk");
-    assert_eq!(
-        disk.dir,
+    assert!(
         ployz_core::MachineLayout::production()
             .data_dir()
-            .display()
-            .to_string()
+            .starts_with(&disk.dir),
+        "{}",
+        disk.dir
     );
 }

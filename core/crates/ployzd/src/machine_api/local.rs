@@ -1287,7 +1287,8 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
 }
 
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
-    if let LocalMachineError::Docker(
+    if let LocalMachineError::Departing { .. }
+    | LocalMachineError::Docker(
         crate::docker::Error::DiskFull { .. }
         | crate::docker::Error::ImagePull(_)
         | crate::docker::Error::PeerPull(_),
@@ -1298,11 +1299,10 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
     let (dir, free_bytes) = full_dirs(error)?
         .into_iter()
         .filter_map(|dir| {
-            let free_bytes = dir
-                .ancestors()
-                .find_map(|on| crate::host_capacity::filesystem_space(on).ok())?
-                .1;
-            Some((dir, free_bytes))
+            dir.ancestors().find_map(|on| {
+                let (_, free_bytes) = crate::host_capacity::filesystem_space(on).ok()?;
+                Some((on.to_path_buf(), free_bytes))
+            })
         })
         .min_by_key(|(_, free_bytes)| *free_bytes)?;
     Some(

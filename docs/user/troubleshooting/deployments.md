@@ -742,10 +742,12 @@ server's DNS can't resolve it.
 **Failed at full disk**, with `Server machine-3's disk is full: 48 MB free under /var/lib/containerd. Free space there, then deploy again`
 
 The named server ran out of disk space during the deploy: while it downloaded an image, created a
-container, or wrote Ployz's own records under `/var/lib/ployz`. Each service with work on that
-server keeps running its current version on every server, including the servers with room.
+container, or wrote Ployz's own records under `/var/lib/ployz`. A service that failed before it
+switched keeps running its current version on every server, including the servers with room.
 The cause line under it is the error that ran out of room. The deploy suggests
-`ployz server show machine-3`, which shows the server's free space, then a retry.
+`ployz server show machine-3`, then a retry. `server show` reports free space under Docker's
+root directory; when the named directory is on another disk, check that disk on the server, for
+example with `df -h /var/lib/containerd`.
 
 The directory is the one on the full disk. Docker keeps images under `/var/lib/containerd`,
 everything else under `/var/lib/docker`, and Ployz keeps its records under `/var/lib/ployz`. These
