@@ -206,6 +206,8 @@ pub struct RolledBack {
     pub trash: Option<ployz_core::TrashId>,
 }
 
+/// The snapshot a take named, and the Volume's newest after it: a kept point nothing was
+/// written since, else its newest snapshot.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct TakenSnapshot {
     pub taken: Option<SnapshotGuid>,
