@@ -3234,7 +3234,7 @@
       "title": "Restore a Volume from a Server's copy"
     },
     {
-      "description": "Remove an Environment right away. Its Services come off the Servers, then it waits in Trash, where a person can restore it, until it is deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,
@@ -3290,7 +3290,7 @@
       "title": "Remove an Environment"
     },
     {
-      "description": "Remove a Project right away. Its Services come off the Servers, then it waits in Trash, where a person can restore it, until it is deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,

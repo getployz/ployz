@@ -320,7 +320,7 @@ tool_input! {
 impl Tool for EnvironmentRemove {
     const NAME: &'static str = "environment_remove";
     const TITLE: &'static str = "Remove an Environment";
-    const DESCRIPTION: &'static str = "Remove an Environment right away. Its Services come off the Servers, then it waits in Trash, where a person can restore it, until it is deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Environment has the name and the same call is refused.
@@ -384,7 +384,7 @@ tool_input! {
 impl Tool for ProjectRemove {
     const NAME: &'static str = "project_remove";
     const TITLE: &'static str = "Remove a Project";
-    const DESCRIPTION: &'static str = "Remove a Project right away. Its Services come off the Servers, then it waits in Trash, where a person can restore it, until it is deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Project has the name and the same call is refused.

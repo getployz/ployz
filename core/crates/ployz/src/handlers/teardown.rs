@@ -9,8 +9,8 @@ use ployz_agent_tools::{Accept, Confirmation};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentView, DestructiveEffect, DestructiveKind,
     EnvironmentName, EnvironmentRef, EnvironmentSummary, EnvironmentsQuery, Left, ProjectName,
-    ProjectsQuery, Removal, Remove, RemovedQuery, Residual, ServicesQuery, VolumeName, VolumesQuery,
-    Waiting,
+    ProjectsQuery, Removal, Remove, RemovedQuery, Residual, ServicesQuery, VolumeName,
+    VolumesQuery, Waiting,
 };
 use serde_json::json;
 
