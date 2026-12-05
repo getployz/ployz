@@ -156,6 +156,8 @@ async fn connect(machine: &Enforcing, caller: Caller) -> (Channel, Option<Server
     if !caller.local_socket {
         let channel = tonic::transport::Endpoint::from_shared(machine.address.clone())
             .unwrap()
+            .user_agent(ployz_core::CLIENT_USER_AGENT)
+            .unwrap()
             .connect()
             .await
             .unwrap();

@@ -22,7 +22,8 @@ use ployz_core::{
     SCOPED_KEYS_CAPABILITY, SealingPublicKey, ServiceName,
 };
 use ployz_store::{
-    EnvironmentRef, NodeChange, Parent, ParentQuery, PlanView, PostedVersion, TagPin,
+    EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, PlanView, PostedVersion,
+    SettingPath, TagPin,
 };
 use serde_json::{Value, json};
 
@@ -151,6 +152,27 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
     ))
 }
 
+pub(in crate::handlers) fn refuse_over_cluster(matches: &ArgMatches) -> Result<(), Error> {
+    if !route::names_cluster(matches) || crate::agent_login::acting() || key(matches)?.is_none() {
+        return Ok(());
+    }
+    let store = crate::cloud::login::CredentialStore::beside(&super::super::config_path(matches)?);
+    let named = crate::cloud::account::named_cloud(
+        &store,
+        true,
+        crate::cloud::origin::CloudOrigin::named_by_env(),
+    )?;
+    match named {
+        Some(_) => Ok(()),
+        None => Err(Error::coded(
+            RpcErrorCode::InvalidArgument,
+            "A CI key deploys only through Ployz Cloud, and none is set for --connect or \
+             --context. Set PLOYZ_CLOUD_URL, or run it again without them. Nothing signed or \
+             deployed.",
+        )),
+    }
+}
+
 /// Check every Server can admit a CI or agent key's edit, as Cloud's list of them says.
 /// Cloud can only make this refuse: a Server it says can, and can't, refuses the edit
 /// itself. One Cloud saw without capabilities is named and signed past, as
@@ -164,8 +186,16 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
     let Some(credential) = route::cloud_runs(&runtime, matches)? else {
         return Err(Error::coded(
             RpcErrorCode::InvalidArgument,
-            "A CI or agent key deploys through Ployz Cloud. Set PLOYZ_KEY or sign in. \
-             Nothing signed or deployed.",
+            match route::names_cluster(matches) {
+                true => {
+                    "A CI or agent key signs only through Ployz Cloud, not over --connect or \
+                     --context. Run it again without them. Nothing signed or deployed."
+                }
+                false => {
+                    "A CI or agent key deploys only through Ployz Cloud, and this computer \
+                     reaches none. Nothing signed or deployed."
+                }
+            },
         ));
     };
     let answer = super::super::cloud_read::servers(&credential)?;
@@ -199,8 +229,9 @@ pub(in crate::handlers) fn sign(
     edits: &[ImageEdit],
     signing: &DeviceSigning,
 ) -> Result<DeviceApproval, Error> {
-    pending(&plan.changes, edits).map_err(|refused| refused.error(matches, store.again()))?;
-    moves(&plan.regions).map_err(|refused| refused.error(matches, store.again()))?;
+    let refuse = |refused: Refused| refused.error(matches, store.again(), Some(&plan.environment));
+    pending(&plan.changes, edits).map_err(refuse)?;
+    moves(&plan.regions).map_err(refuse)?;
     let named = plan.target.map(|target| {
         target
             .into_iter()
@@ -219,8 +250,7 @@ pub(in crate::handlers) fn sign(
                 .services
         }
     };
-    let children = children((&plan.namespace, &target), &parents, edits)
-        .map_err(|refused| refused.error(matches, store.again()))?;
+    let children = children((&plan.namespace, &target), &parents, edits).map_err(refuse)?;
     let shown: Vec<RequestedServiceSpec> =
         children.iter().map(|child| child.planned.clone()).collect();
     let pins: BTreeMap<ServiceName, String> = children
@@ -303,14 +333,13 @@ pub(super) enum Refused {
     /// `--image` names a Service the deploy doesn't ship.
     NotShipped(ServiceName),
     /// The deploy ships a staged image for a Service `--image` doesn't name.
-    Unnamed { service: ServiceName, image: String },
-    /// The deploy ships another staged change: to `node`, a Service's name, `volumes.NAME`
-    /// or `configs.NAME`, at `field` when a Setting changed, and `service` when the node
-    /// is one.
+    Unnamed {
+        service: ServiceName,
+        image: String,
+    },
     Pending {
         node: String,
         field: Option<String>,
-        service: Option<ServiceName>,
     },
     /// No Deployment ran a version of it a person approved; `deployed` when it runs one
     /// nobody signed.
@@ -328,7 +357,10 @@ pub(super) enum Refused {
         planned: String,
     },
     /// Cloud's plan of it differs from the parent with the edit at `field`.
-    Differs { service: ServiceName, field: String },
+    Differs {
+        service: ServiceName,
+        field: String,
+    },
 }
 
 /// Refuse a deploy that ships any staged change beyond the images `edits` names, as
@@ -357,7 +389,6 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
         let pending = |field: Option<&str>| Refused::Pending {
             node: node.clone(),
             field: field.map(str::to_owned),
-            service: service.clone(),
         };
         if change.lifecycle != ReviewLifecycleKind::Update {
             return Err(pending(None));
@@ -373,7 +404,7 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
             return Err(pending(None));
         };
         if !named {
-            return Err(match service.clone() {
+            return Err(match service {
                 Some(service) => Refused::Unnamed {
                     service,
                     image: staged
@@ -405,15 +436,11 @@ fn image_only(before: &Value, after: &Value) -> bool {
 /// Refuse a deploy that moves any Service to a staged region, as `regions` lists the
 /// Services it moves. A move is a staged change no silent signer reviewed, so it waits
 /// for a person, like any other.
-///
-/// # Errors
-/// Returns [`Refused::Pending`] at `region` for the first Service the deploy moves.
 pub(super) fn moves(regions: &BTreeMap<ServiceName, Option<Region>>) -> Result<(), Refused> {
     match regions.keys().next() {
         Some(service) => Err(Refused::Pending {
             node: service.to_string(),
-            field: Some("region".to_owned()),
-            service: Some(service.clone()),
+            field: Some("@environment.region".to_owned()),
         }),
         None => Ok(()),
     }
@@ -533,8 +560,14 @@ fn first_difference(left: &Value, right: &Value) -> Option<String> {
 }
 
 impl Refused {
-    /// The refusal, with `again`, this deploy's command line, to name what it lacks.
-    pub(super) fn error(self, matches: &ArgMatches, again: Rerun) -> Error {
+    /// The refusal, with `again`, this deploy's command line, to name what it lacks, in
+    /// `environment`, the one it deploys.
+    pub(super) fn error(
+        self,
+        matches: &ArgMatches,
+        again: Rerun,
+        environment: Option<&EnvironmentSummary>,
+    ) -> Error {
         let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
                 matches,
@@ -559,28 +592,37 @@ impl Refused {
                 json!({ "service": service, "image": image }),
             )
             .hint(again.add("image", &format!("{service}={image}"))),
-            Self::Pending {
-                node,
-                field,
-                service,
-            } => {
+            Self::Pending { node, field } => {
                 let at = field
                     .as_deref()
                     .map(|field| format!(" at {field}"))
                     .unwrap_or_default();
-                let deploy: Vec<&str> = std::iter::once("deploy")
-                    .chain(service.as_ref().map(ServiceName::as_str))
-                    .collect();
+                let setting = field
+                    .as_deref()
+                    .filter(|field| SettingPath::parse(field).is_ok());
+                let path = setting.unwrap_or(&node);
+                let discarded = match setting {
+                    Some(_) => "discard it".to_owned(),
+                    None => format!("discard every staged change to {node}"),
+                };
+                let discard = match environment {
+                    Some(environment) => super::super::store::next_in(
+                        &environment.project,
+                        &environment.name,
+                        &["discard", path],
+                    ),
+                    None => super::super::store::next(matches, &["discard", path]),
+                };
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,
                     format!(
-                        "{node} has a staged change{at} that no person approved. CI and agent \
-                         keys ship only the images --image names. Deploy it on a Device. \
+                        "{node} has a staged change{at}. CI and agent keys ship only the \
+                         images --image names, so deploy it from a Device or {discarded} first. \
                          Nothing signed or deployed."
                     ),
                     json!({ "node": node, "field": field }),
                 )
-                .hint(Hint::Next(super::super::store::next(matches, &deploy)))
+                .hint(Hint::Next(discard))
             }
             Self::NoParent {
                 service,

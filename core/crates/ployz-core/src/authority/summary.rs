@@ -121,22 +121,41 @@ pub enum VariableChange {
 
 impl ChangeSummary {
     #[must_use]
+    pub fn is_unchanged(&self) -> bool {
+        self.base == SummaryBase::Update && self.changes == [NO_CHANGES] && self.host.is_empty()
+    }
+
+    #[must_use]
     pub fn of(
         spec: &RequestedServiceSpec,
-        (pinned_tag, source): (Option<&str>, Option<&ReviewedSource>),
+        sourced: (Option<&str>, Option<&ReviewedSource>),
         mounted: &MountLines,
         before: Option<&Before>,
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
-        let prior = match before {
-            Some(Before::Approved(approved)) => Some(approved.spec()),
-            _ => None,
-        };
-        let base = match (before, prior) {
-            (_, Some(_)) => SummaryBase::Update,
-            (Some(Before::New), _) => SummaryBase::New,
-            _ => SummaryBase::Unknown,
-        };
+        let against = |prior, base| Self::against(spec, sourced, mounted, (prior, base), names);
+        match before {
+            Some(Before::Approved(approved)) => against(Some(approved.spec()), SummaryBase::Update),
+            Some(Before::New) => against(None, SummaryBase::New),
+            Some(Before::Claimed(_, claimed)) => {
+                let mut changes = against(Some(claimed), SummaryBase::Update).changes;
+                changes.push("against an unchecked version".to_owned());
+                Self {
+                    changes,
+                    ..against(None, SummaryBase::Unknown)
+                }
+            }
+            Some(Before::Unknown(_)) | None => against(None, SummaryBase::Unknown),
+        }
+    }
+
+    fn against(
+        spec: &RequestedServiceSpec,
+        (pinned_tag, source): (Option<&str>, Option<&ReviewedSource>),
+        mounted: &MountLines,
+        (prior, base): (Option<&RequestedServiceSpec>, SummaryBase),
+        names: &BTreeMap<Uuid, ServiceName>,
+    ) -> Self {
         let (image, mut imaged) = image_view(
             &spec.container.image,
             pinned_tag,
@@ -487,6 +506,8 @@ fn duration(millis: u64) -> String {
     }
 }
 
+const NO_CHANGES: &str = "No setting changes";
+
 fn changes(
     image: Option<String>,
     variables: &[VariableView],
@@ -534,7 +555,7 @@ fn changes(
         many => changes.push(format!("{many} other settings changed")),
     }
     if changes.is_empty() {
-        changes.push("No setting changes".to_owned());
+        changes.push(NO_CHANGES.to_owned());
     }
     changes
 }

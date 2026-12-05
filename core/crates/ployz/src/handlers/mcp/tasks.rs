@@ -7,10 +7,9 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_agent_tools::followed::{self, Followed};
-use ployz_agent_tools::{HeldOn, Standing, ToolResult, Write};
+use ployz_agent_tools::{HeldOn, Reread, Standing, ToolResult, Write};
 use ployz_core::RpcErrorCode;
 use ployz_store::{Admit, Cancel, Command, DeploymentId, DeploymentQuery, Trusted};
-use reqwest::Method;
 use rmcp::model::{
     CallToolResult, ClientCapabilities, CreateTaskResult, DetailedTask, ElicitRequest,
     ElicitRequestParams, ElicitResult, ElicitationAction, GetTaskResult, InputRequest,
@@ -18,12 +17,11 @@ use rmcp::model::{
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
-use serde::Deserialize;
 use tokio::time::Instant;
 use uuid::Uuid;
 
+use super::proposal::{self, Proposal};
 use super::{APPROVE, Backend, Cloud, Error, approve, rendered};
-use crate::cloud;
 use crate::cloud::account::StoreCallError;
 
 const POLL_INTERVAL_MS: u64 = 2000;
@@ -122,32 +120,6 @@ fn opens_pages(capabilities: Option<ClientCapabilities>) -> bool {
     capabilities
         .and_then(|capabilities| capabilities.elicitation)
         .is_some_and(|elicitation| elicitation.url.is_some())
-}
-
-#[derive(Deserialize)]
-struct Asked {
-    proposal: Proposal,
-}
-
-#[derive(Deserialize)]
-struct Proposal {
-    status: String,
-    reason: Option<String>,
-    deployment_id: Option<DeploymentId>,
-    url: String,
-}
-
-impl Proposal {
-    fn standing(&self) -> Option<Standing> {
-        match self.status.as_str() {
-            "presented" => Some(Standing::Presented),
-            "approved" => Some(Standing::Approved),
-            "denied" => Some(Standing::Denied {
-                reason: self.reason.clone(),
-            }),
-            _ => None,
-        }
-    }
 }
 
 struct Times {
@@ -350,14 +322,17 @@ async fn followed_held(
     proposal: &Proposal,
     opens_page: bool,
 ) -> Result<(Times, TaskPayload, Option<String>), McpError> {
-    let standing = proposal.standing();
-    let answered = |standing: Option<&Standing>| {
-        let result = rendered(ToolResult::held_at(
-            &id.to_string(),
-            &proposal.url,
-            standing,
-        ));
+    let answered = |reread| {
+        let result = rendered(ToolResult::held_at(&id.to_string(), &proposal.url, reread));
         (Times::since(held.created), completed(result), None)
+    };
+    let decided = || {
+        let shown = proposal::shown(&id.to_string(), proposal, None);
+        (
+            Times::since(held.created),
+            completed(CallToolResult::structured(shown.value)),
+            None,
+        )
     };
     let waiting = || {
         (
@@ -366,8 +341,8 @@ async fn followed_held(
             Some(waiting_at(&proposal.url)),
         )
     };
-    Ok(match (&standing, held.answer, opens_page) {
-        (_, Some(Answer::Declined), _) => answered(Some(&Standing::Presented)),
+    Ok(match (&proposal.standing(), held.answer, opens_page) {
+        (_, Some(Answer::Declined), _) => answered(Reread::Waiting),
         (Some(Standing::Presented), None, true) => {
             let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
                 meta: None,
@@ -400,9 +375,10 @@ async fn followed_held(
                     Some("Approved; waiting for Ployz Cloud to start it".to_owned()),
                 ),
             },
-            None => answered(standing.as_ref()),
+            None => decided(),
         },
-        _ => answered(standing.as_ref()),
+        (Some(Standing::Denied { .. }), _, _) => decided(),
+        (None, _, _) => answered(Reread::Unread),
     })
 }
 
@@ -437,10 +413,8 @@ async fn deployment_task(
 }
 
 async fn proposal(cloud: &Cloud, id: Uuid, task: &str) -> Result<Proposal, McpError> {
-    let path = format!("proposals/{id}");
-    cloud::account::refusable::<Asked>(&cloud.credential, Method::GET, &path, None)
+    proposal::read(&cloud.credential, &id.to_string())
         .await
-        .map(|asked| asked.proposal)
         .map_err(|error| refused(task, error))
 }
 

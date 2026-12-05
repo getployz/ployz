@@ -38,7 +38,7 @@ digest=$(pinned PLOYZ_ARCHIVE_SHA256)
 
 # The rest of the file, the install step included, must be the builder Ployz reviewed. A builder
 # change updates this digest: of build.yml with the two values above as RELEASE-PENDING and DIGEST-PENDING.
-reviewed=6da1cc9ed0b7e0ac488434ede9c4b4cbe0f34c6e4183e4d0b95169dd3cd22e8b
+reviewed=4d1145c595b4be6f65afb8df96047f4d6c10f095c94456fe39a647e82317cf60
 masked=$(sed -e "s/^      PLOYZ_RELEASE: $release\$/      PLOYZ_RELEASE: RELEASE-PENDING/" \
     -e "s/^      PLOYZ_ARCHIVE_SHA256: $digest\$/      PLOYZ_ARCHIVE_SHA256: DIGEST-PENDING/" "$work/build.yml" |
     sha256sum | cut -d' ' -f1)

@@ -51,6 +51,11 @@ pub struct RuleSourceView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paused: Option<bool>,
+    /// Whether Auto-deploy is on, so a push to its branch deploys it. For display; none
+    /// when the view wasn't lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_deploy: Option<bool>,
 }
 
 /// A Saved Service that runs an image from a registry rather than building one.
@@ -189,9 +194,7 @@ pub enum RuleDraftError {
         service: ServiceName,
         repository: String,
     },
-    #[error(
-        "{service} runs {image}. Pin it to a digest, like image@sha256:…, then set up previews again."
-    )]
+    #[error("Couldn't look up the digest {image} runs as, for {service}. Try again.")]
     Unpinned { service: ServiceName, image: String },
     #[error("{0} doesn't build from this repository or run an image, so previews can't run it.")]
     Uncovered(ServiceName),

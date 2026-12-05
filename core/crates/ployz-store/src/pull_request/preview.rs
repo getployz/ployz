@@ -914,12 +914,15 @@ pub(super) fn not_covered(
     let Some(parent) = &plan.start_from else {
         return Ok(None);
     };
-    let Some(saved) = crate::review::latest_saved(tx, parent)? else {
+    let Some(mut saved) = crate::review::latest_saved(tx, parent)? else {
         return Ok(None);
     };
     let Some(home) = rule.machines.first() else {
         return Ok(None);
     };
+    if let Some(preview) = &rule.preview {
+        crate::auto_rule::pin_covered_images(&preview.pinned, &mut saved.intent);
+    }
     let sample = PreviewNamespace::mint(&rule.rule, home, [0; 4]);
     let target = match deployment::query::preview_target(tx, who, (parent, &saved.intent), &sample)
     {

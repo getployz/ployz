@@ -296,6 +296,9 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Err
         .transpose()?;
     let skip = matches.get_flag("skip-deploy");
     let no_prune = matches.get_flag("no-prune");
+    if !skip && !matches.get_flag("plan") {
+        silent::refuse_over_cluster(matches)?;
+    }
     let store = store(root)?;
     if skip {
         return save(matches, &store, out.answer());
@@ -537,9 +540,14 @@ pub(super) fn upload_and_ship(
                         .map(|device| device.selected.clone())
                         .unwrap_or_default(),
                 }))
-                .or_else(|refused| match keyless {
-                    true => linked::keyless(out, store, refused, &id, approval),
-                    false => linked::admitted(out, store, refused, &id, approval),
+                .or_else(|refused| {
+                    if linked::links(&refused) {
+                        staged.warn_while_awaiting_link();
+                    }
+                    match keyless {
+                        true => linked::keyless(out, store, refused, &id, approval),
+                        false => linked::admitted(out, store, refused, &id, approval),
+                    }
                 })
         })
         .map_err(|error| {
@@ -630,6 +638,21 @@ impl Staged {
         }
         error
     }
+
+    fn warn_while_awaiting_link(&self) {
+        if !self.edits.is_empty() {
+            let services: Vec<&str> = self
+                .edits
+                .iter()
+                .map(|edit| edit.service.as_str())
+                .collect();
+            ui::warn(format!(
+                "The new image of {0} stays staged until the link is approved. Another \
+                 deploy of {0} before then ships it. ployz diff shows what is staged.",
+                services.join(", ")
+            ));
+        }
+    }
 }
 
 /// Pin each `--image SERVICE=IMAGE`, then stage it as `ployz set SERVICE.image=IMAGE`
@@ -657,7 +680,11 @@ fn images(
         .iter()
         .find(|(service, _)| !services.is_empty() && !services.contains(service))
     {
-        return Err(silent::Refused::NotShipped(service.clone()).error(matches, store.again()));
+        return Err(silent::Refused::NotShipped(service.clone()).error(
+            matches,
+            store.again(),
+            None,
+        ));
     }
     let runtime: BTreeMap<ServiceName, ServiceName> = store
         .read(&ployz_store::ServicesQuery {
@@ -2327,6 +2354,7 @@ fn in_environment(
 pub(super) fn redeploy(root: &ArgMatches, out: ui::Follow) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let yes = matches.get_flag("yes");
+    silent::refuse_over_cluster(matches)?;
     let store = store(root)?;
     let source = deployment_id(matches, &store, "id")?;
     refuse_local_detach(matches, &store)?;

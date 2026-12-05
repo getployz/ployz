@@ -216,11 +216,20 @@ impl Inspected {
     /// recorded is one whose last start failed: its first, or the one at boot that
     /// leaves it exited with no retry.
     pub(crate) fn failed_start(&self) -> bool {
-        matches!(self.status(), Some("created" | "exited"))
-            && self
-                .state_field("Error")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|error| !error.is_empty())
+        self.start_error().is_some()
+    }
+
+    pub(crate) fn never_restarts(&self) -> bool {
+        self.restart_policy() == Some(RestartPolicyNameEnum::NO)
+    }
+
+    pub(crate) fn start_error(&self) -> Option<&str> {
+        if !matches!(self.status(), Some("created" | "exited")) {
+            return None;
+        }
+        self.state_field("Error")
+            .and_then(serde_json::Value::as_str)
+            .filter(|error| !error.is_empty())
     }
 
     /// The Container's process ID, `None` when Docker reports none or zero.
