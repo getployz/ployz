@@ -370,7 +370,6 @@ export const proposalStatus = Effect.fn("Proposals.status")(function* (caller: P
   return { ok: true as const, value: { ...view, steps: progress, deployment: yield* shippedNumber(row) } };
 });
 
-/** The number of the Deployment an approved proposal started, once the Store admitted it; null otherwise. */
 const shippedNumber = Effect.fn("Proposals.shippedNumber")(function* (row: ProposalRow) {
   const id = row.status === "approved" ? row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined) : undefined;
   if (id === undefined) return null;

@@ -33,23 +33,20 @@ impl ToolResult {
         }
     }
 
-    /// A held call answered again without running, still waiting at `url`; `read` is false
-    /// when Cloud didn't say where it stands. Only a person at `url` decides it.
     #[must_use]
-    pub fn held_at(proposal_id: &str, url: &str, read: bool) -> Self {
+    pub fn held_at(proposal_id: &str, url: &str, reread: Reread) -> Self {
         let unapproved = RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE);
-        let (message, status) = if read {
-            (
+        let (message, status) = match reread {
+            Reread::Waiting => (
                 format!("Waiting for approval at {url}. Nothing ran yet."),
                 Some("presented"),
-            )
-        } else {
-            (
+            ),
+            Reread::Unread => (
                 format!(
                     "Couldn't read whether it was approved; see {url}. Nothing ran from this call."
                 ),
                 None,
-            )
+            ),
         };
         let refusal = Refusal::new(unapproved, message)
             .with_detail("proposal_id", proposal_id.into())
@@ -59,6 +56,12 @@ impl ToolResult {
             None => refusal,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reread {
+    Waiting,
+    Unread,
 }
 
 /// Where a held call's Proposal stands, as Cloud read it.

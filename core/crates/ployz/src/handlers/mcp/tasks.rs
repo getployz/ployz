@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use ployz_agent_tools::followed::{self, Followed};
-use ployz_agent_tools::{HeldOn, Standing, ToolResult, Write};
+use ployz_agent_tools::{HeldOn, Reread, Standing, ToolResult, Write};
 use ployz_core::RpcErrorCode;
 use ployz_store::{Admit, Cancel, Command, DeploymentId, DeploymentQuery, Trusted};
 use rmcp::model::{
@@ -322,8 +322,8 @@ async fn followed_held(
     proposal: &Proposal,
     opens_page: bool,
 ) -> Result<(Times, TaskPayload, Option<String>), McpError> {
-    let answered = |read: bool| {
-        let result = rendered(ToolResult::held_at(&id.to_string(), &proposal.url, read));
+    let answered = |reread| {
+        let result = rendered(ToolResult::held_at(&id.to_string(), &proposal.url, reread));
         (Times::since(held.created), completed(result), None)
     };
     let decided = || {
@@ -342,7 +342,7 @@ async fn followed_held(
         )
     };
     Ok(match (&proposal.standing(), held.answer, opens_page) {
-        (_, Some(Answer::Declined), _) => answered(true),
+        (_, Some(Answer::Declined), _) => answered(Reread::Waiting),
         (Some(Standing::Presented), None, true) => {
             let page = ElicitRequest::new(ElicitRequestParams::UrlElicitationParams {
                 meta: None,
@@ -378,7 +378,7 @@ async fn followed_held(
             None => decided(),
         },
         (Some(Standing::Denied { .. }), _, _) => decided(),
-        (None, _, _) => answered(false),
+        (None, _, _) => answered(Reread::Unread),
     })
 }
 

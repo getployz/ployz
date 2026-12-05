@@ -301,7 +301,6 @@ fn shop() -> ConfigStore {
     store
 }
 
-/// [`shop`] with Service web on nginx.
 fn web_shop() -> ConfigStore {
     let store = shop();
     store
@@ -848,7 +847,6 @@ struct Held {
 
 const HELD_DEPLOYMENT: &str = "330d4b88-f0be-868a-b486-b1fc0c9319db";
 
-/// Cloud's read of Proposal `PROPOSAL` at `status`, which starts `HELD_DEPLOYMENT` once approved.
 fn standing_read(status: &str) -> Scripted {
     Scripted {
         path: format!("/api/cli/proposals/{PROPOSAL}"),
@@ -862,7 +860,6 @@ fn standing_read(status: &str) -> Scripted {
     }
 }
 
-/// Cloud's read of `HELD_DEPLOYMENT` as a Store that admitted it answers: Deployment 1, queued.
 fn deployment_read() -> Scripted {
     use ployz_store::Ask as _;
     let store = web_shop();
@@ -882,13 +879,10 @@ fn deployment_read() -> Scripted {
     }
 }
 
-/// A deploy Cloud holds on a Proposal every time it is written, `runs` times over, whose
-/// reads answer `standings` in turn.
 fn held(runs: usize, standings: &[&str]) -> Held {
     held_with(runs, standings, Vec::new())
 }
 
-/// [`held`], with `extra` requests Cloud also answers.
 fn held_with(runs: usize, standings: &[&str], extra: Vec<Scripted>) -> Held {
     let deploy = transcript("deploy", in_org());
     let mut asks: Vec<Scripted> = (0..runs).flat_map(|_| script(&deploy)).collect();

@@ -1,6 +1,3 @@
-//! `proposal_status`: where a Proposal this agent login asked for stands, followed to the
-//! Deployment it started and that Deployment's end.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,7 +25,6 @@ struct Asked {
     proposal: Proposal,
 }
 
-/// A Proposal as `GET proposals/{id}` answers the credential that asked for it.
 #[derive(Deserialize)]
 pub(super) struct Proposal {
     status: String,
@@ -118,14 +114,10 @@ pub(super) async fn status(credential: &Credential, input: Value) -> Result<Valu
 
 pub(super) struct Shown {
     pub(super) value: Value,
-    /// A person approved or denied it.
     pub(super) decided: bool,
-    /// Still moving: waiting on a person, or its Deployment not ended.
-    going: bool,
+    pending: bool,
 }
 
-/// Read Proposal `id` until it ends or `wait_seconds` pass: the person's answer, then the
-/// Deployment it started.
 pub(super) async fn followed(
     credential: &Credential,
     id: &str,
@@ -138,20 +130,19 @@ pub(super) async fn followed(
         let proposal = read(credential, id).await.map_err(unread)?;
         let view = match (proposal.standing(), &proposal.deployment_id) {
             (Some(Standing::Approved), Some(deployment)) => {
-                started(credential, deployment).await.map_err(unread)?
+                admitted(credential, deployment).await.map_err(unread)?
             }
             _ => None,
         };
         let shown = shown(id, &proposal, view.as_ref());
-        if !shown.going || Instant::now() + POLL > until {
+        if !shown.pending || Instant::now() + POLL > until {
             return Ok(shown);
         }
         tokio::time::sleep(POLL).await;
     }
 }
 
-/// Deployment `id`, `None` until the Store admits it.
-async fn started(
+async fn admitted(
     credential: &Credential,
     id: &DeploymentId,
 ) -> Result<Option<DeploymentView>, StoreCallError> {
@@ -165,7 +156,6 @@ async fn started(
     }
 }
 
-/// Where Proposal `id` stands, with the Deployment it started when `view` has it.
 pub(super) fn shown(id: &str, proposal: &Proposal, view: Option<&DeploymentView>) -> Shown {
     let url = &proposal.url;
     let again = || vec![follow_call(id)];
@@ -184,7 +174,7 @@ pub(super) fn shown(id: &str, proposal: &Proposal, view: Option<&DeploymentView>
         "deployment".into(),
         json!(view.and_then(|view| view.deployment.number)),
     );
-    let (message, next, decided, going) = match (proposal.standing(), view) {
+    let (message, next, decided, pending) = match (proposal.standing(), view) {
         (Some(Standing::Presented), _) => (
             format!("Waiting for approval at {url}. Nothing ran yet."),
             again(),
@@ -241,7 +231,7 @@ pub(super) fn shown(id: &str, proposal: &Proposal, view: Option<&DeploymentView>
     Shown {
         value: Value::Object(value),
         decided,
-        going,
+        pending,
     }
 }
 
@@ -262,7 +252,6 @@ fn follow_call(id: &str) -> Call {
     )
 }
 
-/// A held call's answer, naming `proposal_status` to follow its Proposal.
 pub(super) fn followed_by(held: Held) -> Refusal {
     let mut refusal = held.fallback;
     if let HeldOn::Proposal { proposal_id, .. } = held.on {

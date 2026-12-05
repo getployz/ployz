@@ -10,7 +10,7 @@ use clap::{ArgMatches, Command};
 use futures_util::future::join_all;
 use ployz_agent_tools as tools;
 use ployz_agent_tools::{
-    Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, State, Step, StoreAt, ToolResult, Write,
+    Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, Reread, State, Step, StoreAt, ToolResult, Write,
 };
 use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
@@ -972,12 +972,12 @@ impl Server {
         tool: &str,
         input: &Value,
     ) -> CallToolResponse {
-        let held = |read: bool| ToolResult::held_at(&waiting.proposal_id, &waiting.url, read);
+        let held = |reread| ToolResult::held_at(&waiting.proposal_id, &waiting.url, reread);
         match proposal::followed(credential, &waiting.proposal_id, 0).await {
             Ok(shown) if shown.decided => CallToolResult::structured(shown.value).into(),
-            Ok(_) if !declined => self.ask(waiting, credential, tool, input, held(true)),
-            Ok(_) => rendered(held(true)).into(),
-            Err(_) => rendered(held(false)).into(),
+            Ok(_) if !declined => self.ask(waiting, credential, tool, input, held(Reread::Waiting)),
+            Ok(_) => rendered(held(Reread::Waiting)).into(),
+            Err(_) => rendered(held(Reread::Unread)).into(),
         }
     }
 }
