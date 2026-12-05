@@ -243,23 +243,26 @@ fn a_preview_mounts_only_its_own_preview_born_volumes() {
 }
 
 #[test]
-fn a_preview_runs_an_image_only_over_the_volumes_it_declares() {
+fn a_preview_mounts_a_tmpfs_at_each_image_volume_no_mount_covers() {
     let namespace = namespace_on(&machine('a'));
     let spec = spec(contained());
     let image =
-        |declared: &[&str]| admit_preview_image(&namespace, &spec, declared.iter().copied());
-    assert_eq!(image(&[]), Ok(()));
-    assert_eq!(image(&["/tmp", "/tmp/", "/etc/site.conf"]), Ok(()));
+        |declared: &[&str]| uncovered_image_volumes(&namespace, &spec, declared.iter().copied());
+    let path = |path: &str| ContainerPath::parse(path).unwrap();
+    assert_eq!(image(&[]), Ok(vec![]));
+    assert_eq!(image(&["/tmp", "/tmp/", "/etc/site.conf"]), Ok(vec![]));
     assert_eq!(
-        image(&["/tmp", "/var/lib/postgresql/data"]),
-        Err(PreviewRefusal::ImageVolume {
-            target: "/var/lib/postgresql/data".to_owned()
-        })
+        image(&["/tmp", "/var/lib/postgresql", "/var/lib/postgresql/"]),
+        Ok(vec![path("/var/lib/postgresql")])
+    );
+    assert_eq!(
+        image(&["/data/db", "/data/configdb"]),
+        Ok(vec![path("/data/db"), path("/data/configdb")])
     );
     let ordinary = Namespace::parse("shop-production").unwrap();
     assert_eq!(
-        admit_preview_image(&ordinary, &spec, ["/var/lib/postgresql/data"]),
-        Ok(())
+        uncovered_image_volumes(&ordinary, &spec, ["/var/lib/postgresql"]),
+        Ok(vec![])
     );
 }
 

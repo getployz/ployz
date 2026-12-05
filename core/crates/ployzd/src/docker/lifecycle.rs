@@ -171,22 +171,30 @@ impl PreviewImage {
         &self.id
     }
 
-    /// Refuse `spec` when a `VOLUME` this image declares has no mount, as
-    /// [`ployz_core::admit_preview_image`] decides.
+    /// A tmpfs at each `VOLUME` this image declares that no mount of `spec` covers, as
+    /// [`ployz_core::uncovered_image_volumes`] decides, so Docker makes no anonymous Volume.
     ///
     /// # Errors
-    /// Returns [`Error::PreviewRefused`] naming the first uncovered path.
-    pub(crate) fn admit(
+    /// Returns [`Error::PreviewRefused`] for a declared path no tmpfs can mount at.
+    pub(crate) fn tmpfs_mounts(
         &self,
         namespace: &Namespace,
         spec: &ResolvedServiceSpec,
-    ) -> Result<(), Error> {
-        ployz_core::admit_preview_image(
+    ) -> Result<Vec<Mount>, Error> {
+        let uncovered = ployz_core::uncovered_image_volumes(
             namespace,
             &spec.to_requested(),
             self.declared.iter().map(String::as_str),
         )
-        .map_err(Error::PreviewRefused)
+        .map_err(Error::PreviewRefused)?;
+        Ok(uncovered
+            .into_iter()
+            .map(|target| Mount {
+                target: Some(target.to_string()),
+                typ: Some(MountType::TMPFS),
+                ..Mount::default()
+            })
+            .collect())
     }
 }
 
@@ -632,10 +640,13 @@ impl Lifecycle {
                 .await?
             }
         };
-        if let Some(image) = &preview {
-            image.admit(namespace, spec)?;
-            body.image = Some(image.id.clone());
-        }
+        let image_tmpfs = match &preview {
+            Some(image) => {
+                body.image = Some(image.id.clone());
+                image.tmpfs_mounts(namespace, spec)?
+            }
+            None => Vec::new(),
+        };
         // Another request may have won while admission and image preparation ran.
         let reused = ReusedImage::of(namespace, preview.as_ref());
         if let Some(existing) = self
@@ -671,6 +682,7 @@ impl Lifecycle {
             .await?;
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&self.specs, spec).await?);
+        mounts.extend(image_tmpfs);
         let replaced = self.slot_taken(&creating).await;
         let result = self
             .create_and_record(&creating, body, reused, replaced)

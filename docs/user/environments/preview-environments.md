@@ -98,6 +98,8 @@ A preview is a copy of the environment you picked, as it was last saved:
   in staging, as they were when you set up previews.
 - **Empty databases.** Each volume starts new and empty, and nothing is copied or seeded into it.
   Your app has to cope with an empty database, for example by running its migrations at start.
+  A folder the image keeps data in that no volume covers is in memory, and is gone when the
+  container stops.
 - **One replica** of each service, and no custom domains.
 - **Its own address.** Each service with a generated address gets its own, named after the pull
   request, like `web-3-pr-12.acme.ployz.app`. The comment and **Pull requests** link to it.

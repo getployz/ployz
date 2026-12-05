@@ -923,6 +923,46 @@ async fn created_preview(
     (service, namespace, spec, volume)
 }
 
+/// An image whose `VOLUME` sits above the preview's own Volume, as Postgres 18 declares
+/// /var/lib/postgresql over a Volume at /var/lib/postgresql/data, runs in the preview with a
+/// tmpfs there, and Docker makes no anonymous Volume a Close would leave behind.
+#[tokio::test]
+async fn a_preview_runs_an_image_whose_volume_sits_above_its_own_with_a_tmpfs_there() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    node.fake
+        .anonymous_mounts
+        .lock()
+        .unwrap()
+        .extend(["/data".to_owned(), "/data/0".to_owned()]);
+    let (namespace, spec, volume) = preview_on(node);
+    let service = fleet.with_plugin(0, &preview_plugin(&spec, &volume));
+    create_in(&service, &namespace, &spec).await.unwrap();
+    let containers = node.fake.named_containers.as_ref().unwrap().lock().unwrap();
+    let [created] = containers.values().collect::<Vec<_>>()[..] else {
+        panic!("one Container: {containers:?}");
+    };
+    let mounts = created["Mounts"].as_array().unwrap();
+    let at = |path: &str| {
+        mounts
+            .iter()
+            .filter(|mount| mount["Destination"] == path)
+            .map(|mount| mount["Type"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at("/data"), ["tmpfs"]);
+    assert_eq!(at("/data/0"), ["volume"]);
+    assert!(fake_volumes_are_all_named(node), "{mounts:?}");
+}
+
+fn fake_volumes_are_all_named(node: &Node) -> bool {
+    !node.fake.volumes.lock().unwrap().values().any(|volume| {
+        volume["Labels"]
+            .get("com.docker.volume.anonymous")
+            .is_some()
+    })
+}
+
 async fn create_in(
     service: &MachineService,
     namespace: &Namespace,
