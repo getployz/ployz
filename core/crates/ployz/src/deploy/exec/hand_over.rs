@@ -250,7 +250,6 @@ struct Handed {
     point: SnapshotGuid,
     old: VolumeOrigin,
     new: VolumeOrigin,
-    taken: ployz_core::baton::Number,
 }
 
 #[expect(
@@ -325,13 +324,14 @@ pub(super) async fn replace<C: MachineOperations>(
             let starting = progress.step(StepName::Starting, Some(&service));
             match start(&attempt, run, FailedStart::Retain).await {
                 Ok(new_copy) => {
+                    let down = down.elapsed();
                     starting.done();
                     moving.done();
                     let mirror_on = keep_mirror(client, operation, hand_over, shared).await;
                     progress.warn(DeployWarning::Moved {
                         service: service.clone(),
                         to: to_name.clone(),
-                        down_ms: u64::try_from(down.elapsed().as_millis()).unwrap_or(u64::MAX),
+                        down_ms: u64::try_from(down.as_millis()).unwrap_or(u64::MAX),
                         estimated_ms: u64::try_from(caught_up.estimated.as_millis())
                             .unwrap_or(u64::MAX),
                         mirror_on,
@@ -365,6 +365,15 @@ pub(super) async fn replace<C: MachineOperations>(
         None => held_old,
         Some(handed) => {
             if let Some(made) = unstarted.unhealthy().and_then(NewCopy::made) {
+                let _ = super::stop(
+                    client,
+                    &to,
+                    &made,
+                    Drain::NONE,
+                    None,
+                    Some(shared.plan.run()),
+                )
+                .await;
                 let _ = remove_by_id(client, &to, &made, Drain::NONE).await;
             }
             match go_back(client, operation, hand_over, &handed, shared).await {
@@ -505,12 +514,7 @@ async fn carry<C: MachineOperations>(
             },
         }
     };
-    let handed = Handed {
-        point,
-        old,
-        new,
-        taken: held.number.next(),
-    };
+    let handed = Handed { point, old, new };
     let take = BatonHandRequest {
         ask: BatonAsk::Take {
             receipt,
@@ -572,7 +576,7 @@ async fn go_back<C: MachineOperations>(
     let run = shared.plan.run().clone();
     let why = |error: RpcError| ployz_core::error_chain::row(&error);
     let number = match record_of(client, &to, handed.new).await.map_err(why)? {
-        Some(Record::Held(held)) if held.number == handed.taken => held.number,
+        Some(Record::Held(held)) if held.owner == run && !held.served => held.number,
         Some(Record::Held(_)) => {
             return Err(format!(
                 "it ran on {} since this deploy moved it",
@@ -679,9 +683,12 @@ pub(super) async fn bring_home<C: MachineOperations>(
         .find(|kept| kept.birth == birth)
         .map(|kept| kept.record);
     let number = match there {
-        Some(Record::Held(held)) if held.number == passed.number.next() => held.number,
+        Some(Record::Held(held)) if held.owner == *run && !held.served => held.number,
         Some(Record::Held(_)) => {
             return Err(format!("it ran on {to} since this deploy moved it"));
+        }
+        Some(Record::Passed(back)) if back.successor == Some(home) && back.run == *run => {
+            back.number
         }
         Some(Record::Passing(_) | Record::Passed(_)) | None => {
             let resent = BatonHandRequest {

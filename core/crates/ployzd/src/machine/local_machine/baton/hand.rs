@@ -98,6 +98,12 @@ impl LocalMachine {
                 pass.number.0
             )));
         }
+        if back && passing.held.served {
+            return Err(refused(format!(
+                "Baton number {} has a copy here that took traffic, so it stays here; deploy again",
+                pass.number.0
+            )));
+        }
         if back && !passing.held.started.is_empty() {
             let started = passing.held.started.iter().map(|s| s.container).collect();
             let rotations = containers.observation().rotations(started).await?;
@@ -222,6 +228,13 @@ impl LocalMachine {
         }
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
+        let landed: Vec<VolumeOrigin> = lands.iter().map(|landing| landing.origin).collect();
+        let here: Vec<Mount<MachineIds>> = carried
+            .volumes
+            .iter()
+            .filter(|mount| !landed.contains(&mount.volume))
+            .cloned()
+            .collect();
         let number = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -236,6 +249,9 @@ impl LocalMachine {
             };
             match take(record.as_ref(), &asked) {
                 Ok(held) => {
+                    for (_, name) in volume_names(containers, &here).await? {
+                        self.set_readonly(&name, false).await?;
+                    }
                     let number = held.number;
                     lifecycle
                         .keep_baton(&receipt.birth, &Record::Held(held))
@@ -264,13 +280,6 @@ impl LocalMachine {
                 .call::<()>(crate::volume_copy::MIRROR_LAND_ROUTE, landing)
                 .await?;
         }
-        let landed: Vec<VolumeOrigin> = lands.iter().map(|landing| landing.origin).collect();
-        let here: Vec<Mount<MachineIds>> = carried
-            .volumes
-            .iter()
-            .filter(|mount| !landed.contains(&mount.volume))
-            .cloned()
-            .collect();
         for (_, name) in volume_names(containers, &here).await? {
             self.set_readonly(&name, false).await?;
         }

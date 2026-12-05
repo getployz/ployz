@@ -317,6 +317,7 @@ mod tests {
             started: Vec::new(),
             skipped: Vec::new(),
             fault: None,
+            served: false,
         });
         let pass = Pass {
             number: Number::FIRST,

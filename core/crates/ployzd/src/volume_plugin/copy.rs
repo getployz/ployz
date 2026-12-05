@@ -463,6 +463,18 @@ impl VolumeStorage {
                 .await);
         };
         let fs_name = fs.name.clone();
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
+        if self.marks(&parent).local(Mark::MirrorHome).await?.is_some() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::NoTransition,
+                    format!(
+                        "Volume {name} is a Mirror here; it becomes the writer only through a move"
+                    ),
+                )
+                .await);
+        }
         self.require_at(&scope, &fs_name, request).await?;
         if self.receives.status(name).busy() {
             return Err(self
