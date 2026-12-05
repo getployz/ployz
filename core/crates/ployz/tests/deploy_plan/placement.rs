@@ -3853,10 +3853,18 @@ fn a_docker_volume_is_not_placed_while_a_silent_machine_may_hold_it() {
     };
     // A Suspect Machine that never answered, an Up one whose daemon the entry couldn't
     // dial (#3396), and an Up one whose daemon never replied.
-    for (membership, error) in [
-        (MembershipObservation::Suspect, unanswered()),
-        (MembershipObservation::Up, unanswered().undialed_target()),
-        (MembershipObservation::Up, unanswered()),
+    let no_answer = "silent did not answer, so whether it holds Docker volume data is unknown. \
+         Bring silent back, or forget it with ployz server forget silent if it's gone for good. Until then, deploy the other services by name";
+    let daemon_silent = "silent is up, but its ployzd isn't answering, so whether it holds Docker volume data is unknown. \
+         If ployzd stopped, start it there with sudo systemctl start ployz.socket ployz, then deploy again. Until then, deploy the other services by name";
+    for (membership, error, said) in [
+        (MembershipObservation::Suspect, unanswered(), no_answer),
+        (
+            MembershipObservation::Up,
+            unanswered().undialed_target(),
+            daemon_silent,
+        ),
+        (MembershipObservation::Up, unanswered(), no_answer),
     ] {
         let mut silent = machine('2', "silent");
         silent.membership = membership;
@@ -3882,11 +3890,7 @@ fn a_docker_volume_is_not_placed_while_a_silent_machine_may_hold_it() {
         let result = plan_deploy([&requested], &snapshot, PlanOptions::default());
 
         let error = result.expect_err("nothing is placed and no Volume is created");
-        assert_eq!(
-            error.to_string(),
-            "silent did not answer, so whether it holds Docker volume data is unknown. \
-             Bring silent back, or forget it with ployz server forget silent if it's gone for good. Until then, deploy the other services by name"
-        );
+        assert_eq!(error.to_string(), said);
     }
 }
 

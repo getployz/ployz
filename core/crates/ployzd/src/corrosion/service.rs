@@ -131,7 +131,7 @@ impl CorrosionConfig {
                 docker,
                 data_dir: self.paths.data_dir.clone(),
                 run_dir: self.paths.run_dir.clone(),
-                synced: Arc::default(),
+                sync_flags_cleared: Arc::default(),
             };
             let ensure = || async {
                 let ensured = service.start(&files).await;
@@ -336,7 +336,7 @@ struct DockerService {
     docker: Docker,
     data_dir: PathBuf,
     run_dir: PathBuf,
-    synced: Arc<AtomicBool>,
+    sync_flags_cleared: Arc<AtomicBool>,
 }
 
 impl DockerService {
@@ -370,10 +370,8 @@ impl DockerService {
         }
     }
 
-    /// Only once the desired Corrosion runs does it sync each commit itself. An older
-    /// one, still serving while the new image pulls, relies on the flag.
     fn clear_sync_writes_once(&self) {
-        if self.synced.swap(true, Ordering::Relaxed) {
+        if self.sync_flags_cleared.swap(true, Ordering::Relaxed) {
             return;
         }
         let refused = clear_sync_writes(&self.data_dir);
