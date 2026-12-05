@@ -171,11 +171,6 @@ impl PreviewImage {
         &self.id
     }
 
-    /// A tmpfs at each `VOLUME` this image declares that no mount of `spec` covers, as
-    /// [`ployz_core::uncovered_image_volumes`] decides, so Docker makes no anonymous Volume.
-    ///
-    /// # Errors
-    /// Returns [`Error::PreviewRefused`] for a declared path no tmpfs can mount at.
     pub(crate) fn tmpfs_mounts(
         &self,
         namespace: &Namespace,

@@ -81,10 +81,7 @@ pub(crate) struct FakeDocker {
     /// Named mode: each removal's Container ID, and whether it took the Container's
     /// anonymous volumes.
     pub(crate) removals: Arc<Mutex<Vec<(String, bool)>>>,
-    /// Named mode: the `VOLUME` paths every image declares, where each new Container gets
-    /// a fresh anonymous volume unless it mounts something there. A removal with `v=true`
-    /// takes them; Docker marks each.
-    pub(crate) anonymous_mounts: Arc<Mutex<Vec<String>>>,
+    pub(crate) image_volumes: Arc<Mutex<Vec<String>>>,
     pub(crate) stopped_once: Arc<Mutex<BTreeSet<String>>>,
     /// Named mode: each start of a stopped Container stamps a new `StartedAt`, and a
     /// stop keeps it and stamps `FinishedAt`, as Docker does.
@@ -391,7 +388,7 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                     })
                 })
                 .collect();
-            for destination in fake.anonymous_mounts.lock().unwrap().iter() {
+            for destination in fake.image_volumes.lock().unwrap().iter() {
                 if mounts
                     .iter()
                     .any(|mount| mount["Destination"].as_str() == Some(destination))
@@ -815,7 +812,7 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
             .find(|listed| listed["Id"] == image)
             .map(|listed| listed["LastTagTime"].clone());
         let volumes: serde_json::Map<String, serde_json::Value> = fake
-            .anonymous_mounts
+            .image_volumes
             .lock()
             .unwrap()
             .iter()

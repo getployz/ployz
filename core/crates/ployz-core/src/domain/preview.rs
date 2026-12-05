@@ -276,10 +276,8 @@ pub fn admit_preview(
     }
 }
 
-/// The `VOLUME` paths a preview's image declares that no mount of `spec` covers, where its
-/// Server mounts a tmpfs: Docker would make an anonymous Volume there, which no preview
-/// birth names and a Close would leave behind. `declared` is the image's `VOLUME` paths.
-/// None outside a preview.
+/// The `VOLUME` paths a preview's image declares that no mount of `spec` covers.
+/// `declared` is the image's `VOLUME` paths. None outside a preview.
 ///
 /// # Errors
 /// Returns [`PreviewRefusal::ImageVolume`] for a declared path no tmpfs can mount at.
@@ -303,7 +301,7 @@ pub fn uncovered_image_volumes<'a>(
         .collect::<Vec<_>>();
     let mut uncovered = Vec::new();
     for path in declared {
-        let parsed = ContainerPath::parse(path.trim_end_matches('/')).map_err(|_| {
+        let parsed = super::service_graph::clean_target(path).ok_or_else(|| {
             PreviewRefusal::ImageVolume {
                 target: path.to_owned(),
             }

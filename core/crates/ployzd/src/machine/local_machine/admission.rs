@@ -912,9 +912,6 @@ impl LocalMachine {
                     .lifecycle()
                     .prepare_preview_image(namespace, resolved_spec, (admitted.pin(), login))
                     .await?;
-                if let Some(image) = &admitted.preview_image {
-                    image.tmpfs_mounts(namespace, resolved_spec)?;
-                }
                 Some(admitted)
             }
             admitted => admitted,
@@ -985,8 +982,7 @@ impl Checked {
                             Error::PreviewRefused(ployz_core::PreviewRefusal::ImageUnidentified {
                                 image: resolved_spec.container.image.clone(),
                             })
-                        })?
-                        .tmpfs_mounts(namespace, resolved_spec)?;
+                        })?;
                 }
                 (resolved_spec, versions, rule)
             }

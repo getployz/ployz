@@ -923,15 +923,12 @@ async fn created_preview(
     (service, namespace, spec, volume)
 }
 
-/// An image whose `VOLUME` sits above the preview's own Volume, as Postgres 18 declares
-/// /var/lib/postgresql over a Volume at /var/lib/postgresql/data, runs in the preview with a
-/// tmpfs there, and Docker makes no anonymous Volume a Close would leave behind.
 #[tokio::test]
 async fn a_preview_runs_an_image_whose_volume_sits_above_its_own_with_a_tmpfs_there() {
     let fleet = Fleet::start().await;
     let node = fleet.node(0);
     node.fake
-        .anonymous_mounts
+        .image_volumes
         .lock()
         .unwrap()
         .extend(["/data".to_owned(), "/data/0".to_owned()]);
