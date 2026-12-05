@@ -235,7 +235,7 @@ tool_input! {
 impl Tool for DeploymentList {
     const NAME: &'static str = "deployment_list";
     const TITLE: &'static str = "List Deployments";
-    const DESCRIPTION: &'static str = "List an Environment's Deployments, newest to oldest. Each shows its number, the commit whose push started it, status, whether it is still in flight, why it ended, what waits, its message, Saved revision, and start and end times.";
+    const DESCRIPTION: &'static str = "List an Environment's Deployments, newest first: number, commit, status, in_flight, why it ended, what waits, message, Saved revision and times.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -275,11 +275,10 @@ tool_input! {
         #[serde(default)]
         #[schemars(range(min = 1))]
         deployment: Option<u64>,
-        /// A pushed commit's full SHA, instead of a number: the newest Deployment its push started.
+        /// A pushed commit's full SHA.
         #[serde(default)]
-        #[schemars(pattern("^[0-9a-f]{40}$"))]
         commit: Option<String>,
-        @wait["Seconds to wait for a Deployment still in flight to end, or for a commit's push to start one, e.g. `120`. By default it answers at once."],
+        @wait["Seconds to wait, e.g. `120`. By default it answers at once."],
         @place(named),
     }
 }
@@ -287,7 +286,7 @@ tool_input! {
 impl Tool for DeploymentShow {
     const NAME: &'static str = "deployment_show";
     const TITLE: &'static str = "Show a Deployment";
-    const DESCRIPTION: &'static str = "Show one Deployment, the latest unless you give a number: its status, each node's outcome, and warnings such as variables left out. `waiting` names each Service left waiting and why; `all_waiting` means nothing deployed. A failure comes with its Server, step, reason and a short scrubbed log excerpt. One still in flight also shows its progress, and the call can wait for it to end. Give `commit` after a git push to wait for the Deployment that push starts; `started: false` means none has yet.";
+    const DESCRIPTION: &'static str = "Show one Deployment: the latest, a number's, or a pushed `commit`'s. Its status, each node's outcome and warnings like variables left out; `waiting` names Services left waiting and why, `all_waiting` that nothing deployed. A failure names its Server, step, reason and a scrubbed log excerpt. It can wait for one in flight to end, or for a push to start one.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {

@@ -2529,6 +2529,7 @@ pub(super) fn resume_follow(root: &ArgMatches, out: ui::Follow) -> Result<ui::Do
 }
 
 const PUSH_START_WAIT: Duration = Duration::from_secs(300);
+const PUSH_CI_WAIT: Duration = Duration::from_secs(30 * 60);
 const PUSH_POLL: Duration = Duration::from_secs(2);
 
 fn wait_for_push_deployment(
@@ -2547,7 +2548,7 @@ fn wait_for_push_deployment(
     let wait = runtime()?;
     let signal = crate::cancellation::interrupted()?;
     let give_up = std::time::Instant::now() + PUSH_START_WAIT;
-    let mut said = false;
+    let mut ci_give_up = None;
     loop {
         let page = store.read(&listed)?;
         let found = page.deployments.into_iter().find(|deployment| {
@@ -2571,12 +2572,23 @@ fn wait_for_push_deployment(
                 ))));
             }
             Some(held) if held.status == DeploymentStatus::WaitingForCi => {
-                if !said {
+                let deadline = *ci_give_up.get_or_insert_with(|| {
                     ui::note(format_args!(
                         "Deployment {} waits for CI to pass.",
                         held.label()
                     ));
-                    said = true;
+                    std::time::Instant::now() + PUSH_CI_WAIT
+                });
+                if std::time::Instant::now() >= deadline {
+                    return Err(Error::unavailable(format!(
+                        "CI checks on {} are still pending after {} minutes.",
+                        commit.short(),
+                        PUSH_CI_WAIT.as_secs() / 60
+                    ))
+                    .hint(Hint::Inspect(next(
+                        matches,
+                        &["deployment", "show", held.id.as_str()],
+                    ))));
                 }
             }
             Some(started) => {
