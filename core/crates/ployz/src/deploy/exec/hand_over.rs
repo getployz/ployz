@@ -271,7 +271,7 @@ pub(super) async fn replace<C: MachineOperations>(
     let to = operation.machine_id;
     let to_name = name_of(shared, to);
     let refuse = |failure: String| -> OperationFailure {
-        Unstarted::before(failed(&service, failure)).into()
+        Unstarted::before_any_container(failed(&service, failure)).into()
     };
     let Some(caught_up) = shared.caught_up(index) else {
         return Err(refuse(format!("{service}'s move didn't catch up first")));
@@ -290,7 +290,9 @@ pub(super) async fn replace<C: MachineOperations>(
     };
     let slot = caught_up.slot;
     if let Err(error) = pull(client, hand_over, (to, slot), cancellation).await {
-        return Err(Unstarted::before(error.into_execution(&service, &to_name)).into());
+        return Err(
+            Unstarted::before_any_container(error.into_execution(&service, &to_name)).into(),
+        );
     }
     let moving = progress.step(StepName::Moving, Some(&service));
     let down = Instant::now();
@@ -341,9 +343,11 @@ pub(super) async fn replace<C: MachineOperations>(
                 Err(unstarted) => (Some(handed), unstarted),
             }
         }
-        Err(Carry::Before(error)) => (None, Unstarted::before(error)),
-        Err(Carry::Handed(handed, error)) => (Some(handed), Unstarted::before(error)),
-        Err(Carry::Lost(error)) => {
+        Err(Carry::NothingLeft(error)) => (None, Unstarted::before_any_container(error)),
+        Err(Carry::BatonPassed(handed, error)) => {
+            (Some(handed), Unstarted::before_any_container(error))
+        }
+        Err(Carry::PassUnknown(error)) => {
             return Err(compensate(
                 client,
                 row,
@@ -351,7 +355,7 @@ pub(super) async fn replace<C: MachineOperations>(
                 None,
                 shared,
                 cancellation,
-                Unstarted::before(error),
+                Unstarted::before_any_container(error),
             )
             .await);
         }
@@ -409,9 +413,9 @@ pub(super) async fn replace<C: MachineOperations>(
 }
 
 enum Carry {
-    Before(ExecutionError),
-    Handed(Handed, ExecutionError),
-    Lost(ExecutionError),
+    NothingLeft(ExecutionError),
+    BatonPassed(Handed, ExecutionError),
+    PassUnknown(ExecutionError),
 }
 
 async fn carry<C: MachineOperations>(
@@ -428,24 +432,24 @@ async fn carry<C: MachineOperations>(
     let held = match record_of(client, &hand_over.from, old).await {
         Ok(Some(Record::Held(held))) => held,
         Ok(Some(Record::Passing(_) | Record::Passed(_)) | None) => {
-            return Err(Carry::Before(failed(
+            return Err(Carry::NothingLeft(failed(
                 service,
                 format!(
                     "{service}'s data on {from_name} wasn't held for this deploy after its stop"
                 ),
             )));
         }
-        Err(error) => return Err(Carry::Before(call(error))),
+        Err(error) => return Err(Carry::NothingLeft(call(error))),
     };
     let point = match pull(client, hand_over, (to, slot), cancellation).await {
         Ok((_, Some(point))) => point,
         Ok((_, None)) => {
-            return Err(Carry::Before(failed(
+            return Err(Carry::NothingLeft(failed(
                 service,
                 format!("{to_name} holds no point of {service}'s data to move"),
             )));
         }
-        Err(error) => return Err(Carry::Before(error.into_execution(service, &to_name))),
+        Err(error) => return Err(Carry::NothingLeft(error.into_execution(service, &to_name))),
     };
     let pass = BatonHandRequest {
         ask: BatonAsk::Pass {
@@ -470,15 +474,15 @@ async fn carry<C: MachineOperations>(
     let receipt = match answered {
         Ok(BatonHanded::Passed { receipt }) => receipt,
         Ok(BatonHanded::Taken { .. }) => {
-            return Err(Carry::Lost(failed(
+            return Err(Carry::PassUnknown(failed(
                 service,
                 format!("{from_name} answered a pass with a take"),
             )));
         }
         Err(error) => {
             return Err(match record_of(client, &hand_over.from, old).await {
-                Ok(Some(Record::Held(_))) => Carry::Before(call(error)),
-                _ => Carry::Lost(failed(
+                Ok(Some(Record::Held(_))) => Carry::NothingLeft(call(error)),
+                _ => Carry::PassUnknown(failed(
                     service,
                     format!(
                         "{service} is stopped: {from_name} didn't say whether it handed {service}'s data to {to_name}: {}. Deploy again once it answers.",
@@ -502,14 +506,14 @@ async fn carry<C: MachineOperations>(
         },
     };
     if let Err(error) = client.baton_hand(&to, take).await {
-        return Err(Carry::Handed(handed, call(error)));
+        return Err(Carry::BatonPassed(handed, call(error)));
     }
     if let Some(prepare) = &hand_over.prepare
         && let Err(error) = client
             .prepare_volumes(&to, std::slice::from_ref(prepare))
             .await
     {
-        return Err(Carry::Handed(
+        return Err(Carry::BatonPassed(
             handed,
             machine_error(MachineAction::PrepareVolumes, error),
         ));

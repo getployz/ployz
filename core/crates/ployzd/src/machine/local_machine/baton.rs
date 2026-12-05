@@ -281,7 +281,10 @@ impl LocalMachine {
             .flat_map(|other| other.volumes)
             .find(|(origin, _)| origin == old)
             .map(|(_, name)| name);
-        let point = self.take_snapshot(new_name, None, Vec::new()).await?.newest;
+        let point = self
+            .take_and_prune(new_name, None, Vec::new())
+            .await?
+            .newest;
         let pass = Pass {
             number: held.number,
             to: To::Itself,
