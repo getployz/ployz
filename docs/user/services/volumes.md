@@ -218,6 +218,12 @@ volume's newest and yours. Over 95%, it takes only the one before a deploy, and
 limit, the hourly ones go first, then those before a deploy, then those before another service
 starts. Snapshots live on the volume's own server, so they are lost with it.
 
+To see a volume's snapshots, newest first, with what took each, when and its size:
+
+```bash
+ployz volume snapshots data
+```
+
 ### Roll back to a snapshot
 
 Stop the services that mount the volume, roll it back, then start them again:
