@@ -53,6 +53,7 @@ permissions! {
     EnvironmentCreate = "environment:create",
     EnvironmentDelete = "environment:delete",
     EnvironmentsApprovals = "environments:approvals",
+    TrashDelete = "trash:delete",
     ChangesStage = "changes:stage",
     ChangesDeploy = "changes:deploy",
     ChangesDestroy = "changes:destroy",

@@ -9,7 +9,8 @@ use ployz_agent_tools::{Accept, Confirmation};
 use ployz_store::{
     DeploymentStatus, DeploymentSummary, DeploymentView, DestructiveEffect, DestructiveKind,
     EnvironmentName, EnvironmentRef, EnvironmentSummary, EnvironmentsQuery, Left, ProjectName,
-    ProjectsQuery, Removal, Remove, RemovedQuery, ServicesQuery, VolumeName, VolumesQuery, Waiting,
+    ProjectsQuery, Removal, Remove, RemovedQuery, Residual, ServicesQuery, VolumeName, VolumesQuery,
+    Waiting,
 };
 use serde_json::json;
 
@@ -151,8 +152,8 @@ pub(super) fn remove(
     let mut stopped = None;
     let result = (|| {
         let (id, left, waiting_on) = match removal {
-            Removal::Removed { residuals } => {
-                return Ok((Removal::Removed { residuals }, Vec::new()));
+            done @ (Removal::Removed { .. } | Removal::Trashed { .. }) => {
+                return Ok((done, Vec::new()));
             }
             Removal::Removing {
                 id,
@@ -163,8 +164,18 @@ pub(super) fn remove(
         // Cloud may admit a removal Deployment, or sweep one, before this follows
         // it, so the finished mark says what was left on old servers.
         let removed = |ran: &mut Vec<DeploymentSummary>| {
-            let residuals = store.read(&RemovedQuery { id: id.clone() })?.residuals;
-            Ok::<_, Error>((Removal::Removed { residuals }, std::mem::take(ran)))
+            let view = store.read(&RemovedQuery { id: id.clone() })?;
+            let removal = match view.deletes_at {
+                Some(deletes_at) => Removal::Trashed {
+                    id: id.clone(),
+                    deletes_at,
+                    residuals: view.residuals,
+                },
+                None => Removal::Removed {
+                    residuals: view.residuals,
+                },
+            };
+            Ok::<_, Error>((removal, std::mem::take(ran)))
         };
         let mut admitted: Vec<DeploymentSummary> = left
             .iter()
@@ -587,8 +598,7 @@ fn line<S: serde::Serializer>(again: &Rerun, serializer: S) -> Result<S::Ok, S::
 }
 
 impl Removed {
-    /// Each line a person reads about it, after the ones `target` names.
-    pub(super) fn say(&self, target: &str) {
+    pub(super) fn say(&self, target: &str, restore_command: &str) {
         if let Some(Stopped { view, .. }) = &self.stopped {
             for deployment in self.ran.iter().filter(|ran| ran.id != view.deployment.id) {
                 crate::ui::stream(format_args!("Deployment {} applied", deployment.label()));
@@ -607,13 +617,20 @@ impl Removed {
         }
         match &self.removal {
             Removal::Removed { residuals } => {
-                for residual in residuals {
-                    crate::ui::stream(format_args!(
-                        "No Server was left to take {} off; if a Server still runs it, it keeps running until you remove it there.",
-                        residual.environment
-                    ));
-                }
+                say_residuals(residuals);
                 crate::ui::stream(format_args!("Removed {target}."));
+            }
+            Removal::Trashed {
+                deletes_at,
+                residuals,
+                ..
+            } => {
+                say_residuals(residuals);
+                crate::ui::stream(format_args!(
+                    "Moved {target} to Trash. It's deleted for good on {}.",
+                    super::volume::trash::date(*deletes_at)
+                ));
+                crate::ui::hint(&Hint::Next(restore_command.to_owned()));
             }
             Removal::Removing {
                 left, waiting_on, ..
@@ -649,6 +666,15 @@ impl Removed {
             }
             _ => Ok(()),
         }
+    }
+}
+
+fn say_residuals(residuals: &[Residual]) {
+    for residual in residuals {
+        crate::ui::stream(format_args!(
+            "No Server was left to take {} off; if a Server still runs it, it keeps running until you remove it there.",
+            residual.environment
+        ));
     }
 }
 

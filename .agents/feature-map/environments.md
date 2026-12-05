@@ -34,7 +34,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-04 Delete a project
 - **Surface:** CLI
 - **Reach:** `ployz project rm shop` (answer the prompt, or `--yes`); `--expect-version <V>`, `--detach`; also dashboard **Settings → Project → Delete this project** (type `shop`); MCP `project_remove`
-- **Proof:** the command lists what goes (the default last) and asks; with `--json` and no terminal it exits with `confirmation_required` and the exact retry; once done, `--json` reports `removal: removed` and `ployz project ls` drops it, and the Machines hold no containers or volumes of it; with a Machine powered off it exits 3 naming it and `removal: removing` lists `waiting_on`; a member gets **An owner or admin does this.**; from MCP, record whether it runs or comes back `needs a person` (account/organizations.md says an agent can't send that yes, account/agent-sidebar.md says the agent can remove a project: a docs conflict)
+- **Proof:** the command lists what goes (the default last) and asks; with `--json` and no terminal it exits with `confirmation_required` and the exact retry; once off the Machines it says `Moved Project shop and its Environments (…) to Trash.` with the date, `--json` reports `removal: trashed` with `deletes_at`, and `ployz project ls` drops it, and the Machines hold no containers of it (its volumes sit in each Server's trash); with a Machine powered off it exits 3 naming it and `removal: removing` lists `waiting_on`; a member gets **An owner or admin does this.**; from MCP, record whether it runs or comes back `needs a person` (account/organizations.md says an agent can't send that yes, account/agent-sidebar.md says the agent can remove a project: a docs conflict)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
 - **Compat:** Cloud→Server: removal Deployments; a 0.3.19 Server's removal needs a cell
@@ -164,7 +164,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 ### ENV-27 Delete an environment
 - **Surface:** CLI
 - **Reach:** `ployz env rm staging` (prompt, or `--yes`), `--expect-version <V>`, `--detach`; also dashboard **Settings → Environment → Delete this environment** (type `shop/staging`); MCP `environment_remove`
-- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, `ployz env ls` drops it and its containers and volumes are gone from the Machines; with a Machine off it exits 3 naming it and settings link to that Server; it's refused while it's the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
+- **Proof:** it says what goes, like `Removing shop/staging removes Service web.`, and asks; a stale `--expect-version` is refused naming the current one; once done, it says `Moved Environment shop/staging to Trash.`, `ployz env ls` drops it and its containers are gone from the Machines (volumes in each Server's trash); with a Machine off it exits 3 naming it and settings link to that Server; it's refused while it's the default, and a copy of it doesn't stop it; from MCP record `removed`/`removing` or `needs a person` (docs conflict, see ENV-04)
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard (SERVERS=2); verify-removal-marks
 - **Compat:** Cloud→Server: removal Deployment
@@ -240,3 +240,12 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 - **Drive:** verify-server (`verify-cluster up --cloud`, then upgrade Cloud in place)
 - **Compat:** Cloud upgrade: the Config Store migration runs once on the existing store
 - **Docs:** troubleshooting/deployments.md#my-branch-is-now-an-environment-of-its-own
+
+### ENV-39 Restore a deleted project or environment from Trash
+- **Surface:** dashboard
+- **Reach:** delete `shop/staging`, then Organization **Settings → Trash** → **Restore**; also `ployz env restore staging --project shop`, `ployz project restore shop`; **Delete** (type `shop/staging`) deletes it for good; as an agent (MCP or `ployz login --agent`) try `delete_now`
+- **Proof:** Trash lists it as `Environment · Deleted …` (or `Coming off your servers` while a Machine holds it) with `Kept until` 7 days on; Restore brings it back to `ployz env ls` with its settings, nothing running until `ployz deploy`; while in Trash `ployz env new staging` is refused `…is in Trash: restore it, or delete it for good first`; Delete removes it from Trash and frees the name; the agent is refused `Only a person can delete from Trash for good, in Ployz Cloud.`; a preview environment and a Store without Cloud delete for good at once
+- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-dashboard (SERVERS=1); verify-removal-marks
+- **Compat:** Cloud→Server: removal Deployment
+- **Docs:** environments/environments.md#get-a-deleted-one-back

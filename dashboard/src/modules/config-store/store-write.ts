@@ -64,6 +64,7 @@ const SPANS = {
   set_environment_asks: true,
   remove: false,
   cancel_removal: false,
+  delete_now: false,
   set_pr_plan: false,
   approve_rule: false,
   deploy_preview: false,

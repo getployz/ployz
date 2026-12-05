@@ -13,7 +13,7 @@ import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modul
 import { GithubSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/github-settings";
 import { BuildsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/builds-settings";
 import { NetworkSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/NetworkSection";
-import { buildOrderQuery, projectsQuery } from "#/modules/config-store/store-view.queries";
+import { buildOrderQuery, projectsQuery, trashQuery } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { organizationTokensQueryOptions } from "#/modules/identity/organization-token.queries";
 import { serverRemovalsQueryOptions } from "#/modules/policy/asks.queries";
@@ -25,6 +25,7 @@ import { SupportAccessSection } from "#/routes/_protected/cloud/$organizationSlu
 import { OrganizationNameSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/organization-name-section";
 import { EnrollmentSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/enrollment-section";
 import { StoreOrganizationDanger } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/store-organization-danger";
+import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/trash-settings";
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
@@ -71,6 +72,7 @@ const SECTION_PAGES = {
     prefetch: (context) => prefetchRemote(context, githubWebQueryOptions()),
     component: ({ organizationSlug }) => <BuildsSettings organizationSlug={organizationSlug} />,
   },
+  trash: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} /> },
 } satisfies Record<OrganizationSettingsSection, {
   prefetch: (context: Parameters<typeof prefetchRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;
   component: (props: SectionProps) => ReactNode;
@@ -84,7 +86,7 @@ export const Route = createFileRoute(
   loaderDeps: ({ search }) => ({ section: search.section, offer: search.offer }),
   loader: ({ params, context, deps }) => {
     const section = SECTION_PAGES[deps.section ?? "general"].prefetch(context, params.organizationSlug, deps.offer);
-    return prefetchRemoteWithStoreViews(context, params.organizationSlug, [projectsQuery(), buildOrderQuery()],
+    return prefetchRemoteWithStoreViews(context, params.organizationSlug, [projectsQuery(), buildOrderQuery(), ...deps.section === "trash" ? [trashQuery()] : []],
       organizationMembersQueryOptions(params.organizationSlug)).then(() => section);
   },
   component: RouteComponent,

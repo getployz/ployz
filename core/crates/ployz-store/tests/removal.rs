@@ -15,12 +15,12 @@ use ployz_core::{
 };
 use ployz_store::{
     Actor, Admit, AdmitRemoval, Approval, Automated, Cancel, CancelRemoval, ConfigStore,
-    CreateEnvironment, CreateProject, CreateService, CreateVolume, Deploy, DeploymentId,
+    CreateEnvironment, CreateProject, CreateService, CreateVolume, DeleteNow, Deploy, DeploymentId,
     DeploymentStatus, DeploymentSummary, DueQuery, EnvironmentId, EnvironmentName, EnvironmentRef,
     EnvironmentsQuery, LeftStatus, Mount, OrganizationId, ProjectId, ProjectName, Publish, Removal,
-    RemovalsQuery, Remove, RemovedQuery, RunEvidence, RunnerId, ServiceLineageId,
-    SetDefaultEnvironment, ShutDown, Sweep, SyncChanges, SystemEvent, Trusted, VolumeId,
-    VolumeName, VolumeObservation, Written,
+    RemovalsQuery, Remove, RemovedQuery, RenameProject, RunEvidence, RunnerId, ServiceLineageId,
+    SetDefaultEnvironment, ShutDown, Sweep, SyncChanges, SystemEvent, TrashQuery, Trusted,
+    VolumeId, VolumeName, VolumeObservation, Written,
 };
 use serde_json::json;
 
@@ -379,7 +379,7 @@ fn left(removal: Removal) -> Vec<(String, LeftStatus)> {
             .into_iter()
             .map(|left| (left.environment.name.to_string(), left.status))
             .collect(),
-        Removal::Removed { .. } => panic!("removed"),
+        Removal::Removed { .. } | Removal::Trashed { .. } => panic!("removed"),
     }
 }
 
@@ -408,6 +408,7 @@ fn residuals(removal: Removal) -> Vec<(String, Vec<String>)> {
             })
             .collect(),
         Removal::Removing { left, .. } => panic!("still removing: {left:?}"),
+        Removal::Trashed { .. } => panic!("in Trash"),
     }
 }
 
@@ -2560,4 +2561,178 @@ fn a_yes_to_a_removal_whose_servers_left_asks_again() {
         &serverless(Approval::Required),
     )
     .unwrap();
+}
+
+const TRASH_SECONDS: i64 = 3600;
+
+fn trashing(observation: VolumeObservation) -> Trusted {
+    Trusted {
+        trash: Some(TRASH_SECONDS),
+        ..observing(observation)
+    }
+}
+
+fn in_trash(store: &ConfigStore, who: &Actor) -> Vec<String> {
+    store
+        .read(who, &TrashQuery {})
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|trashed| match trashed.environment {
+            Some(environment) => format!("{}/{environment}", trashed.project),
+            None => trashed.project.to_string(),
+        })
+        .collect()
+}
+
+fn create(store: &ConfigStore, who: &Actor, environment: &str) -> Result<(), RpcError> {
+    store
+        .write(
+            who,
+            &CreateEnvironment {
+                id: EnvironmentId::parse(uuid(8)).unwrap(),
+                project: None,
+                name: EnvironmentName::parse(environment).unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .map(drop)
+}
+
+#[test]
+fn a_removed_environment_leaves_the_servers_at_once_and_waits_in_trash_until_restored() {
+    let (store, who) = shop();
+    deploy(&store, &who, "production", 1, &["web", "db"]);
+    set_default(&store, &who, "staging");
+
+    let removing = confirmed(
+        &store,
+        &who,
+        accepting_data(Some("production")),
+        &trashing(observed()),
+    )
+    .unwrap();
+    let taking = taking_off(&removing, "production");
+    run(&store, &taking, &["web", "db"], deleted(&[held()]));
+    assert!(sweep(&store, &who).removed.is_empty(), "Trash keeps it");
+    assert_eq!(listed(&store, &who), ["staging*"]);
+    assert_eq!(in_trash(&store, &who), ["shop/production"]);
+    let taken = refusal(create(&store, &who, "production"));
+    assert!(taken.message.contains("in Trash"), "{}", taken.message);
+
+    store
+        .write(
+            &who,
+            &CancelRemoval {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: Some(EnvironmentName::parse("production").unwrap()),
+            },
+        )
+        .unwrap();
+    assert_eq!(listed(&store, &who), ["production", "staging*"]);
+    assert!(in_trash(&store, &who).is_empty());
+    assert!(sweep(&store, &who).removed.is_empty());
+    deploy(&store, &who, "production", 3, &["web", "db"]);
+}
+
+#[test]
+fn deleting_from_trash_now_leaves_nothing_to_restore_and_frees_the_name() {
+    let (store, who) = shop();
+    let trashed = store
+        .write_trusted(&who, &request(Some("staging")), &trashing(observed()))
+        .unwrap();
+    assert!(matches!(trashed, Removal::Trashed { .. }), "{trashed:?}");
+
+    let deleted = store
+        .write(
+            &who,
+            &DeleteNow {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: Some(EnvironmentName::parse("staging").unwrap()),
+            },
+        )
+        .unwrap();
+    assert!(matches!(deleted, Removal::Removed { .. }), "{deleted:?}");
+    assert!(in_trash(&store, &who).is_empty());
+    let restore = CancelRemoval {
+        project: ProjectName::parse("shop").unwrap(),
+        environment: Some(EnvironmentName::parse("staging").unwrap()),
+    };
+    assert_eq!(
+        refusal(store.write(&who, &restore)).code,
+        RpcErrorCode::NotFound
+    );
+    create(&store, &who, "staging").unwrap();
+}
+
+#[test]
+fn a_project_in_trash_is_listed_nowhere_but_trash_until_restored() {
+    let (store, who) = shop();
+    let trashed = store
+        .write_trusted(&who, &request(None), &trashing(observed()))
+        .unwrap();
+    assert!(matches!(trashed, Removal::Trashed { .. }), "{trashed:?}");
+    let projects = || {
+        store
+            .read(&who, &ployz_store::ProjectsQuery {})
+            .unwrap()
+            .projects
+            .len()
+    };
+    assert_eq!(projects(), 0);
+    assert_eq!(
+        refusal(store.read(&who, &EnvironmentsQuery::default())).code,
+        RpcErrorCode::NotFound
+    );
+    assert_eq!(in_trash(&store, &who), ["shop"]);
+
+    store
+        .write(
+            &who,
+            &CancelRemoval {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(projects(), 1);
+    assert_eq!(listed(&store, &who), ["production*", "staging"]);
+}
+
+#[test]
+fn an_environment_in_trash_with_its_project_comes_back_only_after_the_project() {
+    let (store, who) = shop();
+    for environment in [Some("staging"), None] {
+        let trashed = store
+            .write_trusted(&who, &request(environment), &trashing(observed()))
+            .unwrap();
+        assert!(matches!(trashed, Removal::Trashed { .. }), "{trashed:?}");
+    }
+    let restore = |environment: Option<&str>| {
+        store.write(
+            &who,
+            &CancelRemoval {
+                project: ProjectName::parse("shop").unwrap(),
+                environment: environment.map(|name| EnvironmentName::parse(name).unwrap()),
+            },
+        )
+    };
+    assert_eq!(
+        refusal(restore(Some("staging"))).message,
+        "Project shop is in Trash: restore it first"
+    );
+    let renamed = store.write(
+        &who,
+        &RenameProject {
+            project: ProjectName::parse("shop").unwrap(),
+            name: ProjectName::parse("store").unwrap(),
+        },
+    );
+    assert_eq!(refusal(renamed).code, RpcErrorCode::Conflict);
+
+    restore(None).unwrap();
+    assert_eq!(listed(&store, &who), ["production*"]);
+    restore(Some("staging")).unwrap();
+    assert_eq!(listed(&store, &who), ["production*", "staging"]);
 }

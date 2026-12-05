@@ -37,6 +37,7 @@ export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "permissions", label: "Permissions" },
   { id: "github", label: "GitHub" },
   { id: "builds", label: "Builds" },
+  { id: "trash", label: "Trash" },
 ] as const;
 export type OrganizationSettingsSection = (typeof ORGANIZATION_SETTINGS_SECTIONS)[number]["id"];
 

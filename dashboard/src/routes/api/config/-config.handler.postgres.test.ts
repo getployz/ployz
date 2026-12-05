@@ -4,6 +4,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { viewOf } from "#/modules/config-store/store.contract";
+import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { recordSealingPublicKey } from "#/modules/sealing/sealing-key.server";
 import { handleConfigRequest } from "#/routes/api/config/-config.handler";
@@ -213,5 +214,20 @@ it.live("an agent's Save that stops a Service runs as the agent's member once ap
       const approved = yield* approveSigned(person, shown);
       assert.deepInclude(approved.ok ? approved.proposal.progress[0] : assert.fail(JSON.stringify(approved)), { state: "done" });
       assert.deepStrictEqual(yield* saved, [], "the approved Save stops web");
+    }).pipe(Effect.provide(yield* cloud));
+  }), 60_000);
+
+it.live("an agent can't delete a Project in Trash for good", () =>
+  Effect.gen(function* () {
+    yield* Effect.gen(function* () {
+      const { send } = yield* shop("agent");
+      const store = yield* cloudStore;
+      yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove", project: "shop", environment: null, version: null }, { ...acmeWeb(), trash: 3600 }));
+      const trash = { query: "trash" } as const;
+      const inTrash = Effect.promise(async () => viewOf(await store.read(ORGANIZATION, trash), trash)?.entries.map((entry) => entry.project));
+      assert.deepStrictEqual(yield* inTrash, ["shop"]);
+      const refused = yield* send("write", { command: "delete_now", project: "shop", environment: null });
+      assert.deepStrictEqual([refused.status, "error" in refused.json && refused.json.error.code], [403, "forbidden"]);
+      assert.deepStrictEqual(yield* inTrash, ["shop"]);
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);

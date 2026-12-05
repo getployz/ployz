@@ -30,6 +30,7 @@ export const storeChangeSources = {
   // Keyed by Organization: a suite names a commit, and its verdict shows on every Deployment waiting for it, which
   // polls nothing while it waits.
   config_check_suite: { key: ["organization_id"], family: "store_check_suite" },
+  config_removal_mark: { key: ["organization_id"], family: "store_removal" },
 } as const satisfies Record<string, { key: readonly string[]; family?: string }>;
 
 export type StoreTable = keyof typeof storeChangeSources;
@@ -37,7 +38,7 @@ export type StoreTable = keyof typeof storeChangeSources;
 type FamilyOf<T> = T extends { family: infer F } ? F : never;
 export type StoreViewName = FamilyOf<(typeof storeChangeSources)[StoreTable]>;
 
-export const storeViewNames = ["store_project", "store_environment", "store_deployment", "store_organization", "store_pull_request", "store_check_suite", "store_region"] as const satisfies readonly StoreViewName[];
+export const storeViewNames = ["store_project", "store_environment", "store_deployment", "store_organization", "store_pull_request", "store_check_suite", "store_region", "store_removal"] as const satisfies readonly StoreViewName[];
 // Compile-time: every family a table names is listed above.
 const everyFamilyListed: Exclude<StoreViewName, (typeof storeViewNames)[number]> extends never ? true : never = true;
 void everyFamilyListed;
@@ -94,8 +95,9 @@ export const storeViewRefreshedBy = {
   // A Sync compares two Environments over what they last shared.
   sync: ["store_environment", "store_deployment"],
   // The Project names its Default Environment; a removal is a Deployment.
-  environments: ["store_project", "store_environment", "store_deployment"],
-  projects: ["store_project", "store_environment"],
+  environments: ["store_project", "store_environment", "store_deployment", "store_removal"],
+  projects: ["store_project", "store_environment", "store_removal"],
+  trash: ["store_project", "store_environment", "store_removal"],
   // Removals the Store still owes: Environments marked for removal and their Deployments.
   due: ["store_environment", "store_deployment"],
   consented: ["store_environment", "store_deployment"],

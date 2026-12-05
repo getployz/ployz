@@ -5,22 +5,34 @@
 //! Postgres runs them at READ COMMITTED.
 //!
 //! The property: a cancel that returned success keeps its Environment. Once
-//! `cancel_removal` commits, the mark never reads `removed` and the Environment row
-//! is never purged. Nothing in the model marks it again, so no later `remove()` can
-//! excuse either.
+//! `cancel_removal` commits, the mark stays `cancelled` (never `removed`, never back
+//! in Trash) and the Environment row is never purged. Nothing in the model marks it
+//! again, so no later `remove()` can excuse either.
+//!
+//! With Trash (`Trusted.trash`, so the mark has a `deletes_at`), the Environment is
+//! purged only once its time in Trash is up or Delete now set that time to now, and
+//! a restore (the same `cancel_removal`) returns success only while that time isn't
+//! up. A clock action moves time past the mark's deadline once.
 //!
 //! Each actor is one write transaction (`Storage::write`, storage/mod.rs), and each
 //! of its steps is one statement, or one row lock, of the function it copies:
 //!
-//! - the sweep: `removal::sweep` (removal/due.rs) reading every `removing` mark with
-//!   `mark::live` and no lock, then `settle` locking the member and `finish` checking
-//!   the Servers, moving the mark to `removed` only from `removing`, and purging only
-//!   when it moved;
+//! - the sweep: `removal::sweep` (removal/due.rs) reading every `removing` or
+//!   `trashed` mark with `mark::unfinished`, here before any lock, the stalest copy
+//!   the code could hold, then `settle` locking the member and `finish` checking the
+//!   Servers, then, while its copy says Trash keeps the target, moving the mark to
+//!   `trashed` only from `removing`, and otherwise moving it to `removed` only from
+//!   `removing` or `trashed` and once its time is up, purging only when it moved;
 //! - the cancel: `cancel_removal` (removal/mod.rs) locking the Project and the
-//!   Environment, reading the mark under them, and `stop` cancelling the removal
-//!   Deployment and saving `cancelled`;
+//!   Environment, reading the mark under them, refusing once its time in Trash is
+//!   up, and `stop` cancelling the removal Deployment and saving `cancelled`;
 //! - a close: `removal::close` (removal/due.rs) locking the Environment, reading the
-//!   mark under the lock, returning on a tombstone, and settling as the sweep does;
+//!   mark under the lock, returning on any mark but `removing`, and settling as the
+//!   sweep does;
+//! - Delete now: `delete_now` (removal/mod.rs) locking the Project and the
+//!   Environment, reading the mark under them, refusing all but `trashed`,
+//!   `mark::expire` setting its `deletes_at` to now, then `go_on` and `finish` as the
+//!   sweep does;
 //! - the runner: `deployment::record` (deployment/record.rs) ending the removal
 //!   Deployment under the Project lock, as one step, since it takes that lock before
 //!   anything else and the cancel takes it first too. A running removal ends
@@ -33,7 +45,8 @@
 //! SQLite (storage/sqlite.rs `transaction`) takes the write lock at BEGIN, so there
 //! each transaction runs whole.
 //!
-//! Out of scope: a Project-target mark and its members, a second sweep running
+//! Out of scope: a Project-target mark and its members, a Deployment cancel that
+//! stops a `removing` mark (`removal::cancel`), a second sweep running
 //! beside the first, Cloud admitting what the sweep lists as due, a `remove()` run
 //! again, a queued removal Deployment, the `lock_timeout` that fails a wait past ten
 //! seconds, the runner's own row lock on the Deployment, and the evidence and
@@ -47,8 +60,32 @@ use stateright::{Checker, Model, Property};
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum MarkState {
     Removing,
+    Trashed,
     Cancelled,
     Removed,
+}
+
+impl MarkState {
+    /// `mark::UNFINISHED`: `state IN ('removing', 'trashed')`.
+    fn unfinished(self) -> bool {
+        matches!(self, Self::Removing | Self::Trashed)
+    }
+}
+
+/// The mark's `deletes_at`.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Deadline {
+    /// `remove()`'s `Mark::kept_for`: the removal's time plus Cloud's Trash seconds.
+    Kept,
+    /// `mark::expire` in `delete_now`: the time it ran.
+    Now,
+}
+
+/// Whether Trash still keeps a target whose mark reads `deadline` while the clock
+/// reads `late`: `deletes_at > now` in `finish` (removal/due.rs). A mark with no
+/// `deletes_at` is kept by nothing.
+fn kept(deadline: Option<Deadline>, late: bool) -> bool {
+    deadline == Some(Deadline::Kept) && !late
 }
 
 /// The removal Deployment `remove()` admitted, as `on_servers` (deployment/history.rs)
@@ -74,16 +111,18 @@ enum Actor {
     Sweep,
     Close,
     Cancel,
+    DeleteNow,
 }
 
 impl Actor {
-    const ALL: [Self; 3] = [Self::Sweep, Self::Close, Self::Cancel];
+    const ALL: [Self; 4] = [Self::Sweep, Self::Close, Self::Cancel, Self::DeleteNow];
 }
 
 /// One statement of a transaction, or one row lock it takes.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Step {
-    /// `mark::live` (removal/mark.rs): every `removing` mark, read under no lock.
+    /// `mark::unfinished` (removal/mark.rs): every `removing` or `trashed` mark, read
+    /// under no lock.
     ReadLive,
     /// `ployz_store::scope::lock_project`: `UPDATE config_project SET name = name`.
     LockProject,
@@ -97,8 +136,14 @@ enum Step {
     /// `on_servers` in `finish` (removal/due.rs): nothing to delete while any
     /// Deployment of the Environment may still run.
     CheckServers,
-    /// `mark::finish` in `finish` (removal/due.rs): `UPDATE config_removal_mark SET
-    /// state = 'removed' WHERE id = ? AND state = 'removing'`.
+    /// `if mark.deletes_at > now` in `finish` (removal/due.rs), on the copy the
+    /// transaction read: while Trash keeps the target, a `removing` copy goes on to
+    /// `mark::trash` and any other returns.
+    Decide,
+    /// `mark::trash` or `mark::finish` in `finish` (removal/due.rs), as `Decide`
+    /// chose: `UPDATE config_removal_mark SET state = 'trashed' WHERE id = ? AND state
+    /// = 'removing'`, or `SET state = 'removed' WHERE id = ? AND state IN ('removing',
+    /// 'trashed') AND (deletes_at IS NULL OR deletes_at <= now)`.
     SaveRemoved,
     /// `purge` in `finish` (removal/due.rs): `DELETE FROM config_environment`, only
     /// when `mark::finish` moved the mark.
@@ -108,6 +153,12 @@ enum Step {
     CancelRemoval,
     /// `mark::save` with `state = Cancelled` in `stop` (removal/mod.rs).
     SaveCancelled,
+    /// `deletes_at <= now` in `cancel_removal` (removal/mod.rs), on the mark it read:
+    /// the target was deleted for good.
+    CheckDeadline,
+    /// `mark::expire` in `delete_now` (removal/mod.rs): `UPDATE config_removal_mark SET
+    /// deletes_at = now WHERE id = ? AND state IN ('removing', 'trashed')`.
+    SaveExpired,
     Commit,
 }
 
@@ -117,6 +168,7 @@ const SWEEP: &[Step] = &[
     Step::LockEnvironment,
     Step::LoadEnvironment,
     Step::CheckServers,
+    Step::Decide,
     Step::SaveRemoved,
     Step::Purge,
     Step::Commit,
@@ -128,6 +180,7 @@ const CLOSE: &[Step] = &[
     Step::LoadEnvironment,
     Step::ReadMark,
     Step::CheckServers,
+    Step::Decide,
     Step::SaveRemoved,
     Step::Purge,
     Step::Commit,
@@ -139,6 +192,7 @@ const CANCEL: &[Step] = &[
     Step::LockEnvironment,
     Step::LoadEnvironment,
     Step::ReadMark,
+    Step::CheckDeadline,
     Step::CancelRemoval,
     Step::SaveCancelled,
     Step::Commit,
@@ -150,8 +204,23 @@ const CANCEL_UNLOCKED: &[Step] = &[
     Step::LockProject,
     Step::LoadEnvironment,
     Step::ReadMark,
+    Step::CheckDeadline,
     Step::CancelRemoval,
     Step::SaveCancelled,
+    Step::Commit,
+];
+
+/// `delete_now` for an Environment target, then `go_on` and its `finish`.
+const DELETE_NOW: &[Step] = &[
+    Step::LockProject,
+    Step::LockEnvironment,
+    Step::LoadEnvironment,
+    Step::ReadMark,
+    Step::SaveExpired,
+    Step::CheckServers,
+    Step::Decide,
+    Step::SaveRemoved,
+    Step::Purge,
     Step::Commit,
 ];
 
@@ -176,8 +245,15 @@ struct Tx {
     mark: Option<MarkState>,
     purge: bool,
     removal: Option<Removal>,
-    /// Its `mark::finish` found the mark no longer `removing`.
+    deadline: Option<Deadline>,
+    /// The mark as it read it: its state and `deletes_at`.
+    copy: Option<(MarkState, Option<Deadline>)>,
+    /// `Decide` chose `mark::trash`.
+    trashing: bool,
+    /// Its `mark::finish` or `mark::trash` moved no row.
     moved_nothing: bool,
+    /// Its deadline check ran after the time in Trash was up.
+    late: bool,
 }
 
 impl Tx {
@@ -187,7 +263,11 @@ impl Tx {
         mark: None,
         purge: false,
         removal: None,
+        deadline: None,
+        copy: None,
+        trashing: false,
         moved_nothing: false,
+        late: false,
     };
 
     fn over(self) -> bool {
@@ -226,13 +306,24 @@ struct State {
     /// The committed removal Deployment.
     removal: Removal,
     held: Held,
+    /// The committed mark's `deletes_at`; none without Trash.
+    deadline: Option<Deadline>,
+    /// The clock is past the mark's `Kept` deadline.
+    late: bool,
     sweep: Tx,
     close: Tx,
     cancel: Tx,
+    delete_now: Tx,
     /// The removal Deployment's status when the runner recorded how it ended.
     recorded: Option<Removal>,
     /// `cancel_removal` returned success to its caller.
     cancelled: bool,
+    /// It returned success for a mark it read `trashed`: a restore from Trash.
+    restored: bool,
+    /// It returned success having checked the deadline after the time was up.
+    restored_late: bool,
+    /// `delete_now` committed the purge.
+    deleted_now: bool,
 }
 
 impl State {
@@ -241,6 +332,7 @@ impl State {
             Actor::Sweep => self.sweep,
             Actor::Close => self.close,
             Actor::Cancel => self.cancel,
+            Actor::DeleteNow => self.delete_now,
         }
     }
 
@@ -249,6 +341,7 @@ impl State {
             Actor::Sweep => &mut self.sweep,
             Actor::Close => &mut self.close,
             Actor::Cancel => &mut self.cancel,
+            Actor::DeleteNow => &mut self.delete_now,
         }
     }
 
@@ -256,10 +349,12 @@ impl State {
         match step {
             Step::LockProject => Some(self.held.project),
             Step::LockEnvironment => Some(self.held.environment),
-            Step::SaveRemoved | Step::SaveCancelled => Some(self.held.mark),
+            Step::SaveRemoved | Step::SaveCancelled | Step::SaveExpired => Some(self.held.mark),
             Step::ReadLive
             | Step::LoadEnvironment
             | Step::ReadMark
+            | Step::CheckDeadline
+            | Step::Decide
             | Step::CheckServers
             | Step::Purge
             | Step::CancelRemoval
@@ -280,6 +375,7 @@ impl State {
         tx.mark = None;
         tx.purge = false;
         tx.removal = None;
+        tx.deadline = None;
     }
 }
 
@@ -303,7 +399,7 @@ enum Finishers {
 impl Finishers {
     fn runs(self, actor: Actor) -> bool {
         match (self, actor) {
-            (_, Actor::Cancel)
+            (_, Actor::Cancel | Actor::DeleteNow)
             | (Self::Both, _)
             | (Self::Sweep, Actor::Sweep)
             | (Self::Close, Actor::Close) => true,
@@ -323,12 +419,22 @@ struct Broken {
     /// `cancel_removal` loads the Environment with `scope::environment` instead of
     /// `scope::lock`, and `stop` skips `scope::lock_id` on each member.
     cancel_locks_no_environment: bool,
+    /// `finish` deletes the target once it is off the Servers, as before Trash: no
+    /// `deletes_at > now` check, and `mark::finish` without its deadline condition.
+    finish_ignores_deadline: bool,
+    /// `mark::trash` saves `trashed` whatever state the row holds.
+    trash_saves_unconditionally: bool,
+    /// `cancel_removal` restores without its `deletes_at <= now` refusal.
+    restore_ignores_deadline: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct RemovalMarks {
     backend: Backend,
     finishers: Finishers,
+    /// The removal keeps its target in Trash: Cloud sent `Trusted.trash`, so the mark
+    /// has a `deletes_at`, and Delete now runs beside the others.
+    trash: bool,
     broken: Broken,
 }
 
@@ -338,6 +444,8 @@ enum Action {
     Step(Actor, Step),
     /// The runner records the removal Deployment's end with this status.
     Record(Removal),
+    /// The clock moves past the mark's `Kept` deadline.
+    Expire,
     /// On SQLite, `Actor`'s transaction runs whole.
     Whole(Actor),
 }
@@ -349,7 +457,12 @@ impl RemovalMarks {
             Actor::Close => CLOSE,
             Actor::Cancel if self.broken.cancel_locks_no_environment => CANCEL_UNLOCKED,
             Actor::Cancel => CANCEL,
+            Actor::DeleteNow => DELETE_NOW,
         }
+    }
+
+    fn runs(&self, actor: Actor) -> bool {
+        self.finishers.runs(actor) && (actor != Actor::DeleteNow || self.trash)
     }
 
     fn next_step(&self, state: &State, actor: Actor) -> Option<Step> {
@@ -391,7 +504,8 @@ impl RemovalMarks {
         let advance = |state: &mut State| state.tx_mut(actor).next += 1;
         match step {
             Step::ReadLive => {
-                if state.mark == MarkState::Removing {
+                if state.mark.unfinished() {
+                    state.tx_mut(actor).copy = Some((state.mark, state.deadline));
                     advance(state);
                 } else {
                     state.end(actor, Outcome::Empty);
@@ -412,23 +526,68 @@ impl RemovalMarks {
                     state.end(actor, Outcome::Failed);
                 }
             }
-            Step::ReadMark => match state.mark {
-                MarkState::Removing => advance(state),
-                MarkState::Cancelled
-                    if actor == Actor::Close && self.broken.close_ignores_tombstone =>
-                {
+            Step::ReadMark => {
+                let goes_on = match (actor, state.mark) {
+                    (Actor::Close, MarkState::Removing)
+                    | (Actor::Cancel, MarkState::Removing | MarkState::Trashed)
+                    | (Actor::DeleteNow, MarkState::Trashed) => true,
+                    (Actor::Close, MarkState::Cancelled) => self.broken.close_ignores_tombstone,
+                    (Actor::Sweep, _)
+                    | (Actor::Close, MarkState::Trashed | MarkState::Removed)
+                    | (Actor::Cancel, MarkState::Cancelled | MarkState::Removed)
+                    | (
+                        Actor::DeleteNow,
+                        MarkState::Removing | MarkState::Cancelled | MarkState::Removed,
+                    ) => false,
+                };
+                if goes_on {
+                    state.tx_mut(actor).copy = Some((state.mark, state.deadline));
                     advance(state);
-                }
-                // `cancel_removal` answers "isn't being removed"; `close` returns Ok.
-                MarkState::Cancelled | MarkState::Removed => {
-                    let outcome = if actor == Actor::Cancel {
-                        Outcome::Failed
-                    } else {
+                } else {
+                    // `close` returns Ok; `cancel_removal` answers "isn't being removed",
+                    // and `delete_now` "isn't in Trash" or "still coming off your servers".
+                    let outcome = if actor == Actor::Close {
                         Outcome::Empty
+                    } else {
+                        Outcome::Failed
                     };
                     state.end(actor, outcome);
                 }
-            },
+            }
+            Step::CheckDeadline => {
+                let deadline = state.tx(actor).copy.and_then(|(_, deadline)| deadline);
+                let up = deadline.is_some() && !kept(deadline, state.late);
+                if up && !self.broken.restore_ignores_deadline {
+                    state.end(actor, Outcome::Failed);
+                } else {
+                    state.tx_mut(actor).late = up;
+                    advance(state);
+                }
+            }
+            Step::SaveExpired => {
+                state.held.mark = Some(actor);
+                let moved = state.mark.unfinished();
+                let tx = state.tx_mut(actor);
+                if moved {
+                    tx.deadline = Some(Deadline::Now);
+                }
+                tx.copy = tx.copy.map(|(mark, _)| (mark, Some(Deadline::Now)));
+                advance(state);
+            }
+            Step::Decide => {
+                let late = state.late;
+                let ignores = self.broken.finish_ignores_deadline;
+                let tx = state.tx_mut(actor);
+                let (mark, deadline) = tx.copy.unwrap_or((MarkState::Removing, None));
+                if ignores || !kept(deadline, late) {
+                    advance(state);
+                } else if mark == MarkState::Removing {
+                    tx.trashing = true;
+                    advance(state);
+                } else {
+                    state.end(actor, Outcome::Empty);
+                }
+            }
             Step::CheckServers => {
                 if state.removal.off_the_servers() {
                     advance(state);
@@ -438,11 +597,21 @@ impl RemovalMarks {
             }
             Step::SaveRemoved => {
                 state.held.mark = Some(actor);
-                let live = state.mark == MarkState::Removing;
-                let unconditional = self.broken.finish_saves_unconditionally;
+                let broken = self.broken;
+                let tx = state.tx(actor);
+                let mark = tx.mark.unwrap_or(state.mark);
+                let deadline = tx.deadline.or(state.deadline);
+                let (moves, to) = if tx.trashing {
+                    let moves = mark == MarkState::Removing || broken.trash_saves_unconditionally;
+                    (moves, MarkState::Trashed)
+                } else {
+                    let due = broken.finish_ignores_deadline || !kept(deadline, state.late);
+                    let moves = (mark.unfinished() && due) || broken.finish_saves_unconditionally;
+                    (moves, MarkState::Removed)
+                };
                 let tx = state.tx_mut(actor);
-                if live || unconditional {
-                    tx.mark = Some(MarkState::Removed);
+                if moves {
+                    tx.mark = Some(to);
                 } else {
                     tx.moved_nothing = true;
                 }
@@ -451,7 +620,7 @@ impl RemovalMarks {
             Step::Purge => {
                 let unconditional = self.broken.finish_saves_unconditionally;
                 let tx = state.tx_mut(actor);
-                tx.purge = unconditional || tx.mark.is_some();
+                tx.purge = !tx.trashing && (unconditional || tx.mark == Some(MarkState::Removed));
                 advance(state);
             }
             Step::CancelRemoval => {
@@ -478,7 +647,11 @@ impl RemovalMarks {
                 if let Some(removal) = tx.removal {
                     state.removal = removal;
                 }
-                let wrote = tx.mark.is_some() || tx.purge || tx.removal.is_some();
+                if let Some(deadline) = tx.deadline {
+                    state.deadline = Some(deadline);
+                }
+                let wrote =
+                    tx.mark.is_some() || tx.purge || tx.removal.is_some() || tx.deadline.is_some();
                 let outcome = if wrote {
                     Outcome::Committed
                 } else {
@@ -487,6 +660,11 @@ impl RemovalMarks {
                 state.end(actor, outcome);
                 if actor == Actor::Cancel && tx.mark == Some(MarkState::Cancelled) {
                     state.cancelled = true;
+                    state.restored = tx.copy.is_some_and(|(mark, _)| mark == MarkState::Trashed);
+                    state.restored_late = tx.late;
+                }
+                if actor == Actor::DeleteNow && tx.purge {
+                    state.deleted_now = true;
                 }
             }
         }
@@ -504,18 +682,31 @@ impl Model for RemovalMarks {
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        [Removal::Running, Removal::Applied]
+        let mut starts = vec![
+            (MarkState::Removing, Removal::Running),
+            (MarkState::Removing, Removal::Applied),
+        ];
+        if self.trash {
+            starts.push((MarkState::Trashed, Removal::Applied));
+        }
+        starts
             .into_iter()
-            .map(|removal| State {
-                mark: MarkState::Removing,
+            .map(|(mark, removal)| State {
+                mark,
                 environment: true,
                 removal,
+                deadline: self.trash.then_some(Deadline::Kept),
+                late: false,
                 held: Held::default(),
                 sweep: Tx::START,
                 close: Tx::START,
                 cancel: Tx::START,
+                delete_now: Tx::START,
                 recorded: None,
                 cancelled: false,
+                restored: false,
+                restored_late: false,
+                deleted_now: false,
             })
             .collect()
     }
@@ -524,10 +715,10 @@ impl Model for RemovalMarks {
         for ended in Self::records(state) {
             actions.push(Action::Record(*ended));
         }
-        for actor in Actor::ALL
-            .into_iter()
-            .filter(|actor| self.finishers.runs(*actor))
-        {
+        if self.trash && !state.late {
+            actions.push(Action::Expire);
+        }
+        for actor in Actor::ALL.into_iter().filter(|actor| self.runs(*actor)) {
             let Some(step) = self.next_step(state, actor) else {
                 continue;
             };
@@ -549,6 +740,7 @@ impl Model for RemovalMarks {
         match action {
             Action::Step(actor, _) => self.step(&mut state, actor),
             Action::Record(ended) => Self::record(&mut state, ended),
+            Action::Expire => state.late = true,
             Action::Whole(actor) => {
                 while !state.tx(actor).over() {
                     self.step(&mut state, actor);
@@ -561,13 +753,17 @@ impl Model for RemovalMarks {
     fn properties(&self) -> Vec<Property<Self>> {
         let mut properties = vec![
             Property::always(CANCEL_KEPT, |_, state: &State| {
-                !state.cancelled || (state.mark != MarkState::Removed && state.environment)
+                !state.cancelled || (state.mark == MarkState::Cancelled && state.environment)
             }),
+            Property::always(TRASH_KEEPS, |_, state: &State| {
+                state.environment || !kept(state.deadline, state.late)
+            }),
+            Property::always(RESTORE_IN_TIME, |_, state: &State| !state.restored_late),
             Property::always(EVERY_TX_ENDS, |model: &Self, state: &State| {
                 !model.at_rest(state)
                     || Actor::ALL
                         .into_iter()
-                        .filter(|actor| model.finishers.runs(*actor))
+                        .filter(|actor| model.runs(*actor))
                         .all(|actor| state.tx(actor).over())
             }),
             Property::sometimes("a cancel returns success", |_, state: &State| {
@@ -635,11 +831,64 @@ impl Model for RemovalMarks {
                 |_, state: &State| state.sweep.moved_nothing && state.environment,
             ));
         }
+        if self.trash {
+            properties.extend([
+                Property::sometimes(
+                    "a removal goes to Trash once off the Servers",
+                    |_, state: &State| state.mark == MarkState::Trashed && state.environment,
+                ),
+                Property::sometimes("a restore brings it back from Trash", |_, state: &State| {
+                    state.restored
+                }),
+                Property::sometimes(
+                    "a restore is refused once its time in Trash is up",
+                    |_, state: &State| {
+                        state.cancel.outcome == Some(Outcome::Failed)
+                            && state.environment
+                            && state.late
+                            && state.mark == MarkState::Trashed
+                    },
+                ),
+                Property::sometimes(
+                    "Delete now deletes it from Trash for good",
+                    |_, state: &State| state.deleted_now && !state.environment,
+                ),
+                Property::sometimes(
+                    "Delete now is refused after a restore",
+                    |_, state: &State| {
+                        state.restored && state.delete_now.outcome == Some(Outcome::Failed)
+                    },
+                ),
+            ]);
+            if self.finishers.runs(Actor::Sweep) {
+                properties.extend([
+                    Property::sometimes(
+                        "the sweep keeps a target whose time in Trash isn't up",
+                        |_, state: &State| {
+                            state.sweep.over()
+                                && state.mark == MarkState::Trashed
+                                && state.environment
+                                && !state.late
+                        },
+                    ),
+                    Property::sometimes(
+                        "the sweep purges a target once its time in Trash is up",
+                        |_, state: &State| {
+                            state.sweep.committed()
+                                && !state.environment
+                                && state.deadline == Some(Deadline::Kept)
+                        },
+                    ),
+                ]);
+            }
+        }
         properties
     }
 }
 
 const CANCEL_KEPT: &str = "a cancel that returned success keeps its Environment";
+const TRASH_KEEPS: &str = "Trash keeps its target until its time is up or Delete now";
+const RESTORE_IN_TIME: &str = "a restore returns success only while its time in Trash isn't up";
 const EVERY_TX_ENDS: &str = "every transaction ends";
 
 /// `path` under `model` in the code's words: each statement, and the committed rows
@@ -657,9 +906,14 @@ fn story(model: &RemovalMarks, path: stateright::Path<State, Action>) -> String 
             Some(Action::Record(ended)) => format!(
                 "runner: deployment::record ends the removal Deployment {ended:?} under the Project lock"
             ),
+            Some(Action::Expire) => "clock: the time in Trash runs out".to_owned(),
             Some(Action::Whole(actor)) => format!("{actor:?}: the whole transaction, serialized"),
             Some(Action::Step(actor, step)) => {
-                format!("{actor:?}: {}", reads_as(model, actor, step, before))
+                let trashing = state.tx(actor).trashing;
+                format!(
+                    "{actor:?}: {}",
+                    reads_as(model, (actor, step), before, trashing)
+                )
             }
         };
         led_by = action;
@@ -668,8 +922,10 @@ fn story(model: &RemovalMarks, path: stateright::Path<State, Action>) -> String 
             |holder: Option<Actor>| holder.map_or_else(|| "free".to_owned(), |h| format!("{h:?}"));
         let _ = writeln!(
             story,
-            "{n:2}. {what}\n    mark={:?} environment={} removal={:?} held: project={} environment={} mark={} cancelled={}",
+            "{n:2}. {what}\n    mark={:?} deletes_at={:?} late={} environment={} removal={:?} held: project={} environment={} mark={} cancelled={}",
             state.mark,
+            state.deadline,
+            state.late,
             if state.environment {
                 "present"
             } else {
@@ -689,17 +945,17 @@ fn story(model: &RemovalMarks, path: stateright::Path<State, Action>) -> String 
 /// Deployment it saw.
 fn reads_as(
     model: &RemovalMarks,
-    actor: Actor,
-    step: Step,
+    (actor, step): (Actor, Step),
     removal: Option<Removal>,
+    trashing: bool,
 ) -> &'static str {
     let broken = model.broken;
     match step {
         Step::ReadLive => {
-            "mark::live reads every `removing` mark, under no lock (removal/due.rs sweep)"
+            "mark::unfinished reads every `removing` or `trashed` mark, under no lock (removal/due.rs sweep)"
         }
         Step::LockProject => {
-            "scope::lock_project updates the Project row (removal::cancel_removal)"
+            "scope::lock_project updates the Project row (removal::cancel_removal, removal::delete_now)"
         }
         Step::LockEnvironment => {
             "scope::lock_all updates the Environment row, waiting for its holder"
@@ -711,19 +967,43 @@ fn reads_as(
             Actor::Cancel if broken.cancel_locks_no_environment => {
                 "scope::environment loads the Environment, unlocked, or the write fails"
             }
-            Actor::Cancel => {
+            Actor::Cancel | Actor::DeleteNow => {
                 "scope::lock loads the Environment with load after the lock, or the write fails"
             }
         },
+        Step::CheckDeadline if broken.restore_ignores_deadline => {
+            "cancel_removal restores whatever its deletes_at reads (removal/mod.rs, under Broken)"
+        }
+        Step::CheckDeadline => {
+            "cancel_removal refuses once the mark's deletes_at <= now: deleted for good (removal/mod.rs)"
+        }
+        Step::SaveExpired => {
+            "mark::expire sets deletes_at = now on an unfinished mark (removal/mod.rs delete_now)"
+        }
+        Step::Decide if broken.finish_ignores_deadline => {
+            "finish goes on to delete whatever deletes_at reads (removal/due.rs, under Broken)"
+        }
+        Step::Decide => {
+            "finish compares its copy's deletes_at with now: kept, a `removing` copy goes to mark::trash and any other returns (removal/due.rs)"
+        }
         Step::ReadMark => "mark::of reads the mark under the locks (removal/mark.rs)",
         Step::CheckServers => {
             "finish asks on_servers whether anything of the Environment may still run (removal/due.rs)"
+        }
+        Step::SaveRemoved if trashing && broken.trash_saves_unconditionally => {
+            "mark::trash saves `trashed` whatever the row now holds (removal/mark.rs, under Broken)"
+        }
+        Step::SaveRemoved if trashing => {
+            "mark::trash moves the mark to `trashed` only from `removing` (removal/mark.rs)"
         }
         Step::SaveRemoved if broken.finish_saves_unconditionally => {
             "finish saves the mark it read as `removed`, whatever the row now holds (removal/due.rs, mark::save's upsert, under Broken)"
         }
         Step::SaveRemoved => {
-            "finish moves the mark to `removed` only from `removing` (removal/due.rs, mark::finish's conditional UPDATE)"
+            "finish moves the mark to `removed` only from `removing` or `trashed` and once deletes_at <= now (removal/due.rs, mark::finish's conditional UPDATE)"
+        }
+        Step::Purge if trashing => {
+            "finish returns after mark::trash, purging nothing (removal/due.rs)"
         }
         Step::Purge if broken.finish_saves_unconditionally => {
             "finish purges the Environment (removal/due.rs, scope::purge, under Broken)"
@@ -751,7 +1031,15 @@ mod tests {
         RemovalMarks {
             backend: Backend::Postgres,
             finishers,
+            trash: false,
             broken: Broken::default(),
+        }
+    }
+
+    fn trashing(finishers: Finishers) -> RemovalMarks {
+        RemovalMarks {
+            trash: true,
+            ..as_is(finishers)
         }
     }
 
@@ -872,5 +1160,80 @@ mod tests {
         );
         assert!(last.cancelled);
         assert!(!last.environment);
+    }
+
+    /// With Trash, the sweep, a close, a restore, Delete now, the runner and the
+    /// clock interleaved: a removal goes to Trash once off the Servers, stays there
+    /// until its time is up or Delete now, a restore that returned success keeps it,
+    /// and every `sometimes` is reached, the sweep keeping and purging included.
+    #[test]
+    fn trash_keeps_its_target_until_its_time_is_up_and_a_restore_keeps_it() {
+        let checker = check(trashing(Finishers::Both));
+        println!("postgres, trash: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    #[test]
+    fn sqlite_runs_each_transaction_whole_and_keeps_trash() {
+        let checker = check(RemovalMarks {
+            backend: Backend::Sqlite,
+            ..trashing(Finishers::Both)
+        });
+        println!("sqlite, trash: {} states", checker.unique_state_count());
+        checker.assert_properties();
+    }
+
+    /// Without the deadline in `finish`, the sweep deletes a target off the Servers
+    /// while Trash should still keep it.
+    #[test]
+    fn finish_needs_its_deadline() {
+        let last = breaks(
+            RemovalMarks {
+                broken: Broken {
+                    finish_ignores_deadline: true,
+                    ..Broken::default()
+                },
+                ..trashing(Finishers::Sweep)
+            },
+            TRASH_KEEPS,
+        );
+        assert!(!last.environment);
+        assert!(!last.late);
+    }
+
+    /// Without `WHERE state = 'removing'` in `mark::trash`, a sweep that read the mark
+    /// before a cancel committed saves its stale copy as `trashed` over the tombstone,
+    /// and the Environment the person kept goes back to Trash.
+    #[test]
+    fn trash_needs_its_conditional_save() {
+        let last = breaks(
+            RemovalMarks {
+                broken: Broken {
+                    trash_saves_unconditionally: true,
+                    ..Broken::default()
+                },
+                ..trashing(Finishers::Sweep)
+            },
+            CANCEL_KEPT,
+        );
+        assert!(last.cancelled);
+        assert_eq!(last.mark, MarkState::Trashed);
+    }
+
+    /// Without its deadline check, a restore reports a target back that the next
+    /// sweep was entitled to have deleted for good.
+    #[test]
+    fn restore_needs_its_deadline_check() {
+        let last = breaks(
+            RemovalMarks {
+                broken: Broken {
+                    restore_ignores_deadline: true,
+                    ..Broken::default()
+                },
+                ..trashing(Finishers::Sweep)
+            },
+            RESTORE_IN_TIME,
+        );
+        assert!(last.restored_late);
     }
 }

@@ -477,8 +477,11 @@ pub(crate) fn project(
             &[organization.into(), name.as_str().into()],
         )?,
         None => tx.query(
-            "SELECT id, name, default_environment_id FROM config_project \
-             WHERE organization_id = ?1 ORDER BY name",
+            &format!(
+                "SELECT id, name, default_environment_id FROM config_project \
+                 WHERE organization_id = ?1 AND {} ORDER BY name",
+                crate::removal::mark::untrashed("project_id", "config_project.id")
+            ),
             &[organization.into()],
         )?,
     };
@@ -794,6 +797,7 @@ pub(crate) fn write_working(
     environment: &mut Environment,
     write: WorkingWrite,
 ) -> Result<(), RpcError> {
+    crate::removal::unless_trashed(tx, environment)?;
     match write {
         WorkingWrite::Validated(Checked(())) => persist_working(tx, environment),
     }

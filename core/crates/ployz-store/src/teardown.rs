@@ -189,9 +189,18 @@ pub(crate) fn environments(
     query: &EnvironmentsQuery,
 ) -> Result<EnvironmentsView, RpcError> {
     let project = scope::project(tx, who, query.project.as_ref())?;
+    if crate::removal::trashed(tx, crate::removal::Target::Project(project.id.clone()))? {
+        return Err(error::not_found(
+            format!("Project {} is in Trash", project.name),
+            json!({}),
+        ));
+    }
     let rows = tx.query(
-        "SELECT id, name, copied_from, agent_deploys, destructive_deploys \
-         FROM config_environment WHERE project_id = ?1 ORDER BY name",
+        &format!(
+            "SELECT id, name, copied_from, agent_deploys, destructive_deploys \
+             FROM config_environment WHERE project_id = ?1 AND {} ORDER BY name",
+            crate::removal::mark::untrashed("environment_id", "config_environment.id")
+        ),
         &[project.id.as_str().into()],
     )?;
     let mut environments = Vec::with_capacity(rows.len());
@@ -299,10 +308,14 @@ pub(crate) fn set_asks(
 
 pub(crate) fn projects(tx: &mut dyn Tx, who: &Actor) -> Result<ProjectsView, RpcError> {
     let rows = tx.query(
-        "SELECT p.id, p.name, d.name, e.name FROM config_project p \
-         JOIN config_environment d ON d.id = p.default_environment_id \
-         JOIN config_environment e ON e.project_id = p.id \
-         WHERE p.organization_id = ?1 ORDER BY p.name, e.name",
+        &format!(
+            "SELECT p.id, p.name, d.name, e.name FROM config_project p \
+             JOIN config_environment d ON d.id = p.default_environment_id \
+             JOIN config_environment e ON e.project_id = p.id \
+             WHERE p.organization_id = ?1 AND {} AND {} ORDER BY p.name, e.name",
+            crate::removal::mark::untrashed("project_id", "p.id"),
+            crate::removal::mark::untrashed("environment_id", "e.id")
+        ),
         &[who.organization.as_str().into()],
     )?;
     let mut projects: Vec<ProjectListing> = Vec::new();
@@ -326,24 +339,7 @@ pub(crate) fn remove_organization(
     tx: &mut dyn Tx,
     who: &Actor,
 ) -> Result<OrganizationRemoved, RpcError> {
-    let projects = projects(tx, who)?.projects;
-    if let Some(first) = projects.first() {
-        let names: Vec<_> = projects
-            .iter()
-            .map(|project| project.name.to_string())
-            .collect();
-        return Err(error::conflict(
-            format!(
-                "This Organization still has Projects ({}). Remove them first",
-                names.join(", ")
-            ),
-            FollowUp::Remove {
-                project: first.name.clone(),
-                environment: None,
-            }
-            .within(json!({ "projects": names })),
-        ));
-    }
+    no_projects(tx, who)?;
     // Pull request rows one at a time, in key order, as every writer locks them.
     let pull_requests = tx.query(
         "SELECT repository_id, number FROM config_pull_request \
@@ -370,6 +366,35 @@ pub(crate) fn remove_organization(
             ],
         )?;
     }
+    let trashed = tx
+        .query(
+            "SELECT id FROM config_project WHERE organization_id = ?1 ORDER BY id",
+            &[who.organization.as_str().into()],
+        )?
+        .iter()
+        .map(|row| row.parse::<ProjectId>(0, "Project"))
+        .collect::<Result<Vec<_>, RpcError>>()?;
+    for project in &trashed {
+        scope::lock_project(tx, project)?;
+    }
+    no_projects(tx, who)?;
+    let mut members = Vec::new();
+    for project in &trashed {
+        crate::pull_request::preview::lock_project_plans(tx, project)?;
+        members.extend(
+            scope::members(tx, project)?
+                .into_iter()
+                .map(|member| member.id),
+        );
+    }
+    scope::lock_all(tx, members)?;
+    for project in &trashed {
+        crate::storage::ranked::take(crate::storage::ranked::Lock::project(project));
+        tx.execute(
+            "DELETE FROM config_project WHERE id = ?1",
+            &[project.as_str().into()],
+        )?;
+    }
     for table in ORGANIZATION_TABLES
         .into_iter()
         .filter(|table| *table != "config_pull_request")
@@ -382,6 +407,28 @@ pub(crate) fn remove_organization(
     Ok(OrganizationRemoved {
         organization: who.organization.clone(),
     })
+}
+
+fn no_projects(tx: &mut dyn Tx, who: &Actor) -> Result<(), RpcError> {
+    let projects = projects(tx, who)?.projects;
+    let Some(first) = projects.first() else {
+        return Ok(());
+    };
+    let names: Vec<_> = projects
+        .iter()
+        .map(|project| project.name.to_string())
+        .collect();
+    Err(error::conflict(
+        format!(
+            "This Organization still has Projects ({}). Remove them first",
+            names.join(", ")
+        ),
+        FollowUp::Remove {
+            project: first.name.clone(),
+            environment: None,
+        }
+        .within(json!({ "projects": names })),
+    ))
 }
 
 /// A Volume Applied State holds: a Deploy put it on the Servers, so they may hold

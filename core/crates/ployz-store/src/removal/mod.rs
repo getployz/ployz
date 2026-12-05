@@ -79,6 +79,42 @@ pub struct CancelRemoval {
     pub environment: Option<EnvironmentName>,
 }
 
+/// Delete an Environment or a Project in Trash for good now, instead of when its
+/// time there is up. Whatever of it is still on the Servers comes off first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DeleteNow {
+    pub project: ProjectName,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub environment: Option<EnvironmentName>,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct TrashQuery {}
+
+/// What is in Trash, newest first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct TrashView {
+    pub entries: Vec<Trashed>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct Trashed {
+    pub project: ProjectName,
+    /// None when the whole Project is in Trash.
+    pub environment: Option<EnvironmentName>,
+    /// When it was deleted, in Unix seconds.
+    #[ts(type = "number")]
+    pub deleted_at: i64,
+    /// When Trash deletes it for good, in Unix seconds.
+    #[ts(type = "number")]
+    pub deletes_at: i64,
+    /// Whether its removal is still taking it off the Servers.
+    pub removing: bool,
+}
+
 /// A removal stopped, with the Deployments it cancelled.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RemovalCancelled {
@@ -93,6 +129,14 @@ pub struct RemovalCancelled {
 pub enum Removal {
     /// Gone from the Servers and the Store.
     Removed { residuals: Vec<Residual> },
+    /// Gone from the Servers and waiting in Trash, where a person can restore it
+    /// until `deletes_at`, in Unix seconds.
+    Trashed {
+        id: RemovalId,
+        #[ts(type = "number")]
+        deletes_at: i64,
+        residuals: Vec<Residual>,
+    },
     /// Still on the Servers: what is left, and the Servers it waits on. `id` reads
     /// what it left on old servers once it is gone.
     Removing {
@@ -114,6 +158,10 @@ pub struct RemovedQuery {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RemovedView {
     pub residuals: Vec<Residual>,
+    /// When Trash deletes it for good, in Unix seconds, while it waits there.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub deletes_at: Option<i64>,
 }
 
 /// An Environment a removal hasn't taken off the Servers yet.
@@ -321,6 +369,12 @@ pub(crate) fn remove(
             )
         }
     };
+    if mark::of(tx, &target)?.is_some_and(|mark| mark.state == State::Trashed) {
+        return Err(error::conflict(
+            format!("{target_name} is already in Trash"),
+            json!({}),
+        ));
+    }
     let names: Vec<&EnvironmentName> = members.iter().map(|member| &member.summary.name).collect();
     if let Some(unknown) = remove
         .accept_volume_loss
@@ -434,12 +488,24 @@ pub(crate) fn remove(
                     .map(|member| member.id)
                     .collect(),
             };
-            Mark::new(who, (target, target_name), members, accepted)
+            let kept = trash_seconds(tx, &target, trusted)?;
+            Mark::new(who, (target, target_name), members, accepted).kept_for(kept)
         }
     };
     mark::save(tx, who, &mark)?;
     let waiting_on = waiting_on(tx, who, &reviews, trusted, &mark.target_name)?;
     due::go_on(tx, who, &mut mark, trusted, waiting_on)
+}
+
+fn trash_seconds(
+    tx: &mut dyn Tx,
+    target: &Target,
+    trusted: &Trusted,
+) -> Result<Option<i64>, RpcError> {
+    Ok(match target {
+        Target::Environment(id) if crate::pr_environment::of(tx, id)?.is_some() => None,
+        Target::Environment(_) | Target::Project(_) => trusted.trash,
+    })
 }
 
 /// The Servers a removal waits on: each one that didn't answer whether it holds a
@@ -846,24 +912,126 @@ pub(crate) fn cancel_removal(
             json!({}),
         ));
     }
-    let Some(mut mark) = mark::of(tx, &target)?.filter(|mark| mark.state == State::Removing) else {
+    let name = cancel.environment.as_ref().map_or_else(
+        || project.name.to_string(),
+        |name| format!("{}/{name}", project.name),
+    );
+    let Some(mut mark) = mark::of(tx, &target)?.filter(|mark| mark.state != State::Cancelled)
+    else {
         return Err(error::conflict(
-            format!(
-                "{} isn't being removed",
-                cancel.environment.as_ref().map_or_else(
-                    || project.name.to_string(),
-                    |name| format!("{}/{name}", project.name)
-                )
-            ),
+            format!("{name} isn't being removed"),
             json!({}),
         ));
     };
+    if mark
+        .deletes_at
+        .is_some_and(|deletes_at| deletes_at <= crate::storage::now())
+    {
+        return Err(error::conflict(
+            format!("{name} was deleted for good"),
+            json!({}),
+        ));
+    }
+    if matches!(target, Target::Environment(_))
+        && let Some(parent) = mark::of(tx, &Target::Project(project.id.clone()))?
+            .filter(|parent| parent.state != State::Cancelled)
+    {
+        return Err(error::conflict(
+            format!("Project {} {}", project.name, whereabouts(&parent)),
+            json!({}),
+        ));
+    }
     let cancelled = stop(tx, who, &mut mark, None)?;
     Ok(RemovalCancelled {
         project: project.name,
         environment: cancel.environment.clone(),
         cancelled,
     })
+}
+
+pub(crate) fn delete_now(
+    tx: &mut dyn Tx,
+    who: &Actor,
+    delete: &DeleteNow,
+    trusted: &Trusted,
+) -> Result<Removal, RpcError> {
+    let project = scope::project(tx, who, Some(&delete.project))?;
+    scope::lock_project(tx, &project.id)?;
+    let (target, name) = match &delete.environment {
+        Some(name) => {
+            let environment = scope::lock(
+                tx,
+                who,
+                &EnvironmentRef {
+                    project: Some(project.name.clone()),
+                    environment: Some(name.clone()),
+                },
+            )?;
+            (
+                Target::Environment(environment.summary.id),
+                format!("{}/{name}", project.name),
+            )
+        }
+        None => {
+            crate::pull_request::preview::lock_project_plans(tx, &project.id)?;
+            for member in scope::members(tx, &project.id)? {
+                scope::lock_id(tx, who, &member.id)?;
+            }
+            (
+                Target::Project(project.id.clone()),
+                project.name.to_string(),
+            )
+        }
+    };
+    let Some(mut mark) = mark::of(tx, &target)?
+        .filter(|mark| mark.state != State::Cancelled && mark.deletes_at.is_some())
+    else {
+        return Err(error::conflict(format!("{name} isn't in Trash"), json!({})));
+    };
+    if mark.state != State::Trashed {
+        return Err(error::conflict(
+            format!("{name} is still coming off your servers. Delete it once it's off them."),
+            json!({}),
+        ));
+    }
+    let now = crate::storage::now();
+    mark::expire(tx, &mark.id, now)?;
+    mark.deletes_at = Some(now);
+    due::go_on(tx, who, &mut mark, trusted, Vec::new())
+}
+
+pub(crate) fn trash(tx: &mut dyn Tx, who: &Actor) -> Result<TrashView, RpcError> {
+    let mut entries = Vec::new();
+    for mark in mark::in_trash(tx, who)? {
+        let Some(deletes_at) = mark.deletes_at else {
+            continue;
+        };
+        let (project, environment) = match &mark.target {
+            Target::Environment(id) => {
+                let environment = scope::load_by_id(tx, id)?.summary;
+                (environment.project, Some(environment.name))
+            }
+            Target::Project(id) => (project_name(tx, id)?, None),
+        };
+        entries.push(Trashed {
+            project,
+            environment,
+            deleted_at: mark.at,
+            deletes_at,
+            removing: mark.state == State::Removing,
+        });
+    }
+    Ok(TrashView { entries })
+}
+
+fn project_name(tx: &mut dyn Tx, id: &ProjectId) -> Result<ProjectName, RpcError> {
+    tx.query(
+        "SELECT name FROM config_project WHERE id = ?1",
+        &[id.as_str().into()],
+    )?
+    .first()
+    .ok_or_else(|| error::corrupt("Removal Project"))?
+    .parse::<ProjectName>(0, "Project")
 }
 
 /// Cancel a Deployment. Cancelling one that removes a marked target stops the
@@ -894,6 +1062,7 @@ pub(crate) fn cancel(
     if cancelled.remove
         && !crate::pull_request::preview::closing(tx, &cancelled.environment_id)?
         && let Some(mut mark) = mark::naming(tx, &cancelled.environment_id)?
+            .filter(|mark| mark.state == State::Removing)
     {
         stop(tx, who, &mut mark, Some(id))?;
     }
@@ -925,16 +1094,41 @@ fn stop(
     Ok(cancelled)
 }
 
-/// Refuse to build on an Environment being removed, itself or with its Project.
 pub(crate) fn marked(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
-    if mark::naming(tx, &environment.summary.id)?.is_none() {
+    let Some(mark) = mark::naming(tx, &environment.summary.id)? else {
+        return Ok(());
+    };
+    let summary = &environment.summary;
+    Err(error::conflict(
+        format!("{} {}", summary.name, whereabouts(&mark)),
+        show(&summary.project, &summary.name).details(),
+    ))
+}
+
+pub(crate) fn unless_trashed(tx: &mut dyn Tx, environment: &Environment) -> Result<(), RpcError> {
+    if !mark::trashed_naming(tx, &environment.summary.id)? {
         return Ok(());
     }
     let summary = &environment.summary;
     Err(error::conflict(
-        format!("{} is being removed", summary.name),
+        format!("{} {}", summary.name, whereabouts_of(State::Trashed)),
         show(&summary.project, &summary.name).details(),
     ))
+}
+
+fn whereabouts(mark: &Mark) -> &'static str {
+    whereabouts_of(mark.state)
+}
+
+fn whereabouts_of(state: State) -> &'static str {
+    match state {
+        State::Trashed => "is in Trash: restore it first",
+        State::Removing | State::Cancelled => "is being removed",
+    }
+}
+
+pub(crate) fn trashed(tx: &mut dyn Tx, target: Target) -> Result<bool, RpcError> {
+    Ok(mark::of(tx, &target)?.is_some_and(|mark| mark.state == State::Trashed))
 }
 
 /// Refuse to add an Environment to a Project being removed. Takes the Project
@@ -945,13 +1139,13 @@ pub(crate) fn project_marked(
     name: &ProjectName,
 ) -> Result<(), RpcError> {
     scope::lock_project(tx, project)?;
-    let live = mark::of(tx, &Target::Project(project.clone()))?
-        .is_some_and(|mark| mark.state == State::Removing);
-    if !live {
+    let Some(mark) = mark::of(tx, &Target::Project(project.clone()))?
+        .filter(|mark| mark.state != State::Cancelled)
+    else {
         return Ok(());
-    }
+    };
     Err(error::conflict(
-        format!("{name} is being removed"),
+        format!("{name} {}", whereabouts(&mark)),
         FollowUp::ShowProject {
             project: name.clone(),
         }

@@ -987,6 +987,9 @@ fn create(
     (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
     approval: Option<&Signed<CommitApproval>>,
 ) -> Result<Option<automation::Deploy>, RpcError> {
+    if mark::naming(tx, &start.summary.id)?.is_some() {
+        return Ok(None);
+    }
     let Some(made) = make(tx, who, start, (event, trusted, preview))? else {
         return Ok(None);
     };
@@ -1051,6 +1054,9 @@ fn redeploy(
     trusted: &Trusted,
 ) -> Result<automation::Deploy, RpcError> {
     let environment = scope::lock_id(tx, who, id)?;
+    if mark::naming(tx, id)?.is_some() {
+        return Ok(automation::Deploy::Idle);
+    }
     let saved = review::latest_saved(tx, id)?.ok_or_else(|| error::corrupt("Saved State"))?;
     let cluster_domain = deployment::cluster_domain(tx, id)?;
     admit_head(

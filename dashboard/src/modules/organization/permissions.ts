@@ -36,6 +36,7 @@ const LEAST_ROLE = [
   ["environment:create", "member"],
   ["environment:delete", "admin"],
   ["environments:approvals", "admin"],
+  ["trash:delete", "admin"],
   ["changes:stage", "member"],
   ["changes:deploy", "member"],
   ["changes:destroy", "member"],
@@ -59,7 +60,7 @@ export const PERMISSIONS: ReadonlyArray<Permission> = LEAST_ROLE.map(([permissio
 
 export const PERSON_ONLY: ReadonlyArray<Permission> = [
   "org:billing", "org:delete", "members:manage", "tokens:create", "tokens:manage", "agents:manage", "github:connect",
-  "environments:approvals",
+  "environments:approvals", "trash:delete",
 ];
 
 /** Whether `permission` only reads. */

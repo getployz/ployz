@@ -116,6 +116,12 @@ pub struct Trusted {
     #[serde(default)]
     #[ts(optional)]
     pub signers: Option<Signers>,
+    /// How many seconds after a person's removal Trash keeps its target once it is off
+    /// the Servers, so it can be restored. None, as for Cloud's own automation and the
+    /// hidden local Store, deletes it as soon as nothing of it runs.
+    #[serde(default)]
+    #[ts(optional, type = "number")]
+    pub trash: Option<i64>,
 }
 
 /// The keys one Server trusts, as its own record lists them.
