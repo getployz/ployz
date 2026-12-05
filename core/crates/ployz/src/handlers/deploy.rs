@@ -549,7 +549,7 @@ pub(super) fn upload_and_ship(
                 Some(reason) => error.with_detail("reason", reason.clone().into()),
                 None => error,
             };
-            staged.waiting(error)
+            staged.warn_while_awaiting_link(error)
         })?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
@@ -633,10 +633,7 @@ impl Staged {
         error
     }
 
-    /// `error` as it came. When it is a link a person approves, each image this deploy
-    /// staged stays staged, and the next deploy of the environment ships it with whatever
-    /// else is staged, so a warning says so.
-    fn waiting(&self, error: Error) -> Error {
+    fn warn_while_awaiting_link(&self, error: Error) -> Error {
         if !self.edits.is_empty() && error.report().details.get("proposal_id").is_some() {
             let services: Vec<&str> = self
                 .edits

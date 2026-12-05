@@ -551,9 +551,6 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
     );
 }
 
-/// A named Service's other staged change ships beside its image as surely as another
-/// Service's, so the deploy stops on it before reading any parent, and names the discard
-/// that lets the same deploy pass, since deploying the Service again refuses again.
 #[test]
 fn a_staged_change_in_the_named_service_beyond_its_image_refuses_and_names_its_discard() {
     let changes = staged_by_store(&[

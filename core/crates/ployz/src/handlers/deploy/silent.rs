@@ -303,10 +303,14 @@ pub(super) enum Refused {
     /// `--image` names a Service the deploy doesn't ship.
     NotShipped(ServiceName),
     /// The deploy ships a staged image for a Service `--image` doesn't name.
-    Unnamed { service: ServiceName, image: String },
-    /// The deploy ships another staged change: to `node`, a Service's name, `volumes.NAME`
-    /// or `configs.NAME`, at `field` when a Setting changed.
-    Pending { node: String, field: Option<String> },
+    Unnamed {
+        service: ServiceName,
+        image: String,
+    },
+    Pending {
+        node: String,
+        field: Option<String>,
+    },
     /// No Deployment ran a version of it a person approved; `deployed` when it runs one
     /// nobody signed.
     NoParent {
@@ -323,7 +327,10 @@ pub(super) enum Refused {
         planned: String,
     },
     /// Cloud's plan of it differs from the parent with the edit at `field`.
-    Differs { service: ServiceName, field: String },
+    Differs {
+        service: ServiceName,
+        field: String,
+    },
 }
 
 /// Refuse a deploy that ships any staged change beyond the images `edits` names, as
@@ -399,9 +406,6 @@ fn image_only(before: &Value, after: &Value) -> bool {
 /// Refuse a deploy that moves any Service to a staged region, as `regions` lists the
 /// Services it moves. A move is a staged change no silent signer reviewed, so it waits
 /// for a person, like any other.
-///
-/// # Errors
-/// Returns [`Refused::Pending`] at `@environment.region` for the first Service the deploy moves.
 pub(super) fn moves(regions: &BTreeMap<ServiceName, Option<Region>>) -> Result<(), Refused> {
     match regions.keys().next() {
         Some(service) => Err(Refused::Pending {
