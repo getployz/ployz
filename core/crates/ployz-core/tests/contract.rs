@@ -1742,7 +1742,10 @@ fn a_last_in_refusal_names_the_check_it_failed() {
         "last_in": { "check": "sibling_owners" }
     }))
     .unwrap();
-    assert_eq!(owners.last_in, Some(ployz_core::LastInRefused::SiblingOwners));
+    assert_eq!(
+        owners.last_in,
+        Some(ployz_core::LastInRefused::SiblingOwners)
+    );
 }
 
 #[test]
