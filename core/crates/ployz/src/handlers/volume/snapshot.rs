@@ -256,14 +256,26 @@ pub(in crate::handlers) fn rollback(
                 )
             })?;
         let at = u64::try_from(point.created_unix_seconds).unwrap_or(0);
-        let staged = store.write(&ployz_store::RestoreVolume {
-            id: ployz_store::VolumeId::parse(store::mint())?,
-            environment: environment.clone(),
-            volume: volume.clone(),
-            at,
-            name: None,
-            keep_as_new: false,
-        })?;
+        let staged = match pending_restore(&store, &environment, &volume, at)? {
+            Some(pending) => pending,
+            None => {
+                let staged = store.write(&ployz_store::RestoreVolume {
+                    id: ployz_store::VolumeId::parse(store::mint())?,
+                    environment: environment.clone(),
+                    volume: volume.clone(),
+                    at,
+                    name: None,
+                    keep_as_new: false,
+                })?;
+                Restoring {
+                    name: staged.volume.name,
+                    namespace: staged.namespace,
+                    source: staged.source,
+                    source_birth: staged.source_birth,
+                    into: staged.into,
+                }
+            }
+        };
         let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
         writer
             .client
@@ -284,7 +296,7 @@ pub(in crate::handlers) fn rollback(
             .await
             .map_err(crate::connect::rpc_error)?;
         store.write(&ployz_store::RecordRestore { environment, step })?;
-        Ok::<_, Error>(staged.volume.name)
+        Ok::<_, Error>(staged.name)
     })?;
     out.reply(
         &json!({ "volume": volume, "server": server, "snapshot": snapshot, "restored": restored }),
@@ -295,6 +307,49 @@ pub(in crate::handlers) fn rollback(
             crate::ui::note("Deploy to start on the restored data.");
         },
     )
+}
+
+/// What a restore's step names: a restore just staged, or one staged before that never
+/// landed.
+struct Restoring {
+    name: ployz_store::VolumeName,
+    namespace: ployz_core::Namespace,
+    source: ployz_core::DockerVolumeName,
+    source_birth: Option<ployz_core::VolumeBirth>,
+    into: ployz_core::DockerVolumeName,
+}
+
+/// A restore of `volume` to the point taken at `at` that was staged but never landed, so a
+/// rerun finishes it instead of staging another Volume.
+fn pending_restore(
+    store: &store::Store<'_>,
+    environment: &ployz_store::EnvironmentRef,
+    volume: &ployz_store::VolumeName,
+    at: u64,
+) -> Result<Option<Restoring>, Error> {
+    let view = store.read(&ployz_store::VolumesQuery {
+        environment: environment.clone(),
+    })?;
+    let pending = view.volumes.into_iter().find_map(|listing| {
+        let restore = listing.restore?;
+        let retry = restore.state == ployz_store::RestoreState::Pending
+            && !restore.moved
+            && restore.at == at
+            && restore.from.as_ref() == Some(volume);
+        let (source, into) = (restore.source?, restore.into?);
+        retry.then_some((listing.volume, source, restore.source_birth, into))
+    });
+    let Some((restored, source, source_birth, into)) = pending else {
+        return Ok(None);
+    };
+    let (namespace, _) = docker_volume(store, &restored.name, &restored.id, &view.environment)?;
+    Ok(Some(Restoring {
+        name: restored.name,
+        namespace,
+        source,
+        source_birth,
+        into,
+    }))
 }
 
 /// This CLI's Device signer, which signs a restore's step.
@@ -315,7 +370,7 @@ fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Err
 fn restore_step(
     signer: &ployz_core::authority::Signer,
     cluster: ployz_core::SealingPublicKey,
-    staged: &ployz_store::RestoreStaged,
+    staged: &Restoring,
     (machine, guid, at): (MachineId, ployz_core::SnapshotGuid, u64),
 ) -> Result<ployz_core::authority::Signed<ployz_core::authority::CopyStep>, Error> {
     use ployz_core::authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp};
@@ -333,7 +388,7 @@ fn restore_step(
         into: staged.into.clone(),
         birth: ployz_core::VolumeBirth {
             namespace: staged.namespace.clone(),
-            name: staged.volume.name.to_string(),
+            name: staged.name.to_string(),
             made_at: now,
             nonce: ployz_core::BirthNonce::from_bytes(nonce),
         },
