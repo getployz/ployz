@@ -538,18 +538,22 @@ pub(super) fn upload_and_ship(
                         .map(|device| device.selected.clone())
                         .unwrap_or_default(),
                 }))
-                .or_else(|refused| match keyless {
-                    true => linked::keyless(out, store, refused, &id, approval),
-                    false => linked::admitted(out, store, refused, &id, approval),
+                .or_else(|refused| {
+                    if linked::links(&refused) {
+                        staged.warn_while_awaiting_link();
+                    }
+                    match keyless {
+                        true => linked::keyless(out, store, refused, &id, approval),
+                        false => linked::admitted(out, store, refused, &id, approval),
+                    }
                 })
         })
         .map_err(|error| {
             let error = store.accepting(store.at_review(error, "diff"));
-            let error = match &asked {
+            match &asked {
                 Some(reason) => error.with_detail("reason", reason.clone().into()),
                 None => error,
-            };
-            staged.warn_while_awaiting_link(error)
+            }
         })?;
     let forgot = (!forgets.is_empty())
         .then(|| forget::everywhere(matches, forgets))
@@ -633,20 +637,19 @@ impl Staged {
         error
     }
 
-    fn warn_while_awaiting_link(&self, error: Error) -> Error {
-        if !self.edits.is_empty() && error.report().details.get("proposal_id").is_some() {
+    fn warn_while_awaiting_link(&self) {
+        if !self.edits.is_empty() {
             let services: Vec<&str> = self
                 .edits
                 .iter()
                 .map(|edit| edit.service.as_str())
                 .collect();
             ui::warn(format!(
-                "The new image of {} stays staged until the link is approved. The next deploy \
-                 of this environment ships it. ployz diff shows what is staged.",
+                "The new image of {} stays staged until the link is approved. Any deploy \
+                 of this environment before then ships it. ployz diff shows what is staged.",
                 services.join(", ")
             ));
         }
-        error
     }
 }
 

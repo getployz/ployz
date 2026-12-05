@@ -385,7 +385,7 @@ deploy stops before it signs:
 
 ```text
 error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
-next: ployz discard api.startCommand
+next: ployz discard api.startCommand --project shop --env production
 retry: ployz deploy web --image web=ghcr.io/acme/web:4f2c1d9 --approve link
 ```
 

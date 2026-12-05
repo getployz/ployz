@@ -22,7 +22,8 @@ use ployz_core::{
     SCOPED_KEYS_CAPABILITY, SealingPublicKey, ServiceName,
 };
 use ployz_store::{
-    EnvironmentRef, NodeChange, Parent, ParentQuery, PlanView, PostedVersion, TagPin,
+    EnvironmentRef, EnvironmentSummary, NodeChange, Parent, ParentQuery, PlanView, PostedVersion,
+    SettingPath, TagPin,
 };
 use serde_json::{Value, json};
 
@@ -199,8 +200,9 @@ pub(in crate::handlers) fn sign(
     edits: &[ImageEdit],
     signing: &DeviceSigning,
 ) -> Result<DeviceApproval, Error> {
-    pending(&plan.changes, edits).map_err(|refused| refused.error(matches, store.again()))?;
-    moves(&plan.regions).map_err(|refused| refused.error(matches, store.again()))?;
+    let refuse = |refused: Refused| refused.error(matches, store.again(), &plan.environment);
+    pending(&plan.changes, edits).map_err(refuse)?;
+    moves(&plan.regions).map_err(refuse)?;
     let named = plan.target.map(|target| {
         target
             .into_iter()
@@ -219,8 +221,7 @@ pub(in crate::handlers) fn sign(
                 .services
         }
     };
-    let children = children((&plan.namespace, &target), &parents, edits)
-        .map_err(|refused| refused.error(matches, store.again()))?;
+    let children = children((&plan.namespace, &target), &parents, edits).map_err(refuse)?;
     let shown: Vec<RequestedServiceSpec> =
         children.iter().map(|child| child.planned.clone()).collect();
     let pins: BTreeMap<ServiceName, String> = children
@@ -374,7 +375,7 @@ pub(super) fn pending(changes: &[NodeChange], edits: &[ImageEdit]) -> Result<(),
             return Err(pending(None));
         };
         if !named {
-            return Err(match service.clone() {
+            return Err(match service {
                 Some(service) => Refused::Unnamed {
                     service,
                     image: staged
@@ -530,8 +531,14 @@ fn first_difference(left: &Value, right: &Value) -> Option<String> {
 }
 
 impl Refused {
-    /// The refusal, with `again`, this deploy's command line, to name what it lacks.
-    pub(super) fn error(self, matches: &ArgMatches, again: Rerun) -> Error {
+    /// The refusal, with `again`, this deploy's command line, to name what it lacks, in
+    /// `environment`, the one it deploys.
+    pub(super) fn error(
+        self,
+        matches: &ArgMatches,
+        again: Rerun,
+        environment: &EnvironmentSummary,
+    ) -> Error {
         let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
                 matches,
@@ -561,9 +568,14 @@ impl Refused {
                     .as_deref()
                     .map(|field| format!(" at {field}"))
                     .unwrap_or_default();
-                let discard = super::super::store::next(
-                    matches,
-                    &["discard", field.as_deref().unwrap_or(&node)],
+                let path = field
+                    .as_deref()
+                    .filter(|field| SettingPath::parse(field).is_ok())
+                    .unwrap_or(&node);
+                let discard = super::super::store::next_in(
+                    &environment.project,
+                    &environment.name,
+                    &["discard", path],
                 );
                 Error::detailed(
                     RpcErrorCode::ConfirmationRequired,

@@ -188,9 +188,16 @@ fn deploy_matches(args: &[&str]) -> clap::ArgMatches {
 /// `refused` as `ployz deploy` with `args` reports it.
 fn refusal(refused: Refused, args: &[&str]) -> crate::failure::Failure {
     let root = deploy_matches(args);
+    let environment = ployz_store::EnvironmentSummary {
+        id: ployz_store::EnvironmentId::parse("00000000-0000-4000-8000-000000000002").unwrap(),
+        project: ployz_store::ProjectName::parse("shop").unwrap(),
+        name: ployz_store::EnvironmentName::parse("production").unwrap(),
+        revision: ployz_store::Revision(1),
+    };
     refused.error(
         crate::handlers::leaf_matches(&root),
         crate::cli::Rerun::again(&root),
+        &environment,
     )
 }
 
@@ -544,7 +551,8 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
     assert!(
         error.hints().iter().any(|hint| matches!(
             hint,
-            Hint::Next(next) if next == "ployz discard api.startCommand"
+            Hint::Next(next)
+                if next == "ployz discard api.startCommand --project shop --env production"
         )),
         "{:?}",
         error.hints()
@@ -567,14 +575,50 @@ fn a_staged_change_in_the_named_service_beyond_its_image_refuses_and_names_its_d
             field: Some("web.env.GREETING".to_owned()),
         }
     );
-    let error = refusal(
+    let error = refusal(refused, &["web", "--image", "web=nginx:2"]);
+    assert!(
+        error.hints().iter().any(|hint| matches!(
+            hint,
+            Hint::Next(next)
+                if next == "ployz discard web.env.GREETING --project shop --env production"
+        )),
+        "{:?}",
+        error.hints()
+    );
+}
+
+#[test]
+fn a_staged_route_beside_the_image_edit_names_a_discard_of_its_service() {
+    let route = "api.routes.e23290af-63ac-54c7-8368-5e4c6bcf804e";
+    let mut changes =
+        staged_by_store(&[("web.image", json!("nginx:2")), ("api.replicas", json!(3))]);
+    if let Some(setting) = changes
+        .iter_mut()
+        .flat_map(|change| change.settings.iter_mut())
+        .find(|setting| setting.path == "api.replicas")
+    {
+        setting.path = route.to_owned();
+    }
+
+    let refused = pending(&changes, &edit_to_nginx_2()).unwrap_err();
+
+    assert_eq!(
         refused,
-        &["web", "--image", "web=nginx:2", "--env", "production"],
+        Refused::Pending {
+            node: "api".to_owned(),
+            field: Some(route.to_owned()),
+        }
+    );
+    let error = refusal(refused, &["--yes", "--image", "web=nginx:2"]);
+    assert!(
+        error.report().message.contains(route),
+        "{}",
+        error.report().message
     );
     assert!(
         error.hints().iter().any(|hint| matches!(
             hint,
-            Hint::Next(next) if next == "ployz discard web.env.GREETING --env production"
+            Hint::Next(next) if next == "ployz discard api --project shop --env production"
         )),
         "{:?}",
         error.hints()
