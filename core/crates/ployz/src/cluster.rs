@@ -977,7 +977,7 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
-    pub(crate) async fn full_disks(
+    pub(crate) async fn down_with_full_disk(
         &self,
         machines: &[MachineObservation],
     ) -> std::collections::BTreeSet<MachineId> {
@@ -1434,7 +1434,7 @@ pub(crate) fn snapshot_from_partial(
         unasked: BTreeSet::new(),
         census: None,
         prune_unread: BTreeMap::new(),
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
     })
 }
 

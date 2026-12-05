@@ -151,7 +151,7 @@ pub(super) fn warnings(
                 machine_name: machine.machine.name.clone(),
                 reason: if failed {
                     ObservationGapReason::Failed
-                } else if snapshot.full_disks.contains(&machine_id) {
+                } else if snapshot.down_with_full_disk.contains(&machine_id) {
                     ObservationGapReason::DiskFull
                 } else {
                     ObservationGapReason::Down

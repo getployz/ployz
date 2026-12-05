@@ -484,7 +484,6 @@ pub enum Unheard {
     /// Its ployzd didn't take the connection while its link was up.
     DaemonSilent,
     DockerDown,
-    /// Its disk is full, as it answered itself.
     DiskFull,
 }
 

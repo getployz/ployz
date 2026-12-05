@@ -545,8 +545,7 @@ pub struct DeploySnapshot {
     /// Servers the entry's rows say take calls that this full snapshot's listing didn't
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
-    /// Down Servers whose ployzd answered that their disk is full.
-    pub full_disks: BTreeSet<MachineId>,
+    pub down_with_full_disk: BTreeSet<MachineId>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -563,7 +562,7 @@ pub struct Census {
 
 impl DeploySnapshot {
     pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
-        if self.full_disks.contains(machine) {
+        if self.down_with_full_disk.contains(machine) {
             return Some(ployz_core::Unheard::DiskFull);
         }
         let link_down = dead_links(&self.machines, None)
@@ -599,7 +598,7 @@ impl DeploySnapshot {
         self.container_failures.extend(read.container_failures);
         self.container_omissions.extend(read.container_omissions);
         self.volume_snapshot.take_in(read.volume_snapshot);
-        self.full_disks.extend(read.full_disks);
+        self.down_with_full_disk.extend(read.down_with_full_disk);
         if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
             capacity.extend(read);
         }

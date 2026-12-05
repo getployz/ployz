@@ -59,9 +59,15 @@ pub(super) fn attention(
                 match route::reach_or_silent(leaf, context).await? {
                     Some(Reach::Dial(mut client)) => {
                         let machines = client.machines().await.map_err(Error::from)?;
-                        let full_disks = client.full_disks(&machines).await;
-                        let observed =
-                            observe(&client, machines, full_disks, namespace, rolling_out).await?;
+                        let down_with_full_disk = client.down_with_full_disk(&machines).await;
+                        let observed = observe(
+                            &client,
+                            machines,
+                            down_with_full_disk,
+                            namespace,
+                            rolling_out,
+                        )
+                        .await?;
                         Ok(Some(Some(observed)))
                     }
                     Some(Reach::Ask(_)) if crate::agent_login::acting() => Ok(Some(None)),
@@ -181,8 +187,7 @@ fn nothing_set_up(error: &Error) -> bool {
 
 struct Observed {
     machines: Vec<MachineObservation>,
-    /// The Down Servers whose ployzd answered that their disk is full.
-    full_disks: BTreeSet<MachineId>,
+    down_with_full_disk: BTreeSet<MachineId>,
     copies: Copies,
 }
 
@@ -202,14 +207,14 @@ enum Copies {
 async fn observe(
     client: &crate::connect::Client,
     machines: Vec<MachineObservation>,
-    full_disks: BTreeSet<MachineId>,
+    down_with_full_disk: BTreeSet<MachineId>,
     namespace: &Namespace,
     rolling_out: Option<String>,
 ) -> Result<Observed, Error> {
     if let Some(deployment) = rolling_out {
         return Ok(Observed {
             machines,
-            full_disks,
+            down_with_full_disk,
             copies: Copies::RollingOut(deployment),
         });
     }
@@ -240,7 +245,7 @@ async fn observe(
         Err(error) => {
             return Ok(Observed {
                 machines,
-                full_disks,
+                down_with_full_disk,
                 copies: Copies::Unlisted(error.into()),
             });
         }
@@ -311,7 +316,7 @@ async fn observe(
     };
     Ok(Observed {
         machines,
-        full_disks,
+        down_with_full_disk,
         copies: Copies::Listed {
             live,
             reads,
@@ -419,7 +424,7 @@ fn judge(
 ) -> Check {
     let Observed {
         machines,
-        full_disks,
+        down_with_full_disk,
         copies,
     } = observed;
     let away: BTreeSet<MachineId> = machines
@@ -436,7 +441,9 @@ fn judge(
         attention: machines
             .iter()
             .filter(|observed| away.contains(&observed.machine.id))
-            .map(|observed| away_attention(observed, full_disks.contains(&observed.machine.id)))
+            .map(|observed| {
+                away_attention(observed, down_with_full_disk.contains(&observed.machine.id))
+            })
             .collect(),
         away_may_hold_copies: machines
             .iter()

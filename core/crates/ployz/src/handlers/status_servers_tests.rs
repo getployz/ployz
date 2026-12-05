@@ -122,7 +122,7 @@ fn checked_routing(
     routed: BTreeMap<MachineId, RoutedAddresses>,
 ) -> Check {
     judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines,
         copies: Copies::Listed {
             live: listing(&[]),
@@ -245,7 +245,7 @@ fn listed_copies(copies: Vec<ContainerObservation>) -> LiveServices<RpcError> {
 
 fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Check {
     judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines,
         copies: Copies::Listed {
             live,
@@ -523,7 +523,7 @@ fn no_row_while_the_old_copies_of_a_finished_deploy_still_drain() {
 fn while_a_deploy_is_cancelling_status_skips_the_copy_check() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::RollingOut(rolling_out(&[deployment(12, "cancelling")]).unwrap()),
     });
@@ -615,7 +615,7 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
     };
     let check = judged_deploying(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -683,7 +683,7 @@ fn judged_web(copies: Vec<ContainerObservation>) -> Check {
     let [one, two, three] = machines();
     judged_deploying(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(copies),
@@ -774,7 +774,7 @@ fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option
     let [one, two, three] = machines();
     let check = judged_authoring(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -822,7 +822,7 @@ fn a_left_pending_copy_when_the_store_does_not_say_what_is_authored_names_the_se
     .into();
     let check = judge(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -963,7 +963,7 @@ fn web_running_beside_deployed(
 ) -> Check {
     judged_deploying(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines,
             copies: Copies::Listed {
                 live,
@@ -1007,7 +1007,7 @@ fn a_service_removed_from_config_with_no_copies_points_at_a_plain_deploy() {
     let [one, two, three] = machines();
     let check = judged_authoring(
         Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 1, 1)]),
@@ -1668,7 +1668,7 @@ fn status_names_a_crashing_copy_before_a_machine_that_lacks_a_route() {
         })
         .collect();
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live,
@@ -1808,7 +1808,7 @@ fn routing_a_removed_copy(
 ) -> Check {
     let [one, two, three] = machines();
     judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed_machines,
         copies: Copies::Listed {
             live: listing(unanswered),
@@ -1908,7 +1908,7 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_is_down() {
 fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live: listing(&[]),
@@ -2002,7 +2002,7 @@ fn status_warns_that_it_skips_a_machine_whose_routed_addresses_it_could_not_read
     let mut unsupported = unavailable("unknown method");
     unsupported.code = RpcErrorCode::Unsupported;
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live: listing(&[]),
@@ -2412,7 +2412,7 @@ fn status_shows_a_down_machine_when_no_service_has_copies() {
 fn status_says_the_check_is_partial_when_a_live_machine_did_not_list_its_copies() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two], &[&three]),
         copies: Copies::Listed {
             live: listing(&[&two, &three]),
@@ -2556,7 +2556,7 @@ fn while_a_deployment_rolls_out_status_says_it_skips_the_check() {
     let [one, two, three] = machines();
     let deploying = [deployment(13, "queued"), deployment(12, "running")];
     let check = judged_in_app(Observed {
-        full_disks: BTreeSet::new(),
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two], &[&three]),
         copies: Copies::RollingOut(rolling_out(&deploying).unwrap()),
     });
@@ -2662,7 +2662,7 @@ fn a_check_that_could_not_see_every_server_is_partial() {
     );
     assert!(
         !judged_in_app(Observed {
-            full_disks: BTreeSet::new(),
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::RollingOut(rolling_out(&[deployment(12, "running")]).unwrap()),
         })

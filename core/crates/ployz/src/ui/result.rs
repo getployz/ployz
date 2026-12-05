@@ -448,9 +448,11 @@ impl Gaps {
         self
     }
 
-    /// Say a Down Machine in `full` is down because its disk is full, as its ployzd answered.
     #[must_use]
-    pub(crate) fn full_disks(mut self, full: &std::collections::BTreeSet<MachineId>) -> Self {
+    pub(crate) fn down_with_full_disk(
+        mut self,
+        full: &std::collections::BTreeSet<MachineId>,
+    ) -> Self {
         for id in full {
             if let Some(remedy) = self.down_remedies.get_mut(id) {
                 FULL_DISK_REMEDY.clone_into(remedy);
@@ -1061,7 +1063,7 @@ mod tests {
             gaps.silence(&down.machine.id, ROWS_MISSING),
             "q3 is down. Its disk was nearly full when it last reported. If that's why, free space there and it comes back on its own."
         );
-        let gaps = gaps.full_disks(&[down.machine.id].into());
+        let gaps = gaps.down_with_full_disk(&[down.machine.id].into());
         assert_eq!(
             gaps.silence(&down.machine.id, ROWS_MISSING),
             "q3 is down. Its disk is full. Free space there and it comes back on its own."

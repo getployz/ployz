@@ -1295,7 +1295,9 @@ fn observation_detail(warning: &DeployWarning) -> Option<(MachineId, String)> {
             ployz_core::ObservationGapReason::DiskFull => {
                 "down because its disk is full. Free space there and it comes back on its own"
             }
-            _ => "observed Down by this Entry",
+            ployz_core::ObservationGapReason::Failed
+            | ployz_core::ObservationGapReason::Down
+            | ployz_core::ObservationGapReason::Unrecognized => "observed Down by this Entry",
         };
         Some((*machine_id, detail.into()))
     } else {

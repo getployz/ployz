@@ -6,6 +6,10 @@ use std::{
     net::{Ipv4Addr, SocketAddr},
     os::unix::fs::{MetadataExt, PermissionsExt},
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -127,30 +131,17 @@ impl CorrosionConfig {
                 docker,
                 data_dir: self.paths.data_dir.clone(),
                 run_dir: self.paths.run_dir.clone(),
+                synced: Arc::default(),
             };
             let ensure = || async {
                 let ensured = service.start(&files).await;
                 if let Err(error) = &ensured {
                     *last_failure.lock().expect("never poisoned") =
-                        Some(ployz_core::error_chain::inline(error).to_string());
+                        Some(ployz_core::error_chain::inline(error));
                 }
                 ensured
             };
-            let ensured = ensure().await;
-            let kept = matches!(ensured, Ok(Ensure::Keep));
-            // Only now does the running Corrosion sync each commit itself. An older one,
-            // still serving while the new image pulls, relies on the flag.
-            if ensured.is_ok() {
-                let refused = clear_sync_writes(&self.paths.data_dir);
-                if let Some(first) = refused.first() {
-                    tracing::warn!(
-                        data_dir = %self.paths.data_dir.display(),
-                        refused = refused.len(),
-                        error = %ployz_core::error_chain::inline(first),
-                        "Corrosion's commits stay slow: files in its data directory still write every page synchronously"
-                    );
-                }
-            }
+            let kept = matches!(ensure().await, Ok(Ensure::Keep));
             wait_ready_or_replace(
                 kept,
                 || async { api.query(Statement::new("SELECT 1", [])).await.is_ok() },
@@ -345,6 +336,7 @@ struct DockerService {
     docker: Docker,
     data_dir: PathBuf,
     run_dir: PathBuf,
+    synced: Arc<AtomicBool>,
 }
 
 impl DockerService {
@@ -370,7 +362,28 @@ impl DockerService {
                     source,
                 })
             }
-            ensured => ensured.map_err(Into::into),
+            Err(source) => Err(source.into()),
+            Ok(ensured) => {
+                self.clear_sync_writes_once();
+                Ok(ensured)
+            }
+        }
+    }
+
+    /// Only once the desired Corrosion runs does it sync each commit itself. An older
+    /// one, still serving while the new image pulls, relies on the flag.
+    fn clear_sync_writes_once(&self) {
+        if self.synced.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let refused = clear_sync_writes(&self.data_dir);
+        if let Some(first) = refused.first() {
+            tracing::warn!(
+                data_dir = %self.data_dir.display(),
+                refused = refused.len(),
+                error = %ployz_core::error_chain::inline(first),
+                "Corrosion's commits stay slow: files in its data directory still write every page synchronously"
+            );
         }
     }
 }
