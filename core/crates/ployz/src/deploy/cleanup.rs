@@ -383,12 +383,7 @@ async fn wait_routes<C: CopyLifecycle>(
         };
         let waiting = still_waiting(&read, &satisfied);
         question.token = read.token;
-        question.satisfied = read
-            .routes
-            .keys()
-            .filter(|machine| !waiting.machines.contains(machine))
-            .copied()
-            .collect();
+        question.satisfied = read.acked(&satisfied).collect();
         for machine in &question.satisfied {
             if confirmed.insert(*machine) {
                 progressed = Instant::now();

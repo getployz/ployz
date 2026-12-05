@@ -3049,6 +3049,38 @@ async fn a_proxy_silent_after_the_others_confirm_becomes_a_gap_within_its_bound(
     client.assert_done();
 }
 
+/// A Down proxy is no confirmation, so it never starts the straggler bound for the
+/// others.
+#[tokio::test(start_paused = true)]
+async fn a_down_proxy_does_not_start_the_straggler_bound() {
+    let (machine, down) = (machine('1'), machine('2'));
+    let (old, new) = (container('a'), container('b'));
+    let plan = vec![global_replacement(&machine, &old, UpdateOrder::StartFirst)];
+    let client = Scripted {
+        acks: BTreeMap::from([(machine, Ack::Never), (down, Ack::Prompt)]),
+        down: BTreeSet::from([down]),
+        ..Scripted::new(vec![
+            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
+            observed(Call::Inspect(machine, old), running()),
+        ])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+    let began = tokio::time::Instant::now();
+
+    let (outcome, _) =
+        execute_reported(&plan, &[machine, down], &client, &CancellationToken::new()).await;
+
+    let took = began.elapsed();
+    assert!(
+        took >= cleanup::ACK_WAIT,
+        "only a proxy that routes the new copy starts the straggler bound: {took:?}"
+    );
+    assert_eq!(
+        outcome.services(),
+        ended(&[("api", ServiceResult::Unconfirmed)])
+    );
+}
+
 #[tokio::test(start_paused = true)]
 async fn an_undialed_server_whose_proxy_confirms_with_the_others_retires_the_old_copy() {
     let (machine, undialed) = (machine('1'), machine('2'));
@@ -6174,6 +6206,34 @@ fn a_proxy_that_may_still_route_a_copy_keeps_the_proxy_wait() {
         ),
         "a load in doubt may route a copy the plan never saw"
     );
+}
+
+#[test]
+fn a_down_proxy_does_not_keep_the_proxy_wait() {
+    let (machine, down, copy) = (machine('1'), machine('2'), container('a'));
+    let planned = cleanup::PlannedCopies {
+        planned_in: BTreeSet::from([copy]),
+        retiring: BTreeSet::new(),
+        in_snapshot: BTreeSet::from([copy]),
+    };
+    let read = ployz_core::RoutesRead {
+        routes: BTreeMap::from([
+            (
+                machine,
+                Some(BTreeMap::from([(copy, ployz_core::Routed::In)])),
+            ),
+            (down, None),
+        ]),
+        complete: true,
+        down: BTreeSet::from([down]),
+        token: None,
+    };
+
+    assert!(cleanup::fenced_retry_has_nothing_stale(
+        &read,
+        &planned,
+        &BTreeSet::new()
+    ));
 }
 
 #[tokio::test(start_paused = true)]

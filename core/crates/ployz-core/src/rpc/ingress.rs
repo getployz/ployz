@@ -491,4 +491,21 @@ impl RoutesRead {
                 Some(_) => None,
             })
     }
+
+    /// Each listed Machine outside this read's `down` whose proxy answered and whose
+    /// answer `satisfied` accepts.
+    pub fn acked<'read>(
+        &'read self,
+        satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool + 'read,
+    ) -> impl Iterator<Item = MachineId> + 'read {
+        self.routes
+            .iter()
+            .filter(|(machine, _)| !self.down.contains(*machine))
+            .filter_map(move |(machine, routed)| {
+                routed
+                    .as_ref()
+                    .is_some_and(|routed| satisfied(routed))
+                    .then_some(*machine)
+            })
+    }
 }

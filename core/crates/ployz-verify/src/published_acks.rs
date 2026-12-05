@@ -187,10 +187,13 @@ pub(crate) const LAST_IN_FRESH: &str =
     "LastIn lets an Out through only on answers read after the Out was asked";
 pub(crate) const RETRIES_ON_NEW_EVIDENCE: &str =
     "an Out LastIn refused for its routes is sent again only once LastIn's answers changed";
+pub(crate) const GIVES_UP_AFTER_A_CONFIRMATION: &str =
+    "the run's wait gives up on silent proxies only once a proxy not Down dials the new copy";
 pub(crate) const FENCED_SKIP_KNOWN: &str = "when the run stops the old copy without its unlisting, no proxy the skip didn't see Down routes a copy the plan never saw";
 
 const REMOVAL_FINISHES: &str = "a Deploy that removes the hostname finishes";
 const ADD_FINISHES: &str = "a Deploy that adds the hostname finishes";
+const GIVES_UP: &str = "the run's wait gives up on a silent proxy once another confirms";
 const UNPUBLISHED_SKIPS: &str = "a wait whose copies publish nothing finishes without reading";
 const BOOT_SETS_OUT: &str = "the restart Out rule sets the old copy Out";
 const DEPENDENT_STARTS: &str = "a dependent of an unpublished Service starts";
@@ -216,6 +219,7 @@ pub(crate) enum Mutation {
     SkipTrustsUnknownCopies,
     LastInReusesEarlierReads,
     RetriesOnUnchangedEvidence,
+    DownConfirms,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -410,6 +414,7 @@ pub(crate) enum Run {
     Unlisted,
     Stopped,
     Removed,
+    Gapped,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -429,6 +434,7 @@ pub(crate) struct Broke {
     fenced_unknown: bool,
     last_in_stale: bool,
     blind_retry: bool,
+    gave_up_blind: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -473,6 +479,7 @@ pub(crate) enum Action {
     Create,
     BringIn,
     RouteNew,
+    GiveUp,
     OwnerListed,
     SendOut,
     Fence,
@@ -722,7 +729,8 @@ impl PublishedAcks {
                 | Run::Refused
                 | Run::Unlisted
                 | Run::Stopped
-                | Run::Removed => None,
+                | Run::Removed
+                | Run::Gapped => None,
             },
             Reader::Owner => {
                 (state.run == Run::RoutedNew && self.reads(state, OWNER, OLD)).then_some(new)
@@ -774,8 +782,12 @@ impl PublishedAcks {
         RoutesRead {
             routes: ProxyAt::ALL
                 .into_iter()
-                .filter(|proxy| !state.is_down(*proxy))
-                .map(|proxy| (proxy.replica().machine(), self.heard(state, reader, proxy)))
+                .map(|proxy| {
+                    let heard = (!state.is_down(proxy))
+                        .then(|| self.heard(state, reader, proxy))
+                        .flatten();
+                    (proxy.replica().machine(), heard)
+                })
                 .collect(),
             complete: true,
             down,
@@ -796,6 +808,21 @@ impl PublishedAcks {
     fn entry_listed(self, state: &State) -> bool {
         let new = Copies::of(NEW).ids();
         self.waited(state, Reader::Entry, |routed| routes_all(routed, &new))
+    }
+
+    fn entry_confirmed(self, state: &State) -> bool {
+        let new = Copies::of(NEW).ids();
+        let read = self.read(state, Reader::Entry);
+        if self.mutated(Mutation::DownConfirms) {
+            let waiting: BTreeSet<MachineId> = read
+                .unacked(|routed| routes_all(routed, &new))
+                .map(|unacked| unacked.machine())
+                .collect();
+            return read.routes.keys().any(|machine| !waiting.contains(machine));
+        }
+        read.acked(|routed| routes_all(routed, &new))
+            .next()
+            .is_some()
     }
 
     fn owner_listed(self, state: &State) -> bool {
@@ -979,7 +1006,8 @@ impl PublishedAcks {
             | Run::Fencing
             | Run::Unlisted
             | Run::Stopped
-            | Run::Removed => false,
+            | Run::Removed
+            | Run::Gapped => false,
         }
     }
 
@@ -1088,6 +1116,11 @@ impl Model for PublishedAcks {
             Run::BroughtIn if self.entry_listed(state) && self.dependency_routed(state) => {
                 actions.push(Action::RouteNew);
             }
+            Run::BroughtIn
+                if self.question(state, Reader::Entry).is_some() && self.entry_confirmed(state) =>
+            {
+                actions.push(Action::GiveUp);
+            }
             Run::RoutedNew if self.owner_listed(state) => actions.push(Action::OwnerListed),
             Run::OwnerListed
                 if self.mutated(Mutation::RetriesOnUnchangedEvidence)
@@ -1104,7 +1137,8 @@ impl Model for PublishedAcks {
             | Run::OwnerListed
             | Run::SentOut
             | Run::Refused
-            | Run::Removed => {}
+            | Run::Removed
+            | Run::Gapped => {}
         }
         if state.depended
             && !state.dependent_started
@@ -1198,6 +1232,12 @@ impl Model for PublishedAcks {
                 state.skipped |=
                     self.variant.is_shipped() && self.question(&state, Reader::Entry).is_none();
                 state.run = Run::RoutedNew;
+            }
+            Action::GiveUp => {
+                state.broke.gave_up_blind |= !ProxyAt::ALL
+                    .into_iter()
+                    .any(|proxy| !state.is_down(proxy) && state.proxy(proxy).dials.has(NEW));
+                state.run = Run::Gapped;
             }
             Action::OwnerListed => {
                 if self.question(&state, Reader::Owner).is_some()
@@ -1451,6 +1491,9 @@ impl Model for PublishedAcks {
             Property::always(RETRIES_ON_NEW_EVIDENCE, |_, state: &State| {
                 !state.broke.blind_retry
             }),
+            Property::always(GIVES_UP_AFTER_A_CONFIRMATION, |_, state: &State| {
+                !state.broke.gave_up_blind
+            }),
             Property::sometimes(LATE_READ_SET_ASIDE, |_, state: &State| state.late_set_aside),
         ];
         if self.fenced {
@@ -1472,6 +1515,7 @@ impl Model for PublishedAcks {
                 state.publishes == [false, true, false] && state.run == Run::Removed
             }),
             Property::sometimes(UNPUBLISHED_SKIPS, |_, state: &State| state.skipped),
+            Property::sometimes(GIVES_UP, |_, state: &State| state.run == Run::Gapped),
             Property::sometimes(DEPENDENT_STARTS, |_, state: &State| {
                 !state.publishes(NEW) && state.dependent_started
             }),
@@ -1592,6 +1636,9 @@ fn story(path: &[(State, Option<Action>)]) -> String {
             Action::Create => "the run creates C1 Pending on P2".to_owned(),
             Action::BringIn => "the run brings C1 In".to_owned(),
             Action::RouteNew => "the run reads C1 routed at E".to_owned(),
+            Action::GiveUp => {
+                "the run gives up on E's silent proxies and keeps C0 In beside the gap".to_owned()
+            }
             Action::OwnerListed => "the run reads C1 routed at P1".to_owned(),
             Action::SendOut => match after.run {
                 Run::Refused => "P1 refuses C0's Out: LastIn".to_owned(),
@@ -1604,7 +1651,8 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                 | Run::SentOut
                 | Run::Unlisted
                 | Run::Stopped
-                | Run::Removed => "P1's LastIn lets the run send C0 Out".to_owned(),
+                | Run::Removed
+                | Run::Gapped => "P1's LastIn lets the run send C0 Out".to_owned(),
             },
             Action::Fence => {
                 if after.skipped_wait {
@@ -1855,6 +1903,20 @@ mod tests {
         breaks(
             mutated(Mutation::LastInReusesEarlierReads, SHIPPED),
             LAST_IN_FRESH,
+        );
+    }
+
+    #[test]
+    fn a_down_proxy_is_never_a_confirmation() {
+        breaks(
+            mutated(
+                Mutation::DownConfirms,
+                PublishedAcks {
+                    downs: 1,
+                    ..SHIPPED
+                },
+            ),
+            GIVES_UP_AFTER_A_CONFIRMATION,
         );
     }
 

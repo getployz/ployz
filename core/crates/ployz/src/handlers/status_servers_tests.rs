@@ -70,6 +70,7 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
                     .collect();
                 (machine.id, Some(copies))
             })
+            .chain(down.iter().map(|machine| (machine.id, None)))
             .collect(),
         complete: true,
         down: down.iter().map(|machine| machine.id).collect(),

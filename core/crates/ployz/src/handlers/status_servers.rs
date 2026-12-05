@@ -574,7 +574,10 @@ fn judge(
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
             .iter()
             .map(|observed| observed.machine.id)
-            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
+            .filter(|machine| {
+                !away.contains(machine)
+                    && (read.down.contains(machine) || !read.routes.contains_key(machine))
+            })
             .partition(|machine| read.down.contains(machine));
         if !reader_down.is_empty() {
             down_to_reader.add(reader_down, service.identity.clone());
