@@ -55,7 +55,8 @@ use crate::{
         SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE,
         STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
         TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE,
-        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, WRITER_ROUTE,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_USAGE_ROUTE,
+        WRITER_ROUTE,
     },
 };
 use error::PluginError;
@@ -193,6 +194,7 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(MIRROR_POINT_ROUTE), post(mirror::point))
         .route(&at(MIRROR_HOLD_ROUTE), post(mirror::hold))
         .route(&at(MIRROR_HOLDS_ROUTE), post(mirror::holds))
+        .route(&at(VOLUME_USAGE_ROUTE), post(mirror::usage))
         .route(&at(SNAPSHOT_TICK_ROUTE), post(snapshots::tick))
         .route(&at(TRASH_LIST_ROUTE), post(trash::list))
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))

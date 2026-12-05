@@ -10,7 +10,8 @@ use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::cloud_contract::MIN_MANAGED_VOLUME_BYTES;
 use ployz_core::config::VolumeKind;
 use ployz_core::{
-    MachineObservation, MachineStorageObservation, ProvisionedVolumeMaximumBytes, ServiceName,
+    DockerVolumeName, MachineObservation, MachineStorageObservation, ProvisionedVolumeMaximumBytes,
+    ServiceName,
 };
 use ployz_store::{
     CreateVolume, Mount, RemoveVolume, SetVolumeSharedWrites, SetVolumeStorage, VolumeId,
@@ -63,7 +64,7 @@ pub(super) fn set_command(command: Command) -> Command {
 }
 
 pub(super) fn inspect_command(command: Command) -> Command {
-    store::scoped(command.about("Show a Volume and where it is mounted"))
+    store::scoped(command.about("Show a Volume, where it is mounted and where its data lives"))
         .arg(positional("volume", true).help("Volume name"))
 }
 
@@ -317,11 +318,62 @@ fn storage_word(storage: VolumeKind) -> String {
     }
 }
 
+/// The Docker names of the deployed Managed volumes among `listings`, by their place in it.
+fn deployed_managed<'a>(
+    store: &store::Store<'_>,
+    environment: &ployz_store::EnvironmentSummary,
+    listings: impl IntoIterator<Item = (usize, &'a VolumeListing)>,
+) -> (Vec<usize>, Vec<(VolumeName, DockerVolumeName)>) {
+    listings
+        .into_iter()
+        .filter(|(_, listing)| {
+            listing.deployed && matches!(listing.volume.storage, VolumeKind::Provisioned { .. })
+        })
+        .filter_map(|(at, listing)| {
+            let (_, docker) = restore::docker_volume(
+                store,
+                &listing.volume.name,
+                &listing.volume.id,
+                environment,
+            )
+            .ok()?;
+            Some((at, (listing.volume.name.clone(), docker)))
+        })
+        .unzip()
+}
+
+/// Where each deployed Managed volume of `listings` lives, by its place in them. A Cluster
+/// that can't be reached leaves them out and says why.
+fn runtime_places(
+    root: &ArgMatches,
+    store: &store::Store<'_>,
+    environment: &ployz_store::EnvironmentSummary,
+    listings: &[VolumeListing],
+) -> Vec<Option<mirror::Places>> {
+    let (at, wanted) = deployed_managed(store, environment, listings.iter().enumerate());
+    let mut found: Vec<Option<mirror::Places>> = listings.iter().map(|_| None).collect();
+    match mirror::placed(root, &wanted) {
+        Ok(places) => {
+            for (at, places) in at.into_iter().zip(places) {
+                if let Some(slot) = found.get_mut(at) {
+                    *slot = Some(places);
+                }
+            }
+        }
+        Err(why) => crate::ui::note(format_args!(
+            "Couldn't ask the Servers where each Volume's data lives: {why}"
+        )),
+    }
+    found
+}
+
 pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let view = store::store(root)?.read(&VolumesQuery {
+    let store = store::store(root)?;
+    let view = store.read(&VolumesQuery {
         environment: store::environment(matches)?,
     })?;
+    let places = runtime_places(root, &store, &view.environment, &view.volumes);
     let mut table = Table::new(
         [
             "VOLUME",
@@ -330,10 +382,13 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
             "MOUNTS",
             "DEPLOYED",
             "NEXT DEPLOY",
+            "SERVER",
+            "USED",
+            "MIRRORS",
         ],
         format!("No Volumes in {} yet.", view.environment.name),
     );
-    for listing in &view.volumes {
+    for (listing, places) in view.volumes.iter().zip(&places) {
         let mounts: Vec<String> = listing
             .mounts
             .iter()
@@ -353,19 +408,65 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
                 || Cell::from(""),
                 |change| Cell::status(super::store::word(change), Tone::Change),
             ),
+            Cell::from(
+                places
+                    .as_ref()
+                    .and_then(|places| places.server.clone())
+                    .unwrap_or_default(),
+            ),
+            match places.as_ref().and_then(|places| places.warning.clone()) {
+                Some(warning) => Cell::status(warning, Tone::Bad),
+                None => Cell::from(
+                    places
+                        .as_ref()
+                        .and_then(mirror::Places::used)
+                        .unwrap_or_default(),
+                ),
+            },
+            match places {
+                Some(places) => {
+                    let (text, tone) = places.protection();
+                    Cell::status(text, tone)
+                }
+                None => Cell::from(""),
+            },
         ]);
     }
-    out.list(&view, &table)
+    let mut value = serde_json::to_value(&view).map_err(Error::command)?;
+    if let Some(volumes) = value
+        .get_mut("volumes")
+        .and_then(serde_json::Value::as_array_mut)
+    {
+        for (entry, places) in volumes.iter_mut().zip(&places) {
+            if let (Some(entry), Some(places)) = (entry.as_object_mut(), places) {
+                entry.insert(
+                    "places".to_owned(),
+                    serde_json::to_value(places).map_err(Error::command)?,
+                );
+            }
+        }
+    }
+    out.list(&value, &table)
 }
 
 pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let volume = volume_name(matches, "volume")?;
-    let view = store::store(root)?.read(&VolumeQuery {
+    let store = store::store(root)?;
+    let view = store.read(&VolumeQuery {
         environment: store::environment(matches)?,
         volume,
     })?;
     let listing = &view.volume;
+    let places = runtime_places(
+        root,
+        &store,
+        &view.environment,
+        std::slice::from_ref(listing),
+    )
+    .into_iter()
+    .next()
+    .flatten();
     let mut record = Fields::new()
         .field("volume", &listing.volume.name)
         .field("storage", storage_word(listing.volume.storage))
@@ -396,7 +497,58 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             format_args!("{} at {}", mount.service, mount.path),
         );
     }
-    out.fields(&view, &record)
+    let mut value = serde_json::to_value(&view).map_err(Error::command)?;
+    if let Some(places) = &places {
+        record.push(
+            "server",
+            places
+                .server
+                .as_deref()
+                .unwrap_or("no Server says it writes it"),
+        );
+        record.push(
+            "in use",
+            match &places.in_use {
+                Some(container) => format!("yes, by {container}"),
+                None => "no; nothing runs on it".to_owned(),
+            },
+        );
+        if let Some(used) = places.used() {
+            record.push("used", used);
+        }
+        if let Some(warning) = &places.warning {
+            record.push("warning", warning);
+        }
+        record.push("protection", places.protection().0);
+        for mirror in &places.mirrors {
+            let size = mirror.size_bytes.map_or_else(String::new, |bytes| {
+                format!(" · {}", super::shared::disk::size(bytes))
+            });
+            record.push(
+                "mirror",
+                format_args!(
+                    "{} on {}: {}{size}",
+                    mirror.mirror, mirror.server, mirror.state
+                ),
+            );
+        }
+        for kept in &places.not_in_use {
+            record.push(
+                "not in use",
+                format_args!("on {}: {}", kept.server, kept.why),
+            );
+        }
+        for silent in &places.silent {
+            record.push("unknown", format_args!("{}: {}", silent.server, silent.why));
+        }
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "places".to_owned(),
+                serde_json::to_value(places).map_err(Error::command)?,
+            );
+        }
+    }
+    out.fields(&value, &record)
 }
 
 pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

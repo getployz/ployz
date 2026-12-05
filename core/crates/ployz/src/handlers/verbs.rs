@@ -1032,7 +1032,8 @@ pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     Never,
     volume::inspect_command,
     Run::Result(volume::inspect),
-);
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud(
     "volume leftovers",
     Never,

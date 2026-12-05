@@ -26,7 +26,7 @@ use crate::{
     volume_copy::{
         MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorHold, MirrorHoldRequest, MirrorHoldsRequest,
         MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest, MirrorStarted,
-        MirrorStopRequest, PullRequest, SnapshotRequest,
+        MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
     },
 };
 
@@ -63,6 +63,13 @@ pub(super) async fn hold(
     Json(request): Json<MirrorHoldRequest>,
 ) -> Json<std::result::Result<(), RpcError>> {
     Json(storage.mirror_hold(&request).await.map_err(RpcError::from))
+}
+
+pub(super) async fn usage(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<VolumeUsageRequest>,
+) -> Json<std::result::Result<ployz_core::baton::VolumeUsage, RpcError>> {
+    Json(storage.volume_usage(&request.name).await)
 }
 
 pub(super) async fn holds(
@@ -260,7 +267,7 @@ impl VolumeStorage {
         };
         let seen = self.seen(&scope, &parent).await?;
         let lag = match (&failure, &seen) {
-            (Some(failure), _) => Some(Write::Set(Mark::MirrorLag, failure.clone())),
+            (Some(failure), _) => Some(Write::Set(Mark::MirrorLag, format!("{upto} {failure}"))),
             (
                 None,
                 MirrorSeen::Here {
@@ -290,12 +297,56 @@ impl VolumeStorage {
         };
         let failure = match failed {
             Some(failure) => Some(failure),
-            None => self.marks(parent).local(Mark::MirrorLag).await?,
+            None => self
+                .marks(parent)
+                .local(Mark::MirrorLag)
+                .await?
+                .and_then(|lag| {
+                    let (target, failure) = lag.split_once(' ')?;
+                    let landed = newest
+                        .as_ref()
+                        .is_some_and(|newest| newest.name.as_str() == target);
+                    (!landed).then(|| failure.to_owned())
+                }),
         };
+        let size_bytes = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
+            .map(|fs| fs.referenced_bytes);
         Ok(MirrorSeen::Here {
             newest,
             pulling,
             failure,
+            size_bytes,
+        })
+    }
+
+    async fn volume_usage(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<ployz_core::baton::VolumeUsage, RpcError> {
+        let root = self.mirror_root(wire).await?;
+        let output = self
+            .zfs(&[
+                "get",
+                "-Hp",
+                "-o",
+                "value",
+                "referenced,usedbysnapshots,refquota",
+                &root,
+            ])
+            .await?;
+        let mut values = output.lines().map(|line| line.trim().parse::<u64>().ok());
+        let (Some(Some(used_bytes)), Some(Some(snapshot_bytes)), Some(limit)) =
+            (values.next(), values.next(), values.next())
+        else {
+            return Err(RpcError::from(PluginError::from(format!(
+                "{root}'s space doesn't read: {output:?}"
+            ))));
+        };
+        Ok(ployz_core::baton::VolumeUsage {
+            used_bytes,
+            snapshot_bytes,
+            limit_bytes: limit.filter(|limit| *limit > 0),
+            running: None,
         })
     }
 

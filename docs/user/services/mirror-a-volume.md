@@ -108,6 +108,7 @@ mirror on as many of your servers as you like:
 ployz volume mirror data --to web-2     # start a mirror of data on web-2
 ployz volume mirror ls data             # each mirror and how far behind it is
 ployz volume mirror rm data-web-2       # stop the mirror on web-2
+ployz volume mirror rm data --on web-2  # the same, naming the server
 ```
 
 The volume's own server takes a new point whenever the volume changed and has each mirror pull

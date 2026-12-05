@@ -11,7 +11,9 @@ use std::{net::IpAddr, time::Duration};
 
 use ployz_core::{
     DockerVolumeName, MachineId, ManagementAddress, RpcError, SlotId, VOLUME_SEND_PORT,
-    baton::{MirrorAsk, MirrorCopying, MirrorVolumeRequest, VolumeMirror, VolumeMirrors},
+    baton::{
+        MirrorAsk, MirrorCopying, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage,
+    },
     error_chain::inline,
 };
 use tokio_util::sync::CancellationToken;
@@ -22,7 +24,7 @@ use crate::{
         MIRROR_HOLD_PREFIX as HOLD_PREFIX, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, MirrorHold, MirrorHoldRequest,
         MirrorHoldsRequest, MirrorPointRequest, MirrorSeen, MirrorStartRequest, MirrorStarted,
-        MirrorStopRequest,
+        MirrorStopRequest, VOLUME_USAGE_ROUTE, VolumeUsageRequest,
     },
     volume_send::protocol::{MirrorAsk as Ask, mirror_url},
 };
@@ -101,6 +103,7 @@ impl LocalMachine {
                 })?;
                 Ok(VolumeMirrors::Mirrors {
                     mirrors: vec![mirror],
+                    usage: None,
                 })
             }
             MirrorAsk::Forget { to, slot } => {
@@ -122,11 +125,30 @@ impl LocalMachine {
                 }
                 Ok(VolumeMirrors::Mirrors {
                     mirrors: self.mirrors(&name).await?,
+                    usage: None,
                 })
             }
-            MirrorAsk::List => Ok(VolumeMirrors::Mirrors {
-                mirrors: self.mirrors(&name).await?,
-            }),
+            MirrorAsk::List => {
+                let mirrors = self.mirrors(&name).await?;
+                let running = match self.docker() {
+                    Ok(containers) => containers
+                        .lifecycle()
+                        .active_on(std::slice::from_ref(&name), None)
+                        .await?
+                        .first()
+                        .map(|(_, running)| running.to_string()),
+                    Err(_) => None,
+                };
+                let usage: Option<VolumeUsage> = self
+                    .plugin
+                    .call(VOLUME_USAGE_ROUTE, &VolumeUsageRequest { name })
+                    .await
+                    .ok();
+                Ok(VolumeMirrors::Mirrors {
+                    mirrors,
+                    usage: usage.map(|usage| VolumeUsage { running, ..usage }),
+                })
+            }
         }
     }
 
@@ -227,7 +249,7 @@ impl LocalMachine {
             self.ask_mirror(to, name, slot, Some(upto.name.clone()))
                 .await
         };
-        let (newest, pulling, failure) = match seen {
+        let (newest, pulling, failure, size_bytes) = match seen {
             Answer::Silent(why) => return Ok(Some(silent(to, slot, why))),
             Answer::Seen(MirrorSeen::Gone) => {
                 self.hold_mirror(name, slot, to, Vec::new()).await?;
@@ -237,7 +259,8 @@ impl LocalMachine {
                 newest,
                 pulling,
                 failure,
-            }) => (newest, pulling, failure),
+                size_bytes,
+            }) => (newest, pulling, failure, size_bytes),
         };
         let mut keep = vec![upto.name.clone()];
         if let Some(newest) = &newest
@@ -257,6 +280,7 @@ impl LocalMachine {
             copying,
             failure,
             silent: None,
+            size_bytes,
         }))
     }
 
@@ -286,6 +310,7 @@ impl LocalMachine {
                 newest,
                 pulling,
                 failure,
+                size_bytes,
             }) => VolumeMirror {
                 to,
                 slot,
@@ -296,6 +321,7 @@ impl LocalMachine {
                 },
                 failure,
                 silent: None,
+                size_bytes,
             },
         }
     }
@@ -401,6 +427,7 @@ fn silent(to: &MachineId, slot: SlotId, why: String) -> VolumeMirror {
         copying: None,
         failure: None,
         silent: Some(why),
+        size_bytes: None,
     }
 }
 

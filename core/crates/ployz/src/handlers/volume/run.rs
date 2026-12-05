@@ -428,7 +428,12 @@ pub(crate) fn remove_mirror_command(command: Command) -> Command {
         .arg(
             positional("mirror", true)
                 .value_name("VOLUME-SERVER")
-                .help("The Mirror, named by its Volume and Server, like data-web-2"),
+                .help("The Mirror, named by its Volume and Server, like data-web-2; or the Volume, with --on"),
+        )
+        .arg(
+            value("on", None)
+                .value_name("SERVER")
+                .help("The Server that holds the Mirror"),
         )
         .arg(
             value("confirm", None)
@@ -704,7 +709,11 @@ pub(crate) fn remove_mirror(
         .iter()
         .map(|listing| listing.volume.name.clone())
         .collect();
-    let MirrorName { volume, slot } = MirrorName::resolve(&names, &mirror)?;
+    let named = match matches.get_one::<String>("on") {
+        Some(server) => format!("{mirror}-{server}"),
+        None => mirror,
+    };
+    let MirrorName { volume, slot } = MirrorName::resolve(&names, &named)?;
     if let Backend::Local(..) = store.backend() {
         return super::mirror::remove(root, out, &volume, &slot);
     }
