@@ -68,6 +68,8 @@ pub(crate) struct FakeDocker {
     /// Named mode: every stop fails and leaves the Container as it was.
     pub(crate) refuse_stop: Arc<AtomicBool>,
     pub(crate) refuse_start: Arc<AtomicBool>,
+    /// Named mode: the next start fails and leaves the Container as it was.
+    pub(crate) refuse_next_start: Arc<AtomicBool>,
     pub(crate) refuse_update: Arc<AtomicBool>,
     /// Named mode: a stop lands and the next inspect sees it, then a restart policy
     /// brings the Container back for every inspect after that.
@@ -557,7 +559,10 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                 );
             }
             if method == Method::POST && (path.ends_with("/start") || path.ends_with("/stop")) {
-                if fake.refuse_start.load(Ordering::SeqCst) && path.ends_with("/start") {
+                if path.ends_with("/start")
+                    && (fake.refuse_start.load(Ordering::SeqCst)
+                        || fake.refuse_next_start.swap(false, Ordering::SeqCst))
+                {
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(serde_json::json!({"message":"cannot start container"})),

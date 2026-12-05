@@ -114,28 +114,35 @@ impl CorrosionConfig {
     }
 
     pub async fn start(&self) -> Result<RunningCorrosion, Error> {
+        let last_failure = std::sync::Mutex::new(None);
         // Boxed: starting Corrosion is a large future, and inline it overflows the stack
         // of a daemon start.
-        bounded_start(Box::pin(async {
+        let start = Box::pin(async {
             let files = self.install()?;
             let api = ApiClient::new(self.api_address, &files.token)?;
             let admin = AdminClient::new(self.paths.admin_socket());
             let docker = Docker::connect_with_socket_defaults()?;
             let service = DockerService {
                 service: managed(docker.clone(), self.container_name.clone()),
+                docker,
                 data_dir: self.paths.data_dir.clone(),
                 run_dir: self.paths.run_dir.clone(),
             };
-            let ensured = match service.start(&files).await {
-                // Docker failed with the image still missing, so its pull did: name the registry.
-                Err(Error::Docker(source)) if docker.inspect_image(IMAGE).await.is_err() => {
-                    return Err(Error::ImagePull {
-                        image: IMAGE,
-                        source,
-                    });
+            let ensure = || async {
+                let ensured = service.start(&files).await;
+                if let Err(error) = &ensured {
+                    *last_failure.lock().expect("never poisoned") =
+                        Some(ployz_core::error_chain::inline(error).to_string());
                 }
-                ensured => ensured?,
+                ensured
             };
+            // Retried below like any later failure, so a full disk or a registry outage
+            // holds the daemon's start instead of ending it in a restart loop.
+            let ensured = ensure().await;
+            let kept = matches!(ensured, Ok(Ensure::Keep));
+            if let Err(error) = ensured {
+                report(Err(error), &mut false, KEEP_EVERY);
+            }
             // Only now does the running Corrosion sync each commit itself. An older one,
             // still serving while the new image pulls, relies on the flag.
             let refused = clear_sync_writes(&self.paths.data_dir);
@@ -148,9 +155,9 @@ impl CorrosionConfig {
                 );
             }
             wait_ready_or_replace(
-                ensured == Ensure::Keep,
+                kept,
                 || async { api.query(Statement::new("SELECT 1", [])).await.is_ok() },
-                || service.start(&files),
+                ensure,
                 || async { Ok(service.service.process().await?) },
                 async {
                     service.service.remove().await?;
@@ -173,8 +180,8 @@ impl CorrosionConfig {
                 service,
                 keeper,
             })
-        }))
-        .await
+        });
+        bounded_start(&last_failure, start).await
     }
 
     fn install(&self) -> Result<InstalledFiles, Error> {
@@ -342,6 +349,7 @@ impl RunningCorrosion {
 #[derive(Clone)]
 struct DockerService {
     service: ManagedService<Docker>,
+    docker: Docker,
     data_dir: PathBuf,
     run_dir: PathBuf,
 }
@@ -354,14 +362,24 @@ impl DockerService {
             &self.run_dir,
             format!("{}:{}", owner.uid(), owner.gid()),
         );
-        self.service
+        match self
+            .service
             .ensure(DesiredContainer::new(
                 PINNED,
                 config,
                 &[&files.config, SCHEMA.as_bytes()],
             ))
             .await
-            .map_err(Into::into)
+        {
+            // Docker failed with the image still missing, so its pull did: name the registry.
+            Err(source) if self.docker.inspect_image(IMAGE).await.is_err() => {
+                Err(Error::ImagePull {
+                    image: IMAGE,
+                    source,
+                })
+            }
+            ensured => ensured.map_err(Into::into),
+        }
     }
 }
 
@@ -398,17 +416,28 @@ fn container_config(data_dir: &Path, run_dir: &Path, user: String) -> ContainerC
     }
 }
 
-async fn bounded_start<F, T>(start: F) -> Result<T, Error>
+/// Runs `start` for at most [`START_TIMEOUT`]. One that runs out names `last_failure`, the
+/// last reason Corrosion's container couldn't be made to run, when there was one.
+async fn bounded_start<F, T>(
+    last_failure: &std::sync::Mutex<Option<String>>,
+    start: F,
+) -> Result<T, Error>
 where
     F: Future<Output = Result<T, Error>>,
 {
     tokio::time::timeout(START_TIMEOUT, start)
         .await
         .map_err(|_| {
-            Error::Api(format!(
-                "Corrosion did not start within {} seconds; inspect `journalctl -u ployz -n 100 --no-pager`",
-                START_TIMEOUT.as_secs(),
-            ))
+            let seconds = START_TIMEOUT.as_secs();
+            let journal = "inspect `journalctl -u ployz -n 100 --no-pager`";
+            Error::Api(match last_failure.lock().expect("never poisoned").take() {
+                Some(failure) => {
+                    format!(
+                        "Corrosion did not start within {seconds} seconds: {failure}; {journal}"
+                    )
+                }
+                None => format!("Corrosion did not start within {seconds} seconds; {journal}"),
+            })
         })?
 }
 
@@ -747,28 +776,31 @@ mod tests {
         let started = Instant::now();
         let replaced = std::cell::Cell::new(false);
         let looks = std::cell::Cell::new(0);
-        bounded_start(wait_ready_or_replace(
-            kept,
-            || {
-                let ready =
-                    replaced.get() || ready_after.is_some_and(|after| started.elapsed() >= after);
-                async move { ready }
-            },
-            || async { Ok(Ensure::Keep) },
-            || {
-                looks.set(looks.get() + 1);
-                let process = if restarted && looks.get() > 1 {
-                    "b"
-                } else {
-                    "a"
-                };
-                async move { Ok(Some(ProcessIdentity(process.to_owned()))) }
-            },
-            async {
-                replaced.set(true);
-                Ok(())
-            },
-        ))
+        bounded_start(
+            &Default::default(),
+            wait_ready_or_replace(
+                kept,
+                || {
+                    let ready = replaced.get()
+                        || ready_after.is_some_and(|after| started.elapsed() >= after);
+                    async move { ready }
+                },
+                || async { Ok(Ensure::Keep) },
+                || {
+                    looks.set(looks.get() + 1);
+                    let process = if restarted && looks.get() > 1 {
+                        "b"
+                    } else {
+                        "a"
+                    };
+                    async move { Ok(Some(ProcessIdentity(process.to_owned()))) }
+                },
+                async {
+                    replaced.set(true);
+                    Ok(())
+                },
+            ),
+        )
         .await
         .unwrap();
         (replaced.get(), started.elapsed())
@@ -814,20 +846,23 @@ mod tests {
         // Someone stopped the container the daemon just created; only an ensure starts it.
         let running = std::cell::Cell::new(false);
         let ensures = std::cell::Cell::new(0);
-        bounded_start(wait_ready_or_replace(
-            false,
-            || {
-                let ready = running.get();
-                async move { ready }
-            },
-            || {
-                ensures.set(ensures.get() + 1);
-                let was = running.replace(true);
-                async move { Ok(if was { Ensure::Keep } else { Ensure::Start }) }
-            },
-            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
-            async { unreachable!("a new Corrosion is never replaced") },
-        ))
+        bounded_start(
+            &Default::default(),
+            wait_ready_or_replace(
+                false,
+                || {
+                    let ready = running.get();
+                    async move { ready }
+                },
+                || {
+                    ensures.set(ensures.get() + 1);
+                    let was = running.replace(true);
+                    async move { Ok(if was { Ensure::Keep } else { Ensure::Start }) }
+                },
+                || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
+                async { unreachable!("a new Corrosion is never replaced") },
+            ),
+        )
         .await
         .unwrap();
         assert_eq!(ensures.get(), 1);
@@ -845,31 +880,34 @@ mod tests {
         // Docker refuses the first start; the next ensure starts it.
         let ensures = std::cell::Cell::new(0);
         let replaced = std::cell::Cell::new(false);
-        bounded_start(wait_ready_or_replace(
-            true,
-            || {
-                let ready = running.get();
-                async move { ready }
-            },
-            || {
-                ensures.set(ensures.get() + 1);
-                let ensured = if ensures.get() == 1 {
-                    Err(Error::Api("Docker refused the start".into()))
-                } else {
-                    Ok(if running.replace(true) {
-                        Ensure::Keep
+        bounded_start(
+            &Default::default(),
+            wait_ready_or_replace(
+                true,
+                || {
+                    let ready = running.get();
+                    async move { ready }
+                },
+                || {
+                    ensures.set(ensures.get() + 1);
+                    let ensured = if ensures.get() == 1 {
+                        Err(Error::Api("Docker refused the start".into()))
                     } else {
-                        Ensure::Start
-                    })
-                };
-                async move { ensured }
-            },
-            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
-            async {
-                replaced.set(true);
-                Ok(())
-            },
-        ))
+                        Ok(if running.replace(true) {
+                            Ensure::Keep
+                        } else {
+                            Ensure::Start
+                        })
+                    };
+                    async move { ensured }
+                },
+                || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
+                async {
+                    replaced.set(true);
+                    Ok(())
+                },
+            ),
+        )
         .await
         .unwrap();
         assert!(!replaced.get());
@@ -886,23 +924,26 @@ mod tests {
         let started = Instant::now();
         let answers_at = KEPT_READY_TIMEOUT - Duration::from_secs(2);
         let replaced = std::cell::Cell::new(false);
-        bounded_start(wait_ready_or_replace(
-            true,
-            || {
-                let ready = started.elapsed() >= answers_at;
-                async move { ready }
-            },
-            // An inspect on a loaded dockerd, still running when the kept wait ends.
-            || async {
-                tokio::time::sleep(Duration::from_secs(30)).await;
-                Ok(Ensure::Keep)
-            },
-            || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
-            async {
-                replaced.set(true);
-                Ok(())
-            },
-        ))
+        bounded_start(
+            &Default::default(),
+            wait_ready_or_replace(
+                true,
+                || {
+                    let ready = started.elapsed() >= answers_at;
+                    async move { ready }
+                },
+                // An inspect on a loaded dockerd, still running when the kept wait ends.
+                || async {
+                    tokio::time::sleep(Duration::from_secs(30)).await;
+                    Ok(Ensure::Keep)
+                },
+                || async { Ok(Some(ProcessIdentity("a".to_owned()))) },
+                async {
+                    replaced.set(true);
+                    Ok(())
+                },
+            ),
+        )
         .await
         .unwrap();
         assert!(!replaced.get());
@@ -1026,7 +1067,10 @@ mod tests {
     async fn corrosion_start_is_bounded() {
         let error = tokio::time::timeout(
             Duration::from_secs(5 * 60),
-            bounded_start(std::future::pending::<Result<(), Error>>()),
+            bounded_start(
+                &Default::default(),
+                std::future::pending::<Result<(), Error>>(),
+            ),
         )
         .await
         .expect("Corrosion startup must return before the systemd startup ceiling")
@@ -1035,6 +1079,20 @@ mod tests {
             error
                 .to_string()
                 .contains("journalctl -u ployz -n 100 --no-pager")
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_start_that_runs_out_names_why_corrosion_could_not_run() {
+        let last_failure = std::sync::Mutex::new(Some("no space left on device".to_owned()));
+        let error = bounded_start(&last_failure, std::future::pending::<Result<(), Error>>())
+            .await
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("did not start within 270 seconds: no space left on device; inspect"),
+            "{error}"
         );
     }
 }

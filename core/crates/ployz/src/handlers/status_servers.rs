@@ -57,7 +57,8 @@ pub(super) fn attention(
             runtime.block_on(async {
                 match route::reach_or_silent(leaf, context).await? {
                     Some(Reach::Dial(mut client)) => {
-                        let machines = client.machines().await.map_err(Error::from)?;
+                        let mut machines = client.machines().await.map_err(Error::from)?;
+                        client.observe_full_disks(&mut machines).await;
                         let observed = observe(&client, machines, namespace, rolling_out).await?;
                         Ok(Some(Some(observed)))
                     }
@@ -124,8 +125,14 @@ pub(super) fn attention(
     }
 }
 
+/// A Server that is down is named once, by [`away_attention`].
 fn disk_attention(machines: &[MachineObservation]) -> Vec<Attention> {
-    disk::disk_warnings(machines)
+    let up = machines
+        .iter()
+        .filter(|observed| observed.membership != MembershipObservation::Down)
+        .cloned()
+        .collect::<Vec<_>>();
+    disk::disk_warnings(&up)
         .into_iter()
         .map(|warning| match warning {
             disk::DiskWarning::Full(machine) => Attention::new(
@@ -734,6 +741,20 @@ fn away_attention(observed: &MachineObservation) -> Attention {
                 ))
             ),
         )
+    } else if observed.membership == MembershipObservation::Down
+        && observed
+            .machine
+            .runtime
+            .docker_disk()
+            .is_some_and(|disk| disk.nearly_full)
+    {
+        return Attention::new(
+            Some(Subject::DiskFull {
+                machine: observed.machine.name.clone(),
+            }),
+            "disk_full",
+            format!("Down. {}", crate::ui::FULL_DISK_REMEDY),
+        );
     } else if observed.membership == MembershipObservation::Down {
         (
             "machine_down",

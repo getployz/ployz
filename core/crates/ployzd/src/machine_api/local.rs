@@ -1300,8 +1300,10 @@ fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
     )
 }
 
-/// The directories a write that ran out of room may have gone to.
-fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
+/// The directories a write that ran out of room may have gone to, and the free bytes under
+/// which one counts as full: any, after ENOSPC, or nearly full when Corrosion, which keeps
+/// its store under the data directory, can't be reached.
+fn full_dirs(error: &LocalMachineError) -> Option<(Vec<std::path::PathBuf>, u64)> {
     let data = ployz_core::MachineLayout::production()
         .data_dir()
         .to_path_buf();
@@ -1310,7 +1312,7 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
         if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
             && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
         {
-            return Some(vec![data]);
+            return Some((vec![data], u64::MAX));
         }
         let io_full = error
             .downcast_ref::<std::io::Error>()
@@ -1319,15 +1321,19 @@ fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
             .downcast_ref::<bollard::errors::Error>()
             .is_some_and(|docker| docker.to_string().contains(crate::docker::OUT_OF_SPACE));
         if io_full || docker_full {
-            return Some(vec![
-                crate::docker::CONTAINERD_ROOT.into(),
-                "/var/lib/docker".into(),
-                data,
-            ]);
+            return Some((
+                vec![
+                    crate::docker::CONTAINERD_ROOT.into(),
+                    "/var/lib/docker".into(),
+                    data,
+                ],
+                u64::MAX,
+            ));
         }
         source = error.source();
     }
-    None
+    corrosion_in_docker_explains(error)
+        .then(|| (vec![data], ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES))
 }
 
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
@@ -1340,7 +1346,8 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
     {
         return None;
     }
-    let (dir, free_bytes) = full_dirs(error)?
+    let (dirs, full_under) = full_dirs(error)?;
+    let (dir, free_bytes) = dirs
         .into_iter()
         .filter_map(|dir| {
             dir.ancestors().find_map(|on| {
@@ -1348,7 +1355,8 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
                 Some((on.to_path_buf(), free_bytes))
             })
         })
-        .min_by_key(|(_, free_bytes)| *free_bytes)?;
+        .min_by_key(|(_, free_bytes)| *free_bytes)
+        .filter(|(_, free_bytes)| *free_bytes < full_under)?;
     Some(
         RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
             dir: dir.display().to_string(),

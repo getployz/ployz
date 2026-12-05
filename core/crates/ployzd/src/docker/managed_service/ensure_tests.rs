@@ -103,3 +103,30 @@ async fn a_service_on_the_endpoint_creates_through_the_local_docker() {
     );
     assert_eq!(docker.creates(), 2);
 }
+
+#[tokio::test]
+async fn a_container_docker_cannot_start_again_is_created_anew() {
+    let (docker, fake) = local_docker().await;
+    let service = ManagedService::new(docker.client.clone(), "svc");
+    service.ensure(desired("one")).await.unwrap();
+    calls(&fake);
+    fake.refuse_next_start
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+
+    assert_eq!(
+        service.ensure(desired("one")).await.unwrap(),
+        Ensure::Replace
+    );
+    assert_eq!(
+        calls(&fake),
+        [
+            INSPECT,
+            START,
+            "POST /containers/svc/stop",
+            "DELETE /containers/svc",
+            IMAGE,
+            CREATE,
+            START,
+        ]
+    );
+}

@@ -977,6 +977,41 @@ impl Client {
         self.call::<op::ListMachines>(request, Call::read()).await
     }
 
+    /// Mark each Down Server whose own ployzd answers that its disk is full as its row
+    /// does when it last reported a nearly full disk. Its Corrosion is out, which is why
+    /// membership reads it Down, but its ployzd may still answer.
+    pub(crate) async fn observe_full_disks(&self, machines: &mut [MachineObservation]) {
+        let probes = machines
+            .iter_mut()
+            .filter(|observed| {
+                observed.membership == ployz_core::MembershipObservation::Down
+                    && !observed.unarrived()
+                    && !observed
+                        .machine
+                        .runtime
+                        .docker_disk()
+                        .is_some_and(|disk| disk.nearly_full)
+            })
+            .map(|observed| async move {
+                let target = MachineTarget::from(&observed.machine.id);
+                let asked = self.call_shared::<op::Inspect>(
+                    InspectRequest::default(),
+                    Call::once().to(&target),
+                );
+                if let Ok(Err(error)) =
+                    tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, asked).await
+                    && crate::connect::rpc_error(error).disk_full().is_some()
+                {
+                    let runtime = &mut observed.machine.runtime;
+                    runtime.docker_disk_flags = Some(ployz_core::DockerDiskFlags {
+                        nearly_full: true,
+                        ..runtime.docker_disk().unwrap_or_default()
+                    });
+                }
+            });
+        join_all(probes).await;
+    }
+
     pub(crate) async fn observe_machine_storage(
         &self,
         machines: impl IntoIterator<Item = &mut MachineObservation>,

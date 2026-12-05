@@ -208,7 +208,20 @@ impl<R: ServiceRuntime> ManagedService<R> {
         let ensure = decide(existing.as_ref(), &desired.digest);
         match ensure {
             Ensure::Keep => {}
-            Ensure::Start => docker.start_container(&self.name, None).await?,
+            Ensure::Start => {
+                if let Err(error) = docker.start_container(&self.name, None).await {
+                    // Such as one whose filesystem a full disk broke. Nothing it keeps
+                    // lives in the container, so a new one loses nothing.
+                    tracing::warn!(
+                        container = %self.name,
+                        error = %ployz_core::error_chain::inline(&error),
+                        "Docker couldn't start the container again; ployzd creates it anew"
+                    );
+                    self.remove().await?;
+                    self.create(desired).await?;
+                    return Ok(Ensure::Replace);
+                }
+            }
             Ensure::Create => self.create(desired).await?,
             Ensure::Replace => {
                 // A registry outage must leave the old container serving, not none at all.
