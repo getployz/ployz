@@ -248,8 +248,9 @@ pub(in crate::handlers) fn sign(
     let mounts = target.iter().any(named_mounts);
     let _ = decide.send(mounts);
     let evidence = (evidence.join().ok().flatten())
-        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster));
-    if evidence.is_none() && mounts {
+        .filter(|evidence| evidence.entry.cluster == Some(enforcing.cluster))
+        .filter(|evidence| evidence.direct || decided.is_none());
+    if evidence.is_none() && mounts && decided.is_none() {
         crate::ui::warn(
             "Couldn't reach your servers to compare volumes with the version you approved, \
              so every volume shows in full and asks for your yes. Try again when they answer.",
@@ -822,14 +823,11 @@ pub(super) fn flag(matches: &ArgMatches, name: &str) -> bool {
 }
 
 pub(super) fn show(approved: &[ApprovedChange], exact: bool) {
-    use ployz_core::authority::{SummaryBase, VariableChange, VariablePart, shown::Shown};
+    use ployz_core::authority::{VariableChange, VariablePart, shown::Shown};
     let say = |line: String| crate::ui::note(crate::ui::escaped(&line));
     for change in approved {
         let summary = &change.summary;
-        let unchanged = summary.base == SummaryBase::Update
-            && summary.changes.is_empty()
-            && summary.host.is_empty();
-        if unchanged && !exact {
+        if summary.is_unchanged() && !exact {
             continue;
         }
         say(match summary.changes.is_empty() {
@@ -1282,6 +1280,8 @@ pub(in crate::handlers) fn ask_data(
 
 struct Evidence {
     entry: Member,
+    /// Read over a route the person chose, not one Ployz Cloud handed over.
+    direct: bool,
     /// Each Server this route knew of, by the name it reports.
     names: BTreeMap<MachineId, String>,
     listing: Option<Listing>,
@@ -1300,11 +1300,12 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
         .flatten()
         .map(String::as_str);
     let runtime = super::super::runtime().ok()?;
-    let (client, machines, details) = runtime.block_on(async {
+    let (client, machines, details, direct) = runtime.block_on(async {
         tokio::time::timeout(PROBE_TIMEOUT, async {
             let mut client = route::connect_full(matches, context).await.ok()?;
             // The entry the dial confirmed, which every read below goes through.
             let entry = client.entry_machine()?;
+            let direct = client.answers_for_itself(&entry);
             let to = MachineTarget::from(&entry);
             let inspect = Call::once().to(&to);
             let details = client
@@ -1312,7 +1313,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
                 .await
                 .ok()?;
             let machines = client.machines().await.ok()?;
-            Some((client, machines, details))
+            Some((client, machines, details, direct))
         })
         .await
         .ok()
@@ -1339,6 +1340,7 @@ fn evidence(matches: &ArgMatches, decided: &std::sync::mpsc::Receiver<bool>) -> 
     };
     Some(Evidence {
         entry: Member::of(details),
+        direct,
         names,
         listing,
     })
@@ -1354,13 +1356,6 @@ fn bases(
     cluster: SealingPublicKey,
 ) -> BTreeMap<ServiceName, Before> {
     let services: Vec<ServiceName> = target.iter().map(|spec| spec.name.clone()).collect();
-    let Some(evidence) = evidence else {
-        let unread = || Before::Unknown(Unknown::Unread);
-        return services
-            .into_iter()
-            .map(|service| (service, unread()))
-            .collect();
-    };
     // A Config Store too old to answer leaves every Service unknown.
     let parents = store
         .read(&ParentQuery {
@@ -1377,13 +1372,16 @@ fn bases(
                 Parent::Missing { deployed: true } => Before::Unknown(Unknown::NoRecord),
                 Parent::Signed {
                     statement, spec, ..
-                } => Approved::verify(
-                    &statement,
-                    *spec,
-                    (&evidence.entry.trusted, cluster),
-                    (namespace, &service),
-                )
-                .map_or(Before::Unknown(Unknown::Unchecked), Before::Approved),
+                } => match evidence {
+                    None => Before::Claimed(Unknown::Unread, spec),
+                    Some(evidence) => Approved::verify(
+                        &statement,
+                        (*spec).clone(),
+                        (&evidence.entry.trusted, cluster),
+                        (namespace, &service),
+                    )
+                    .map_or(Before::Claimed(Unknown::Unchecked, spec), Before::Approved),
+                },
             };
             (service, before)
         })

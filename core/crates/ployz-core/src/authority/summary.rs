@@ -120,6 +120,12 @@ pub enum VariableChange {
 }
 
 impl ChangeSummary {
+    /// The version approved before, as it stands: nothing for a person to read.
+    #[must_use]
+    pub fn is_unchanged(&self) -> bool {
+        self.base == SummaryBase::Update && self.changes == [NO_CHANGES] && self.host.is_empty()
+    }
+
     #[must_use]
     pub fn of(
         spec: &RequestedServiceSpec,
@@ -128,14 +134,11 @@ impl ChangeSummary {
         before: Option<&Before>,
         names: &BTreeMap<Uuid, ServiceName>,
     ) -> Self {
-        let prior = match before {
-            Some(Before::Approved(approved)) => Some(approved.spec()),
-            _ => None,
-        };
-        let base = match (before, prior) {
-            (_, Some(_)) => SummaryBase::Update,
-            (Some(Before::New), _) => SummaryBase::New,
-            _ => SummaryBase::Unknown,
+        let (prior, base) = match before {
+            Some(Before::Approved(approved)) => (Some(approved.spec()), SummaryBase::Update),
+            Some(Before::Claimed(_, spec)) => (Some(&**spec), SummaryBase::Unknown),
+            Some(Before::New) => (None, SummaryBase::New),
+            _ => (None, SummaryBase::Unknown),
         };
         let (image, mut imaged) = image_view(
             &spec.container.image,
@@ -213,16 +216,24 @@ impl ChangeSummary {
             .into_iter()
             .map(String::from)
             .collect();
-        let changes = match base {
-            SummaryBase::New => vec!["New service".to_owned()],
-            SummaryBase::Unknown => vec!["No approved version to compare".to_owned()],
-            SummaryBase::Update => changes(
-                imaged,
+        let changed = || {
+            changes(
+                imaged.clone(),
                 &variables,
                 &storage,
                 (placed, checked, started),
                 other.len(),
-            ),
+            )
+        };
+        let changes = match (base, prior) {
+            (SummaryBase::New, _) => vec!["New service".to_owned()],
+            (SummaryBase::Unknown, None) => vec!["No approved version to compare".to_owned()],
+            (SummaryBase::Unknown, Some(_)) => {
+                let mut changes = changed();
+                changes.push("against an unchecked version".to_owned());
+                changes
+            }
+            (SummaryBase::Update, _) => changed(),
         };
         Self {
             service: spec.name.clone(),
@@ -487,6 +498,8 @@ fn duration(millis: u64) -> String {
     }
 }
 
+const NO_CHANGES: &str = "No setting changes";
+
 fn changes(
     image: Option<String>,
     variables: &[VariableView],
@@ -534,7 +547,7 @@ fn changes(
         many => changes.push(format!("{many} other settings changed")),
     }
     if changes.is_empty() {
-        changes.push("No setting changes".to_owned());
+        changes.push(NO_CHANGES.to_owned());
     }
     changes
 }

@@ -205,6 +205,9 @@ pub enum Before {
     /// No Deployment ran the Service.
     New,
     Unknown(Unknown),
+    /// The version Ployz Cloud names, which couldn't be checked: the summary compares
+    /// with it, and no mount trusts it.
+    Claimed(Unknown, Box<RequestedServiceSpec>),
 }
 
 /// Why a Service has no approved version to compare with.
@@ -214,7 +217,7 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys couldn't be read.
+    /// The Servers' keys weren't read over the person's own connection.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -227,7 +230,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers couldn't be reached",
+            Self::Unread => "your servers' keys weren't read over your own connection",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -333,7 +336,7 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when the Containers couldn't be listed.
+    /// `None` when the Containers weren't listed over the person's own connection.
     pub held: Option<&'a Held>,
 }
 
@@ -527,7 +530,7 @@ impl Mounts<'_> {
             out.lines.insert(0, line);
         }
         let unknown = match self.against.map(|against| against.before.get(&spec.name)) {
-            Some(Some(Before::Unknown(why))) => Some(*why),
+            Some(Some(Before::Unknown(why) | Before::Claimed(why, _))) => Some(*why),
             Some(None) => Some(Unknown::Unsaid),
             _ => None,
         };
@@ -777,7 +780,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers couldn't be asked";
+const UNASKED: &str = "your servers weren't asked over your own connection";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {
