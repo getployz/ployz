@@ -157,6 +157,10 @@ fn answers_in_json(matches: &ArgMatches) -> bool {
     }
 }
 
+/// Removals whose `--yes` from the agent login only confirms what goes: Ployz Cloud's
+/// settings decide whether a person approves it by link as well.
+const CLOUD_ASKS_FOR_REMOVALS: &[&str] = &["server rm", "server forget", "env rm", "project rm"];
+
 /// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person
 /// approves by link instead.
 fn agent_says_yes(root: &ArgMatches) -> Option<Error> {
@@ -164,6 +168,9 @@ fn agent_says_yes(root: &ArgMatches) -> Option<Error> {
         return None;
     }
     let path = command_path(root);
+    if CLOUD_ASKS_FOR_REMOVALS.contains(&path.as_str()) {
+        return None;
+    }
     let mut rerun = crate::cli::Rerun::again(root).without("yes");
     if takes_value(path.split(' '), "approve") {
         rerun = rerun.set("approve", "link");

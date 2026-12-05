@@ -13,7 +13,7 @@ import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
-import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
+import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
@@ -42,18 +42,25 @@ const refused = (refusal: Extract<Admission, { ok: false }>["refusal"]) => ({ ok
 const lossVersion = (effects: readonly DestructiveEffect[]) =>
   createHash("sha256").update(effects.map(({ node }) => node).sort().join("\n")).digest("hex").slice(0, 16);
 
+const deletedVolumes = (asked: Pick<OperationAsked, "effects">) => asked.effects.filter(({ kind }) => kind === "deletes_volume");
+
+/** The loss that covers every Volume `asked` deletes, as an agent's call accepts it; null when it deletes none. */
+const coveringLoss = (asked: Pick<OperationAsked, "effects">): AcceptedLoss | null => {
+  const effects = deletedVolumes(asked);
+  if (effects.length === 0) return null;
+  return { volumes: [...new Set(effects.map(({ name, node }) => name ?? node))].sort(), version: lossVersion(effects) };
+};
+
 function uncovered(asked: OperationAsked, call: OperationCall) {
   if (call.loss === undefined) return null;
-  const effects = asked.effects.filter(({ kind }) => kind === "deletes_volume");
-  if (effects.length === 0) return null;
-  const accept = [...new Set(effects.map(({ name, node }) => name ?? node))].sort();
-  const version = lossVersion(effects);
+  const covering = coveringLoss(asked);
+  if (covering === null) return null;
   const named = [...new Set(call.loss?.volumes ?? [])].sort();
-  if (call.loss?.version === version && named.join("\n") === accept.join("\n")) return null;
+  if (call.loss?.version === covering.version && named.join("\n") === covering.volumes.join("\n")) return null;
   return refused({
     code: "confirmation_required",
-    message: `This deletes the data in ${accept.join(", ")}. Nothing changed.`,
-    details: { effects, accept, version, writes: "none" },
+    message: `This deletes the data in ${covering.volumes.join(", ")}. Nothing changed.`,
+    details: { effects: deletedVolumes(asked), accept: covering.volumes, version: covering.version, writes: "none" },
   });
 }
 
@@ -190,8 +197,14 @@ export const removeServer = (
     }
     const plan = yield* planRemove(organizationId, machineId, confirmed);
     if (plan === null) return null;
+    // An agent's `ployz server rm` or `forget` is held as the act its agent tool sends, so a person's yes runs it the same way.
+    const server = { machine: machineId, name: serverName || plan.name };
+    const act = call.act ?? (kindOf(caller) === "agent" ? {
+      digest: bodyDigest(tool, { server }),
+      action: forget ? { action: "forget_server" as const, server } : { action: "remove_server" as const, server, loss: coveringLoss(plan) },
+    } : undefined);
     return yield* admitOperation(organizationId, request, Effect.gen(function* () {
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
+      const gated = yield* gate(caller, { ...call, act }, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
       if (!gated.ok) return refused(gated.refusal);
       return (id: string) => startMachineRemove({
         id,

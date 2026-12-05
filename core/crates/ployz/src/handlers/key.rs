@@ -154,6 +154,7 @@ pub(super) fn scope_args(command: Command) -> Command {
 }
 
 pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    person_makes_keys()?;
     let leaf = leaf_matches(root);
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(leaf, typed, out);
@@ -325,6 +326,7 @@ pub(super) fn make(
     kind: GrantKind,
     check: impl FnOnce(&[(MachineId, String)]) -> Result<(), Error>,
 ) -> Result<(Made, Gaps), Error> {
+    person_makes_keys()?;
     let leaf = leaf_matches(root);
     let typed = Typed::of(leaf)?;
     if kind == GrantKind::Ci && runtime()?.block_on(person(leaf))?.is_none() {
@@ -429,6 +431,18 @@ fn new_key(kind: GrantKind, key: SigningPublicKey, wanted: &Wanted) -> Box<NewKe
 
 /// This computer's Device, which alone signs a key change here. A CI or agent key in
 /// `PLOYZ_KEY` never makes or changes keys.
+/// Refuse a coding agent or the agent login before anything is read: only a person makes
+/// keys, so nothing asks one.
+fn person_makes_keys() -> Result<(), Error> {
+    if !ui::unattended() {
+        return Ok(());
+    }
+    Err(Error::coded(
+        RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+        "Only a person makes keys, from their own terminal. Nothing made.",
+    ))
+}
+
 fn own_signing(leaf: &ArgMatches) -> Result<DeviceSigning, Error> {
     if std::env::var_os(crate::env::KEY).is_some() {
         return Err(Error::usage(

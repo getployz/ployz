@@ -16,7 +16,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
-  approval        Follow a deploy waiting for a person's approval
+  approval        Follow a request waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount
@@ -112,7 +112,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
-  approval        Follow a deploy waiting for a person's approval
+  approval        Follow a request waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount
@@ -186,7 +186,7 @@ Run Services on your Servers: deploy, inspect and manage them
 Usage: ployz [OPTIONS] [COMMAND]
 
 Commands:
-  approval        Follow a deploy waiting for a person's approval
+  approval        Follow a request waiting for a person's approval
   cloud           Manage Cloud
   cluster         Name the Cluster
   config          Manage Configs: folders of text files Services mount

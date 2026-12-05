@@ -258,8 +258,60 @@ fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
     assert_eq!(
         awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
             .unwrap()
-            .id,
-        id
+            .map(|deployment| deployment.id),
+        Some(id)
+    );
+}
+
+/// A removal an agent asked for stops at its link as a deploy does, naming the command
+/// that waits on it, and that command ends once a person approves it: Cloud runs the rest.
+#[test]
+fn a_held_removal_names_approval_wait_which_ends_once_approved() {
+    let reads = AtomicUsize::new(0);
+    let cloud = fake_cloud(move |route, _| match route {
+        route if route == format!("GET /api/cli/proposals/{PROPOSAL}") => {
+            let status = match reads.fetch_add(1, Ordering::SeqCst) {
+                0 => "presented",
+                _ => "approved",
+            };
+            (
+                200,
+                json!({ "proposal": {
+                    "status": status, "reason": null,
+                    "url": format!("https://cloud.test/approve/{PROPOSAL}"),
+                } }),
+            )
+        }
+        other => panic!("unexpected {other}"),
+    });
+    let StoreCallError::Stopped(failure) = held(link_answer(&cloud), |id| {
+        format!("ployz approval wait {id}")
+    }) else {
+        panic!("the link came back as it came");
+    };
+    assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
+    let json = failure.json();
+    assert_eq!(
+        json.pointer("/details/next").and_then(Value::as_str),
+        Some(format!("ployz approval wait {PROPOSAL}").as_str()),
+        "{json}"
+    );
+    assert_eq!(
+        json.pointer("/details/proposal_id"),
+        Some(&json!(PROPOSAL)),
+        "{json}"
+    );
+    let other = held(unavailable(), |_| unreachable!("no link to wait on"));
+    assert!(
+        matches!(other, StoreCallError::Refused(refused) if refused.code == RpcErrorCode::Unavailable)
+    );
+
+    let matches = deploy_matches();
+    let store = cloud_store(&cloud, &matches);
+    assert!(
+        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
+            .unwrap()
+            .is_none()
     );
 }
 
