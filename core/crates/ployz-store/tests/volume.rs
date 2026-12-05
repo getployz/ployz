@@ -2746,3 +2746,73 @@ fn a_move_of_a_service_with_two_volumes_names_the_one_it_takes() {
     let staged = store.write(&who, &stage(Some("logs"))).unwrap();
     assert_eq!(staged.volume.name.as_str(), "logs-moved");
 }
+
+fn restore(store: &ConfigStore, who: &Actor, keep_as_new: bool) -> ployz_store::RestoreStaged {
+    store
+        .write(
+            who,
+            &ployz_store::RestoreVolume {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data").unwrap(),
+                at: 1_700_000_000,
+                name: None,
+                keep_as_new,
+            },
+        )
+        .unwrap()
+}
+
+fn mounts_of(store: &ConfigStore, who: &Actor, name: &str) -> Vec<Mount> {
+    store
+        .read(
+            who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse(name).unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .mounts
+}
+
+/// A restore mounts its new Volume where the old one was, and a Deploy that would start on
+/// it before the restore lands ends at its claim, before anything stops.
+#[test]
+fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, false);
+    assert_eq!(staged.volume.name.as_str(), "data-restored");
+    assert_eq!(
+        mounts_of(&store, &who, "data-restored"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert!(mounts_of(&store, &who, "data").is_empty());
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    let refused = store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap_err();
+    assert_eq!(
+        refused.message,
+        "data-restored hasn't been restored yet. Restore it again, or discard it."
+    );
+}
+
+/// A restore kept as new leaves every mount where it was, so a Deploy runs as before.
+#[test]
+fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
+    let (store, who) = shop();
+    restore(&store, &who, true);
+    assert!(mounts_of(&store, &who, "data-restored").is_empty());
+    assert_eq!(mounts_of(&store, &who, "data").len(), 1);
+
+    admit(&store, &who, 1, &[], None).unwrap();
+    store
+        .claim(&id(1), &RunnerId::parse("runner").unwrap())
+        .unwrap();
+}
