@@ -269,6 +269,23 @@ pub(crate) trait DeployOperations: Session {
         machine_id: &MachineId,
         request: ployz_core::baton::SnapshotVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
+    /// The Baton records `machine_id` keeps.
+    async fn baton_status(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<ployz_core::baton::BatonStatus, RpcError>;
+    /// An ask about a Volume's Mirrors, on `machine_id`.
+    async fn mirror_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::MirrorVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
+    /// One step of a Baton across Servers, on `machine_id`.
+    async fn baton_hand(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::BatonHandRequest,
+    ) -> Result<ployz_core::baton::BatonHanded, RpcError>;
 }
 
 /// Placing the Ingress Proxy's doors and the Private Access router on a Machine.
@@ -537,6 +554,43 @@ impl CopyLifecycle for Client {
 }
 
 impl DeployOperations for Client {
+    async fn baton_status(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
+        self.call_shared::<op::BatonStatus>(
+            ployz_core::baton::BatonStatusRequest {},
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+    }
+
+    async fn mirror_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::MirrorVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+        self.call_shared::<op::MirrorVolume>(
+            request,
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+    }
+
+    async fn baton_hand(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::BatonHandRequest,
+    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
+        self.call_shared::<op::BatonHand>(
+            request,
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+    }
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,
@@ -943,6 +997,28 @@ impl CopyLifecycle for Approved {
 }
 
 impl DeployOperations for Approved {
+    async fn baton_status(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
+        self.client.baton_status(machine_id).await
+    }
+
+    async fn mirror_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::MirrorVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+        self.client.mirror_volume(machine_id, request).await
+    }
+
+    async fn baton_hand(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::BatonHandRequest,
+    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
+        self.client.baton_hand(machine_id, request).await
+    }
     async fn snapshot_volume(
         &self,
         machine_id: &MachineId,

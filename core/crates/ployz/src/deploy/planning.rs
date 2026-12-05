@@ -24,6 +24,7 @@ mod candidates;
 pub(super) mod capacity;
 #[cfg(test)]
 pub(super) mod ingress_repairs;
+mod moves;
 mod observation;
 mod placement;
 mod storage;
@@ -2103,6 +2104,7 @@ fn assemble_plan(
                 | PlanError::VolumeHolderUnknown { .. }
                 | PlanError::VolumeServerTakesNoServices { .. }
                 | PlanError::StatefulVolumeCount { .. }
+                | PlanError::CannotMove { .. }
                 | PlanError::FirstCopyUnfit { .. }
                 | PlanError::RegionUnmatched { .. }
                 | PlanError::VolumeInSeveralRegions { .. }
@@ -2139,6 +2141,10 @@ fn assemble_plan(
                 ));
             }
         };
+        let operations =
+            moves::hand_over(intent, snapshot, spec, operations).map_err(|source| {
+                service_error(name_errors_with_service, spec.name.as_str(), source)
+            })?;
         // A Volume on a Server that didn't return its storage can't be budgeted there, so
         // only the Service mounting it waits; the rest of the Deploy goes ahead (bet 4).
         if blocks_unmountable && let Some(error) = silent_volume_server(&operations, snapshot) {
@@ -2199,6 +2205,7 @@ fn assemble_plan(
     warnings.extend(budget.placement.shared().cloned());
     let before_volumes = service_operations.len();
     let volumes = budget.volumes.finish(&mut service_operations)?;
+    moves::prepare_after_landing(&mut service_operations);
     let mut operations = service_operations;
     let prelude = operations.len() - before_volumes;
     let preserved_volumes = preserved_owned_volumes(&intent.namespace, &target, snapshot);

@@ -253,6 +253,7 @@ impl From<ExecutionError> for MoveEnd {
             | ExecutionError::NewerServing { .. }
             | ExecutionError::StoppedPartway { .. }
             | ExecutionError::TakenBack { .. }
+            | ExecutionError::Move { .. }
             | ExecutionError::Unrecognized) => Self::NotServing {
                 detail: error_chain::row(&error),
             },
@@ -469,6 +470,14 @@ pub(super) struct Unstarted {
 }
 
 impl Unstarted {
+    /// A failure before any new Container was made.
+    pub(super) const fn before(error: ExecutionError) -> Self {
+        Self {
+            error,
+            origin: Origin::Made,
+        }
+    }
+
     /// The copy that failed its health and still runs, which the start leaves to its
     /// Service's cleanup.
     pub(super) fn unhealthy(&self) -> Option<NewCopy> {

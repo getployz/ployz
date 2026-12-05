@@ -1180,6 +1180,13 @@ pub enum PlanError {
         running: usize,
         wanted: usize,
     },
+    /// A staged move of a stateful Service that a move can't carry out.
+    #[error("{service} can't move to {to}: {why}. Nothing changed.")]
+    CannotMove {
+        service: ServiceName,
+        to: MachineName,
+        why: String,
+    },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
     #[error(
         "Volume {volume} was placed on {}. {}",
@@ -1652,6 +1659,7 @@ impl PlanError {
             ),
             Self::VolumeServerTakesNoServices { .. }
             | Self::StatefulVolumeCount { .. }
+            | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
@@ -1717,6 +1725,7 @@ impl PlanError {
             | Self::VolumeHolderUnknown { .. }
             | Self::VolumeServerTakesNoServices { .. }
             | Self::StatefulVolumeCount { .. }
+            | Self::CannotMove { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::RegionUnmatched { .. }
@@ -1746,6 +1755,7 @@ impl PlanError {
             Self::StatefulVolumeCount { .. } => {
                 serde_json::json!({ "reason": "stateful_volume_count" })
             }
+            Self::CannotMove { .. } => serde_json::json!({ "reason": "cannot_move" }),
             Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,

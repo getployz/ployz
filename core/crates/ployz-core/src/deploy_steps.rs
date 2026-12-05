@@ -32,13 +32,17 @@ pub enum StepName {
     StoppingOld,
     CheckingIngress,
     Recording,
+    /// A move pulls a stateful Service's data onto its new Server while it still runs.
+    CatchingUp,
+    /// A move's gap: from the old copy's stop until the new copy serves.
+    Moving,
     /// A step introduced after this build.
     #[serde(other)]
     Unrecognized,
 }
 
 impl StepName {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 21] = [
         Self::Queued,
         Self::Receiving,
         Self::FetchingSource,
@@ -58,6 +62,8 @@ impl StepName {
         Self::StoppingOld,
         Self::CheckingIngress,
         Self::Recording,
+        Self::CatchingUp,
+        Self::Moving,
     ];
 
     #[must_use]
@@ -82,6 +88,8 @@ impl StepName {
             Self::StoppingOld => "stopping_old",
             Self::CheckingIngress => "checking_ingress",
             Self::Recording => "recording",
+            Self::CatchingUp => "catching_up",
+            Self::Moving => "moving",
             Self::Unrecognized => "unrecognized",
         }
     }

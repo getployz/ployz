@@ -39,10 +39,11 @@ impl LocalMachine {
                 to,
                 run,
                 successor,
+                back,
             } => {
                 self.hand_pass(
                     &key,
-                    volume,
+                    (volume, back),
                     Pass {
                         number,
                         to: To::Machine(to),
@@ -57,13 +58,14 @@ impl LocalMachine {
     }
 
     /// The pass of `pass.number`, which `pass.run` holds here after its stop, to another
-    /// Server whose Volumes start at the points `pass.volumes` names. Each point is this
-    /// Server's own newest one of the Volume it replaces, so the successor starts from
-    /// every write made here. The Volumes leaving go read-only.
+    /// Server whose Volumes start at the points `pass.volumes` names. Unless the pass goes
+    /// back to a Server that still holds them, each point is this Server's own newest one
+    /// of the Volume it replaces, so the successor starts from every write made here. The
+    /// Volumes leaving go read-only.
     async fn hand_pass(
         &self,
         key: &SealingKey,
-        volume: VolumeOrigin,
+        (volume, back): (VolumeOrigin, bool),
         pass: Pass<MachineIds>,
     ) -> Result<BatonHanded, Error> {
         let containers = self.docker()?;
@@ -100,18 +102,23 @@ impl LocalMachine {
                 return Err(refused(format!("the Baton couldn't pass: {refusal:?}")));
             }
         };
-        if passing.held.owner != pass.run || !passing.held.started.is_empty() {
+        if (!back && passing.held.owner != pass.run) || !passing.held.started.is_empty() {
             return Err(refused(format!(
                 "Baton number {} isn't stopped for this run; deploy again",
                 pass.number.0
             )));
         }
-        let names = self
-            .volume_names(containers, &passing.held.volumes)
-            .await?;
-        for ((successor, _), (_, name)) in
-            pass.volumes.iter().zip(&passing.held.volumes).zip(&names)
-        {
+        let names = volume_names(containers, &passing.held.volumes).await?;
+        for (successor, mine) in pass.volumes.iter().zip(&passing.held.volumes) {
+            if back {
+                continue;
+            }
+            let Some((_, name)) = names.iter().find(|(origin, _)| *origin == mine.volume) else {
+                return Err(refused(format!(
+                    "no Container on this Server mounts Volume {}",
+                    mine.volume
+                )));
+            };
             let newest = self.root_newest(name).await;
             if successor.point.is_none() || successor.point != newest {
                 return Err(refused(format!(
@@ -249,36 +256,11 @@ impl LocalMachine {
             .filter(|mount| !landed.contains(&mount.volume))
             .cloned()
             .collect();
-        for (_, name) in self.volume_names(containers, &here).await? {
+        for (_, name) in volume_names(containers, &here).await? {
             self.set_readonly(&name, false).await?;
         }
         tracing::info!(birth = ?receipt.birth, number = number.0, "took the Baton from another Server");
         Ok(BatonHanded::Taken { number })
-    }
-
-    /// The Docker name of each of `volumes` here, from the Containers that mount it.
-    async fn volume_names(
-        &self,
-        containers: &crate::docker::ContainerRuntime,
-        volumes: &[Mount<MachineIds>],
-    ) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
-        let governed = containers.lifecycle().every_governed().await?;
-        volumes
-            .iter()
-            .map(|mount| {
-                governed
-                    .iter()
-                    .flat_map(|other| &other.volumes)
-                    .find(|(origin, _)| *origin == mount.volume)
-                    .cloned()
-                    .ok_or_else(|| {
-                        refused(format!(
-                            "no Container on this Server mounts Volume {}",
-                            mount.volume
-                        ))
-                    })
-            })
-            .collect()
     }
 
     /// The newest snapshot of `name`'s writer root here.
@@ -299,6 +281,24 @@ impl LocalMachine {
             _ => None,
         }
     }
+}
+
+/// The Docker name of each of `volumes` that a Container here mounts.
+async fn volume_names(
+    containers: &crate::docker::ContainerRuntime,
+    volumes: &[Mount<MachineIds>],
+) -> Result<Vec<(VolumeOrigin, DockerVolumeName)>, Error> {
+    let governed = containers.lifecycle().every_governed().await?;
+    Ok(volumes
+        .iter()
+        .filter_map(|mount| {
+            governed
+                .iter()
+                .flat_map(|other| &other.volumes)
+                .find(|(origin, _)| *origin == mount.volume)
+                .cloned()
+        })
+        .collect())
 }
 
 /// Whether `record` is the Held number `number` that `run` took, since started.

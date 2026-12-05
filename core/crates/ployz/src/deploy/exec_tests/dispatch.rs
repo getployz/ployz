@@ -45,6 +45,7 @@ async fn dispatches_the_complete_algebra() {
             old_container_id: old,
             spec: service.clone(),
             skip_health_monitor: true,
+            hand_over: None,
         }),
         DeployOperation::StopHook {
             machine_id: second,
@@ -1024,6 +1025,7 @@ async fn global_replacement_scopes_creation_to_the_old_container_and_retires_it_
         old_container_id: old,
         spec: service,
         skip_health_monitor: true,
+        hand_over: None,
     });
     assert!(matches!(
         execute_with(&[operation], &client, &CancellationToken::new()).await,
@@ -1314,6 +1316,7 @@ async fn proxy_copies_never_routed_always_removable() {
             old_container_id: old,
             spec: proxy.clone(),
             skip_health_monitor: true,
+            hand_over: None,
         }),
         run(&second, proxy, true),
     ];

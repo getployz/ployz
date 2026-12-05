@@ -28,6 +28,7 @@ use crate::image::ImageHolders;
 
 mod asked;
 mod gens;
+mod hand_over;
 mod health;
 mod hooks;
 mod partway;
@@ -329,9 +330,47 @@ pub(super) async fn execute_with_switch_commit<C: MachineOperations>(
     let mut pull_failures: BTreeMap<usize, ExecutionError> = BTreeMap::new();
 
     let shared = Shared::new(plan, run, start, census);
-    if let Some(partway::StopAt { operation, error }) =
-        partway::restore_stopped_partway(&client, &progress, &shared, cancellation).await
-    {
+    let caught_up = async {
+        for (index, operation) in operations.iter().enumerate() {
+            let DeployOperation::ReplaceContainer(replacement) = operation else {
+                continue;
+            };
+            let Some(hand_over) = &replacement.hand_over else {
+                continue;
+            };
+            let to = shared.report.machine_name(&replacement.machine_id);
+            match hand_over::catch_up(
+                &client,
+                &progress,
+                (replacement, hand_over),
+                &to,
+                cancellation,
+            )
+            .await
+            {
+                Ok(caught_up) => {
+                    shared
+                        .caught_up
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .insert(index, caught_up);
+                }
+                Err(error) => {
+                    return Some(partway::StopAt {
+                        operation: index,
+                        error,
+                    });
+                }
+            }
+        }
+        None
+    };
+    let stopped =
+        match partway::restore_stopped_partway(&client, &progress, &shared, cancellation).await {
+            Some(stop) => Some(stop),
+            None => caught_up.await,
+        };
+    if let Some(partway::StopAt { operation, error }) = stopped {
         progress.fail(operation, error.clone());
         progress.settle_unexecuted();
         let stop = Stop {
@@ -1233,6 +1272,8 @@ struct Shared<'a> {
     stop_first: StopFirstSteps<'a>,
     started: Started,
     asked: asked::AskedOnce,
+    /// Each move's catch-up, by its task.
+    caught_up: std::sync::Mutex<BTreeMap<usize, hand_over::CaughtUp>>,
 }
 
 impl<'a> Shared<'a> {
@@ -1255,7 +1296,16 @@ impl<'a> Shared<'a> {
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
             started: Started::default(),
             asked: asked::AskedOnce::default(),
+            caught_up: std::sync::Mutex::new(BTreeMap::new()),
         }
+    }
+
+    fn caught_up(&self, index: usize) -> Option<hand_over::CaughtUp> {
+        self.caught_up
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&index)
+            .copied()
     }
 }
 
@@ -1558,6 +1608,32 @@ async fn execute_operation<C: MachineOperations>(
                 Some(replacement.old_container_id),
             );
             let r#gen = shared.gens.r#gen()?;
+            if let Some(hand_over) = &replacement.hand_over {
+                let old = shared
+                    .stop_first
+                    .inspect(client, (progress, slots), shared, index, cancellation)
+                    .await?;
+                let run = SlotRun {
+                    machine_id: &replacement.machine_id,
+                    slot,
+                    spec: &replacement.spec,
+                    deploy: Some(shared.plan.run()),
+                    r#gen,
+                    answer: answer_when(replacement.skip_health_monitor),
+                    replaces: None,
+                };
+                return hand_over::replace(
+                    client,
+                    row,
+                    replacement,
+                    hand_over,
+                    old,
+                    run,
+                    shared,
+                    cancellation,
+                )
+                .await;
+            }
             if replacement.spec.update.order.stops_first() {
                 let old = shared
                     .stop_first

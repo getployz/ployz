@@ -11275,6 +11275,7 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                 restored_from: Some(ployz_core::config::RestoredFrom {
                     volume: DATA.to_owned(),
                     at,
+                    moved: None,
                 }),
                 mounts: Vec::new(),
             },

@@ -309,6 +309,10 @@ pub enum BatonAsk {
         to: crate::MachineId,
         run: crate::DeploymentLogId,
         successor: Vec<Mount<MachineIds>>,
+        /// A go-back: `to` still holds the Volumes `successor` names, at their points, so
+        /// no point is this Server's own newest.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        back: bool,
     },
     /// To the successor: take with `receipt`, then land each Volume the receipt names from
     /// this Server's Mirror slot. A resend answers what the first did.
@@ -468,6 +472,9 @@ pub struct VolumeMirror {
     /// The newest whole point the Mirror holds; none until its first pull lands.
     pub newest: Option<crate::Snapshot>,
     pub copying: Option<MirrorCopying>,
+    /// The point a pull is bringing it now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulling: Option<crate::SnapshotName>,
     /// Why its last pull failed, until one lands.
     pub failure: Option<String>,
     /// Why the Mirror's Server didn't answer.

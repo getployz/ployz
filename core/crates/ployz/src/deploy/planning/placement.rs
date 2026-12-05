@@ -1269,6 +1269,7 @@ impl ReplicaEmitter<'_> {
                         determine_update_order(Some(old), requested),
                     ),
                     skip_health_monitor: options.skip_health_monitor,
+                    hand_over: None,
                 }));
             }
             Replica::Create => {

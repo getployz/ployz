@@ -399,6 +399,7 @@ pub(in crate::handlers) async fn places(
                             slot: *slot,
                             newest: newest.clone(),
                             copying: None,
+                            pulling: None,
                             failure: None,
                             silent: None,
                             size_bytes: None,
