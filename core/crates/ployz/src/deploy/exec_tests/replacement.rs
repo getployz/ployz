@@ -2070,3 +2070,37 @@ async fn a_server_that_refuses_a_new_copy_keeps_every_old_copy_of_the_step_servi
     assert_eq!(*client.checked.lock().unwrap(), vec![first, second]);
     client.assert_done();
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_server_too_old_to_check_a_new_copy_is_named_to_upgrade_and_nothing_stops() {
+    let machine = machine('1');
+    let old = container('a');
+    let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
+    let client = Scripted {
+        refused_checks: BTreeMap::from([(
+            machine,
+            RpcError::new(RpcErrorCode::Unsupported, "unknown route").with_details(
+                serde_json::json!({
+                    "target": machine.to_string(),
+                    "capability": ployz_core::CHECK_CONTAINER_CAPABILITY,
+                }),
+            ),
+        )]),
+        ..Scripted::new(vec![observed(Call::Inspect(machine, old), running())])
+    }
+    .with_copy(&machine, &old, CopyRotation::In);
+
+    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
+
+    let DeployOutcome::Failed { failed, .. } = &outcome else {
+        panic!("{outcome:?}");
+    };
+    let failed = format!("{failed:?}");
+    assert!(
+        failed.contains("first: its Ployz can't check a new container")
+            && failed.contains("ployz server upgrade"),
+        "{failed}"
+    );
+    assert_eq!(client.rotation(&old), Some(CopyRotation::In));
+    client.assert_done();
+}

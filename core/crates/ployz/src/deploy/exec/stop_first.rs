@@ -16,11 +16,11 @@ use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, AnswerWhen, ContainerId, ContainerKind, ContainerLocator,
-    ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
-    CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, NewContainer,
-    OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError,
-    RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    AnonymousVolumes, AnswerWhen, CHECK_CONTAINER_CAPABILITY, ContainerId, ContainerKind,
+    ContainerLocator, ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation,
+    ContainerWant, CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId,
+    NewContainer, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
+    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -960,6 +960,30 @@ impl<'a> StopFirstSteps<'a> {
     }
 }
 
+fn upgrade_first(shared: &Shared<'_>, machine_id: &MachineId) -> RpcError {
+    let name = shared
+        .plan
+        .facts
+        .machine_names
+        .get(machine_id)
+        .map_or_else(|| machine_id.to_string(), ToString::to_string);
+    let channel = match ployz_core::MachineVersion::parse(env!("CARGO_PKG_VERSION")) {
+        Ok(version) if !version.is_prerelease() => "stable",
+        _ => "beta",
+    };
+    let next = format!("ployz server upgrade {channel} {name}");
+    RpcError::new(
+        RpcErrorCode::Unsupported,
+        format!(
+            "Upgrade {name} first: its Ployz can't check a new container before this deploy stops the old one, so nothing stopped. Run {next}."
+        ),
+    )
+    .with_details(serde_json::json!({
+        "capability": CHECK_CONTAINER_CAPABILITY,
+        "next": next,
+    }))
+}
+
 async fn refused_replacement<C: MachineOperations>(
     client: &C,
     shared: &Shared<'_>,
@@ -996,6 +1020,14 @@ async fn refused_replacement<C: MachineOperations>(
         .zip(checks)
         .find_map(|((_, operation), checked)| {
             checked.err().map(|error| {
+                let error = if error
+                    .refusal()
+                    .is_some_and(|refusal| refusal.capability == CHECK_CONTAINER_CAPABILITY)
+                {
+                    upgrade_first(shared, &operation.machine_id)
+                } else {
+                    error
+                };
                 machine_error(
                     MachineAction::CreateContainer,
                     naming_machine(error, &operation.machine_id),
