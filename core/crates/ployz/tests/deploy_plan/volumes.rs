@@ -2517,6 +2517,27 @@ fn a_global_redeploy_keeps_the_replica_on_a_server_whose_pool_is_missing() {
 }
 
 #[test]
+fn a_global_redeploy_with_only_a_docker_volume_is_not_held_by_a_missing_pool() {
+    let mut old = requested(ServiceMode::Global);
+    add_named_volume(&mut old, "data");
+    let mut new = old.clone();
+    new.container.image = "ghcr.io/getployz/api:2".into();
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    snapshot.containers = vec![
+        container('b', '1', &old, &service_id('a')),
+        container('c', '2', &old, &service_id('a')),
+    ];
+    pool_missing(&mut snapshot, '2');
+
+    let (_, blocked) = blocked_beside_web(&[&new], &snapshot);
+
+    assert!(
+        !blocked.iter().any(|(service, _)| service.as_str() == "api"),
+        "{blocked:?}"
+    );
+}
+
+#[test]
 fn a_deployed_volume_with_a_silent_machine_leaves_its_copies_unknown() {
     let (intent, physical) = lowered_echo(true);
     let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);

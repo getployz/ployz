@@ -1320,26 +1320,32 @@ fn volume_constraints<'spec>(
         .filter(|machine| skipped.iter().any(|(id, ..)| *id == machine.machine.id))
         .collect::<Vec<_>>();
     // A Global rollout without an unread Machine would remove the replica it runs there.
-    if matches!(spec.mode, ServiceMode::Global)
-        && let Some(machine) = unread
-            .iter()
-            .copied()
-            .chain(
-                snapshot
-                    .machines
-                    .iter()
-                    .filter(|machine| snapshot.pool_missing(machine.machine.id)),
-            )
-            .find(|machine| {
-                snapshot.containers.iter().any(|container| {
-                    container.machine_id == machine.machine.id
-                        && container.namespace == plan.namespace
-                        && container.resolved_spec.name == spec.name
-                })
+    if matches!(spec.mode, ServiceMode::Global) {
+        let runs_there = |machine: &&MachineObservation| {
+            snapshot.containers.iter().any(|container| {
+                container.machine_id == machine.machine.id
+                    && container.namespace == plan.namespace
+                    && container.resolved_spec.name == spec.name
             })
-        && let Some(volume) = mounted_volumes.first()
-    {
-        return Err(plan.holder_unknown(volume, machine));
+        };
+        if let Some(machine) = unread.iter().copied().find(runs_there)
+            && let Some(volume) = mounted_volumes.first()
+        {
+            return Err(plan.holder_unknown(volume, machine));
+        }
+        if let Some(volume) = mounted_volumes.iter().copied().find(|volume| {
+            matches!(
+                volume.source.kind(),
+                ployz_core::RawVolumeSource::Provisioned { .. }
+            )
+        }) && let Some(machine) = snapshot
+            .machines
+            .iter()
+            .filter(|machine| snapshot.pool_missing(machine.machine.id))
+            .find(runs_there)
+        {
+            return Err(plan.holder_unknown(volume, machine));
+        }
     }
     let mut first_located = None;
     let mut missing_volumes = Vec::new();
