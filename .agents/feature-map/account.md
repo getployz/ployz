@@ -193,7 +193,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-22 Ployz says which role can do it
 - **Surface:** CLI
-- **Reach:** as Linus (`PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`): `ployz env protect production --off`, `ployz server ls`, `ployz deploy --help`; in the dashboard as Linus open **Organization → General**
+- **Reach:** as Linus (`PLOYZ_CONFIG=$(scripts/verify/cli-as.sh linus)`): `ployz env asks production --agent-deploys allow`, `ployz server ls`, `ployz deploy --help`; in the dashboard as Linus open **Organization → General**
 - **Proof:** refusals read `Only an owner or admin of this Organization can do this.` or `Server access needs an admin. Ask an owner or admin of ada.` with exit 1; `ployz deploy --help` ends with `Needs changes:deploy`; a config change the role can't make reads `Needs environment:delete`
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
@@ -212,7 +212,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-24 A CI key acts in Cloud by itself
 - **Surface:** CLI
 - **Reach:** on an approved, signed-in device: `ployz key add --ci --env staging --name gh`; then, with only `PLOYZ_KEY` and `PLOYZ_CLOUD_URL` set, `ployz status` and `ployz deploy web --image web=<image>`; then `ployz key rm <code>`
-- **Proof:** **Organization → Tokens** shows the key's token as `Deploy shop/staging`; the deploy runs with no other secret; after `key rm` the same `PLOYZ_KEY` is refused by Cloud; a key for a Protected Environment is refused for Linus; the dashboard's **Tokens** has no **New token**
+- **Proof:** **Organization → Tokens** shows the key's token as `Deploy shop/staging`; the deploy runs with no other secret; after `key rm` the same `PLOYZ_KEY` is refused by Cloud; the deploy asks no one; the dashboard's **Tokens** has no **New token**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server --cloud
 - **Compat:** a CI key made before 0.4 isn't known to Cloud: make a new one
@@ -334,3 +334,21 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 - **Drive:** verify-server (`--cloud`, `power off`)
 - **Compat:** Cloud→Server
 - **Docs:** account/try-without-an-account.md#when-nobody-claims-it
+
+### ACC-39 `ployz permissions` shows and checks what asks
+- **Surface:** CLI
+- **Reach:** `ployz permissions --env production`, `ployz permissions --as agent --env production`, `ployz permissions check deploy --env production --as agent` (with and without `--destroys`), `--json`; then set **Agent deploys** to **Allow** and check again; `ployz permissions allow deploy`
+- **Proof:** the heading names the role and both settings, like `An agent acting as you, as admin, in shop/production (Agent deploys: ask first, Destructive deploys: ask first):`; `deploy` reads `ask` from `agent:deploys` for the agent and `allow` for you; after **Allow** it reads `allow` with source `setting`; `check` exits 0, 4 or 5; `--json` has `environment.asks` and `server_removals` and no `organization_rules` or `protected`; `allow`, `ask`, `deny` and `rm` are no longer subcommands
+- **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
+- **Drive:** verify-dashboard
+- **Compat:** CLI→Cloud
+- **Docs:** account/permissions.md#see-what-you-can-do
+
+### ACC-40 Server removals ask first for agents
+- **Surface:** dashboard
+- **Reach:** **Organization → Permissions** → **Server removals**; with it on **Ask first**, have the Agent sidebar or `ployz mcp` call `server_remove` on a Server; switch to **Allow** and call again, then repeat with the `approve` the refusal returned; as Linus open the setting
+- **Proof:** on **Ask first** the call comes back as a **Proposal** card or link and the Server stays; on **Allow** the first call returns what it destroys and changes nothing, and the repeat with `approve` removes the Server; an agent can't change the setting (`Only a person changes what asks first.`); as Linus it can't be changed
+- **Needs:** 2 Machines · Volumes: none · Cloud: local Cloud · External: `ANTHROPIC_API_KEY` for the sidebar
+- **Drive:** verify-dashboard SERVERS=2
+- **Compat:** none
+- **Docs:** account/permissions.md#choose-what-asks-first

@@ -676,11 +676,11 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Compat:** none
 - **Docs:** servers/manage-servers.md#see-what-runs-on-a-server
 
-### SRV-76 An agent asks to drain, remove or forget a server
+### SRV-76 An agent drains a server, and asks to remove or forget one
 - **Surface:** MCP
 - **Reach:** `ployz mcp` (stdio), remote `/mcp` on Cloud, or the dashboard Agent sidebar: call `server_drain`, `server_remove`, `server_forget` on a Server of a claimed Organization, then in an unclaimed agent sandbox
-- **Proof:** in a claimed Organization the call is refused and the agent names the person's step (the dashboard dialog or `ployz server rm|forget|drain …`); `ployz server ls` is unchanged; in an unclaimed sandbox the same call runs and `server_show` no longer lists the Server; `server_forget` on a Server that answers and holds a Volume copy is refused
+- **Proof:** in a claimed Organization the drain runs without asking; with **Server removals** on **Ask first** a remove or forget comes back as a link or **Proposal** card and `ployz server ls` is unchanged until a person approves; in an unclaimed sandbox the same call runs and `server_show` no longer lists the Server; `server_forget` on a Server that answers and holds a Volume copy is refused
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2 (Agent sidebar needs `ANTHROPIC_API_KEY`) or `ployz mcp` against the `--cloud` run
 - **Compat:** none
-- **Docs:** account/connect-an-agent.md#approve-a-deploy (docs disagree: servers/manage-servers.md#remove-a-server says an agent can't remove or forget, account/agent-sidebar.md#what-it-can-do-on-your-servers lists **server remove** and **server forget**, and the `server_drain` description says it asks a human only for a global Service; verify which holds)
+- **Docs:** account/permissions.md#choose-what-asks-first

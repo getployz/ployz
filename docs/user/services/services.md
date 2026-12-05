@@ -106,9 +106,7 @@ lists only the volumes it keeps from then on. To find the older ones, run
 ## Restart, stop or open a shell
 
 Open the service and click **⋮** next to its name. A running service offers **Restart** and
-**Stop**. A stopped one offers **Start**, and shows a **Start** button in its header too. In a
-[Protected environment](../environments/environments.md#protect-an-environment), a member sees
-**Request restart** and **Request stop**, which ask an owner or admin.
+**Stop**. A stopped one offers **Start**, and shows a **Start** button in its header too.
 
 - **Restart** goes one container at a time, across every server, so the others keep serving.
   The header counts them, like **Restarting 4/12**. If a container doesn't come back, the restart

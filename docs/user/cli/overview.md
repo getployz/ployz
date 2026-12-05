@@ -109,9 +109,11 @@ none either. An agent that
 could not do something with the tools it has can say so with the `send_feedback` tool; the Ployz
 team reads it.
 
-Ployz recognizes an agent by the variable its harness sets, such as `CLAUDECODE` or
-`CODEX_THREAD_ID`, or by `AI_AGENT=<name>`. If one of them leaks into your own shell, set
-`AI_AGENT=off` there to turn detection off.
+Ployz recognizes an agent by the variable its harness sets, such as `CLAUDECODE`,
+`CODEX_THREAD_ID` or `CURSOR_AGENT`, or by `AI_AGENT=<name>`. Ployz Cloud then treats the run as an
+agent's, so its deploys ask a person first where the environment says so. See
+[Permissions](../account/permissions.md#who-counts-as-an-agent). This is best effort. If one of
+these variables leaks into your own shell, set `AI_AGENT=0` there to turn detection off.
 
 ### Give the agent Ployz tools
 
@@ -150,15 +152,17 @@ dashboard.
 PLOYZ_LOGIN=agent ployz deploy --env staging --approve link
 ```
 
-An agent login never says yes for you. Its deploys and anything else that asks wait for a person:
-with `--approve link` it prints a link you approve with your passkey, and without it the command
-stops with exit 4 and names `--approve link`. It refuses `--yes` and never prompts, even in a
+An agent login always counts as an agent, and never says yes for you. Its deploys wait for a
+person where the environment's **Agent deploys** is **Ask first**, and so does anything
+destructive where **Destructive deploys** is: with `--approve link` it prints a link you approve
+with your passkey, and without it the command stops with exit 4 and names `--approve link`. It refuses `--yes` and never prompts, even in a
 terminal. It never reads this computer's
 [device key](../servers/manage-servers.md#what-needs-an-approved-device); `ployz mcp` says so on its
 first line of stderr.
 
 Your own login still works beside it. An agent that runs commands in your terminal without
-`PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz can't stop a process that
+`PLOYZ_LOGIN=agent` acts as you, and can answer your questions. Ployz counts it as an agent only
+when it recognizes one. Ployz can't stop a process that
 runs as you from reading your device key either. To keep every yes with a person, give the agent
 only `ployz mcp`, or set `PLOYZ_LOGIN=agent` in its environment.
 
@@ -203,13 +207,17 @@ Tools that can delete something when they run are marked destructive: `deploy`,
 server commands that drain, clean, forget or remove a server, the Volume commands that move,
 mirror, release or restore a copy or remove a mirror, and removing an organization member or
 invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
-isn't marked. When one of them would remove something (see
-[Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)), the
-agent never gets to say yes. A deploy comes back with a link where you review and approve it, and
-a stop, restart or server drain with a link you approve or deny. An agent app that can open links for you, such
-as a recent Claude Code, asks you to open that page itself; otherwise the agent passes you the
-link. Agreeing to open it approves nothing: you still approve or deny on the page. Anything else is refused with where a person
-does it: in Ployz Cloud, or the `ployz` command when there is one. No tool takes an approval.
+isn't marked.
+
+By default an agent's deploy comes back with a link where you review and approve it, and so does
+anything [destructive](../account/permissions.md#what-counts-as-destructive). The environment's
+**Agent deploys** and **Destructive deploys** settings can let them run instead; a destructive
+call then comes back once with what it destroys, and runs when the agent repeats it with
+`approve` set to the yes Ployz handed back. Stops, restarts, drains and upgrades run without
+asking. An agent app that can open links for you, such as a recent Claude Code, asks you to open
+that page itself; otherwise the agent passes you the link. Agreeing to open it approves nothing:
+you still approve or deny on the page. What only a person does is refused with where a person
+does it: in Ployz Cloud, or the `ployz` command when there is one. No tool can approve a link.
 
 `ployz mcp` stops a call that runs for more than 30 minutes. A deployment or Volume run it
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
@@ -324,7 +332,7 @@ Pass `--yes` to skip the question. It then moves this device to another Organiza
 the way `ployz org rm` does, and prints which one.
 
 `ployz permissions --env production` shows what you may do there, what asks someone first and
-what's refused, with the rule behind each. `ployz permissions check deploy --env production` answers
+what's refused, with the rule behind each and the environment's approval settings. `ployz permissions check deploy --env production` answers
 one action with its exit code. See [Permissions](../account/permissions.md#see-what-you-can-do).
 
 ## Change environments from the CLI
@@ -338,6 +346,7 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | **New environment**, **Empty** | `ployz env new qa` |
 | **Default environment** in **Settings → Project** | `ployz env default staging` |
 | **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
+| **Approvals** in **Settings → Environment** | `ployz env asks production --agent-deploys allow` |
 
 A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
 start empty. `ployz env --help` lists the rest.
@@ -417,9 +426,8 @@ ployz deploy web --image web=ghcr.io/acme/web:1.5.0 --project my-app --env stagi
 The key signs new images on your servers, and acts in Ployz Cloud by itself: it needs no other
 secret. In Cloud it can read what you can read, and stage and deploy changes, in the one
 Environment it names. A key with several `--env` reaches every Environment in Cloud, and your
-servers still take its deploys only in the ones it names. A key an owner or admin makes for one
-Environment deploys there without waiting for approval, even in a
-[Protected environment](../environments/environments.md#protect-an-environment). See
+servers still take its deploys only in the ones it names. Its deploys don't wait for anyone's
+approval: making the key was the yes. See
 [Deploy from CI with a key](../deploy/deployments.md#deploy-from-ci-with-a-key) for what it may
 deploy, and [Add a CI or agent key](../servers/manage-servers.md#add-a-ci-or-agent-key).
 
@@ -669,7 +677,7 @@ Scripts can tell failures apart by exit code:
 | 2 | Fix the command: a bad argument, a flag the command doesn't take, or a name that matches more than one thing. |
 | 3 | You got a result, but part of it is missing or didn't happen: some servers didn't answer, the output stopped partway, or some work couldn't be done. Examples: a `ployz server drain` that leaves a service where it is because no other server can take it, a `ployz env rm`, `ployz project rm` or `ployz env shutdown` whose removal didn't finish, a deploy that applied but couldn't see every server, left an old replica that may still get requests or left a service waiting, a `ployz status` with a server that joined down or not answering, or a deploy a newer one replaced or someone cancelled. A deploy that failed exits 1, unless it went live first and left an old replica running, which exits 3. The output says what's left. Run it again once the servers are back, or once there's somewhere for the work to go. |
 | 4 | It needs an answer nobody gave: a question with nobody to ask, such as a missing `--yes`, a choice no flag made or a secret nothing piped in, or an approval link nobody approved yet. With `--json` the error's `code` is `confirmation_required`, `choice_required`, `secret_required`, `approval_required` or `allowed_needs_confirm`. A denied link exits 4 too. The error names the command that answers it, such as `ployz approval wait <id>`. |
-| 5 | You aren't allowed to: your role, your token or the environment's protection refuses it. The error says what's needed, such as `Needs changes:deploy`. |
+| 5 | You aren't allowed to: your role or your token refuses it, or only a person can do it. The error says what's needed, such as `Needs changes:deploy`. |
 | 130 | You cancelled: pressed Ctrl-C, didn't confirm a prompt, or said no. Before the work starts, nothing changes. A `ployz deploy` following its Deployment also cancels this way on SIGTERM, which CI runners, `timeout` and container stops send, and on Linux on SIGHUP, which closing its terminal or losing its SSH session sends. Under `nohup` it ignores SIGHUP and goes on. A `ployz deploy` cancelled after its services applied keeps them, and its `--json` says `applied`. Once Ployz Cloud runs it, as with a `server rm` or `server upgrade` it's following, Ctrl-C only stops the following: the work goes on in Cloud and finishes on its own. A `server upgrade` run from your computer works the same way: the server goes on with the upgrade it took, and `ployz server show` says how it ended. |
 
 If `ployz exec -T db -- true` finds no running container on the servers that answered,
@@ -743,29 +751,28 @@ terminal: Ployz runs as it does in CI, and answers in JSON as if `--json` were g
 command that answers it and says what stopped the question, a deploy waiting on a passkey and `github connect` print their link
 and exit, and `server rm` or `server forget` follows Ployz Cloud's removal for one minute, then
 leaves it running there. Ployz knows an agent by the variables agents set, such as `CLAUDECODE` or
-`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=off` turns that off. Any other run without a
+`CODEX_THREAD_ID`, or by `AI_AGENT`; `AI_AGENT=0` turns that off. Any other run without a
 terminal never prompts either. On Linux, nor does one at a terminal whose input has already ended,
 such as under `script` with nothing piped in: it refuses as it does with no terminal, and names the flag to pass.
 
-A `ployz deploy` that nobody can be asked in does what your organization's
+A `ployz deploy` that nobody can be asked in does what Ployz Cloud's
 [permissions](../account/permissions.md) decide for that login:
 
-- **allow**: when an owner or admin set an allow rule for it, such as
-  `ployz permissions allow deploy --for full`, it deploys. Allowed only by Ployz's built-in rules,
-  it stops and exits 4 with `allowed_needs_confirm`: `You're allowed to do this. Continue with
+- **allow**: when the environment's **Agent deploys** is **Allow** and the run is an agent's, it
+  deploys, though one that destroys something still needs `--yes`. Allowed any other way, it stops
+  and exits 4 with `allowed_needs_confirm`: `You're allowed to do this. Continue with
   --yes if that's what the user wants, or show this to the user first.` One that turns on or
   changes automatic deploys always stops this way, because every later push to the branch deploys
   too: `This turns on automatic deploys: every push to main of acme/web builds and runs
   web on your servers. You're allowed to do this. Continue with --yes if that's what the user wants,
   or show this to the user first. Nothing deployed.` It names the command with `--yes`.
-- **ask**: it prints the reason and a link a person approves with their passkey, and exits 4 with
-  `approval_required`. `ployz approval wait <id>` follows it, and `--approve link` waits for it
+- **ask**: as for an agent's deploy where **Agent deploys** is **Ask first**, it prints the reason
+  and a link a person approves with their passkey, and exits 4 with `approval_required`. `ployz approval wait <id>` follows it, and `--approve link` waits for it
   instead.
-- **deny**: it deploys nothing, exits 5 and names the rule. For an organization rule it also names
-  `ployz permissions rm <id>`, which an owner or admin runs.
+- **deny**: it deploys nothing, exits 5 and names the rule, such as your role's or the key's.
 
 Data only a person can approve, such as a volume mount that holds existing data, always asks,
-whatever the rules allow. A CI key or `ployz login --agent` never turns on automatic deploys
+whatever the settings allow. A CI key or `ployz login --agent` never turns on automatic deploys
 itself: its deploy waits for a person's link, or for someone to turn on **Deploy every push** once.
 Check first with `ployz deploy --dry-run --json`: it adds `decision` (`allow`, `ask` or `deny`),
 `reason`, `rule`, `needs_yes` and `automatic_deploys` (`creates`, `widens`, `renews` or `null`) to

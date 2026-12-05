@@ -61,8 +61,8 @@ remove when it runs, it removes none of them and says `Prune skipped: this deplo
 remove that its review didn't cover`; deploy again to review them. A prune that removes a service
 is destructive, like `ployz service rm`:
 
-- Where destructive actions ask first, and for every deploy an agent makes, what you review before
-  you say yes lists each service the prune removes, such as **Removes service extra2**.
+- Where destructive actions ask first, and for an agent's deploy that asks a person, what you
+  review before you say yes lists each service the prune removes, such as **Removes service extra2**.
 - A [CI key](../account/permissions.md#give-ci-one-job) can't remove one. Its deploy is refused with
   `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
   When nothing else runs, it deploys as usual.
@@ -405,11 +405,6 @@ fails. If someone else edits the environment just as the deploy stages its image
 stops with nothing staged and asks you to run it again. `ployz diff` then shows what is
 staged. Once the deploy is sent to be queued, the image you named stays in the service's settings
 even if the deploy is refused or fails, and the next deploy ships it.
-
-In a [Protected environment](../environments/environments.md#protect-an-environment), a CI key's
-deploy waits for an owner or admin to approve it at the link it prints, and warns that its image
-stays staged meanwhile. If someone deploys that service first, their deploy ships the new
-image. The link then stops working, and `ployz approval wait` says it was denied.
 
 A server runs a CI key's version only when it builds on one a person approved, and only
 within the environments, services and volumes the key was given, so a leaked CI key can't start a

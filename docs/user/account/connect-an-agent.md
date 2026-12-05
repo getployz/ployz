@@ -70,9 +70,13 @@ in your organization. A Self-hosted Cloud sends neither the feedback nor the cal
 
 ## Approve a deploy
 
-Every deploy the agent asks for waits for you, even one that destroys nothing. An agent app that
-can open links for you, such as a recent Claude Code, asks you to open the approval page itself.
-Otherwise the agent gets a link to the deploy and passes it to you.
+While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
+asks for waits for you, even one that destroys nothing. With **Allow**, a deploy still waits when
+your servers need it signed, because the agent holds no key. See
+[Permissions](permissions.md#choose-what-asks-first).
+
+An agent app that can open links for you, such as a recent Claude Code, asks you to open the
+approval page itself. Otherwise the agent gets a link to the deploy and passes it to you.
 
 1. Open the link.
 2. Read what the deploy does, and approve it with your passkey, or deny it.
@@ -84,11 +88,17 @@ Otherwise the agent gets a link to the deploy and passes it to you.
 To deploy a specific commit, the agent names one service and the commit's full SHA. You approve
 it the same way. See [Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
 
-A service stop or restart waits on a link the same way, and so does draining a server or turning
-its services off. Anything else that removes something, such as a save that removes a service, a
-redeploy, removing a server, removing a project or environment, or releasing a volume, is refused. The agent tells you it needs a person
-and where to do it: in Ployz Cloud, or the `ployz` command when there is one. None of this waits in
-an [Agent sandbox](try-without-an-account.md) nobody has claimed yet.
+Starting, stopping or restarting a service, and draining or upgrading a server, run without
+asking. Anything [destructive](permissions.md#what-counts-as-destructive), such as a save that
+removes a service, restoring a volume or removing a server, waits on a link the same way. Where
+the environment's **Destructive deploys**, or for a server the organization's **Server
+removals**, is **Allow**, the call comes back once with what it destroys instead, and runs when
+the agent repeats it with the yes Ployz handed back.
+
+What only a person does, such as changing those settings, managing members or keys, or
+connecting GitHub, is refused. The agent tells you it needs a person and where to do it: in Ployz
+Cloud, or the `ployz` command when there is one. None of this waits in an
+[Agent sandbox](try-without-an-account.md) nobody has claimed yet.
 
 ## Restart several services at once
 
@@ -96,7 +106,7 @@ The agent can also plan several service restarts, stops and starts as one propos
 agent asks you to open the proposal, or passes you its link. See
 [Ployz agent](agent-sidebar.md#approve-several-steps-at-once) for the card.
 
-The agent never holds your approval. It can't approve a call or a proposal, and what you sign in
+The agent never holds your approval. It can't approve a link or a proposal, and what you sign in
 the browser never reaches it.
 
 ## Disconnect

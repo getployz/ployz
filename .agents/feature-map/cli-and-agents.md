@@ -176,7 +176,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-02 `ployz login --agent` adds an agent login beside yours
 - **Surface:** CLI
 - **Reach:** `ployz login --agent --env staging`; **Organization → Tokens**; `ployz key ls`; `PLOYZ_LOGIN=agent ployz deploy`, with and without `--approve link` and `--yes`; `ployz logout --agent`
-- **Proof:** **Tokens** shows the agent login's token and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
+- **Proof:** **Tokens** shows the agent login's token and `key ls` one agent key in staging; a second `login --agent` refuses naming `ployz logout --agent`; with **Agent deploys** on **Ask first** the agent's deploy exits 4 naming `--approve link`, or waits on a link a passkey approves; `--yes` under the agent login is refused; `logout --agent` revokes the token and removes the key; `agent.json` sits beside the config
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Docs:** cli/overview.md#log-an-agent-in
@@ -184,7 +184,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-03 An agent token can't approve anything
 - **Surface:** MCP
 - **Reach:** through `ployz mcp`: `deploy` a change that removes a service; then `PLOYZ_KEY=<an Agent sandbox's key> ployz volume release data --yes`
-- **Proof:** the tool returns an approval link, never a yes; the CLI with the agent token is refused; no tool takes an approval argument
+- **Proof:** the tool returns an approval link, never a yes; the CLI with the agent token is refused; no tool approves a link or a proposal
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`); verify-approval-binding
 - **Compat:** CLI→Cloud
@@ -247,7 +247,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-10 An agent's deploy waits on an approval link
 - **Surface:** MCP
 - **Reach:** through `ployz mcp` or `/mcp`: stage a change and call `deploy`; open the returned `/cloud/ada/approve/<id>`; **Deploy** (or **Approve and deploy** when nothing needs signing) or **Deny**; poll `proposal_status`
-- **Proof:** the tool returns a link, not a deployment; the page lists what it destroys and, with enforcing Servers, the lines the passkey signs; after approve `proposal_status` turns approved and a deployment runs as the agent's user; deny passes the reason; if the Environment changed first the page says **This deploy changed since it was asked for. Ask again.**; in an unclaimed sandbox nothing waits
+- **Proof:** with **Agent deploys** on **Ask first** (the default) the tool returns a link, not a deployment; the page lists what it destroys and, with enforcing Servers, the lines the passkey signs; after approve `proposal_status` turns approved and a deployment runs as the agent's user; deny passes the reason; if the Environment changed first the page says **This deploy changed since it was asked for. Ask again.**; in an unclaimed sandbox nothing waits
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`); verify-dashboard SERVERS=1 for the page; verify-approval-binding
 - **Compat:** Cloud→Server: an all-0.3.19 Cluster deploys unsigned, so no passkey lines show
@@ -255,17 +255,17 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-11 Stops, restarts and multi-step proposals
 - **Surface:** MCP
-- **Reach:** `service_stop` on web; a plan of `service_stop web`, `service_restart db`, `service_start web` presented as one proposal; open it under **Waiting on you** in the Agent panel → **Approve all** or **Deny**
-- **Proof:** a single stop comes back as a link and a **Proposal** card `Stop web in shop/production`; the plan shows one card `3 steps in shop/production` listing `1. Stop web`… with server-side names and what it takes away; after approval it moves to **Recent** with each step **Done**, **Failed** or **Not run**, and a failed step stops the rest; `service_start` alone never asks
+- **Reach:** `service_stop` and `service_restart` on web, `server_drain` and `server_upgrade`; a plan of `service_stop web`, `service_restart db`, `service_start web` presented as one proposal; open it under **Waiting on you** in the Agent panel → **Approve all** or **Deny**
+- **Proof:** a single stop, restart, drain or upgrade runs without asking; the plan shows one card `3 steps in shop/production` listing `1. Stop web`… with server-side names and what it takes away; after approval it moves to **Recent** with each step **Done**, **Failed** or **Not run**, and a failed step stops the rest; `service_start` alone never asks
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-approval-binding
 - **Compat:** Cloud→Server
 - **Docs:** account/agent-sidebar.md#approve-several-steps-at-once
 
-### AGT-12 Other removals from an agent need a person
+### AGT-12 Destructive calls from an agent ask a person
 - **Surface:** MCP
-- **Reach:** `server_drain`, `server_remove`, `volume_release`, `volume_restore`, `project_remove`, `environment_protect` off, a `deploy` redeploy, `org_member_rm`
-- **Proof:** each is refused with `This drain of fra-1 needs a person. Do it in Ployz Cloud (or run ployz server drain fra-1).`-style text naming the place and command; nothing changes (`ployz server ls`, `ployz volume ls`); in an unclaimed sandbox they run
+- **Reach:** with **Destructive deploys** on **Ask first**: `volume_restore`, a `deploy` that removes a service; then on **Allow**, the same calls, and each again with the `approve` its refusal returned; `org_member_rm` and `github_connect`
+- **Proof:** on **Ask first** each returns a link or **Proposal** card listing what it destroys and nothing changes; on **Allow** the first call returns `approval_required` naming what it destroys and changes nothing, the repeat with `approve` runs it, and a repeat after the plan moved is refused; the person-only calls are refused naming where a person does it; in an unclaimed sandbox they run
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none
@@ -325,10 +325,10 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Compat:** Cloud→Server
 - **Docs:** account/agent-sidebar.md#talk-to-the-agent
 
-### AGT-19 Protected Environment requests wait for an owner or admin
+### AGT-19 Only a person changes what asks
 - **Surface:** dashboard
-- **Reach:** as Linus (`as.sh linus`), ask the agent to restart web in Protected production; as Grace open the Agent panel
-- **Proof:** Linus's card sits under **Requested** marked **Waiting on an owner or admin.** with no Approve/Deny and no count on **Agent**; Grace sees it under **Waiting on you** with **Asked by Linus**, and approving runs it as Linus; Linus can't present a multi-step proposal there
+- **Reach:** ask the Agent sidebar to set **Agent deploys** to **Allow**, to invite a member, to make a key and to connect GitHub; also `PLOYZ_LOGIN=agent ployz env asks production --agent-deploys allow`
+- **Proof:** each is refused with where a person does it, and nothing changes; as Linus, restarting web through the agent runs without a card
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: `ANTHROPIC_API_KEY`
 - **Drive:** verify-dashboard SERVERS=1
 - **Compat:** none

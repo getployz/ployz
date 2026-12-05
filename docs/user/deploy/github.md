@@ -71,11 +71,9 @@ Pushes reach Ployz only once the GitHub App is installed on owner/repo.
 Each environment has its own settings, so production can follow `main` while staging follows
 `develop`. See [Environments](../environments/environments.md).
 
-### Protected environments
+### Who can merge
 
-In a [Protected environment](../environments/environments.md#protect-an-environment), only an
-owner or admin can connect a repository or change the branch. Merging into that branch still
-deploys: Ployz doesn't decide who can merge. Use
+Merging into an environment's branch deploys it: Ployz doesn't decide who can merge. Use
 [GitHub branch protection](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches)
 on the branch to require reviews before a merge.
 
@@ -174,8 +172,8 @@ servers instead. The review shows the repository, branch and latest commit, and 
 passkey signs that commit. Your servers fetch it from GitHub and build it themselves. GitHub Actions
 builds are optional: only services an automatic deploy rule covers build there.
 
-A deploy that waits at a link, from a computer with no device key or for an owner or admin in a
-Protected Environment, signs the rule on its [approval page](deployments.md#deploy-with-no-key):
+A deploy that waits at a link, such as one from a computer with no device key or an agent's, signs
+the rule on its [approval page](deployments.md#deploy-with-no-key):
 the tap that approves the deploy signs it too. When the page can't sign it, the deploy goes without
 it, says why, and your servers refuse the builds only the rule covers. If the rule changed after
 the tap, the deploy is refused:
