@@ -915,6 +915,69 @@ impl Client {
         to_json(&removed)
     }
 
+    /// Each Server that could start `volume`'s Service from its Mirror past a Server that
+    /// isn't answering, newest point first, with what a confirmation names for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or the Servers can't be listed.
+    #[napi(ts_return_type = "Promise<FailoverChoice[]>")]
+    pub async fn failover_choices(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let choices = self
+            .inner
+            .failover_choices(volume)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&choices)
+    }
+
+    /// Hand a person's signed confirmation (`confirmationStep`, answered by a passkey) to
+    /// the Server it names as its target: it takes the Service past the Server that isn't
+    /// answering and lands each Volume from its Mirror. A Deploy then starts it there.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `ConfirmationStep`, the session is closed, or the target refuses it.
+    #[napi(ts_return_type = "Promise<ConfirmedStart>")]
+    pub async fn confirm_start(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let confirmed = self.inner.confirm_start(step).await.map_err(rpc_to_napi)?;
+        to_json(&confirmed)
+    }
+
+    /// Retire Baton `number` of `birth` on `machine`, a Server a confirmation went past:
+    /// what runs there on its Volumes stops, and they stay read-only, Not in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `birth` is not a `ServiceBirth`,
+    /// the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<Retired>")]
+    pub async fn retire(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "ServiceBirth")] birth: serde_json::Value,
+        number: i64,
+    ) -> Result<serde_json::Value> {
+        let birth = from_js(birth).map_err(invalid_argument)?;
+        let number = u64::try_from(number).map_err(invalid_argument)?;
+        let retired = self
+            .inner
+            .retire(&machine, birth, number)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&retired)
+    }
+
     /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
     ///
     /// # Errors

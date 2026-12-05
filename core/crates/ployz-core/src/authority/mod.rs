@@ -11,6 +11,7 @@
 pub mod admission;
 pub mod birth;
 pub mod canonical;
+pub mod confirmation;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
@@ -41,6 +42,10 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
+pub use confirmation::{
+    ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
+    ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,
+};
 pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};

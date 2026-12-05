@@ -7,7 +7,8 @@ use ployz_core::{
         mirror_stop,
     },
     baton::{
-        MirrorAsk, MirrorCopying, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage,
+        KeptBaton, MirrorAsk, MirrorBaton, MirrorCopying, MirrorVolumeRequest, Record,
+        StampedBaton, To, VolumeMirror, VolumeMirrors, VolumeUsage,
     },
     error_chain::inline,
 };
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine, Scope, baton::refused};
 use crate::{
+    docker::baton_gate::naming,
     volume_copy::{
         MIRROR_HOLD_PREFIX as HOLD_PREFIX, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, MirrorHold, MirrorHoldRequest,
@@ -147,7 +149,7 @@ impl LocalMachine {
             }
             MirrorAsk::Forget { to, slot } => {
                 let _one = MIRRORING.lock().await;
-                match self.ask_mirror(&to, &name, slot, None).await {
+                match self.ask_mirror(&to, &name, slot, None, None).await {
                     Answer::Seen(MirrorSeen::Gone) => {
                         self.hold_mirror(&name, slot, &to, Vec::new()).await?;
                     }
@@ -239,7 +241,8 @@ impl LocalMachine {
         to: &MachineId,
         slot: SlotId,
     ) -> Result<Pulled, Error> {
-        let landed = match self.ask_mirror(to, name, slot, None).await {
+        let stamp = self.baton_stamp(name, slot).await;
+        let landed = match self.ask_mirror(to, name, slot, None, stamp.clone()).await {
             Answer::Silent(why) => return Ok(Pulled::Mirror(silent(to, slot, why))),
             Answer::Seen(MirrorSeen::Gone) => {
                 self.hold_mirror(name, slot, to, Vec::new()).await?;
@@ -280,9 +283,9 @@ impl LocalMachine {
             .as_ref()
             .is_some_and(|landed| landed.guid == upto.guid)
         {
-            self.ask_mirror(to, name, slot, None).await
+            self.ask_mirror(to, name, slot, None, stamp).await
         } else {
-            self.ask_mirror(to, name, slot, Some(upto.name.clone()))
+            self.ask_mirror(to, name, slot, Some(upto.name.clone()), stamp)
                 .await
         };
         let (newest, pulling, failure, size_bytes) = match seen {
@@ -337,7 +340,7 @@ impl LocalMachine {
         slot: SlotId,
         to: MachineId,
     ) -> VolumeMirror {
-        match self.ask_mirror(&to, name, slot, None).await {
+        match self.ask_mirror(&to, name, slot, None, None).await {
             Answer::Silent(why) => silent(&to, slot, why),
             Answer::Seen(MirrorSeen::Gone) => {
                 silent(&to, slot, "has no such Mirror anymore".to_owned())
@@ -412,6 +415,7 @@ impl LocalMachine {
         name: &DockerVolumeName,
         slot: SlotId,
         upto: Option<ployz_core::SnapshotName>,
+        stamp: Option<StampedBaton>,
     ) -> Answer {
         let address = match self.machine_address(to).await {
             Ok(address) => address,
@@ -427,6 +431,7 @@ impl LocalMachine {
                     name: name.clone(),
                     slot,
                     upto,
+                    stamp,
                 })
                 .send()
                 .await?
@@ -439,6 +444,36 @@ impl LocalMachine {
             Ok(Err(refusal)) => Answer::Silent(refusal.message),
             Err(error) => Answer::Silent(inline(&error)),
         }
+    }
+
+    /// The Baton this Server keeps for `name`, MACed for its Mirror in slot `slot`.
+    async fn baton_stamp(&self, name: &DockerVolumeName, slot: SlotId) -> Option<StampedBaton> {
+        let record = self.record();
+        let key = self.held_sealing_key(record.phase())?;
+        let origin = self.root_origin(name).await?;
+        let batons = self.docker().ok()?.lifecycle().batons().await.ok()?;
+        let KeptBaton {
+            birth,
+            record: kept,
+        } = naming(&batons, &[origin])?;
+        let (number, skipped, passed) = match kept {
+            Record::Held(held) => (held.number, held.skipped.clone(), None),
+            Record::Passing(passing) => (passing.held.number, passing.held.skipped.clone(), None),
+            Record::Passed(passed) => (
+                passed.number,
+                passed.skipped.clone(),
+                Some(passed.successor.map_or(To::Nobody, To::Machine)),
+            ),
+        };
+        key.stamp(MirrorBaton {
+            home: record.id(),
+            volume: name.clone(),
+            slot,
+            birth: birth.clone(),
+            number,
+            skipped,
+            passed,
+        })
     }
 
     pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
