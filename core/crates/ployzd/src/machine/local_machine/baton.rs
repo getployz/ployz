@@ -108,12 +108,19 @@ impl LocalMachine {
             None if governed.may_begin => self.genesis(containers, &governed, &run).await?,
             None => return Ok(()),
         };
-        if let Some(held) = record.held()
-            && held.owner != run
-        {
-            record = self
-                .pass_itself(containers, &governed, (&birth, held.clone()), &run)
-                .await?;
+        if let Some(held) = record.held() {
+            let held_volumes: HashSet<VolumeOrigin> =
+                held.volumes.iter().map(|mount| mount.volume).collect();
+            let mounted: HashSet<VolumeOrigin> = governed.origins().into_iter().collect();
+            if held_volumes != mounted {
+                record = self
+                    .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
+                    .await?;
+            } else if held.owner != run {
+                record = self
+                    .pass_itself(containers, &governed, (&birth, held.clone()), &run)
+                    .await?;
+            }
         }
         let Some(held) = record.held() else {
             return Err(refused(start_refusal(&governed, &StartRefused::NotHeld)));
@@ -229,6 +236,114 @@ impl LocalMachine {
         lifecycle.keep_baton(birth, &ended).await?;
         tracing::info!(service = %governed.service, ?steps, "passed the Baton to itself");
         Ok(ended)
+    }
+
+    /// The pass to itself that swaps one data Volume for another, for `run`: a restored or
+    /// new Volume takes the place of the one the Held record names, at its own newest
+    /// snapshot. The Volume it replaces gets a last point, then goes read-only and Not in
+    /// use: its data stays until a person deletes it. One Volume at a time, and never more
+    /// or fewer of them.
+    async fn swap_volumes(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+        (birth, held): (&ServiceBirth, Held<MachineIds>),
+        run: &DeploymentLogId,
+    ) -> Result<Record<MachineIds>, Error> {
+        let mounted = governed.origins();
+        let leaving: Vec<VolumeOrigin> = held
+            .volumes
+            .iter()
+            .map(|mount| mount.volume)
+            .filter(|volume| !mounted.contains(volume))
+            .collect();
+        let arriving: Vec<&(VolumeOrigin, ployz_core::DockerVolumeName)> = governed
+            .volumes
+            .iter()
+            .filter(|(origin, _)| !held.volumes.iter().any(|mount| mount.volume == *origin))
+            .collect();
+        let ([old], [(new, new_name)]) = (leaving.as_slice(), arriving.as_slice()) else {
+            return Err(refused(start_refusal(governed, &StartRefused::Volumes)));
+        };
+        let lifecycle = containers.lifecycle();
+        let old_name = lifecycle
+            .every_governed()
+            .await?
+            .into_iter()
+            .flat_map(|other| other.volumes)
+            .find(|(origin, _)| origin == old)
+            .map(|(_, name)| name);
+        let point = self.take_snapshot(new_name, None, Vec::new()).await?.newest;
+        let pass = Pass {
+            number: held.number,
+            to: To::Itself,
+            run: run.clone(),
+            volumes: held
+                .volumes
+                .iter()
+                .map(|mount| match mount.volume == *old {
+                    true => Mount {
+                        volume: *new,
+                        point,
+                    },
+                    false => Mount {
+                        volume: mount.volume,
+                        point: None,
+                    },
+                })
+                .collect(),
+        };
+        let passing = match begin_pass(Some(&Record::Held(held.clone())), &pass) {
+            Ok(Begin::Passing(passing)) => passing,
+            Ok(Begin::Answer(answer)) => return Ok(answer),
+            Err(refusal) => {
+                return Err(refused(format!(
+                    "the Baton of {} couldn't pass: {refusal:?}",
+                    governed.service
+                )));
+            }
+        };
+        lifecycle
+            .keep_baton(birth, &Record::Passing(passing.clone()))
+            .await?;
+        let mut wide = governed.clone();
+        wide.volumes
+            .extend(old_name.clone().map(|name| (*old, name)));
+        let steps = match self.pass_steps(containers, &wide, birth, &passing).await {
+            Steps::Done { newest } => match &old_name {
+                Some(name) => match self.set_readonly(name, true).await {
+                    Ok(()) => Steps::Done { newest },
+                    Err(error) => {
+                        tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't set a leaving Volume read-only");
+                        Steps::Failed { stopped: true }
+                    }
+                },
+                None => Steps::Done { newest },
+            },
+            failed => failed,
+        };
+        let ended = end_pass(&passing, &steps);
+        lifecycle.keep_baton(birth, &ended).await?;
+        tracing::info!(service = %governed.service, ?steps, "passed the Baton to itself onto another Volume");
+        Ok(ended)
+    }
+
+    /// Makes `name`'s writer root read-only, or writable again.
+    pub(super) async fn set_readonly(
+        &self,
+        name: &ployz_core::DockerVolumeName,
+        readonly: bool,
+    ) -> Result<(), Error> {
+        self.plugin
+            .call::<()>(
+                crate::volume_copy::READONLY_ROUTE,
+                &crate::volume_copy::ReadonlyRequest {
+                    name: name.clone(),
+                    readonly,
+                },
+            )
+            .await?;
+        Ok(())
     }
 
     async fn pass_steps(

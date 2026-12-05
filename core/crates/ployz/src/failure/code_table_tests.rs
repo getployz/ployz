@@ -443,6 +443,14 @@ fn plain_rows() -> Vec<Row> {
             },
         ),
         row(
+            "plan/stateful-volume-count",
+            PlanError::StatefulVolumeCount {
+                service: ServiceName::parse("db").unwrap(),
+                running: 1,
+                wanted: 2,
+            },
+        ),
+        row(
             "plan/server-takes-no-services",
             PlanError::VolumeServerTakesNoServices {
                 volume: "v".into(),
