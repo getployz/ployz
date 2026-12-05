@@ -17,6 +17,7 @@ pub mod deploy;
 pub mod join;
 pub mod key;
 pub mod keys;
+pub mod mirror_stop;
 mod open;
 pub mod preview_draft;
 pub mod private_access;
@@ -50,6 +51,9 @@ pub use key::{
 pub use keys::{
     Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,
     Statement,
+};
+pub use mirror_stop::{
+    MirrorEnd, MirrorStopDraft, MirrorStopFacts, MirrorStopStep, MirrorStopTerms,
 };
 pub use preview_draft::{PreviewBasis, PreviewSummary};
 pub use private_access::{

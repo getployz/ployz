@@ -37,6 +37,9 @@ export type {
   TrashAction,
   TrashApproval,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopStep,
+  MirrorStopTerms,
   VersionsDraft,
   VersionStep,
 } from "./generated/payloads";
@@ -70,6 +73,8 @@ import type {
   Signed,
   SourceNeed,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopTerms,
   VersionsDraft,
 } from "./generated/payloads";
 
@@ -107,6 +112,13 @@ export function privateAccessApprovalBody(terms: PrivateAccessTerms): string;
  * empties, sorted and each once, by the ployz-core code the Servers run. Throws an Error for malformed terms.
  */
 export function trashApprovalBody(terms: TrashTerms): string;
+
+/**
+ * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
+ * answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to
+ * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
+ */
+export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`

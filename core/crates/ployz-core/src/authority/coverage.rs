@@ -232,7 +232,7 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
     (
         MIRROR_VOLUME_CAPABILITY,
         Bound(
-            "copies a Volume the Server writes onto another Server of its Cluster, never mounted there, and stops such a copy it holds",
+            "copies a Volume the Server writes onto another Server of its Cluster, never mounted there; a stop or forget of such a copy takes a person's approval",
         ),
     ),
     (

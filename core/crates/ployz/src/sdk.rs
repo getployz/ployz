@@ -1259,6 +1259,7 @@ impl Session {
         &self,
         volume: PlacesQuery,
         server: &str,
+        approval: Option<ployz_core::authority::Signed<ployz_core::authority::MirrorStopStep>>,
     ) -> Result<MirrorRemoved, RpcError> {
         let server = ployz_core::MachineName::parse(server)
             .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
@@ -1269,6 +1270,7 @@ impl Session {
                 &volume.name,
                 &volume.docker_volume,
                 &server,
+                approval.as_ref(),
             )
             .await
             .map(|released| MirrorRemoved { released })

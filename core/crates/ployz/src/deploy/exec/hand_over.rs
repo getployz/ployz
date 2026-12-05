@@ -82,6 +82,7 @@ pub(super) async fn catch_up<C: MachineOperations>(
             MirrorVolumeRequest {
                 name: hand_over.old_volume.clone(),
                 ask: MirrorAsk::List,
+                approval: None,
             },
         )
         .await
@@ -190,6 +191,7 @@ async fn pull<C: MachineOperations>(
                 MirrorVolumeRequest {
                     name: hand_over.old_volume.clone(),
                     ask: MirrorAsk::Pull { to, slot },
+                    approval: None,
                 },
             )
             .await
@@ -763,6 +765,7 @@ async fn keep_mirror<C: MachineOperations>(
                     home: operation.machine_id,
                     request: format!("{}-keep", shared.plan.run()),
                 },
+                approval: None,
             },
         )
         .await;
@@ -783,6 +786,7 @@ async fn keep_mirror<C: MachineOperations>(
                     to: hand_over.from,
                     slot,
                 },
+                approval: None,
             },
         )
         .await

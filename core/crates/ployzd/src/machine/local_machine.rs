@@ -252,6 +252,10 @@ pub enum Error {
     /// person's approval of those entries on this Server.
     #[error("This Server restores or empties its Trash only with your approval: {0}")]
     TrashRefused(ployz_core::authority::AuthorityRefusal),
+    /// Device enforcement refused an Operator's stop or forget of a Mirror without a
+    /// person's approval of removing that Mirror.
+    #[error("This Server removes a mirror only with your approval: {0}")]
+    MirrorStopRefused(ployz_core::authority::AuthorityRefusal),
     #[error("ployz.machine.join.device-approval.v1 needs a signed join approval: {0}")]
     JoinRefused(ployz_core::authority::AuthorityRefusal),
     #[error("could not keep the record of join approvals")]
