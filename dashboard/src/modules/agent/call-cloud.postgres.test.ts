@@ -972,6 +972,20 @@ describe("callCloud", () => {
         .toEqual(expect.arrayContaining(["Drain fra-1", "Change fra-1"]));
       expect(yield* drizzle.select().from(serverDrainAttempt)).toEqual([]);
 
+      const replayed = (attempt: string) => ({ ...servicesOff, attempt: attempt.repeat(32) });
+      const dashboard: Caller = { ...agent, via: "dashboard" };
+      expect(yield* callCloud(dashboard, { act: replayed("5") }, "set:moved").pipe(cluster(true), Effect.provide(services)))
+        .toEqual({ ok: false, refusal: expect.objectContaining({ code: "conflict", message: OPERATION_MOVED }) });
+      const unseen = runtime({
+        status: "connected",
+        connected: asTestDouble<PloyzSession>()({
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({ incomplete: [], machines: [], services: [], volumes: [], certificates: [] })),
+        }),
+      }, []);
+      expect(yield* callCloud(agent, { act: replayed("6") }).pipe(unseen, Effect.provide(services)))
+        .toEqual({ ok: false, refusal: expect.objectContaining({ code: "conflict" }) });
+      expect(send).not.toHaveBeenCalled();
+
       const person: Caller = { ...agent, via: "cli" };
       expect(yield* callCloud(person, { act: drain("4") }).pipe(cluster(true), Effect.provide(services)))
         .toEqual({ ok: true, value: expect.objectContaining({ run: "drain fra-1", state: "accepted" }) });
