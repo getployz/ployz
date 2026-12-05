@@ -76,7 +76,12 @@ fn refused_by_storage(inspected: &Inspected) -> bool {
         && inspected.start_error().is_some_and(|error| {
             error.contains(&mutation::Error::Busy.to_string())
                 || error.contains(crate::dataset_layout::MOUNT_ROOT)
-                || (error.contains("/VolumeDriver.")
-                    && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\"")))
+                || volume_driver_failed(error)
         })
+}
+
+/// Whether Docker's `error` is a call to the ployz Volume driver that failed.
+pub(crate) fn volume_driver_failed(error: &str) -> bool {
+    error.contains("/VolumeDriver.")
+        && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\""))
 }

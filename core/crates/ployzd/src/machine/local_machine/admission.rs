@@ -1047,8 +1047,31 @@ impl Checked {
                 return Err(Error::DeployRefused(refusal));
             }
         }
-        containers.lifecycle().start(id).await?;
-        Ok(())
+        match containers.lifecycle().start(id).await {
+            Ok(()) => Ok(()),
+            Err(error) => match self.pool_missing_behind(&error).await {
+                Some(missing) => Err(missing),
+                None => Err(error.into()),
+            },
+        }
+    }
+
+    /// The missing storage pool behind a start the ployz Volume driver failed, which Docker
+    /// reports only as the driver's hang-up.
+    async fn pool_missing_behind(&self, error: &crate::docker::Error) -> Option<Error> {
+        if !crate::docker::volume_driver_failed(&error.to_string()) {
+            return None;
+        }
+        let error = (self.plugin())
+            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
+            .await
+            .err()
+            .filter(ployz_core::StorageCapacityError::pool_missing)?;
+        Some(Error::StoragePreparation(ployz_core::RpcError {
+            message: "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".to_owned(),
+            cause: Vec::new(),
+            ..error
+        }))
     }
 
     /// Start `id`, a Container this Machine already holds that no create of this request
