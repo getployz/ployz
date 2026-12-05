@@ -5,6 +5,7 @@ import { Effect } from "effect";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { StoreRefused } from "#/lib/refusal";
 import { dockerVolumeName } from "#/modules/runtime/naming";
+import { organizationAsksOf, resolveAsks } from "#/modules/policy/asks.server";
 import { Database } from "#/server/database.server";
 import { Conflict } from "#/server/public-error";
 
@@ -108,5 +109,6 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
 
 export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, project: string, environmentId: string) {
   const { environments } = yield* readStore(organizationId, { query: "environments", project });
-  return environments.find(({ id }) => id === environmentId)?.asks ?? null;
+  const listed = environments.find(({ id }) => id === environmentId);
+  return listed === undefined ? null : resolveAsks(yield* organizationAsksOf(organizationId), listed.asks);
 });

@@ -9,7 +9,7 @@ pub(super) mod sync;
 use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
-    AskOrAllow, CancelRemoval, Change, CreateEnvironment, DiffQuery, EnvironmentAsks,
+    AskOrAllow, AskSetting, CancelRemoval, Change, CreateEnvironment, DiffQuery, EnvironmentAsks,
     EnvironmentId, EnvironmentListing, EnvironmentName, EnvironmentRemoval, EnvironmentSummary,
     EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment, SetEnvironmentAsks, SettingPath,
 };
@@ -67,8 +67,9 @@ pub(super) fn asks_command(command: Command) -> Command {
             "Show or change an Environment's two settings for agents. Agent deploys: \
              every deploy an agent makes asks a person first, or runs. Destructive \
              deploys: an agent's deploy that removes a Service or deletes Volume data asks \
-             a person first, or runs. Your own deploys and CI keys never ask. Example: \
-             ployz env asks staging --agent-deploys allow",
+             a person first, or runs. Your own deploys and CI keys never ask. A setting \
+             the Environment doesn't set follows the Organization's; organization sets it \
+             back to that. Example: ployz env asks staging --agent-deploys allow",
         )
         .arg(
             positional("name", false)
@@ -84,8 +85,8 @@ pub(super) fn asks_command(command: Command) -> Command {
 
 fn ask_or_allow(id: &'static str) -> clap::Arg {
     value(id, None)
-        .value_name("ask|allow")
-        .value_parser(["ask", "allow"])
+        .value_name("ask|allow|organization")
+        .value_parser(["ask", "allow", "organization"])
 }
 
 pub(super) fn region_command(command: Command) -> Command {
@@ -320,8 +321,9 @@ pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         matches
             .get_one::<String>(id)
             .map(|value| match value.as_str() {
-                "allow" => AskOrAllow::Allow,
-                _ => AskOrAllow::Ask,
+                "allow" => AskSetting::Allow,
+                "organization" => AskSetting::Organization,
+                _ => AskSetting::Ask,
             })
     };
     let agent_deploys = setting("agent-deploys");
@@ -350,20 +352,28 @@ pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         .iter()
         .find(|listing| chosen.is(listing))
         .ok_or_else(|| Error::usage("No such Environment in the Project."))?;
+    let organization = store.organization_asks()?;
     let answer = json!({
         "project": listed.project.name,
         "environment": found.name,
         "asks": found.asks,
+        "organization": organization,
     });
     let record = crate::ui::Fields::new()
         .field(
             "Environment",
             format!("{}/{}", listed.project.name, found.name),
         )
-        .field("Agent deploys", asks_word(found.asks.agent_deploys))
+        .field(
+            "Agent deploys",
+            follows_word(found.asks.agent_deploys, organization.agent_deploys),
+        )
         .field(
             "Destructive deploys",
-            asks_word(found.asks.destructive_deploys),
+            follows_word(
+                found.asks.destructive_deploys,
+                organization.destructive_deploys,
+            ),
         );
     out.fields(&answer, &record)
 }
@@ -391,11 +401,21 @@ pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
     }
 }
 
-pub(super) fn asks_line(asks: EnvironmentAsks) -> String {
+fn follows_word(setting: Option<AskOrAllow>, organization: AskOrAllow) -> String {
+    setting.map_or_else(
+        || format!("{} (organization)", asks_word(organization)),
+        |setting| asks_word(setting).to_owned(),
+    )
+}
+
+pub(super) fn asks_line(
+    asks: EnvironmentAsks,
+    organization: &super::permissions::OrganizationAsks,
+) -> String {
     format!(
         "Agent deploys: {}, Destructive deploys: {}",
-        asks_word(asks.agent_deploys),
-        asks_word(asks.destructive_deploys)
+        follows_word(asks.agent_deploys, organization.agent_deploys),
+        follows_word(asks.destructive_deploys, organization.destructive_deploys)
     )
 }
 

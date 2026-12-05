@@ -45,8 +45,9 @@ In the sidebar, click **Organization** for its settings:
   [Invite people](#invite-people).
 - **Tokens**: the Cloud tokens of CI keys and agent logins. See
   [Deploy from CI](../cli/overview.md#deploy-from-ci).
-- **Permissions**: **Server removals**, whether an agent's removal of a server asks a person
-  first. See [Permissions](permissions.md#choose-what-asks-first).
+- **Permissions**: **Agent deploys**, **Destructive deploys** and **Server removals**, whether an
+  agent asks a person first. Environments follow the first two unless they set their own. See
+  [Permissions](permissions.md#choose-what-asks-first).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Builds**: where builds run. See [Where builds run](../builds/where-builds-run.md).
 - **Billing** (when billing is on): your plan.

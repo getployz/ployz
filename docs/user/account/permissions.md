@@ -8,7 +8,7 @@ One rule decides who says yes in Ployz:
 - **Your own deploys don't ask.** Deploying is your yes.
 - **A CI key's deploys don't ask.** Making the key was the yes.
 - **An agent's deploys ask a person first**, and so does anything destructive an agent does.
-  Each environment can switch either to **Allow**.
+  Your organization can switch either to **Allow**, and each environment can set its own.
 - **No key means ask.** A deploy your servers need signed, from someone with no key that covers
   it, such as the Ployz agent, waits for a person's passkey on a link, whatever the settings say.
 - **Some things only a person does:** changing these settings, keys and device approvals,
@@ -22,25 +22,30 @@ who says yes.
 
 ## Choose what asks first
 
-Each environment has two settings, under its **Settings → Environment → Approvals**:
+Your organization has three settings, under **Organization → Permissions → Approvals**:
 
 | Row | Ask first (default) | Allow |
 | --- | --- | --- |
 | **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent deploys like you do. |
-| **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does here waits for a person. | The agent confirms what it destroys, then it runs. |
+| **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
+| **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs. |
 
-A new environment starts with both on **Ask first**. Preview environments have them too.
+Every environment follows the organization's **Agent deploys** and **Destructive deploys** until
+it sets its own, under its **Settings → Environment → Approvals**. There each row shows what it
+follows, such as **Ask first (organization)**, and you can pick **Ask first** or **Allow** for that
+environment alone, or go back to following the organization. Preview environments follow the
+organization too.
 
-From the CLI, `ployz env asks` shows them, and its flags change them:
+From the CLI, `ployz env asks` shows an environment's settings, and its flags change them:
 
 ```sh
 ployz env asks production
 ployz env asks staging --agent-deploys allow
-ployz env asks staging --destructive-deploys ask
+ployz env asks staging --destructive-deploys organization
 ```
 
-Your organization has one more, **Server removals**, under **Organization → Permissions**. It covers
-an agent removing or forgetting a server, and it starts on **Ask first** too.
+`organization` sets a row back to following the organization's. `ployz permissions` without
+`--env` shows the organization's settings.
 
 Only an owner or admin can change these, and only as themselves. An agent or a key that tries is
 refused.
@@ -94,7 +99,7 @@ ployz permissions --as agent --project shop --env production
 ```
 
 ```text
-An agent acting as you, as admin, in shop/production (Agent deploys: ask first, Destructive deploys: ask first):
+An agent acting as you, as admin, in shop/production (Agent deploys: ask first (organization), Destructive deploys: ask first (organization)):
 EFFECT                      ACTION                 SOURCE
 ✔ allow                     changes:deploy         built-in (role:changes:deploy)
 ...

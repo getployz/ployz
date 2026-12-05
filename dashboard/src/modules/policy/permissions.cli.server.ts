@@ -4,8 +4,8 @@ import { Uuid } from "#/lib/schema";
 import { type CliRoutes, missingRefusal } from "#/modules/commands/cli-call.server";
 import { environmentNamed, tokenActor } from "#/modules/identity/organization-token.server";
 import { hasApprover } from "#/modules/operations/gate.server";
-import type { Who } from "#/modules/policy/decide";
-import { serverRemovals } from "#/modules/policy/asks.server";
+import type { OrganizationAsks, Who } from "#/modules/policy/decide";
+import { organizationAsksOf, resolveAsks } from "#/modules/policy/asks.server";
 import { ACTIONS, effective, isAction, type Where } from "#/modules/policy/effective";
 import { Validation } from "#/server/public-error";
 
@@ -28,17 +28,24 @@ export const permissionsCliRoutes = {
       const project = query.get("project") ?? undefined;
       if (env === null && project !== undefined) return yield* new Validation({ message: "Pass --env with --project.", userFacing: true });
       const environment = env === null ? null : yield* environmentNamed(caller.organization.id, env, project);
-      const removals = yield* serverRemovals(caller.organization.id);
+      const organization = yield* organizationAsksOf(caller.organization.id);
       const where: Where = {
         lands: environment === null ? undefined : { environment: environment.id },
         approver: yield* hasApprover(caller.organization.id),
-        asks: { ...environment?.asks, server_removals: removals },
+        asks: { ...resolveAsks(organization, environment?.asks), server_removals: organization.serverRemovals },
       };
       return {
         as: { kind: token !== null ? "token" : who.via === "agent" ? "agent" : "you", name: who.name ?? null, role: who.role, via: who.via ?? caller.via },
         environment: environment === null ? null : { place: environment.place, asks: environment.asks },
-        server_removals: removals,
+        organization: shownAsks(organization),
         rules: (asked === null ? ACTIONS : [asked]).map((action) => effective(who, action, where)),
       };
     }),
+  "GET organization-asks": ({ caller }) => organizationAsksOf(caller.organization.id).pipe(Effect.map(shownAsks)),
 } satisfies CliRoutes;
+
+const shownAsks = (organization: OrganizationAsks) => ({
+  agent_deploys: organization.agentDeploys,
+  destructive_deploys: organization.destructiveDeploys,
+  server_removals: organization.serverRemovals,
+});

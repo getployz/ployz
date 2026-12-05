@@ -147,6 +147,20 @@ impl<'m> Store<'m> {
         }
     }
 
+    /// The settings an Environment's unset ones follow: the Organization's, or Ask first
+    /// for the in-process Store, which has no Organization.
+    ///
+    /// # Errors
+    /// Returns a Cloud failure.
+    pub(crate) fn organization_asks(&self) -> Result<super::permissions::OrganizationAsks, Error> {
+        match &self.backend {
+            Backend::Local(..) => Ok(super::permissions::OrganizationAsks::default()),
+            Backend::Cloud(runtime, credential) => {
+                Ok(runtime.block_on(super::permissions::organization_asks(credential))?)
+            }
+        }
+    }
+
     /// The subcommand words of this command, `deploy`.
     pub(crate) fn command_path(&self) -> String {
         crate::cli::command_path(self.root)

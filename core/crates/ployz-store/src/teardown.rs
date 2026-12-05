@@ -86,22 +86,42 @@ impl AskOrAllow {
         }
     }
 
-    fn parse(stored: &str) -> Result<Self, RpcError> {
+    fn parse(stored: Option<&str>) -> Result<Option<Self>, RpcError> {
         match stored {
-            "ask" => Ok(Self::Ask),
-            "allow" => Ok(Self::Allow),
-            _ => Err(error::corrupt("Environment")),
+            None => Ok(None),
+            Some("ask") => Ok(Some(Self::Ask)),
+            Some("allow") => Ok(Some(Self::Allow)),
+            Some(_) => Err(error::corrupt("Environment")),
         }
     }
 }
 
 /// An Environment's settings for agents: whether Cloud asks a person before an agent's
 /// deploy, and before a deploy that destroys something. They apply only to agents; a
-/// person's own deploys never ask.
+/// person's own deploys never ask. One left unset follows the Organization's.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct EnvironmentAsks {
-    pub agent_deploys: AskOrAllow,
-    pub destructive_deploys: AskOrAllow,
+    pub agent_deploys: Option<AskOrAllow>,
+    pub destructive_deploys: Option<AskOrAllow>,
+}
+
+/// What a write sets an Environment's setting to: its own answer, or the Organization's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AskSetting {
+    Ask,
+    Allow,
+    Organization,
+}
+
+impl AskSetting {
+    const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Ask => Some(AskOrAllow::Ask.as_str()),
+            Self::Allow => Some(AskOrAllow::Allow.as_str()),
+            Self::Organization => None,
+        }
+    }
 }
 
 /// Where an Environment's removal from the Servers stands.
@@ -142,7 +162,8 @@ pub struct SetDefaultEnvironment {
     pub environment: EnvironmentRef,
 }
 
-/// Change an Environment's settings for agents. A setting left out keeps its value.
+/// Change an Environment's settings for agents. A setting left out keeps its value;
+/// `organization` makes it follow the Organization's again.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SetEnvironmentAsks {
@@ -150,10 +171,10 @@ pub struct SetEnvironmentAsks {
     pub environment: EnvironmentRef,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub agent_deploys: Option<AskOrAllow>,
+    pub agent_deploys: Option<AskSetting>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub destructive_deploys: Option<AskOrAllow>,
+    pub destructive_deploys: Option<AskSetting>,
 }
 
 /// List the Organization's Projects.
@@ -216,8 +237,8 @@ pub(crate) fn environments(
             merged: merged(tx, who, pull_request.as_ref())?,
             pull_request,
             asks: EnvironmentAsks {
-                agent_deploys: AskOrAllow::parse(row.text(3)?)?,
-                destructive_deploys: AskOrAllow::parse(row.text(4)?)?,
+                agent_deploys: AskOrAllow::parse(row.optional_text(3)?)?,
+                destructive_deploys: AskOrAllow::parse(row.optional_text(4)?)?,
             },
             id,
         });
@@ -283,16 +304,17 @@ pub(crate) fn set_asks(
 ) -> Result<EnvironmentAsksView, RpcError> {
     let environment = scope::lock(tx, who, &set.environment)?;
     let summary = &environment.summary;
-    crate::storage::ranked::take(crate::storage::ranked::Lock::environment(&summary.id));
-    tx.execute(
-        "UPDATE config_environment SET agent_deploys = COALESCE(?1, agent_deploys), \
-         destructive_deploys = COALESCE(?2, destructive_deploys) WHERE id = ?3",
-        &[
-            set.agent_deploys.map(AskOrAllow::as_str).into(),
-            set.destructive_deploys.map(AskOrAllow::as_str).into(),
-            summary.id.as_str().into(),
-        ],
-    )?;
+    for (column, setting) in [
+        ("agent_deploys", set.agent_deploys),
+        ("destructive_deploys", set.destructive_deploys),
+    ] {
+        let Some(setting) = setting else { continue };
+        crate::storage::ranked::take(crate::storage::ranked::Lock::environment(&summary.id));
+        tx.execute(
+            &format!("UPDATE config_environment SET {column} = ?1 WHERE id = ?2"),
+            &[setting.stored().into(), summary.id.as_str().into()],
+        )?;
+    }
     let view = environments(
         tx,
         who,
