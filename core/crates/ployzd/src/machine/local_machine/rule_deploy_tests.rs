@@ -1327,10 +1327,8 @@ async fn a_registry_rule_runs_the_image_its_own_pull_placed() {
     assert!(admitted.hook.is_none() && admitted.verified.is_none());
 }
 
-// Catches a deploy's check of a registry rule's new copy placing its image on a Server
-// that may never create it.
 #[tokio::test]
-async fn a_probe_of_a_registry_rule_pulls_nothing() {
+async fn a_check_without_pull_of_a_registry_rule_pulls_nothing() {
     let fixture = fixture().await;
     let proof = fixture.registry_proof(&fixture.registry_rule(3, &["web"]));
     let registry = FixedRegistry::default();
@@ -1342,7 +1340,7 @@ async fn a_probe_of_a_registry_rule_pulls_nothing() {
             (&github(commit()), &registry),
             now(),
             &mut Budget::default(),
-            Admit::Probe,
+            Admit::CheckWithoutPull,
         )
         .await;
     assert!(probed.is_ok(), "{probed:?}");

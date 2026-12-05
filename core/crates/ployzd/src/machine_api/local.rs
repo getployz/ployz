@@ -786,7 +786,7 @@ impl MachineRpc for MachineService {
                 &request.want,
                 request.rule.as_deref(),
                 &request.versions,
-                crate::machine::Admit::Probe,
+                crate::machine::Admit::CheckWithoutPull,
             )
             .await
         {

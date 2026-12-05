@@ -363,7 +363,7 @@ impl LocalMachine {
                 let pin = rule
                     .verify_registry_creation(&facts, creation)
                     .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
-                if admit == Admit::Probe {
+                if admit == Admit::CheckWithoutPull {
                     return Ok(RuleAdmitted {
                         by,
                         verified: None,
