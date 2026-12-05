@@ -148,7 +148,7 @@ async fn captured(
             let RuleBuildTerms {
                 rule: signed,
                 pinned,
-                branch,
+                preview_branch,
                 authority: commit_authority,
             } = ruled.ruled().ok_or(UNRULED)?;
             let rule = local
@@ -160,14 +160,14 @@ async fn captured(
                 )
                 .await
                 .map_err(|error| format!("{UNRULED} {}", error_chain::inline(&error)))?;
-            if rule.preview.is_some() != branch.is_some() {
+            if rule.preview.is_some() != preview_branch.is_some() {
                 return Err(UNRULED.into());
             }
             let source = rule
                 .github()
                 .map_err(|refusal| format!("{UNRULED} {refusal}"))?;
             if matches!(commit_authority, CommitAuthority::Head) {
-                let branch = branch.unwrap_or(&source.branch);
+                let branch = preview_branch.unwrap_or(&source.branch);
                 let head = github
                     .branch_head(source.repository_id, branch, reader.as_ref())
                     .await

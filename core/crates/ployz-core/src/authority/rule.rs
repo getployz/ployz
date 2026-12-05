@@ -423,6 +423,15 @@ pub struct PreviewTerms {
     pub pinned: Vec<PinnedService>,
 }
 
+impl PreviewTerms {
+    /// Whether only some GitHub users' pushes deploy, which only a GitHub token's actor
+    /// shows.
+    #[must_use]
+    pub fn singles_out_pushers(&self) -> bool {
+        !self.pushers.is_empty()
+    }
+}
+
 /// A Service a preview rule runs from the image its template pins, with no build.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]

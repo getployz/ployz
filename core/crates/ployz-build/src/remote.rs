@@ -118,8 +118,6 @@ pub enum SourceAuthority {
         rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
         pinned: ployz_core::authority::CommitSha,
     },
-    /// A preview rule, which approves the head of `branch` of its repository, or a commit
-    /// a person approved for one preview.
     Preview {
         rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
         pinned: ployz_core::authority::CommitSha,
@@ -128,17 +126,14 @@ pub enum SourceAuthority {
     },
 }
 
-/// A rule build's terms: the signed rule, the commit, the branch whose head it must be
-/// under a preview rule, and the authority it builds under.
 pub struct RuleBuildTerms<'a> {
     pub rule: &'a ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
     pub pinned: ployz_core::authority::CommitSha,
-    pub branch: Option<&'a str>,
+    pub preview_branch: Option<&'a str>,
     pub authority: ployz_core::authority::CommitAuthority,
 }
 
 impl SourceAuthority {
-    /// The terms of a build under a rule; none for a signed source.
     #[must_use]
     pub fn ruled(&self) -> Option<RuleBuildTerms<'_>> {
         match self {
@@ -146,7 +141,7 @@ impl SourceAuthority {
             Self::Rule { rule, pinned } => Some(RuleBuildTerms {
                 rule,
                 pinned: *pinned,
-                branch: None,
+                preview_branch: None,
                 authority: ployz_core::authority::CommitAuthority::Head,
             }),
             Self::Preview {
@@ -157,7 +152,7 @@ impl SourceAuthority {
             } => Some(RuleBuildTerms {
                 rule,
                 pinned: *pinned,
-                branch: Some(branch),
+                preview_branch: Some(branch),
                 authority: authority.clone(),
             }),
         }

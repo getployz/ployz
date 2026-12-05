@@ -1803,8 +1803,6 @@ fn build_refused(result: Result<ployz_core::authority::AutoDeployRule, Error>) -
     }
 }
 
-/// A Server builds a preview's commit under its preview rule, in a preview of that rule
-/// only: the head of a branch, or a commit a person approved for that one preview.
 #[tokio::test]
 async fn a_server_builds_a_preview_only_where_its_rule_and_approval_reach() {
     let fixture = fixture().await;

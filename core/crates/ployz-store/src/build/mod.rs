@@ -490,7 +490,6 @@ pub(crate) fn authorities(
     Ok(rows(tx, id)?
         .into_iter()
         .map(|row| (row.service.clone(), row.authority()))
-        .filter(|(_, authority)| !matches!(authority, CommitAuthority::Head))
         .collect())
 }
 

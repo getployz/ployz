@@ -1046,11 +1046,7 @@ impl Run {
                         .as_ref()
                         .map(ToString::to_string)
                         .unwrap_or_default(),
-                    authority: claimed
-                        .authorities
-                        .get(service)
-                        .cloned()
-                        .unwrap_or(ployz_core::authority::CommitAuthority::Head),
+                    authority: claimed.authorities.get(service)?.clone(),
                 })
             });
             if let Some(authority) = signed.or(ruled) {

@@ -485,8 +485,6 @@ fn a_members_preview_builds_on_its_pull_requests_push_run() {
     ));
 }
 
-/// A preview builds where the Build Order says, so a repository with no Ployz workflow
-/// builds its previews on Servers, as its other deploys do.
 #[test]
 fn a_preview_builds_where_the_build_order_says() {
     let (store, who) = shop();

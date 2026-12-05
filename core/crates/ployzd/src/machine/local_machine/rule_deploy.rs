@@ -31,9 +31,9 @@ use ployz_core::{
     ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, ChargedAuthority, CommitAuthority,
-        MismatchField, RegistryPin, RuleBodyDigest, RuleEvidence, RuleFacts, RuleProof, RuleSource,
-        SelectedFacts, SelectedRole, Signed, Timestamp, VerifiedBuild, deploy::Creation,
-        rule::verify_signature,
+        MismatchField, PreviewTerms, RegistryPin, RuleBodyDigest, RuleEvidence, RuleFacts,
+        RuleProof, RuleSource, SelectedFacts, SelectedRole, Signed, Timestamp, VerifiedBuild,
+        deploy::Creation, rule::verify_signature,
     },
 };
 
@@ -567,11 +567,9 @@ impl LocalMachine {
         if !rule.deploys_in(namespace) {
             return Err(refused(MismatchField::Namespace));
         }
-        // No GitHub token names who pushed, so a rule that singles out pushers builds only
-        // on GitHub.
-        if (rule.preview.as_ref()).is_some_and(|preview| {
-            !preview.pushers.is_empty() && matches!(authority, CommitAuthority::Head)
-        }) {
+        if (rule.preview.as_ref()).is_some_and(PreviewTerms::singles_out_pushers)
+            && matches!(authority, CommitAuthority::Head)
+        {
             return Err(refused(MismatchField::ClaimActor));
         }
         rule.verify_authority(charged_authority, cluster, commit, Some(namespace))
