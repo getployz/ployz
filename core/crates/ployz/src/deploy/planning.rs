@@ -159,6 +159,10 @@ pub(super) struct Facts {
     /// The data Volumes each copy a run handed off mounts, by its Server and that run.
     pub(super) handed_volumes:
         BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
+    /// Stopped copies of stateful Services with no copy running anywhere and no hand-off
+    /// mark, by Server, with the born Volumes each mounts: an ended run may have passed
+    /// their Baton on, which the run brings home first.
+    pub(super) stranded: Vec<(MachineId, QualifiedService, Vec<ployz_core::VolumeOrigin>)>,
     /// The born Volumes each copy mounts, by its Container.
     pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
@@ -1150,6 +1154,23 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                         (copy.machine_id, copy.handed_off.clone()?),
                         born_volumes(copy),
                     ))
+                })
+                .collect(),
+            stranded: snapshot
+                .containers
+                .iter()
+                .filter(|copy| {
+                    copy.kind == ContainerKind::ServiceContainer
+                        && copy.namespace == *namespace
+                        && copy.handed_off.is_none()
+                        && copy.runtime.at_rest()
+                        && !snapshot.containers.iter().any(|other| {
+                            other.identity() == copy.identity() && other.runtime.is_running()
+                        })
+                })
+                .filter_map(|copy| {
+                    let volumes = born_volumes(copy);
+                    (!volumes.is_empty()).then(|| (copy.machine_id, copy.identity(), volumes))
                 })
                 .collect(),
             copy_volumes: snapshot
