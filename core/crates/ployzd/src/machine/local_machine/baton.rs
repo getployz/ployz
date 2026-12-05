@@ -25,6 +25,7 @@ use super::{Error, LocalMachine};
 
 mod confirm;
 mod hand;
+mod held_back;
 use crate::docker::{
     ContainerRuntime,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
@@ -676,14 +677,19 @@ impl LocalMachine {
     /// Held record names when it dies on its own, as its spec's restart policy would,
     /// and stops any other Container that starts on Volumes a record names. Reconciles
     /// again whenever Docker's events reconnect. Ends on `shutdown`.
-    pub(crate) async fn watch_batons(self, shutdown: CancellationToken) {
+    pub(crate) async fn watch_batons(
+        self,
+        shutdown: CancellationToken,
+        boot_passed: tokio::sync::watch::Receiver<bool>,
+    ) {
         let restarts = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let mut boot = Some(boot_passed);
         loop {
             let Ok(containers) = self.docker() else {
                 return;
             };
             let mut events = Box::pin(containers.lifecycle().baton_events());
-            if let Err(error) = self.reconcile_batons(containers).await {
+            if let Err(error) = self.reconcile_batons(containers, boot.take()).await {
                 tracing::warn!(error = %inline(&error), "the Baton's reconcile failed");
             }
             let mut killed = HashSet::new();
@@ -910,9 +916,12 @@ impl LocalMachine {
                 let batons = lifecycle.batons().await?;
                 naming(&batons, &now.origins()).cloned()
             };
-            let Some(KeptBaton { record, .. }) = held else {
+            let Some(KeptBaton { record, birth }) = held else {
                 return Ok(Restart::Skipped);
             };
+            if Self::held_back(&birth) {
+                return Ok(Restart::Skipped);
+            }
             let beside = lifecycle
                 .active_on(&now.names(), Some(&now.container))
                 .await?
@@ -937,10 +946,17 @@ impl LocalMachine {
         .await
     }
 
-    async fn reconcile_batons(&self, containers: &ContainerRuntime) -> Result<(), Error> {
+    /// At daemon start, `boot` holds every restart until the boot pass has set Out each
+    /// copy here that a newer one replaced, and a copy whose Service a newer branch went
+    /// past this Server for stays stopped.
+    async fn reconcile_batons(
+        &self,
+        containers: &ContainerRuntime,
+        boot: Option<tokio::sync::watch::Receiver<bool>>,
+    ) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
-        let named: Vec<Governed> = {
+        let named: Vec<(Governed, ServiceBirth)> = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
             for KeptBaton { birth, record } in &batons {
@@ -984,16 +1000,29 @@ impl LocalMachine {
                     && held
                         .is_some_and(|held| held.service_container() == Some(&governed.container))
                 {
-                    named.push(governed.clone());
+                    named.push((governed.clone(), kept.birth.clone()));
                 }
             }
             named
         };
-        for governed in named {
-            let restarts = governed.restart.is_some_and(|policy| {
-                restart_after(policy, governed.exit.unwrap_or(0), 0).is_some()
-            });
-            if !restarts {
+        let named: Vec<(Governed, ServiceBirth)> = named
+            .into_iter()
+            .filter(|(governed, _)| {
+                governed.restart.is_some_and(|policy| {
+                    restart_after(policy, governed.exit.unwrap_or(0), 0).is_some()
+                })
+            })
+            .collect();
+        let starting = boot.is_some();
+        if let Some(boot) = boot
+            && !named.is_empty()
+        {
+            held_back::until_boot_passed(boot, crate::boot_pass::BOOT_PASS_WAIT).await;
+        }
+        for (governed, birth) in named {
+            if starting && self.skipped_by_a_peer(&birth).await {
+                Self::hold_back(&birth);
+                tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
                 continue;
             }
             match self.restart_named(&governed).await {

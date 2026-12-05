@@ -121,15 +121,17 @@ fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
     }
 }
 
+/// How old a Mirror's newest point may grow before it reads Lagging, whatever the
+/// reason: three of its Server's pulls, one every 15 minutes.
+const LAGGING_AFTER_SECONDS: i64 = 3 * 15 * 60;
+
 fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
+    state_at(mirror, server, Utc::now().timestamp())
+}
+
+fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (String, Tone) {
     if mirror.silent.is_some() {
         return ("Not answering".to_owned(), Tone::Bad);
-    }
-    if let Some(copying) = &mirror.copying {
-        let of = copying
-            .total
-            .map_or_else(String::new, |total| format!(" of {}", size(total)));
-        return (format!("Copying {}{of}", size(copying.sent)), Tone::Change);
     }
     if let Some(failure) = &mirror.failure {
         let no_room = ["space", "quota", "room"]
@@ -141,11 +143,21 @@ fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
             (format!("Lagging: {failure}"), Tone::Bad)
         };
     }
-    match &mirror.newest {
-        Some(newest) => {
-            let minutes = (Utc::now().timestamp() - newest.created_unix_seconds).max(0) / 60;
-            (format!("Live · {minutes} min old"), Tone::Good)
-        }
+    let age = mirror
+        .newest
+        .as_ref()
+        .map(|newest| (now_unix_seconds - newest.created_unix_seconds).max(0));
+    if let Some(age) = age.filter(|age| *age > LAGGING_AFTER_SECONDS) {
+        return (format!("Lagging · {} min old", age / 60), Tone::Bad);
+    }
+    if let Some(copying) = &mirror.copying {
+        let of = copying
+            .total
+            .map_or_else(String::new, |total| format!(" of {}", size(total)));
+        return (format!("Copying {}{of}", size(copying.sent)), Tone::Change);
+    }
+    match age {
+        Some(age) => (format!("Live · {} min old", age / 60), Tone::Good),
         None => ("Not protected yet".to_owned(), Tone::Change),
     }
 }
@@ -745,3 +757,7 @@ pub(in crate::handlers) fn placed(
         Ok(all)
     })
 }
+
+#[cfg(test)]
+#[path = "mirror_tests.rs"]
+mod tests;

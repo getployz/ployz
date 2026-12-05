@@ -402,8 +402,14 @@ impl Daemon {
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
+        let (boot_passed, boot_passed_rx) = tokio::sync::watch::channel(false);
+        let boot_passed = BootPassed(boot_passed);
         if !matches!(config.containers, ContainerMode::Absent) {
-            tokio::spawn(serving_local.clone().watch_batons(shutdown.clone()));
+            tokio::spawn(
+                serving_local
+                    .clone()
+                    .watch_batons(shutdown.clone(), boot_passed_rx),
+            );
             tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
             tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
         }
@@ -557,6 +563,7 @@ impl Daemon {
                 .await
             };
             let boot_pass = async {
+                let _passed = boot_passed;
                 if !participation.wait().await? {
                     return Ok(());
                 }
@@ -905,6 +912,15 @@ fn notify(state: NotifyState<'_>) {
             "systemd notification failed: {error}",
             error = ployz_core::error_chain::inline(&error),
         );
+    }
+}
+
+/// Tells the Baton's supervisor the boot pass is over, however it ended, once dropped.
+struct BootPassed(tokio::sync::watch::Sender<bool>);
+
+impl Drop for BootPassed {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
     }
 }
 

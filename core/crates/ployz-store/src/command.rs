@@ -710,10 +710,6 @@ macro_rules! written {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
         #[serde(tag = "written", rename_all = "snake_case")]
         #[ts(rename = "ConfigWritten")]
-        #[expect(
-            clippy::large_enum_variant,
-            reason = "one per command, serialized at once: boxing a Deployment saves nothing"
-        )]
         pub enum Written {
             $($(#[doc = $doc])* $variant($answer),)*
         }

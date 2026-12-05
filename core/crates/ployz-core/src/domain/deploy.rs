@@ -1289,6 +1289,10 @@ pub enum DeployWarning {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         unanswered: bool,
+        /// Its Server keeps the copy stopped, since a holder it reached listed it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        held_back: bool,
     },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
@@ -1549,8 +1553,9 @@ impl Display for DeployWarning {
                     None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
-            Self::OldCopy { service, on, number, unanswered: false, .. } => write!(f, "In use by an old {service} on {on} (Baton {number}). Retire it there to stop it for good."),
-            Self::OldCopy { service, on, number, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on} (Baton {number}). Retire it there once {on} answers."),
+            Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
+            Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),
+            Self::OldCopy { service, on, .. } => write!(f, "In use by an old {service} on {on}. Retire it there to stop it for good."),
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
             Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {

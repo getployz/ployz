@@ -408,6 +408,10 @@ pub struct BatonStatus {
     /// Each Mirror the request asked about that is here and was stamped.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub mirrors: Vec<MirroredBaton>,
+    /// Each Service birth whose copy here stays stopped because a newer branch went past
+    /// this Server, until a Retire.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<ServiceBirth>,
 }
 
 /// The Baton a Volume's own Server held for it when it last asked its Mirror to pull, as

@@ -7,16 +7,20 @@ use std::collections::BTreeMap;
 
 use futures_util::{StreamExt as _, stream};
 use ployz_core::{
-    DeployWarning, DockerVolumeName, MachineId, MachineObservation, MachineTarget, Namespace,
-    RpcError, SlotId, SnapshotGuid,
-    authority::{ConfirmationStep, RetireStep, Signed, SkippedHolder, Timestamp},
+    CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId, MachineObservation,
+    MachineTarget, Namespace, OperationId, RpcError, RpcErrorCode, SealingPublicKey, ServiceName,
+    SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
+    authority::{
+        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep, Signed,
+        SkippedHolder, Timestamp,
+    },
     baton::{
-        BatonAsk, BatonHandRequest, BatonHanded, BatonStatusRequest, KeptBaton, Number, Record,
-        ServiceBirth,
+        BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
+        ListSnapshotsRequest, Number, Record, ServiceBirth,
     },
     op,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::cluster::{Call, Deadline};
@@ -27,7 +31,7 @@ const ASKED_AT_ONCE: usize = 8;
 /// A Server whose Mirror of a Volume could start its Service, and what a confirmation
 /// names for it: the Service birth, and the Server the Mirror copies with the last Baton
 /// number its pull saw there, as that Server MACed them.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct FailoverChoice {
     pub server: MachineId,
     pub server_name: String,
@@ -152,6 +156,232 @@ pub async fn confirm(
     }
 }
 
+/// How long a person has to sign the terms a terms call returns.
+const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
+
+/// The terms a person signs to start `service` on `choice`'s Mirror: each Volume lands in
+/// `staged`, the new Volume a restore staged for it, whose origin comes from its birth. When
+/// a Deployment in flight moves the Service off the skipped Server, `moves` names it, and
+/// the terms name its destination as a Server that may be running it.
+///
+/// # Errors
+/// Returns when `choice`'s Server can't be asked or holds no Cluster key, or the staged
+/// birth has no origin.
+pub async fn failover_terms(
+    client: &Client,
+    choice: &FailoverChoice,
+    service: ServiceName,
+    (into, birth): (&DockerVolumeName, &VolumeBirth),
+    moves: &[CopyMove],
+) -> Result<ConfirmationTerms, RpcError> {
+    let cluster = cluster_key(client, choice.server, &choice.server_name).await?;
+    let origin =
+        VolumeOrigin::of(birth).map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+    let handing_to = moves
+        .iter()
+        .find(|moving| {
+            moving.service == service
+                && moving.from == choice.skipped.machine
+                && moving.to != choice.server
+        })
+        .map(|moving| SkippedHolder {
+            machine: moving.to,
+            number: choice.skipped.number.saturating_add(1),
+        });
+    terms(
+        cluster,
+        TermsOf {
+            service,
+            birth: choice.birth.clone(),
+            skipped: choice.skipped.clone(),
+            before: choice.before.clone(),
+            handing_to,
+            target: choice.server,
+            volumes: vec![ConfirmedVolume {
+                name: into.clone(),
+                origin,
+                point: choice.point,
+                taken_at: choice.taken_at,
+                mirror: Some(ConfirmedMirror {
+                    of: choice.volume.clone(),
+                    slot: choice.slot,
+                }),
+            }],
+        },
+    )
+}
+
+/// The terms a person signs to start a Service again on `server`, the Server that handed
+/// it to one that went silent, on its own `volumes` at the points it gave them at. Read
+/// from `server`'s own record of the pass: the Service birth, the silent Server and the
+/// number it was handed, and the Servers that pass went past.
+///
+/// # Errors
+/// Returns when `server` can't be asked, holds no Cluster key, or handed no Service on
+/// exactly these Volumes to another Server.
+pub async fn start_anyway_terms(
+    client: &Client,
+    server: MachineId,
+    volumes: &[DockerVolumeName],
+) -> Result<ConfirmationTerms, RpcError> {
+    let target = MachineTarget::from(&server);
+    let ask = || {
+        Call::once()
+            .to(&target)
+            .within(Deadline::Target(TARGET_RPC_TIMEOUT))
+    };
+    let status = client
+        .call_shared::<op::BatonStatus>(BatonStatusRequest::default(), ask())
+        .await
+        .map_err(crate::connect::rpc_error)?;
+    let mut listed = Vec::with_capacity(volumes.len());
+    for volume in volumes {
+        let snapshots = client
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
+                    name: volume.clone(),
+                },
+                ask(),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?
+            .snapshots;
+        listed.push((volume, snapshots));
+    }
+    let not_handed = || {
+        RpcError::new(
+            RpcErrorCode::Conflict,
+            "This Server didn't hand a Service on these volumes to another Server, so there is nothing to start anyway.",
+        )
+    };
+    let (birth, passed, successor, confirmed) = status
+        .batons
+        .into_iter()
+        .find_map(|kept| {
+            let Record::Passed(passed) = kept.record else {
+                return None;
+            };
+            let successor = passed.successor?;
+            let confirmed = given_on(&passed, &listed)?;
+            Some((kept.birth, passed, successor, confirmed))
+        })
+        .ok_or_else(not_handed)?;
+    let service = passed.service.clone().ok_or_else(not_handed)?;
+    let cluster = cluster_key(client, server, "This Server").await?;
+    terms(
+        cluster,
+        TermsOf {
+            service: service.name,
+            birth,
+            skipped: SkippedHolder {
+                machine: successor,
+                number: passed.number.next().0,
+            },
+            before: passed
+                .skipped
+                .iter()
+                .map(|skipped| SkippedHolder {
+                    machine: skipped.machine,
+                    number: skipped.number.0,
+                })
+                .collect(),
+            handing_to: None,
+            target: server,
+            volumes: confirmed,
+        },
+    )
+}
+
+/// Each Volume `passed` gave, named by the one in `listed` that holds the point it gave
+/// it at; none unless `listed` names exactly those Volumes.
+fn given_on(
+    passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
+    listed: &[(&DockerVolumeName, Vec<ployz_core::baton::ListedSnapshot>)],
+) -> Option<Vec<ConfirmedVolume>> {
+    if passed.gave.len() != listed.len() || passed.volumes.len() != listed.len() {
+        return None;
+    }
+    passed
+        .gave
+        .iter()
+        .zip(&passed.volumes)
+        .map(|(origin, given)| {
+            let point = given.point?;
+            let (name, snapshot) = listed.iter().find_map(|(name, snapshots)| {
+                snapshots
+                    .iter()
+                    .find(|snapshot| snapshot.guid == point)
+                    .map(|snapshot| (*name, snapshot))
+            })?;
+            Some(ConfirmedVolume {
+                name: name.clone(),
+                origin: *origin,
+                point,
+                taken_at: Timestamp::from_millis(
+                    u64::try_from(snapshot.created_unix_seconds)
+                        .unwrap_or(0)
+                        .saturating_mul(1000),
+                )
+                .ok()?,
+                mirror: None,
+            })
+        })
+        .collect()
+}
+
+struct TermsOf {
+    service: ServiceName,
+    birth: ServiceBirth,
+    skipped: SkippedHolder,
+    before: Vec<SkippedHolder>,
+    handing_to: Option<SkippedHolder>,
+    target: MachineId,
+    volumes: Vec<ConfirmedVolume>,
+}
+
+fn terms(cluster: SealingPublicKey, of: TermsOf) -> Result<ConfirmationTerms, RpcError> {
+    let issued_at = Timestamp::now();
+    Ok(ConfirmationTerms {
+        cluster,
+        namespace: of.birth.namespace.clone(),
+        service: of.service,
+        birth: of.birth,
+        skipped: of.skipped,
+        before: of.before,
+        handing_to: of.handing_to,
+        target: of.target,
+        volumes: of.volumes,
+        operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(|error| RpcError::internal(error.to_string()))?,
+        issued_at,
+        expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
+    })
+}
+
+async fn cluster_key(
+    client: &Client,
+    server: MachineId,
+    name: &str,
+) -> Result<SealingPublicKey, RpcError> {
+    client
+        .call_shared::<op::Inspect>(
+            ployz_core::InspectRequest::default(),
+            Call::once()
+                .to(&MachineTarget::from(&server))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)?
+        .sealing
+        .and_then(ployz_core::Sealing::held_key)
+        .ok_or_else(|| {
+            RpcError::new(
+                RpcErrorCode::Unavailable,
+                format!("{name} holds no Cluster key yet, so it can't start the service."),
+            )
+        })
+}
+
 /// Hand a person's signed Retire to the Server it names, which passes the Baton number it
 /// names to nobody.
 ///
@@ -178,22 +408,35 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     }
 }
 
-/// How long a plan waits for each Server's Baton records.
+/// How long a plan waits for every Server's Baton records, asked at once.
 const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Each old copy of `namespace`'s stateful Services that may run beside the copy a
-/// confirmation started, read from every Server in `machines` for this plan.
+/// Whether a Service of `intent` mounts a Managed Volume, so it holds or may hold a Baton.
+pub(crate) fn holds_batons(intent: &DeployIntent) -> bool {
+    intent.target.iter().any(|spec| {
+        spec.volume_graph()
+            .mounted_volumes()
+            .any(|volume| volume.source.managed_docker_volume_name().is_some())
+    })
+}
+
+/// Each old copy of `intent`'s stateful Services that may run beside the copy a
+/// confirmation started, read from every Server in `machines` at once for this plan.
+/// Reads nothing for an Environment with no Service on a Managed Volume.
 pub(crate) async fn old_copies(
     client: &Client,
     machines: &[MachineObservation],
-    namespace: &Namespace,
+    intent: &DeployIntent,
 ) -> Vec<DeployWarning> {
+    if !holds_batons(intent) {
+        return Vec::new();
+    }
     let asked: Vec<(MachineId, String)> = machines
         .iter()
         .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
         .collect();
-    let seen: BTreeMap<MachineId, (String, Option<Vec<KeptBaton>>)> = stream::iter(asked)
-        .map(|(id, name)| async move {
+    let seen: BTreeMap<MachineId, (String, Option<BatonStatus>)> =
+        futures_util::future::join_all(asked.into_iter().map(|(id, name)| async move {
             let batons = client
                 .call_shared::<op::BatonStatus>(
                     BatonStatusRequest::default(),
@@ -202,28 +445,27 @@ pub(crate) async fn old_copies(
                         .within(Deadline::Target(OLD_COPY_READ)),
                 )
                 .await
-                .ok()
-                .map(|status| status.batons);
+                .ok();
             (id, (name, batons))
-        })
-        .buffer_unordered(ASKED_AT_ONCE)
-        .collect()
-        .await;
-    old_copies_in(&seen, namespace)
+        }))
+        .await
+        .into_iter()
+        .collect();
+    old_copies_in(&seen, &intent.namespace)
 }
 
 /// Each Server a branch holder in `seen` lists as skipped, or the Server it handed the
 /// Service to on its own line, followed until one holds the Baton there or stops
 /// answering. A Server that passed to nobody was retired.
 pub(crate) fn old_copies_in(
-    seen: &BTreeMap<MachineId, (String, Option<Vec<KeptBaton>>)>,
+    seen: &BTreeMap<MachineId, (String, Option<BatonStatus>)>,
     namespace: &Namespace,
 ) -> Vec<DeployWarning> {
     let mut found: Vec<DeployWarning> = Vec::new();
     for kept in seen
         .values()
-        .filter_map(|(_, batons)| batons.as_ref())
-        .flatten()
+        .filter_map(|(_, status)| status.as_ref())
+        .flat_map(|status| &status.batons)
         .filter(|kept| kept.birth.namespace == *namespace)
     {
         let Record::Held(held) = &kept.record else {
@@ -238,27 +480,32 @@ pub(crate) fn old_copies_in(
                 let Some((name, batons)) = seen.get(&at) else {
                     break;
                 };
-                let warning = |number: Number, unanswered| DeployWarning::OldCopy {
+                let warning = |number: Number, unanswered, held_back| DeployWarning::OldCopy {
                     service: service.name.clone(),
                     on: name.clone(),
                     machine_id: at,
                     birth: kept.birth.clone(),
                     number: number.0,
                     unanswered,
+                    held_back,
                 };
-                let Some(batons) = batons else {
-                    found.push(warning(number, true));
+                let Some(status) = batons else {
+                    found.push(warning(number, true, false));
                     break;
                 };
-                let Some(there) = batons.iter().find(|there| there.birth == kept.birth) else {
+                let held_back = status.held_back.contains(&kept.birth);
+                let Some(there) = status.batons.iter().find(|there| there.birth == kept.birth)
+                else {
                     break;
                 };
                 if there.record.branch() == Some(branch) {
                     break;
                 }
                 match &there.record {
-                    Record::Held(old) => found.push(warning(old.number, false)),
-                    Record::Passing(passing) => found.push(warning(passing.held.number, false)),
+                    Record::Held(old) => found.push(warning(old.number, false, held_back)),
+                    Record::Passing(passing) => {
+                        found.push(warning(passing.held.number, false, held_back));
+                    }
                     Record::Passed(passed) => {
                         if let Some(next) = passed.successor {
                             (at, number) = (next, passed.number.next());

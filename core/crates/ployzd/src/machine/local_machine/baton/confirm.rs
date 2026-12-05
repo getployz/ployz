@@ -42,7 +42,11 @@ impl LocalMachine {
                 mirrors.push(mirrored);
             }
         }
-        Ok(BatonStatus { batons, mirrors })
+        Ok(BatonStatus {
+            batons,
+            mirrors,
+            held_back: Self::every_held_back(),
+        })
     }
 
     async fn mirrored(
@@ -232,10 +236,7 @@ impl LocalMachine {
             Ok(Begin::Passing(passing)) => passing,
             Ok(Begin::Answer(Record::Passed(_))) => return Ok(BatonHanded::Retired { number }),
             Ok(Begin::Answer(_)) => {
-                return Err(refused(format!(
-                    "the Retire of Baton number {} failed here; retire again",
-                    number.0
-                )));
+                return Err(refused("the Retire failed here; retire again".to_owned()));
             }
             Err(refusal) => {
                 return Err(refused(format!("the Baton couldn't retire: {refusal:?}")));
@@ -295,10 +296,10 @@ impl LocalMachine {
         );
         match ended {
             Record::Passed(_) => Ok(BatonHanded::Retired { number }),
-            Record::Held(_) | Record::Passing(_) => Err(refused(format!(
-                "the Retire of Baton number {} couldn't stop everything on its volumes; retire again",
-                number.0
-            ))),
+            Record::Held(_) | Record::Passing(_) => Err(refused(
+                "the Retire couldn't stop everything on the service's volumes; retire again"
+                    .to_owned(),
+            )),
         }
     }
 }
@@ -338,8 +339,8 @@ fn stamp_names(
         || stamped_before != skipped_before
     {
         return Err(refused(format!(
-            "the mirror of {} was last pulled at Baton {} of another holder or Service than the confirmation names; confirm again",
-            landing.source, stamp.number.0
+            "the mirror of {} last copied another Server or service than the confirmation names; confirm again",
+            landing.source
         )));
     }
     if let Some(passed) = &stamp.passed {
@@ -395,10 +396,10 @@ fn gave_to_skipped(
         || skipped != before
         || !gave
     {
-        return Err(refused(format!(
-            "this Server handed Baton {} to another Server or other volumes than the confirmation names; confirm again",
-            passed.number.0
-        )));
+        return Err(refused(
+            "this Server handed the service to another Server or on other volumes than the confirmation names; confirm again"
+                .to_owned(),
+        ));
     }
     Ok(())
 }
