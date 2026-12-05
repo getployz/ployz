@@ -118,6 +118,45 @@ pub enum SourceAuthority {
         rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
         pinned: ployz_core::authority::CommitSha,
     },
+    Preview {
+        rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
+        pinned: ployz_core::authority::CommitSha,
+        branch: String,
+        authority: ployz_core::authority::CommitAuthority,
+    },
+}
+
+pub struct RuleBuildTerms<'a> {
+    pub rule: &'a ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    pub pinned: ployz_core::authority::CommitSha,
+    pub preview_branch: Option<&'a str>,
+    pub authority: ployz_core::authority::CommitAuthority,
+}
+
+impl SourceAuthority {
+    #[must_use]
+    pub fn ruled(&self) -> Option<RuleBuildTerms<'_>> {
+        match self {
+            Self::Signed { .. } => None,
+            Self::Rule { rule, pinned } => Some(RuleBuildTerms {
+                rule,
+                pinned: *pinned,
+                preview_branch: None,
+                authority: ployz_core::authority::CommitAuthority::Head,
+            }),
+            Self::Preview {
+                rule,
+                pinned,
+                branch,
+                authority,
+            } => Some(RuleBuildTerms {
+                rule,
+                pinned: *pinned,
+                preview_branch: Some(branch),
+                authority: authority.clone(),
+            }),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

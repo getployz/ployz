@@ -6,13 +6,13 @@ use ployz_build::{
     Progress, Stage,
     checkout::Submission,
     preparation::{PreparationInput, prepare},
-    remote::{self, Event, Input, Outcome, SourceAuthority, SourceBuild},
+    remote::{self, Event, Input, Outcome, RuleBuildTerms, SourceAuthority, SourceBuild},
 };
 use ployz_core::{
     OpaquePayload, ResolvedUpdateConfig, ServiceId, UpdateOrder,
     authority::{
-        BuildPolicy, PolicyDigest, SealedDigest, Timestamp,
-        rule::{PolicyCache, template},
+        BuildPolicy, CommitAuthority, PolicyDigest, SealedDigest, Timestamp,
+        rule::{PolicyCache, preview_template, template},
     },
     error_chain,
 };
@@ -144,33 +144,51 @@ async fn captured(
                 .map_err(|error| error_chain::inline(&error))?;
             (source.repository_id, source.commit, platforms, None)
         }
-        SourceAuthority::Rule {
-            rule: signed,
-            pinned,
-        } => {
+        ruled @ (SourceAuthority::Rule { .. } | SourceAuthority::Preview { .. }) => {
+            let RuleBuildTerms {
+                rule: signed,
+                pinned,
+                preview_branch,
+                authority: commit_authority,
+            } = ruled.ruled().ok_or(UNRULED)?;
             let rule = local
-                .check_rule_build(signed, &namespace, &service, Timestamp::now())
+                .check_rule_build(
+                    (signed, &commit_authority),
+                    &namespace,
+                    (&service, pinned),
+                    Timestamp::now(),
+                )
                 .await
                 .map_err(|error| format!("{UNRULED} {}", error_chain::inline(&error)))?;
+            if rule.preview.is_some() != preview_branch.is_some() {
+                return Err(UNRULED.into());
+            }
             let source = rule
                 .github()
                 .map_err(|refusal| format!("{UNRULED} {refusal}"))?;
-            let head = github
-                .branch_head(source.repository_id, &source.branch, reader.as_ref())
-                .await
-                .map_err(|error| error_chain::inline(&error))?;
-            if head != *pinned {
-                return Err(format!(
-                    "{} moved to {head} after this deployment pinned {pinned}, so this server won't build it. Deploy again.",
-                    source.branch
-                ));
+            if matches!(commit_authority, CommitAuthority::Head) {
+                let branch = preview_branch.unwrap_or(&source.branch);
+                let head = github
+                    .branch_head(source.repository_id, branch, reader.as_ref())
+                    .await
+                    .map_err(|error| error_chain::inline(&error))?;
+                if head != pinned {
+                    return Err(format!(
+                        "{branch} moved to {head} after this deployment pinned {pinned}, so this server won't build it. Deploy again."
+                    ));
+                }
             }
             github
-                .owned_by(source.repository_id, source.owner_id, head, reader.as_ref())
+                .owned_by(
+                    source.repository_id,
+                    source.owner_id,
+                    pinned,
+                    reader.as_ref(),
+                )
                 .await
                 .map_err(|error| error_chain::inline(&error))?;
             let policy = rule
-                .build_policy(&service, &ployz_core::authority::CommitAuthority::Head)
+                .build_policy(&service, &commit_authority)
                 .ok_or(UNRULED)?;
             if let Some(platform) = platforms
                 .iter()
@@ -181,7 +199,12 @@ async fn captured(
                 ));
             }
             let platforms = policy.platforms.iter().cloned().collect();
-            (source.repository_id, head, platforms, Some((rule, policy)))
+            (
+                source.repository_id,
+                pinned,
+                platforms,
+                Some((rule, policy, commit_authority)),
+            )
         }
     };
     let directory = tempfile::tempdir().map_err(|error| error_chain::inline(&error))?;
@@ -246,7 +269,11 @@ async fn captured(
                 versions,
             }))
         }
-        (SourceAuthority::Rule { rule: signed, .. }, Some((rule, policy))) => {
+        (
+            SourceAuthority::Rule { rule: signed, .. }
+            | SourceAuthority::Preview { rule: signed, .. },
+            Some((rule, policy, authority)),
+        ) => {
             let derived = BuildPolicy::derive(
                 input.root_dir,
                 input.settings,
@@ -255,7 +282,11 @@ async fn captured(
                 policy.cache,
             );
             let approved = rule.service(&service).map(|approved| approved.template);
-            if derived != policy || template(input.service, &namespace).ok() != approved {
+            let template = match rule.preview {
+                Some(_) => preview_template(input.service, &namespace, false),
+                None => template(input.service, &namespace),
+            };
+            if derived != policy || template.ok() != approved {
                 return Err(UNRULED.into());
             }
             Caller::Rule(Box::new(super::CheckedRuleBuild {
@@ -264,9 +295,12 @@ async fn captured(
                 rule: *signed,
                 service: service.clone(),
                 commit,
+                authority,
             }))
         }
-        (SourceAuthority::Rule { .. }, None) => return Err(UNRULED.into()),
+        (SourceAuthority::Rule { .. } | SourceAuthority::Preview { .. }, None) => {
+            return Err(UNRULED.into());
+        }
     };
     let mut build = prepared
         .capture(None)

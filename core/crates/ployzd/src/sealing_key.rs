@@ -177,7 +177,7 @@ impl SealingKey {
             service: build.service.clone(),
             policy: build.policy,
             commit: build.commit,
-            authority: ployz_core::authority::CommitAuthority::Head,
+            authority: build.authority.clone(),
             stage: ployz_core::authority::BuildStage::Built {
                 image,
                 attest: self.attest().attest(),

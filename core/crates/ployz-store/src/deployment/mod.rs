@@ -804,6 +804,7 @@ pub struct Claimed {
     /// What a Server issued for each Service's image under its rule once it checked it
     /// online: sent in place of the image token, which may have expired.
     pub verified: BTreeMap<ServiceName, crate::VerifiedClaim>,
+    pub authorities: BTreeMap<ServiceName, ployz_core::authority::CommitAuthority>,
     /// What each target Service runs, by runtime name, with the signed versions kept for
     /// it. A Service without one sends its Saved image and no statement.
     pub ran: BTreeMap<ServiceName, Pinned>,
