@@ -541,10 +541,7 @@ fn pull_failure(
             if sign == DiskSign::OutOfSpace || free_bytes < DOCKER_ROOT_NEARLY_FULL_BYTES =>
         {
             Error::DiskFull {
-                full: DiskFull {
-                    docker_root: dir,
-                    free_bytes,
-                },
+                full: DiskFull { dir, free_bytes },
                 source: if let Error::ImagePull(docker) = error {
                     Box::new(docker)
                 } else {
@@ -974,7 +971,7 @@ mod tests {
         assert_eq!(
             answered.disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/docker".into(),
+                dir: "/var/lib/docker".into(),
                 free_bytes: 0,
             })
         );
@@ -994,7 +991,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 0,
             })
         );
@@ -1038,7 +1035,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 500_000_000,
             })
         );

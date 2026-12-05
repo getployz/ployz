@@ -7883,8 +7883,6 @@ mod cluster_doors {
     }
 }
 
-/// SQLite running out of room in the machine database names this Server's full disk, so a
-/// deploy says to free space there rather than printing SQLite's error code.
 #[test]
 fn a_machine_database_out_of_room_answers_as_the_full_disk() {
     let full =
@@ -7897,7 +7895,7 @@ fn a_machine_database_out_of_room_answers_as_the_full_disk() {
         .disk_full()
         .expect("the answer names the full disk");
     assert_eq!(
-        disk.docker_root,
+        disk.dir,
         ployz_core::MachineLayout::production()
             .data_dir()
             .display()

@@ -1256,11 +1256,36 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
-/// What SQLite prints when a write found no room on its disk.
-const SQLITE_FULL: &str = "database or disk is full";
+/// The directories a write that ran out of room may have gone to.
+fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
+            && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+        {
+            return Some(vec![data]);
+        }
+        let io_full = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull);
+        let docker_full = error
+            .downcast_ref::<bollard::errors::Error>()
+            .is_some_and(|docker| docker.to_string().contains(crate::docker::OUT_OF_SPACE));
+        if io_full || docker_full {
+            return Some(vec![
+                crate::docker::CONTAINERD_ROOT.into(),
+                "/var/lib/docker".into(),
+                data,
+            ]);
+        }
+        source = error.source();
+    }
+    None
+}
 
-/// `error` as this Server's full disk, naming the fullest directory the failed write
-/// could have gone to, when what it printed says it ran out of room.
 fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
     if let LocalMachineError::Docker(
         crate::docker::Error::DiskFull { .. }
@@ -1270,20 +1295,7 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
     {
         return None;
     }
-    let printed = ployz_core::error_chain::inline(error);
-    let layout = ployz_core::MachineLayout::production();
-    let dirs = if printed.contains(SQLITE_FULL) {
-        vec![layout.data_dir()]
-    } else if printed.contains(crate::docker::OUT_OF_SPACE) {
-        vec![
-            std::path::Path::new(crate::docker::CONTAINERD_ROOT),
-            std::path::Path::new("/var/lib/docker"),
-            layout.data_dir(),
-        ]
-    } else {
-        return None;
-    };
-    let (dir, free_bytes) = dirs
+    let (dir, free_bytes) = full_dirs(error)?
         .into_iter()
         .filter_map(|dir| {
             let free_bytes = dir
@@ -1295,7 +1307,7 @@ fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
         .min_by_key(|(_, free_bytes)| *free_bytes)?;
     Some(
         RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
-            docker_root: dir.display().to_string(),
+            dir: dir.display().to_string(),
             free_bytes,
         }),
     )
