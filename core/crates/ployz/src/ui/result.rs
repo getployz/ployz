@@ -564,11 +564,11 @@ impl Gaps {
         if self.down.contains_key(&failure.machine_id) {
             return (self.silence(&failure.machine_id, missing), None);
         }
-        if failure.error.daemon_refused() && self.dead_link(&failure.machine_id).is_none() {
+        if failure.error.undialed() && self.dead_link(&failure.machine_id).is_none() {
             return (
-                format!("ployzd isn't running on {name}; {missing}."),
+                format!("{name} is up, but its ployzd isn't answering; {missing}."),
                 Some(Under::Next(format!(
-                    "start it there with {}",
+                    "if ployzd stopped, start it there with {}",
                     ployz_core::START_PLOYZD
                 ))),
             );
@@ -1090,14 +1090,16 @@ mod tests {
                 ployz_core::RpcErrorCode::Unavailable,
                 "target Machine RPC failed".into(),
             )
-            .with_causes(vec!["Connection refused (os error 111)".into()]),
+            .with_causes(vec!["Connection refused (os error 111)".into()])
+            .undialed_target(),
         };
         assert_eq!(
             gaps.warning(&ployzd, ROWS_MISSING),
             (
-                "ployzd isn't running on q2; its rows are missing.".to_owned(),
+                "q2 is up, but its ployzd isn't answering; its rows are missing.".to_owned(),
                 Some(Under::Next(
-                    "start it there with sudo systemctl start ployz.socket ployz".into()
+                    "if ployzd stopped, start it there with sudo systemctl start ployz.socket ployz"
+                        .into()
                 )),
             )
         );

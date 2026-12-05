@@ -303,17 +303,6 @@ impl RpcError {
             && self.details.get("reason").and_then(Value::as_str) == Some(DOCKER_UNAVAILABLE_REASON)
     }
 
-    /// Whether the target Server's ployzd refused the connection: the Server is reachable
-    /// and nothing listens where ployzd does.
-    #[must_use]
-    pub fn daemon_refused(&self) -> bool {
-        self.target_unanswered()
-            && self
-                .cause
-                .iter()
-                .any(|cause| cause.contains("Connection refused"))
-    }
-
     /// Whether an entry Machine's routing refused this call because it no longer lists
     /// `machine_id`, as after `ployz server rm`. A daemon from before the tag, or a
     /// Server's own not-found answer, is not.
@@ -481,13 +470,11 @@ const TARGET_UNANSWERED_REASON: &str = "target_unanswered";
 pub const NO_SUCH_SERVER_REASON: &str = "no_such_server";
 
 /// The `reason` a Server gives a call it couldn't serve because Docker isn't running on
-/// it, as its Volume and image refusals name it. Read back by [`RpcError::docker_down`].
+/// it, as its Volume and image refusals name it. Read back by [`RpcError::is_docker_down`].
 pub const DOCKER_UNAVAILABLE_REASON: &str = "docker_unavailable";
 
-/// What starts Docker again on a Server where it isn't running.
 pub const START_DOCKER: &str = "sudo systemctl start docker";
 
-/// What starts ployzd again on a Server where it isn't running.
 pub const START_PLOYZD: &str = "sudo systemctl start ployz.socket ployz";
 
 /// [`caused_status`] as `Unavailable`, marked [`TARGET_UNANSWERED_KEY`].

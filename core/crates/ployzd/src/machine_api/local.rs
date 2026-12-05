@@ -1256,14 +1256,18 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
-/// Whether `error` is one a stopped Docker explains: Docker's own calls, and Corrosion's,
-/// which runs in Docker.
 fn docker_explains(error: &LocalMachineError) -> bool {
     matches!(
         error,
         LocalMachineError::Docker(crate::docker::Error::Docker(_))
-            | LocalMachineError::Cluster(_)
             | LocalMachineError::DockerUnavailable
+    ) || corrosion_in_docker_explains(error)
+}
+
+fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
+    matches!(
+        error,
+        LocalMachineError::Cluster(_)
             | LocalMachineError::ClusterStoreUnavailable
             | LocalMachineError::ClusterUnavailable
     )
@@ -1271,7 +1275,7 @@ fn docker_explains(error: &LocalMachineError) -> bool {
 
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
-    if docker_explains(&error) && crate::docker::down() {
+    if docker_explains(&error) && crate::docker::unix_socket_down() {
         return Ok(RpcError::docker_down());
     }
     match error {
@@ -1673,7 +1677,7 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
-    if error.transient() && crate::docker::down() {
+    if error.transient() && crate::docker::unix_socket_down() {
         return RpcError::docker_down();
     }
     let code = if error.transient() {

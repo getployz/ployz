@@ -1844,9 +1844,7 @@ fn host() -> String {
     std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned())
 }
 
-/// Whether this Machine's Docker refuses connections or has no socket, as once
-/// `systemctl stop docker` ran. A TCP `DOCKER_HOST` is never judged down.
-pub(crate) fn down() -> bool {
+pub(crate) fn unix_socket_down() -> bool {
     host().strip_prefix("unix://").is_some_and(|socket| {
         std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
             matches!(

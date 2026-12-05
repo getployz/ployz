@@ -159,7 +159,6 @@ enum Listed<'a> {
     Unheard(&'a Unheard),
 }
 
-/// A Service the entry's store last saw on a Server that did not answer.
 #[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
 struct Unheard {
     service: QualifiedService,
@@ -174,7 +173,6 @@ enum Silence {
     NotAnswering,
 }
 
-/// Each Service `stored` places on a Server in `gaps`, once per Server.
 fn silent_services<'a>(
     stored: impl IntoIterator<Item = &'a ContainerObservation>,
     gaps: &Gaps,

@@ -240,7 +240,6 @@ pub struct Held {
     containers: Vec<HeldContainer>,
     /// Each Server that failed or didn't answer, by name.
     unanswered: Vec<String>,
-    /// Each Server that answered that Docker isn't running on it, by name.
     docker_down: Vec<String>,
 }
 

@@ -1243,7 +1243,6 @@ pub enum PlanError {
         name: String,
         /// The Machine whose storage was not read.
         machine: MachineName,
-        /// It answered that Docker isn't running on it.
         docker_down: bool,
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer

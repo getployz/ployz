@@ -317,7 +317,7 @@ async fn inspect(
             } else {
                 (unshown(selector, None), false)
             };
-            let mut error = crate::connect::rpc_error(error);
+            let mut error = crate::cluster::unanswered_kept(error);
             if let Some(message) = stopped(selector, &error, linked) {
                 error.message = message;
                 return Err(Error::from(error));
@@ -372,17 +372,20 @@ async fn inspect(
 }
 
 fn stopped(selector: &MachineTarget, error: &ployz_core::RpcError, linked: bool) -> Option<String> {
-    let (what, start) = if error.is_docker_down() {
-        ("Docker", ployz_core::START_DOCKER)
-    } else if error.daemon_refused() && !linked {
-        ("ployzd", ployz_core::START_PLOYZD)
+    let server = selector.as_str();
+    if error.is_docker_down() {
+        Some(format!(
+            "Docker isn't running on Server {server}, so it can't be shown. Start it there with {}.",
+            ployz_core::START_DOCKER
+        ))
+    } else if error.undialed() && !linked {
+        Some(format!(
+            "Server {server} is up, but its ployzd isn't answering, so it can't be shown. If ployzd stopped, start it there with {}.",
+            ployz_core::START_PLOYZD
+        ))
     } else {
-        return None;
-    };
-    Some(format!(
-        "{what} isn't running on Server {}, so it can't be shown. Start it there with {start}.",
-        selector.as_str()
-    ))
+        None
+    }
 }
 
 /// Why Server `selector` can't be shown: the link the entry sees down, when there is one, and

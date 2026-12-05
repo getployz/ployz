@@ -1295,7 +1295,6 @@ struct Evidence {
 struct Listing {
     /// The Servers whose listing came back.
     answered: BTreeSet<MachineId>,
-    /// The Servers that answered that Docker isn't running on them.
     docker_down: BTreeSet<MachineId>,
     containers: Vec<ContainerObservation>,
 }
