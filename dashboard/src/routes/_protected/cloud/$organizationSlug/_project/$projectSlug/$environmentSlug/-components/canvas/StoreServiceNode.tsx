@@ -14,8 +14,6 @@ import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ServiceTrays } from "./VolumeTray";
-import { CopyHang } from "./MirrorNode";
-import type { VolumeCopies } from "#/modules/volume-copies/volume-copies";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import type { StoreCanvasService } from "./types";
 import { domainsQuery, useCachedStoreView, useStoreView } from "#/modules/config-store/store-view.queries";
@@ -165,7 +163,7 @@ function CachedDomains({ service, children }: DomainsProps) {
   return children(result?.ok ? result.value.domains.filter((domain) => domain.service === service) : []);
 }
 
-export function StoreServiceNode({ data }: { data: StoreCanvasService & { hang: readonly VolumeCopies[] } }) {
+export function StoreServiceNode({ data }: { data: StoreCanvasService }) {
   const { selectedNodeId } = useCanvasInspectorSelection();
   return (
     <>
@@ -173,7 +171,6 @@ export function StoreServiceNode({ data }: { data: StoreCanvasService & { hang: 
       <Handle type="source" position={Position.Top} isConnectable={false} className="opacity-0" />
       <StoreServiceCard {...data} selected={selectedNodeId === data.service.id} className="block h-36 w-72" />
       <ServiceTrays trays={data.trays} configTrays={data.configTrays} selectedNodeId={selectedNodeId} />
-      <CopyHang hang={data.hang} />
     </>
   );
 }

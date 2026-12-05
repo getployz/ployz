@@ -11,7 +11,6 @@ import {
   SERVICE_NODE_WIDTH,
   SERVICE_NODE_HEIGHT,
 } from "./constants";
-import { hangOverhang } from "./nodes";
 import type { CanvasResourceNode, FlowPosition } from "./types";
 
 import { prefersReducedMotion } from "#/lib/motion";
@@ -123,14 +122,13 @@ export function viewportShowing(viewport: Viewport, box: Box, width: number, hei
   };
 }
 
-/** The flow box `nodes` cover, with each node's row of copies, which reaches past the sides of its card when it is wider. */
+/** The flow box `nodes` cover. */
 export function nodesBox(nodes: readonly CanvasResourceNode[]): Box {
-  const overhang = (node: CanvasResourceNode) => "hang" in node.data ? hangOverhang(node.data.hang) : 0;
-  const x = Math.min(...nodes.map((node) => node.position.x - overhang(node)));
+  const x = Math.min(...nodes.map((node) => node.position.x));
   const y = Math.min(...nodes.map((node) => node.position.y));
   return {
     x, y,
-    width: Math.max(...nodes.map((node) => node.position.x + (node.measured?.width ?? SERVICE_NODE_WIDTH) + overhang(node))) - x,
+    width: Math.max(...nodes.map((node) => node.position.x + (node.measured?.width ?? SERVICE_NODE_WIDTH))) - x,
     height: Math.max(...nodes.map((node) => node.position.y + (node.measured?.height ?? SERVICE_NODE_HEIGHT))) - y,
   };
 }
