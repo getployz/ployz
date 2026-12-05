@@ -162,7 +162,9 @@ async fn local_storage_at(
     }
 }
 
-/// Whether `zpool` answered that this Machine, which has held a Pool, has none imported.
+/// Whether `zpool` answered that this Machine, which has held a file Pool, has none
+/// imported and its backing file is gone, so no import could bring it back. A device Pool
+/// is never judged missing here: its disk may still be attached.
 pub(crate) async fn pool_missing(program: &Path, timeout: Duration) -> bool {
     pool_missing_at(
         program,
@@ -185,6 +187,8 @@ async fn pool_missing_at(
     output.status.success()
         && String::from_utf8(output.stdout)
             .is_ok_and(|output| matches!(machine_pool::one_usable(&output), Ok(None)))
+        && !files.marker().try_exists().unwrap_or(true)
+        && !files.backing().try_exists().unwrap_or(true)
         && files.has_held_a_pool(volume_root).unwrap_or(false)
 }
 
@@ -375,7 +379,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_pool_is_missing_only_when_zpool_lists_none_on_a_machine_that_held_one() {
+    async fn a_pool_is_missing_only_when_zpool_lists_none_and_its_disk_is_gone() {
         let root = tempfile::tempdir().unwrap();
         let program = root.path().join("zpool");
         let files = DevicePoolFiles::new(root.path().join("machine-pool"));
@@ -385,8 +389,14 @@ mod tests {
         fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
 
         assert!(!missing().await);
-        fs::write(files.backing(), "").unwrap();
+        fs::create_dir(&volume_root).unwrap();
         assert!(missing().await);
+        fs::write(files.backing(), "").unwrap();
+        assert!(
+            !missing().await,
+            "an exported Pool whose disk is there imports again"
+        );
+        fs::remove_file(files.backing()).unwrap();
 
         fs::write(
             &program,

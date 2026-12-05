@@ -794,9 +794,6 @@ async fn run_one(
     let accepted = match requested {
         Ok(accepted) => accepted,
         Err(crate::setup_retry::Error::Permanent(error)) => return Err(error.into()),
-        Err(crate::setup_retry::Error::Exhausted {
-            last: Some(last), ..
-        }) if last.target_unreached() => return Err(daemon_silent(machine, last)),
         Err(exhausted) => return Err(uncertain(machine, attempt_id, exhausted)),
     };
     *seen = Some(accepted.clone());
@@ -918,28 +915,20 @@ fn uncertain(
     attempt_id: MachineUpgradeAttemptId,
     error: crate::setup_retry::Error<ConnectError>,
 ) -> Error {
-    Error::caused(
-        ployz_core::RpcErrorCode::Unavailable,
-        format!(
-            "Cannot tell whether Server {} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {}` shows.",
-            machine.name, machine.name,
-        ),
-        error,
-    )
-    .hint(journal_hint(attempt_id))
-}
-
-/// Asked before the request was taken, so nothing started.
-fn daemon_silent(machine: &Machine, error: ConnectError) -> Error {
-    Error::caused(
-        ployz_core::RpcErrorCode::Unavailable,
-        format!(
-            "Server {} is up, but its ployzd isn't answering, so it wasn't upgraded. If ployzd stopped, start it there with {}, then upgrade again.",
-            machine.name,
+    let name = &machine.name;
+    let message = match &error {
+        crate::setup_retry::Error::Exhausted {
+            last: Some(last), ..
+        } if last.target_unreached() => format!(
+            "Server {name}'s ployzd didn't answer, so upgrade {attempt_id} may not have started. If ployzd stopped, start it there with {}, then check `ployz server show {name}` before upgrading again.",
             ployz_core::START_PLOYZD,
         ),
-        error,
-    )
+        _ => format!(
+            "Cannot tell whether Server {name} finished upgrade {attempt_id}. Reconnect and compare it with the upgrade attempt `ployz server show {name}` shows.",
+        ),
+    };
+    Error::caused(ployz_core::RpcErrorCode::Unavailable, message, error)
+        .hint(journal_hint(attempt_id))
 }
 
 fn went_away(
