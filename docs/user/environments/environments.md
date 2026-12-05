@@ -164,8 +164,8 @@ them.
 
 You can't delete the default environment until you make another one the default.
 
-Deleting returns at once. The environment stays listed until every server that ran it has taken it
-off, and then it's gone. A server that's offline holds its part until it answers or you remove the
+Deleting returns at once, and the environment goes to [Trash](#get-a-deleted-one-back). Its
+services come off your servers right away. A server that's offline holds its part until it answers or you remove the
 server, and Ployz names the server it waits on. If the delete fails, settings name each offline
 server and link to its page, where you can forget it. Ployz tries again each hour, so it finishes within the
 hour after that. A volume whose copies Ployz couldn't all check is
@@ -179,12 +179,38 @@ goes too.
 2. Click **Delete project**. Ployz lists what goes: every environment, with its services and data.
 3. Type `my-app` and click **Delete**.
 
-Only an owner or admin can delete a project. Like an environment, it stays listed until every
-server that ran it has taken it off.
+Only an owner or admin can delete a project. Like an environment, it goes to Trash with its
+environments, and its services come off your servers right away.
 
 Deleting with `ployz env rm` or `ployz project rm` asks yes or no first when it would take
 something off your servers. An agent's delete asks a person first, unless the environment's
 **Destructive deploys** is **Allow**. See
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first).
+
+### Get a deleted one back
+
+A deleted project or environment waits in Trash for 7 days, then Ployz deletes it for good. Its
+name stays taken until then.
+
+1. Open **Settings → Trash** for your organization.
+2. Click **Restore** next to it.
+
+Or from a terminal:
+
+```sh
+ployz env restore staging
+ployz project restore my-app
+```
+
+It comes back with its settings, but nothing runs until you deploy it. A volume's data waits in
+each server's own trash for 7 days: [get it back](../services/volumes.md#get-deleted-data-back)
+before you deploy.
+
+To delete one for good before then, click **Delete** next to it in Trash and type its name. Only a
+person can, in Ployz Cloud: an agent can't. A volume's data stays in its server's trash until that
+runs out.
+
+Without Ployz Cloud, and for [preview environments](preview-environments.md), deleting is for good
+at once.
 
 **Next:** [give every pull request its own copy of your app](preview-environments.md).

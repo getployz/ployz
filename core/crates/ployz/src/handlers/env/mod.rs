@@ -9,9 +9,9 @@ pub(super) mod sync;
 use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
-    AskOrAllow, Change, CreateEnvironment, DiffQuery, EnvironmentAsks, EnvironmentId,
-    EnvironmentListing, EnvironmentName, EnvironmentRemoval, EnvironmentSummary, EnvironmentsQuery,
-    EnvironmentsView, SetDefaultEnvironment, SetEnvironmentAsks, SettingPath,
+    AskOrAllow, CancelRemoval, Change, CreateEnvironment, DiffQuery, EnvironmentAsks,
+    EnvironmentId, EnvironmentListing, EnvironmentName, EnvironmentRemoval, EnvironmentSummary,
+    EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment, SetEnvironmentAsks, SettingPath,
 };
 use serde_json::json;
 
@@ -112,14 +112,26 @@ pub(super) fn rm_command(command: Command) -> Command {
         .long_about(
             "Remove an Environment. If anything of it ran, a removal Deployment \
                          takes it off the Servers first, deleting its deployed Volumes; then \
-                         its configuration and history go. It lists what goes and asks \
-                         first; without a terminal, pass --yes.",
+                         it waits in Trash, where ployz env restore brings it back, until \
+                         its configuration and history go for good. It lists what goes and \
+                         asks first; without a terminal, pass --yes.",
         )
         .arg(positional("name", true).help("The Environment to remove"))
         .arg(project_arg())
         .arg(crate::cli::yes("Remove without asking"))
         .arg(crate::cli::reviewed_version()),
     )
+}
+
+pub(super) fn restore_command(command: Command) -> Command {
+    command
+        .about("Restore an Environment from Trash")
+        .long_about(
+            "Restore an Environment someone removed, while it is in Trash. Its \
+             configuration and history come back; deploy it to run its Services again.",
+        )
+        .arg(positional("name", true).help("The Environment to restore"))
+        .arg(project_arg())
 }
 
 pub(super) fn sync_command(command: Command) -> Command {
@@ -270,6 +282,32 @@ pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     let set = SetDefaultEnvironment { environment };
     let listed = store(root)?.write(&set)?;
     out.list(&listed, &environments(&listed))
+}
+
+pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let (name, at) = named_environment(matches, "name")?;
+    let store = store(root)?;
+    let project = match at.project {
+        Some(project) => project,
+        None => {
+            store
+                .read(&EnvironmentsQuery { project: None })?
+                .project
+                .name
+        }
+    };
+    let restored = store.write(&CancelRemoval {
+        project,
+        environment: Some(name.clone()),
+    })?;
+    out.done(
+        &restored,
+        format_args!(
+            "Restored {}/{name}. Deploy it to run its Services again.",
+            restored.project
+        ),
+    )
 }
 
 pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -448,6 +486,7 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
     let typed = format!("{}/{name}", inventory.environment.project);
     let environment = inventory.environment.clone();
     let target = (&environment.project, Some(&name));
+    teardown::person_removes(&format!("Environment {typed}"))?;
     let mut shown = None;
     confirm(matches, &format!("Remove Environment {typed}?"), || {
         shown = Some(teardown::Shown::of([&inventory]));
@@ -460,7 +499,12 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
             environment: &environment,
             removed: &removed,
         },
-        || removed.say(&format!("Environment {typed}")),
+        || {
+            removed.say(
+                &format!("Environment {typed}"),
+                &format!("ployz env restore {name} --project {}", environment.project),
+            );
+        },
     )?;
     removed.ended(matches).map(|()| done)
 }
@@ -473,7 +517,7 @@ fn unconfirmed(
 ) -> (impl FnOnce(crate::ui::Unasked) -> Error, Tree) {
     let loss = Tree::new(
         format!(
-            "Removing Environment {}/{} deletes, for good:",
+            "Removing Environment {}/{} takes these off your Servers:",
             inventory.environment.project, inventory.environment.name
         ),
         inventory.branches(),
@@ -482,9 +526,8 @@ fn unconfirmed(
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
-                "Removing Environment {} deletes its configuration, history and every Service \
-                 and Volume in it, for good. It needs your yes, and {why}. Nothing was \
-                 removed.",
+                "Removing Environment {} takes every Service and Volume in it off your \
+                 Servers. It needs your yes, and {why}. Nothing was removed.",
                 inventory.environment.name
             ),
             json!({

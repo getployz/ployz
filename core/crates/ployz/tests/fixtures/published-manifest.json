@@ -21,6 +21,7 @@
     "environment:create",
     "environment:delete",
     "environments:approvals",
+    "trash:delete",
     "changes:stage",
     "changes:deploy",
     "changes:destroy",

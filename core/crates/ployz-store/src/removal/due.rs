@@ -107,7 +107,7 @@ fn default_of(tx: &mut dyn Tx, project: &ProjectId) -> Result<EnvironmentId, Rpc
 
 pub(crate) fn due(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Due>, RpcError> {
     let mut due = Vec::new();
-    for mark in mark::live(tx, who)? {
+    for mark in mark::unfinished(tx, who)? {
         for member in alive(tx, &mark)? {
             let environment = scope::load_by_id(tx, &member)?;
             if !matches!(standing(tx, &mark, &environment)?, Standing::Due) {
@@ -179,6 +179,15 @@ pub(super) fn go_on(
             residuals: mark.residuals.clone(),
         });
     }
+    if mark.state == State::Trashed
+        && let Some(deletes_at) = mark.deletes_at
+    {
+        return Ok(Removal::Trashed {
+            id: mark.id.clone(),
+            deletes_at,
+            residuals: mark.residuals.clone(),
+        });
+    }
     Ok(Removal::Removing {
         id: mark.id.clone(),
         left,
@@ -195,10 +204,6 @@ fn services(environment: &Environment) -> Result<Vec<ServiceName>, RpcError> {
         .collect()
 }
 
-/// Delete `mark`'s target once nothing of it runs on the Servers, recording what
-/// came off only in configuration. A Project goes in one piece, after its last
-/// member. Returns what it deleted: nothing while something of it may still run,
-/// or once a cancel left the mark a tombstone.
 fn finish(tx: &mut dyn Tx, mark: &mut Mark) -> Result<Option<Vec<EnvironmentSummary>>, RpcError> {
     let mut gone = Vec::new();
     for member in alive(tx, mark)? {
@@ -218,9 +223,19 @@ fn finish(tx: &mut dyn Tx, mark: &mut Mark) -> Result<Option<Vec<EnvironmentSumm
             });
         }
     }
+    let now = crate::storage::now();
+    if mark.deletes_at.is_some_and(|deletes_at| deletes_at > now) {
+        if mark.state == State::Removing
+            && let mark::Finished::Moved = mark::trash(tx, &mark.id, &residuals)?
+        {
+            mark.state = State::Trashed;
+            mark.residuals = residuals;
+        }
+        return Ok(None);
+    }
     // Before the delete, which it decides: a cancel that committed since this
     // transaction read the mark left a tombstone, and the target stays.
-    if let mark::Finished::NotRemoving = mark::finish(tx, &mark.id, &residuals)? {
+    if let mark::Finished::Stayed = mark::finish(tx, &mark.id, &residuals, now)? {
         return Ok(None);
     }
     mark.residuals = residuals;
@@ -232,6 +247,7 @@ fn finish(tx: &mut dyn Tx, mark: &mut Mark) -> Result<Option<Vec<EnvironmentSumm
             crate::pull_request::preview::lock_project_plans(tx, id)?;
             let members = scope::members(tx, id)?;
             scope::lock_all(tx, members.into_iter().map(|member| member.id))?;
+            mark::finish_members(tx, id)?;
             crate::storage::ranked::take(crate::storage::ranked::Lock::project(id));
             tx.execute(
                 "DELETE FROM config_project WHERE id = ?1",
@@ -287,7 +303,7 @@ pub(crate) fn close(
     let environment = scope::lock_id(tx, who, id)?;
     let target = Target::Environment(id.clone());
     let mut mark = match mark::of(tx, &target)? {
-        Some(mark) if mark.state == State::Cancelled => return Ok(()),
+        Some(mark) if mark.state != State::Removing => return Ok(()),
         Some(mark) => mark,
         None => {
             if mark::naming(tx, id)?.is_some() {
@@ -332,7 +348,7 @@ pub(crate) fn settling(tx: &mut dyn Tx, who: &Actor) -> Result<Settling, RpcErro
         marks: BTreeSet::new(),
         projects: BTreeSet::new(),
     };
-    for mark in mark::live(tx, who)? {
+    for mark in mark::unfinished(tx, who)? {
         if let Target::Project(project) = &mark.target {
             settling.projects.insert(project.clone());
         }
@@ -344,7 +360,7 @@ pub(crate) fn settling(tx: &mut dyn Tx, who: &Actor) -> Result<Settling, RpcErro
 impl Settling {
     /// Each of its removals still live, read again under the caller's locks.
     fn live(&self, tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcError> {
-        let live = mark::live(tx, who)?;
+        let live = mark::unfinished(tx, who)?;
         Ok(live
             .into_iter()
             .filter(|mark| self.marks.contains(&mark.id))
@@ -374,6 +390,12 @@ pub(crate) fn sweep(
 ) -> Result<Automated, RpcError> {
     let mut automated = Automated::default();
     for mut mark in settling.live(tx, who)? {
+        if !mark::unfinished(tx, who)?
+            .iter()
+            .any(|now| now.id == mark.id)
+        {
+            continue;
+        }
         settle(tx, who, &mut mark, &mut automated)?;
     }
     Ok(automated)
@@ -390,7 +412,8 @@ pub(crate) fn admit(
     let environment = scope::lock(tx, who, &admit.environment)?;
     let summary = &environment.summary;
     let Some(mut mark) = mark::naming(tx, &summary.id)?.filter(|mark| {
-        !matches!(&mark.target, Target::Project(_)) || mark.members.contains(&summary.id)
+        mark.state == State::Removing
+            && (!matches!(&mark.target, Target::Project(_)) || mark.members.contains(&summary.id))
     }) else {
         return Err(error::conflict(
             format!("{} isn't being removed", summary.name),

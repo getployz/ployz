@@ -159,6 +159,7 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     new_region: same,
     environments: redact.environments,
     projects: same,
+    trash: same,
     due: same,
     consented: same,
     uploads: same,

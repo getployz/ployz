@@ -396,6 +396,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-23](environments.md#env-23-agent-deploys-follow-the-environments-setting) Agent deploys follow the environment's setting
 - [ENV-24](environments.md#env-24-a-ci-key-deploys-without-asking-and-cant-destroy) A CI key deploys without asking and can't destroy
 - [ENV-27](environments.md#env-27-delete-an-environment) Delete an environment
+- [ENV-39](environments.md#env-39-restore-a-deleted-project-or-environment-from-trash) Restore a deleted project or environment from Trash
 - [ENV-28](environments.md#env-28-shut-an-environment-down-and-bring-it-back) Shut an environment down and bring it back
 - [ENV-38](environments.md#env-38-branches-become-stand-alone-environments-on-upgrade) Branches become stand-alone Environments on upgrade
 

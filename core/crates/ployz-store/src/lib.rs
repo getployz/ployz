@@ -117,8 +117,9 @@ pub use region::{
     deserialize_key, deserialize_optional_key, region_key, region_servers,
 };
 pub use removal::{
-    CancelRemoval, ConsentedQuery, ConsentedView, Due, DueQuery, Fix, Left, LeftStatus, Removal,
-    RemovalCancelled, Remove, RemovedQuery, RemovedView, Waiting,
+    CancelRemoval, ConsentedQuery, ConsentedView, DeleteNow, Due, DueQuery, Fix, Left, LeftStatus,
+    Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,
+    Trashed, Waiting,
 };
 pub use reseal::{LegacyCount, Resealed};
 pub use review::history::{HistoryAction, SavedRevision};

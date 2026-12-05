@@ -128,7 +128,7 @@ const TRUSTED = {
   permissions: [
     "org:read", "org:settings", "org:billing", "org:delete", "members:read", "members:manage", "tokens:create", "tokens:manage",
     "agents:manage", "github:connect", "approvals:answer", "audit:read", "project:read", "project:create", "project:edit",
-    "project:delete", "environment:create", "environment:delete", "environments:approvals", "changes:stage", "changes:deploy",
+    "project:delete", "environment:create", "environment:delete", "environments:approvals", "trash:delete", "changes:stage", "changes:deploy",
     "changes:destroy", "changes:merge", "services:control", "variables:read", "logs:read", "metrics:read", "volumes:read",
     "volumes:delete-copy", "servers:read", "servers:add", "servers:operate", "servers:remove", "servers:shell",
   ],

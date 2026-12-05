@@ -12,6 +12,7 @@ import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { AskOrAllowRow } from "#/modules/policy/ask-or-allow";
+import { TRASH_DAYS } from "#/modules/config-store/store-trash";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
 import { StoreRegionSection } from "./store-region-section";
@@ -53,7 +54,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
       name={environmentSlug}
       place={`${projectSlug}/${environmentSlug}`}
       title="Delete this environment"
-      description="Its services and data go with it."
+      description={`It goes to Trash, where it's kept for ${TRASH_DAYS} days.`}
       actionLabel="Delete environment"
       disabledReason={disabledReason}
       headingId="environment-teardown-heading"
@@ -164,7 +165,7 @@ export function StoreProjectSettings({ organizationSlug, projectSlug }: Place) {
         name={projectSlug}
         place={projectSlug}
         title="Delete this project"
-        description="Its environments, services and data go with it."
+        description={`It goes to Trash with its environments, where it's kept for ${TRASH_DAYS} days.`}
         actionLabel="Delete project"
         headingId="project-teardown-heading"
         onCompleted={() => void navigate({ to: "/cloud/$organizationSlug/~", params: { organizationSlug }, replace: true })}

@@ -511,11 +511,16 @@ commands! {
             }
             crate::removal::remove(tx, who, c, trusted)
         };
-    /// Stop removing an Environment or a Project.
+    /// Stop removing an Environment or a Project, or restore one from Trash.
     CancelRemoval(crate::CancelRemoval) -> RemovalCancelled(crate::RemovalCancelled)
         needs ChangesDeploy
         agent none "Stopping a removal is cancelling its Deployment, which deployment_cancel does."
         => crate::removal::cancel_removal(tx, who, c);
+    /// Delete an Environment or a Project in Trash for good, without waiting.
+    DeleteNow(crate::DeleteNow) -> Removal(crate::Removal)
+        needs TrashDelete
+        agent none "Only a person deletes from Trash for good."
+        => crate::removal::delete_now(tx, who, c, trusted);
     /// Change a Project's PR plan for one repository.
     SetPrPlan(crate::SetPrPlan) -> PrPlans(crate::PrPlansView)
         needs ProjectEdit

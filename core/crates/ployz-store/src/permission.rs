@@ -53,6 +53,7 @@ permissions! {
     EnvironmentCreate = "environment:create",
     EnvironmentDelete = "environment:delete",
     EnvironmentsApprovals = "environments:approvals",
+    TrashDelete = "trash:delete",
     ChangesStage = "changes:stage",
     ChangesDeploy = "changes:deploy",
     ChangesDestroy = "changes:destroy",
@@ -109,6 +110,7 @@ impl Permission {
             Self::ServersOperate => "operate servers",
             Self::ServersRemove => "remove servers",
             Self::ServersShell => "reach servers directly",
+            Self::TrashDelete => "delete things in Trash for good",
         }
     }
 }

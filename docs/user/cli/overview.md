@@ -731,8 +731,12 @@ doesn't answer, the command returns with the environment still being removed, na
 and exits 3. Ployz Cloud tries again each hour, so it finishes within the hour after the server
 answers or you remove it with `ployz server rm`. To finish it sooner, run the same `ployz env rm`
 or `ployz project rm` again: it needs no new `--expect-version`, but still asks yes or no as the
-first run did. With `--json` it reports `removal: removed` only once the environment is gone
-from `ployz env ls`, or for `project rm` the project from `ployz project ls`. Until then it reports
+first run did. Once it's off your servers, it says `Moved Environment shop/qa to Trash.` with the
+date it's deleted for good, and `ployz env restore` or `ployz project restore` brings it back
+until then (see [Get a deleted one back](../environments/environments.md#get-a-deleted-one-back)).
+With `--json` it reports `removal: trashed` with `deletes_at`, or `removal: removed` without Ployz
+Cloud, once the environment is gone from `ployz env ls`, or for `project rm` the project from
+`ployz project ls`. Until then it reports
 `removal: removing`, with the removal's `id` and the removal deployments it ran in `deployments`.
 When one of them didn't apply, it also reports that deployment in full under `deployment` (its
 `status`, `outcome` and `nodes`) and `next`: the command that finishes it, with the same

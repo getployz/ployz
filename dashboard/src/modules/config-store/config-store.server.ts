@@ -29,6 +29,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
+import { TRASH_SECONDS } from "./store-trash";
 
 /** One view Cloud reads for itself, with no evidence: its own lookups, such as a Deployment's Namespace for its logs. */
 export const readStore = <Q extends ConfigQuery>(organizationId: string, query: Q) =>
@@ -230,7 +231,10 @@ export const callStore = <C extends StoreCall>(
       : asked;
     const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
-    if (userId !== null) trusted.user = userId;
+    if (userId !== null) {
+      trusted.user = userId;
+      trusted.trash = TRASH_SECONDS;
+    }
     if (call.operation === "read") {
       const query = call.query;
       if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
@@ -303,6 +307,7 @@ export const writePermission = (command: ConfigCommand): Permission => {
   if (command.command === "set_build_order") return "org:settings";
   if (command.command === "name_region") return "servers:operate";
   if (command.command === "deploy_preview" || command.command === "close_preview") return "changes:deploy";
+  if (command.command === "delete_now") return "trash:delete";
   if (command.command !== "remove") return "changes:stage";
   return command.environment == null ? "project:delete" : "environment:delete";
 };

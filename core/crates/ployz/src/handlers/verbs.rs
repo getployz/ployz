@@ -492,6 +492,14 @@ pub(crate) const ENV_RM: Verb =
     Verb::cloud("env rm", Always, env::rm_command, Run::Events(env::rm))
         .docs("cli/overview.md")
         .needs(Permission::EnvironmentDelete);
+pub(crate) const ENV_RESTORE: Verb = Verb::cloud(
+    "env restore",
+    Never,
+    env::restore_command,
+    Run::Result(env::restore),
+)
+.docs("environments/environments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
     "env shutdown",
     Always,
@@ -750,6 +758,14 @@ pub(crate) const PROJECT_RENAME: Verb = Verb::cloud(
     Run::Result(project::rename),
 )
 .needs(Permission::ProjectEdit);
+pub(crate) const PROJECT_RESTORE: Verb = Verb::cloud(
+    "project restore",
+    Never,
+    project::restore_command,
+    Run::Result(project::restore),
+)
+.docs("environments/environments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const PROJECT_RM: Verb = Verb::cloud(
     "project rm",
     Always,
@@ -1171,6 +1187,7 @@ pub(crate) const VERBS: &[Verb] = &[
     ENV_NEW,
     ENV_PR,
     ENV_REGION,
+    ENV_RESTORE,
     ENV_RM,
     ENV_SHUTDOWN,
     ENV_SYNC,
@@ -1215,6 +1232,7 @@ pub(crate) const VERBS: &[Verb] = &[
     PROJECT_LS,
     PROJECT_NEW,
     PROJECT_RENAME,
+    PROJECT_RESTORE,
     PROJECT_RM,
     PS,
     RECOVER,

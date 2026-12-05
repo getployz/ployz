@@ -3,7 +3,7 @@ import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuer
 import type {
   BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
-  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, VolumesQuery,
+  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
 import { Schema } from "effect";
 import type { CollectionScope } from "#/collections/scope";
@@ -262,6 +262,10 @@ export function historyPreviewQuery(environment: EnvironmentRef, revision: numbe
 
 export function projectsQuery(): { query: "projects" } & ProjectsQuery {
   return { query: "projects" };
+}
+
+export function trashQuery(): { query: "trash" } & TrashQuery {
+  return { query: "trash" };
 }
 
 /** A Project's Environments: which is the Default, what each was copied from, and any removal from the Servers. */
