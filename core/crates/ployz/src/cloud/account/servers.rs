@@ -195,6 +195,33 @@ pub(crate) async fn forget_servers(
     cli_answer(credential, Method::POST, "forget-servers", &body, approval).await
 }
 
+#[derive(Deserialize)]
+struct Departed {
+    held: bool,
+}
+
+/// Tell Cloud that Server `machine` left the Cluster through this CLI, as a Device: Cloud
+/// reads the Cluster through another Server and lets go of each Server it no longer lists,
+/// so it stops handing the removed one out. Answers whether Cloud still holds it.
+///
+/// # Errors
+///
+/// Returns Cloud's refusal, or a Cloud failure.
+pub(crate) async fn record_departed(
+    credential: &Credential,
+    machine: &MachineId,
+) -> Result<bool, StoreCallError> {
+    let departed: Departed = cli_answer(
+        credential,
+        Method::POST,
+        &format!("servers/{machine}/departed"),
+        &serde_json::json!({}),
+        None,
+    )
+    .await?;
+    Ok(departed.held)
+}
+
 /// What Cloud's removal of a Server did.
 #[derive(Debug, Deserialize)]
 pub(crate) struct CloudRemoval {

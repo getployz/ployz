@@ -3199,6 +3199,30 @@ fn push_claims(run_id: u64) -> ployz_store::GithubClaims {
 }
 
 #[test]
+fn a_push_after_its_rule_ended_deploys_nothing_and_its_run_is_told_why() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    end_rule(&store, &who, 2);
+
+    let automated = system(&store, &push(None, Some(H1), None));
+
+    assert!(automated.admitted.is_empty(), "{automated:?}");
+    let reasons = reasons(&automated);
+    assert_eq!(reasons.len(), 1, "{reasons:?}");
+    assert!(
+        reasons[0].starts_with("Automatic deploys from main were revoked on ")
+            && reasons[0].ends_with("Your next deploy signs a new rule."),
+        "{reasons:?}"
+    );
+    let refused = store
+        .github_close_cohort(&push_claims(79), H1, true)
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::NotFound);
+    assert_eq!(refused.details.get("reason"), Some(&json!("rule_ended")));
+}
+
+#[test]
 fn a_push_s_run_takes_every_build_it_holds_in_its_one_check_in_and_none_after() {
     let (store, who) = shop();
     publish(&store, &who);

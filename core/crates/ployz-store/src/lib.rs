@@ -61,7 +61,7 @@ use ployz_core::RpcError;
 
 pub use auto_rule::{
     ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RulePrior, RuleQuery,
-    RuleView, SavedRule,
+    RuleView, SavedRule, revoked,
 };
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,

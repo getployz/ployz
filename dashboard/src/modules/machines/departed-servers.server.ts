@@ -1,10 +1,12 @@
 import "@tanstack/react-start/server-only";
-import type { RuntimeView } from "@ployz/sdk";
+import type { MachineId, RuntimeView } from "@ployz/sdk";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { departedServers } from "#/modules/machines/departed-servers";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { machineRemoveAttempt, organizationMachine } from "#/modules/machines/tables";
+import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
+import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
 import { Database } from "#/server/database.server";
 
 /**
@@ -34,3 +36,22 @@ export const recordDepartedServers = Effect.fn("Machines.recordDeparted")(functi
   }
   return held.length === 0 ? "settled" as const : "asked" as const;
 });
+
+/**
+ * A person just removed Server `machineId` from an approved device, without Cloud: Cloud reads the Cluster through
+ * another Server and lets go of the rows of Servers it no longer lists, as the recorder does, so it stops handing out
+ * the removed one. Answers whether Cloud still holds a row for it.
+ */
+export const recordDepartedServer = Effect.fn("Machines.recordDepartedServer")(function* (organizationId: string, machineId: MachineId) {
+  const access = yield* loadOrganizationConnections(organizationId);
+  if (access.kind !== "ready") return { held: false };
+  const runtime = yield* OrganizationRuntime;
+  const session = yield* runtime.open(organizationId, { avoiding: machineId });
+  if (session.status === "connected") {
+    yield* recordDepartedServers(organizationId, access.generation, yield* session.connected.runtimeRows(RUNTIME_ROWS_TIMEOUT_MS));
+  }
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ machineId: organizationMachine.machineId }).from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.machineId, machineId))).limit(1);
+  return { held: row !== undefined };
+}, Effect.scoped);

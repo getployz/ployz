@@ -431,6 +431,7 @@ pub(crate) fn record(
         Ok(Some(Deploy::NoServers)) => crate::trusted::NO_SERVERS.to_owned(),
         Ok(Some(Deploy::NeedsApproval)) => crate::pull_request::NEEDS_APPROVAL.to_owned(),
         Ok(Some(Deploy::Reapprove(changed))) => crate::auto_rule::reapprove(&changed),
+        Ok(Some(Deploy::Revoked(why))) => why,
         Ok(Some(Deploy::Idle) | None) => return Ok(None),
         Err(error) if crate::error::skippable(&error) => error.message,
         Err(error) => return Err(error),
@@ -457,6 +458,8 @@ pub(crate) enum Deploy {
     /// It would deploy settings the Environment's automatic deploy rule doesn't
     /// approve: these Services.
     Reapprove(Vec<ServiceName>),
+    /// It follows a branch whose automatic deploy rule a person ended: why.
+    Revoked(String),
 }
 
 /// What a push deploys of an Environment: a shut-down PR Environment comes back as a whole
@@ -601,15 +604,20 @@ fn admit(
     }
     let mut names = plan.names(&selected)?;
     deployment::ship_shared_images(&saved.intent, &mut names)?;
-    // A push of a live rule's branch deploys only the settings the rule approves: any
-    // other Deployment would fail on every Server, so it waits for a person instead.
-    let rule = crate::auto_rule::kept(tx, id)?.into_iter().find(|rule| {
-        !rule.ended
-            && crate::auto_rule::branch(rule).is_some_and(|(repository, branch)| {
+    // A push of a rule's branch deploys only the settings a live rule approves: any other
+    // Deployment would fail on every Server, so it waits for a person instead.
+    let rules: Vec<_> = (crate::auto_rule::kept(tx, id)?.into_iter())
+        .filter(|rule| {
+            crate::auto_rule::branch(rule).is_some_and(|(repository, branch)| {
                 repository == push.repository_id && branch == push.branch
             })
-    });
-    if let Some(rule) = rule {
+        })
+        .collect();
+    let live = rules.iter().find(|rule| !rule.ended);
+    if let (None, Some(ended)) = (live, rules.first()) {
+        return Ok(Some(Deploy::Revoked(crate::auto_rule::revoked(ended))));
+    }
+    if let Some(rule) = live {
         let target = crate::deployment::query::saved_target(
             tx,
             who,
@@ -625,7 +633,7 @@ fn admit(
             .collect();
         let sources = crate::auto_rule::sources(&saved.intent);
         let ships = crate::auto_rule::with_image_runners(&sources, ships);
-        let changed = crate::auto_rule::changed(&rule, &namespace, &target, &sources, &ships);
+        let changed = crate::auto_rule::changed(rule, &namespace, &target, &sources, &ships);
         if !changed.is_empty() {
             return Ok(Some(Deploy::Reapprove(changed)));
         }

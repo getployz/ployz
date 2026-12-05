@@ -263,6 +263,9 @@ fn leave(
         &confirmed,
         &run,
     ))?;
+    if chosen.by_device && *client.connection_source() == crate::context::ConnectionSource::Cloud {
+        runtime.block_on(tell_cloud(matches, &chosen.selected));
+    }
     report(
         removal, &options, &chosen, &surveyed, &confirmed, release, out,
     )
@@ -500,6 +503,23 @@ async fn depart(
             error.hint(confirmed.retry.clone())
         })?;
     Ok(None)
+}
+
+/// Cloud hands out the Servers it holds a row for, so a removal it didn't run lets go of
+/// the row now: otherwise the next command may enter through the removed Server, which
+/// still lists the Cluster as it was. The removal is done either way, so this only warns.
+async fn tell_cloud(matches: &ArgMatches, selected: &Machine) {
+    let held = async {
+        let store = CredentialStore::beside(&crate::handlers::config_path(matches)?);
+        let credential = cloud::account::from_env(&store).await?;
+        Ok::<_, Error>(cloud::account::record_departed(&credential, &selected.id).await?)
+    };
+    if !matches!(held.await, Ok(false)) {
+        crate::ui::warn(format!(
+            "Cloud still lists Server {} until it next reads the Cluster without it.",
+            selected.name
+        ));
+    }
 }
 
 /// Say how it went, before local cleanup can fail: the removal is committed.

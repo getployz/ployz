@@ -1375,6 +1375,11 @@ pub(crate) fn github_close_cohort(
             )
             .with_details(json!({ "reason": "starting" })));
         }
+        if let Some(revoked) = revoked_for_run(tx, claims)? {
+            return Err(
+                RpcError::not_found(revoked).with_details(json!({ "reason": "rule_ended" }))
+            );
+        }
         return Err(
             RpcError::not_found("No build holds this run yet".to_owned())
                 .with_details(json!({ "reason": "no_build" })),
@@ -1389,6 +1394,44 @@ pub(crate) fn github_close_cohort(
         builds: accepted,
         timed_out: pending,
     })
+}
+
+/// Why a push run of a rule's own workflow finds no build: a person ended that rule, and no
+/// rule for its branch is on.
+fn revoked_for_run(tx: &mut dyn Tx, claims: &GithubClaims) -> Result<Option<String>, RpcError> {
+    let Some(branch) = (claims.workflow_ref.split_once('@'))
+        .and_then(|(_, at)| at.strip_prefix("refs/heads/"))
+        .filter(|_| claims.event_name == "push")
+    else {
+        return Ok(None);
+    };
+    let source = format!("github:{}:{branch}", claims.repository_id);
+    let rows = tx.query(
+        "SELECT rule FROM config_auto_deploy_rules WHERE source = ?1",
+        &[source.as_str().into()],
+    )?;
+    let mut ended = None;
+    for row in &rows {
+        let signed: Signed<AutoDeployRule> = row.json(0, "Automatic deploy rule")?;
+        let Some(rule) = crate::auto_rule::opened(&signed) else {
+            continue;
+        };
+        let Some(github) = rule.source.github() else {
+            continue;
+        };
+        let runs = format!(
+            "{}/{}@refs/heads/{}",
+            github.repository, github.workflow, github.branch
+        );
+        if runs != claims.workflow_ref {
+            continue;
+        }
+        if !rule.ended {
+            return Ok(None);
+        }
+        ended.get_or_insert(rule);
+    }
+    Ok(ended.as_ref().map(crate::auto_rule::revoked))
 }
 
 pub(crate) fn github_starts_recorded(

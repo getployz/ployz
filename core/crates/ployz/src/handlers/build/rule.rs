@@ -428,7 +428,7 @@ impl Cloud {
                 "Ployz Cloud refused the build (HTTP {}): {message}",
                 status.as_u16()
             ),
-            serde_json::json!({ "status": status.as_u16(), "reason": reason }),
+            serde_json::json!({ "status": status.as_u16(), "reason": reason, "message": message }),
         ))
     }
 }
