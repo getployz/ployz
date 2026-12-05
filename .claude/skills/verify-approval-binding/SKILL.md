@@ -7,7 +7,7 @@ description: Model-check that a person's yes (an approved Proposal's carried dig
 
 One fault has been fixed again and again across Engine and Cloud: a yes checked against a different plan, or at a different moment, than the write it allowed. The model in `core/crates/ployz-verify/src/approval_binding.rs` replays each of those fixes and checks every gate against one property:
 
-**Every effect runs the plan a valid yes was given for.** A request that carries a yes writes exactly the plan the person saw when they said yes, and only while the yes still counts: never an agent's; in a Protected Environment, never a member's own where its protection asks an owner or admin; on a Machine, only from a key it accepts when the effect runs. The harm when it breaks: something runs under a person's name that they never saw, or after their Device was removed.
+**Every effect runs the plan a valid yes was given for.** A request that carries a yes writes exactly the plan the person saw when they said yes, and only while the yes still counts: never an agent's; on a Machine, only from a key it accepts when the effect runs. The harm when it breaks: something runs under a person's name that they never saw, or after their Device was removed.
 
 The model is a hand copy of the gates. Nothing calls the real Store, Cloud or daemon, so it drifts unless you keep it in step. Its module doc names every actor and the function each step copies; read it before changing anything.
 
@@ -19,7 +19,7 @@ cd core && cargo nextest run -p ployz-verify approval_binding --no-capture
 
 Under a second. CI runs every `ployz-verify` model in the `rust-tests (cli-*)` legs of `.github/workflows/ci.yml`, which `scripts/ci.py` selects for any change under `core/crates/`. A change only under `dashboard/` does not run it: the model reads no dashboard code, so mirror a dashboard change into the model yourself and run it.
 
-Green is 24 passing tests, in three groups:
+Green is 22 passing tests, in three groups:
 
 - **The code holds.** `the_code_binds_every_yes_to_its_plan_and_moment` checks every command as it ships (Save, Deploy, Retry, RemovalRetry, ShutDown, Remove, Cancel, Move, Drain, both Machine routes), prints each state count, and fails on any unreached `sometimes`: a branch the model can no longer reach makes a passing property meaningless. It leaves out the open path below, the change `open_paths` adds (a Cancel's Deployment starting).
 - **The past bugs and guards.** Each test sets one `Broken` flag that restores the code before a fix, or removes a guard, and expects a counterexample. If one goes green, the guard stopped mattering or the model lost the path that shows it.
@@ -29,14 +29,13 @@ Green is 24 passing tests, in three groups:
 |---|---|---|
 | f06d2a6351 | `cloud_calls_twice`, `approve_skips_yes` | Save, Deploy |
 | 0f29e0d3f3 | `empty_save_skips_yes`, `forget_unbound`, `cancel_skips_unless_theirs` | Save, ShutDown, RemovalRetry, Cancel |
-| 8836d08f2f | `retry_skips_yes`, `protector_retry_skips_yes`, `forget_skips_yes`, `shutdown_skips_yes`, `remove_skips_yes`, `cancel_skips_unprotected`, `move_skips_yes` | Retry, ShutDown, RemovalRetry, Remove, Cancel, Move |
+| 8836d08f2f | `retry_skips_yes`, `forget_skips_yes`, `shutdown_skips_yes`, `remove_skips_yes`, `cancel_skips_yes`, `move_skips_yes` | Retry, ShutDown, RemovalRetry, Remove, Cancel, Move |
 | 1c93248b9b | `agent_yes_unrefused`, `gate_skips_yes`, `drain_runs_harmless` | Save, Drain |
 | bad55e1aed | `drain_runs_gone` | Drain |
 | 273b77fabc | `turn_trusts_arrival` | Machine, turned route |
 | #4558 | `installed_trusts_arrival` | Machine, installed route |
 | #4567 | `engine_skips_globals` (drains beside a user Global, as `main` did) | Drain |
 | #4567, round 4 | `engine_global_scoped`, `cloud_reads_unanswered`, `volume_moves_global` | Drain |
-| guard | `member_yes_answers_protected` | Save |
 | guard | `engine_reads_unlisted_empty` | Drain |
 | guard | `move_skips_holder` (the holder check at admission and each Move step) | Drain |
 
@@ -59,7 +58,7 @@ Each failing path prints as a numbered story, one step per row in the code's wor
 
 A counterexample is a lead. Check each row against the function it names (the `Write`, `Route` and `Action` doc comments give file and function) before calling it a bug.
 
-- If a step does what the code cannot, fix the model and say so. The usual suspects are `store_gate`'s per-write shortcuts, `protection_asks` (which writes a Protected Environment's protection asks about), `ApprovalBinding::edits` (which plans the editor can reach, and when), `server_changes` and `data_changes` (when the drained Server and the Volume read change), `Plan::digest` (which changes the code's digest binds), and the Store write being one atomic step: it runs under the Environment's lock, which the editor's write takes too. A Drain is not one step: Cloud compares, the Engine lists the Server, turns its services off and lists it again, Cloud plans the Volume moves from a new frame, admission admits or refuses each, and each Move's steps check its holder again (`holderOn`, and the Drain's pin in `holderSwapped`). A retry runs the compare again, so a change made during the dead attempt counts as before the retry's compare.
+- If a step does what the code cannot, fix the model and say so. The usual suspects are `store_gate`'s per-write shortcuts, `ApprovalBinding::edits` (which plans the editor can reach, and when), `server_changes` and `data_changes` (when the drained Server and the Volume read change), `Plan::digest` (which changes the code's digest binds), and the Store write being one atomic step: it runs under the Environment's lock, which the editor's write takes too. A Drain is not one step: Cloud compares, the Engine lists the Server, turns its services off and lists it again, Cloud plans the Volume moves from a new frame, admission admits or refuses each, and each Move's steps check its holder again (`holderOn`, and the Drain's pin in `holderSwapped`). A retry runs the compare again, so a change made during the dead attempt counts as before the retry's compare.
 - If every step matches, it is a finding. Report it with the story, scored per AGENTS.md. Keep the property: weakening it to go green hides the bug.
 
 ## The open paths
@@ -68,7 +67,7 @@ Each is scored per AGENTS.md, filed when a user can reach it, and left in the co
 
 | Issue | Test | What runs | F | S |
 |---|---|---|---|---|
-| #4555 | `a_cancel_s_yes_while_queued_stops_a_started_deployment` | A carried-digest case. `approve_cancel` binds the Deployment and the review version; Head's token counts only ended Deployments, so the runner's claim moves neither, and a carried yes to take a queued Deployment out of the queue stops it partway once it runs (`Plan::Started`). No end-to-end approval path is shown: an authorized caller's cancel skips the first ask, and a protected member's gets a refusal. | 1 | 4 |
+| #4555 | `a_cancel_s_yes_while_queued_stops_a_started_deployment` | A carried-digest case. `approve_cancel` binds the Deployment and the review version; Head's token counts only ended Deployments, so the runner's claim moves neither, and a carried yes to take a queued Deployment out of the queue stops it partway once it runs (`Plan::Started`). No end-to-end approval path is shown: a caller's cancel without a yes skips the ask. | 1 | 4 |
 | none | not modelled | A stop-first rollout of a Service with 2 replicas, live today. `last_in` lets the healthy copy go Out while the other crash-loops, counting it In from its rotation alone, so the Service has no serving copy until the rollout's new copy is healthy. The gap heals within the deploy, and no yes is weighed in it, so it sits outside this property. F×S = 6, under the fix bar. | 2 | 3 |
 
 A Drain retires no Global. Up to #4567 it retired a user Global's copy on the drained Server past `last_in`, which counts a crash-looping copy elsewhere In, and past `wait_unlisted`, which a restarted proxy passes, so it could remove the last copy that served (four rows here, #4556 among them). A Full caller can still make a user Global: the Machine API admits a resolved Global spec (`ployzd` `admission.rs`, `Scope::Full`), and Compose accepted `deploy.mode: global` up to v0.1.2-beta.41. So the Drain refuses any user Global on its Server, chosen by its scope or not, and touches no system Global (`DrainScope::includes` drops `ployz-system`). `last_in` still counts a copy In from its rotation alone, which the rollout row meets outside a Drain.
@@ -97,14 +96,14 @@ When a change alters a gate on purpose, change the model in the same PR:
 1. Update the matching arm of `store_gate`, `send_store`, `send_drain`, `run_drain` or `next_state`, citing the function it copies.
 2. A new guard gets a `Broken` flag that removes it and a test that breaks the property without it. A guard with no failing variant is untested.
 3. A new place a yes is weighed (a new Store write, a Cloud operation, a Machine route) becomes a `Write`, `Command` or `Route` with its edits, and joins `Command::ALL`.
-4. Before handing off, break a guard in the shipped model so it lets a carried yes through (for example make `move_asks`' shortcut `if !facts.protection.asks()`), watch `the_code_binds_every_yes_to_its_plan_and_moment` go red, and put it back. Dropping only `carried &&` makes a shortcut stricter, so it stays green. A `sometimes` that names a window (`ENGINE_REFUSES_UNCHOSEN`, `OFF_REFUSED`, `UNANSWERED_REFUSES`, `SWITCHED_MOVES`, `HOLDER_REFUSES`) must check the window of its own change (`Landed::before`, `off`, `silent`, `data_late`, `swapped`), or closing it stays green: remove the change from that window, including from the attempt before an Inngest retry, and watch it go red.
+4. Before handing off, break a guard in the shipped model so it lets a carried yes through (for example make the model's `Write::Move` shortcut return `Ok(())` unconditionally), watch `the_code_binds_every_yes_to_its_plan_and_moment` go red, and put it back. Dropping only `carried &&` makes a shortcut stricter, so it stays green. A `sometimes` that names a window (`ENGINE_REFUSES_UNCHOSEN`, `OFF_REFUSED`, `UNANSWERED_REFUSES`, `SWITCHED_MOVES`, `HOLDER_REFUSES`) must check the window of its own change (`Landed::before`, `off`, `silent`, `data_late`, `swapped`), or closing it stays green: remove the change from that window, including from the attempt before an Inngest retry, and watch it go red.
 5. Move the sync commit below forward only after rereading every covered function against the model.
 
 ## Bounds and blind spots
 
 Bounds: one request carrying one yes to `Plan::Asked`; one edit of the plan, at any step before the request ends (for a Drain, only before Cloud's last compare); for a Drain, one user Global lands on the drained Server until the Engine's second read, the Server stops answering Cloud once until Cloud's last compare and stops answering the Engine once until that second read, and none comes back; one change of the Drain's Volume read, and one swap of its holder for a Global after the move is planned; one revocation of the caller's key; one Inngest retry of a Drain's step before the Engine is asked. A plan is one of eight kinds (`Plan`), so digests are equal exactly when plans are, except where `forget_unbound` restores the old collision and for `Started`, which the code's digest doesn't bind. Admission is a free choice: the model holds no Server it reads. The Organization has an approver, so Cloud sends `required` or a yes, never `not_required`.
 
-Out of scope: the Drain dialog's forecast (above); a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown in a Protected Environment, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; a Project-wide removal; a cancel of a removal Deployment; Cloud's other planned operations (`cleanNamespace`, `setServer`'s ingress-off, unprotecting); a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and a Protected Environment toggled mid-request. Cover those with the Store suites in `core/crates/ployz-store/tests/` (`review.rs`, `protected.rs`, `removal.rs`, `deployment.rs`), the dashboard's Postgres tests, and `ployzd`'s `machine_api/authorization_tests.rs`.
+Out of scope: the Drain dialog's forecast (above); a late change that narrows a Drain; what a request carrying no yes may do, including a forgetting shutdown, which asks nothing by design; a dashboard confirm; a Deploy that waits at an approval link and the proposal decision behind it; a Project-wide removal; a cancel of a removal Deployment; Cloud's other planned operations (`cleanNamespace`, `setServer`'s ingress-off); a Container creation's signed version, which `AdmittedSpec::still_holds` checks under the exclusive turn; and an Environment's ask settings changed mid-request. Cover those with the Store suites in `core/crates/ployz-store/tests/` (`review.rs`, `asks.rs`, `removal.rs`, `deployment.rs`), the dashboard's Postgres tests, and `ployzd`'s `machine_api/authorization_tests.rs`.
 
 ## Paths that weigh a yes
 
@@ -114,7 +113,7 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 |---|---|---|
 | Server remove (`removeServer`, `operations.server.ts`) | no | Gated on `planRemove` at the request; the run deletes the Data Loss the request confirmed, not what a later read finds. `machine-removal.server.postgres.test.ts`, `machine-removal.inngest.test.ts`. |
 | Server forget (`forgetServer`) | no | Remove with no reset and no Data Loss. The same tests; `verify-member-removal` for how Members keep it out. |
-| Volume Runs (`runVolume`) | no | Gated once when the run interrupts a Protected Environment; each step after is a Machine's admission. `verify-volume-runs`. |
+| Volume Runs (`runVolume`) | no | Gated once when the run interrupts an Environment; each step after is a Machine's admission. `verify-volume-runs`. |
 | Service stop and restart (`actService`) | no | `interrupts` binds the Service, and the Server with `only`, never its copies. `claimServiceAct` reads the copies when its run claims, so a replica that appears after the gate is stopped or restarted too. That is the Service the ask named, so the yes covers it (F2, S1; not filed). `service-act.inngest.postgres.test.ts`. |
 | Bulk Server forget (`forgetServers`) | no | The Drain's compare-then-recheck shape: `forgetCluster` refuses when the Servers changed since `check`, inside one Cloud write. `forget-servers.server.postgres.test.ts`. |
 | Organization removal (`removeOrganization`) | no | Gated through `gateOperation`, then one Cloud teardown. `organization-removal.server.postgres.test.ts`. |
@@ -127,7 +126,7 @@ The model covers the Store writes, the Drain and the Machine routes above. These
 Reread these when a diff touches them:
 
 - `core/crates/ployz-store/src/trusted.rs`: `Approval`, `Approval::carried`.
-- `core/crates/ployz-store/src/review/approval.rs`: `bound`, `Gate::new`, `Gate::retrying`, `asks_cli_member`, `asks_retry`, `ask`, `approve`'s shortcut, `approve_shut_down`, `approve_cancel`, `approve_retry`'s two shortcuts, `move_asks`, `approve_move`.
+- `core/crates/ployz-store/src/review/approval.rs`: `bound`, `Gate::new`, `asks_retry`, `ask`, `approve`'s shortcut, `approve_shut_down`, `approve_cancel`, `approve_retry`'s shortcut, `move_asks`, `approve_move`.
 - `core/crates/ployz-store/src/review/publish.rs`: `publish`'s nothing-staged return.
 - `core/crates/ployz-store/src/removal/mod.rs`: `remove`'s call to `gate`, `gate`, `cancel`, `guard`.
 - `core/crates/ployz-store/src/removal/due.rs`: `shut_down`, `ask_taking_off`.

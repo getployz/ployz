@@ -19,7 +19,6 @@ use crate::id::{EnvironmentId, EnvironmentName, ProjectId, ProjectName, Revision
 use crate::storage::Tx;
 use crate::storage::json_text;
 use crate::storage::ranked::{self, Lock};
-use crate::trusted::Evidence;
 
 /// Which Environment a request addresses. An omitted Project means the
 /// Organization's only Project; an omitted Environment means the Project's
@@ -671,15 +670,6 @@ pub(crate) fn resolve(
     Ok((project.name, row.parse::<EnvironmentId>(0, "identity")?))
 }
 
-/// Whether Environment `id` is Protected.
-pub(crate) fn protected(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<bool, RpcError> {
-    let rows = tx.query(
-        "SELECT id FROM config_environment WHERE id = ?1 AND protected <> 0",
-        &[id.as_str().into()],
-    )?;
-    Ok(!rows.is_empty())
-}
-
 /// Load an Environment by its ID, without locking it.
 pub(crate) fn load_by_id(tx: &mut dyn Tx, id: &EnvironmentId) -> Result<Environment, RpcError> {
     let rows = tx.query(
@@ -786,12 +776,7 @@ pub(crate) fn save_working_from(
     trusted: &crate::Trusted,
 ) -> Result<(), RpcError> {
     validate_and_refresh_working_from(tx, environment, write, trusted)?;
-    write_working(
-        tx,
-        Evidence::Caller(trusted),
-        environment,
-        WorkingWrite::Validated(Checked(())),
-    )
+    write_working(tx, environment, WorkingWrite::Validated(Checked(())))
 }
 
 /// Proof that the Working State about to be written passed
@@ -804,24 +789,18 @@ pub(crate) enum WorkingWrite {
     Validated(Checked),
 }
 
-/// Write `environment` as `write` says, meeting the Protected Environment fence as
-/// `evidence` says.
+/// Write `environment` as `write` says.
 pub(crate) fn write_working(
     tx: &mut dyn Tx,
-    evidence: Evidence<'_>,
     environment: &mut Environment,
     write: WorkingWrite,
 ) -> Result<(), RpcError> {
     match write {
-        WorkingWrite::Validated(Checked(())) => persist_working(tx, evidence, environment),
+        WorkingWrite::Validated(Checked(())) => persist_working(tx, environment),
     }
 }
 
-fn persist_working(
-    tx: &mut dyn Tx,
-    evidence: Evidence<'_>,
-    environment: &mut Environment,
-) -> Result<(), RpcError> {
+fn persist_working(tx: &mut dyn Tx, environment: &mut Environment) -> Result<(), RpcError> {
     let rows = tx.query(
         "SELECT working, removed FROM config_environment WHERE id = ?1",
         &[environment.summary.id.as_str().into()],
@@ -831,14 +810,6 @@ fn persist_working(
     let mut removed: RemovedServices = row.json(1, "removed Services")?;
     // A write that skipped validation still never stores a value it owes.
     crate::variables::make_generated(&mut environment.working)?;
-    crate::storage::admit_protect(tx, evidence, |tx| {
-        crate::review::touches_source(
-            tx,
-            &environment.summary.id,
-            &before.services,
-            &environment.working.services,
-        )
-    })?;
     removed.adopt(&environment.removed);
     let stays = |lineage: &str| {
         environment
@@ -883,14 +854,9 @@ impl ValidatedWorking {
     pub(crate) fn environment(&self) -> &Environment {
         &self.environment
     }
-    pub(crate) fn persist(
-        mut self,
-        tx: &mut dyn Tx,
-        evidence: Evidence<'_>,
-    ) -> Result<EnvironmentSummary, RpcError> {
+    pub(crate) fn persist(mut self, tx: &mut dyn Tx) -> Result<EnvironmentSummary, RpcError> {
         write_working(
             tx,
-            evidence,
             &mut self.environment,
             WorkingWrite::Validated(Checked(())),
         )?;

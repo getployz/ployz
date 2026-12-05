@@ -157,14 +157,11 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
 }
 
 /// The terms of `rule` when it fits `plan` for `repository_id`: a preview rule of that
-/// repository whose Parent is the plan's start-from, in its Namespace, and that Parent can't
-/// be production. Servers can't tell production, so the Store refuses here what could be:
-/// a Project without a Protected Environment, which hasn't said which one production is,
-/// and a Parent that is Protected or a Branch.
+/// repository whose Parent is the plan's start-from, in its Namespace, and not a preview.
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,
-    (project, plan, repository_id): (&crate::id::ProjectId, &Stored, RepositoryId),
+    (plan, repository_id): (&Stored, RepositoryId),
     rule: &Signed<AutoDeployRule>,
 ) -> Result<AutoDeployRule, RpcError> {
     let refuse = |message: &str| Err(error::invalid(message, json!({})));
@@ -188,18 +185,6 @@ pub(super) fn fit(
         return refuse(
             "The preview rule's Parent isn't the Environment previews start from: sign it again",
         );
-    }
-    let protects = tx.query(
-        "SELECT id FROM config_environment WHERE project_id = ?1 AND protected <> 0",
-        &[project.as_str().into()],
-    )?;
-    if protects.is_empty() {
-        return refuse(
-            "Protect production first: previews need a Project that has a Protected Environment",
-        );
-    }
-    if scope::protected(tx, parent)? {
-        return refuse("Previews never start from a Protected Environment");
     }
     if crate::pr_environment::of(tx, parent)?.is_some() {
         return refuse("Previews never start from a preview");
@@ -596,7 +581,7 @@ fn open_one(
     let Some(preview) = plan.preview.as_ref() else {
         return Err(off());
     };
-    let terms = fit(tx, who, (project, plan, repository_id), &preview.rule)?;
+    let terms = fit(tx, who, (plan, repository_id), &preview.rule)?;
     if terms.ended {
         return Err(off());
     }

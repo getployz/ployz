@@ -173,27 +173,6 @@ pub(super) async fn config_store<T: DeserializeOwned>(
     stored(credential, reply.status, &reply.body)
 }
 
-/// Apply `command` carrying `approval`, the digest of what a person said yes to when
-/// Cloud asked them.
-///
-/// # Errors
-///
-/// As [`config_store`].
-pub(crate) async fn write_approved<C: Tell>(
-    credential: &Credential,
-    command: &C,
-    approval: Option<&str>,
-) -> Result<C::Written, StoreCallError> {
-    let carried = http::Carried {
-        key: None,
-        approval,
-    };
-    let reply =
-        config_exchange(credential, Operation::Write, &command.to_command(), carried).await?;
-    let written: Written = stored(credential, reply.status, &reply.body)?;
-    C::written(written).map_err(StoreCallError::Refused)
-}
-
 /// [`config_store`] on a route a Cloud may predate: `None` when this Cloud has no
 /// `operation` route, the 404 `PublicError` `NOT_FOUND` it answers an unknown path
 /// with. A Store's own `not_found` travels as `{"error": …}` and stays a refusal.

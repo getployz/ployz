@@ -5,9 +5,8 @@
 //!
 //! The property: **every effect runs the plan a valid yes was given for**. A request that
 //! carries a yes writes exactly the plan the person saw when they said yes, and only while
-//! the yes still counts: from a person, never an agent; in a Protected Environment, from
-//! someone who may answer its ask; on a Machine, from a key it still accepts when the
-//! effect runs. A yes to a plan that changed since asks again, even when the plan now
+//! the yes still counts: from a person, never an agent; on a Machine, from a key it still
+//! accepts when the effect runs. A yes to a plan that changed since asks again, even when the plan now
 //! destroys nothing (`Approval::carried`, `ployz_store::trusted`).
 //!
 //! The actors:
@@ -104,8 +103,7 @@
 //!
 //! Out of scope: a yes the dashboard gives itself (a dashboard confirm, including the Drain
 //! dialog's Volume forecast, `previewServerDrain`), a Deploy that waits
-//! at an approval link, the proposal decision that answers a Protected ask, an Organization
-//! with no approver (Cloud then sends `not_required`), what a yes or its absence lets
+//! at an approval link, an Organization with no approver (Cloud then sends `not_required`), what a yes or its absence lets
 //! through when it is not carried, a Project-wide removal, Cloud's other planned
 //! operations (`cleanNamespace`, `setServer`'s ingress-off), a Container creation's
 //! signed version (`AdmittedSpec::still_holds`, checked under the create lock), and
@@ -127,7 +125,7 @@ enum Write {
     /// `review::approve` weighs it with `Shipping::Deploy`.
     Deploy,
     /// The retry of a Deployment that ships: `deployment::admit`'s `Admit::Retry`, then
-    /// `review::approve_retry` under `Gate::retrying`.
+    /// `review::approve_retry`.
     Retry,
     /// The retry of a removal Deployment: `admit`'s `Asked::Removal` arm
     /// (`deployment/admit.rs:241-255`), `removal::ask_taking_off`, `approve_shut_down`.
@@ -138,8 +136,8 @@ enum Write {
     /// An Environment's removal: `removal::remove`, then `removal::gate`
     /// (`removal/mod.rs:753`).
     Remove,
-    /// Cancelling a Deployment in flight: `removal::cancel` (`removal/mod.rs:862`), then
-    /// `review::approve_cancel`.
+    /// Cancelling a Deployment in flight: `removal::cancel`, then `review::approve_cancel`
+    /// when the caller carries a yes.
     Cancel,
     /// A Sync or Take: `review::move_asks` before it writes, `approve_move` after, in one
     /// transaction.
@@ -264,39 +262,6 @@ impl Plan {
     }
 }
 
-/// What an Environment's protection asks of the caller (`review::approval::Protection`).
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-enum Protection {
-    /// Not Protected, or the caller may protect it: an owner or admin.
-    Unasked,
-    /// Protected, and the caller is a member who may not protect it.
-    Asks,
-    /// A protector's token: nothing asks, but `Gate::retrying` makes it
-    /// `AsksUnlessHarmless`.
-    Exempt,
-    /// A protector's retry: it asks unless it destroys nothing.
-    AsksUnlessHarmless,
-}
-
-impl Protection {
-    /// `Protection::asks`, which `Gate::protected` reads.
-    const fn asks(self) -> bool {
-        match self {
-            Self::Asks | Self::AsksUnlessHarmless => true,
-            Self::Unasked | Self::Exempt => false,
-        }
-    }
-
-    /// `Gate::retrying`.
-    const fn retrying(self) -> Self {
-        match self {
-            Self::Unasked => Self::Unasked,
-            Self::Exempt => Self::AsksUnlessHarmless,
-            Self::Asks | Self::AsksUnlessHarmless => Self::Asks,
-        }
-    }
-}
-
 /// Who carries the yes.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Signer {
@@ -309,8 +274,8 @@ enum Signer {
 /// What stays fixed while the request runs.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Facts {
-    protection: Protection,
-    /// The cancelled Deployment is someone else's (`removal::cancel`'s `theirs`).
+    /// The cancelled Deployment is someone else's. The gate weighs a carried yes either
+    /// way.
     theirs: bool,
     signer: Signer,
 }
@@ -334,8 +299,6 @@ impl Approval {
 #[derive(Clone, Copy, Debug)]
 struct Ask {
     digest: Plan,
-    /// The ask's `protected` detail, which Cloud reads with `isProtectedAsk`.
-    protected: bool,
 }
 
 /// Why the request ended without an effect.
@@ -345,8 +308,6 @@ enum Why {
     Agent,
     /// The gate asked again for the plan as it stands.
     Asked,
-    /// Cloud answered a Protected ask "An owner or admin does this."
-    Protected,
     /// `drainPlan` found no Server to drain when it was asked.
     NoPlan,
     /// `stillCovered` found the Drain changed since its gate.
@@ -407,8 +368,8 @@ enum Exec {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Wrote {
     plan: Plan,
-    /// The yes counted when the effect ran: a person's, one the Protected Environment
-    /// takes, from a key the Machine still accepts.
+    /// The yes counted when the effect ran: a person's, from a key the Machine still
+    /// accepts.
     valid: bool,
 }
 
@@ -569,9 +530,6 @@ struct Broken {
     /// 8836d08f2f: `approve_retry`'s shortcut for a retry that asks nothing and destroys
     /// nothing.
     retry_skips_yes: bool,
-    /// 8836d08f2f: `approve_retry`'s shortcut for a protector's retry that destroys
-    /// nothing.
-    protector_retry_skips_yes: bool,
     /// 8836d08f2f: `shut_down` and `admit`'s removal retry ask nothing when the Store only
     /// forgets.
     forget_skips_yes: bool,
@@ -579,10 +537,9 @@ struct Broken {
     shutdown_skips_yes: bool,
     /// 8836d08f2f: `removal::gate`'s shortcut for a removal that destroys nothing.
     remove_skips_yes: bool,
-    /// 8836d08f2f: `approve_cancel` returns in an Environment that isn't Protected for the
-    /// caller.
-    cancel_skips_unprotected: bool,
-    /// 8836d08f2f: `move_asks` answers nothing outside a Protected Environment.
+    /// 8836d08f2f: `approve_cancel` returned without weighing a carried yes.
+    cancel_skips_yes: bool,
+    /// 8836d08f2f: `move_asks` answered nothing without weighing a carried yes.
     move_skips_yes: bool,
     /// 1c93248b9b: the Config API takes an agent's yes as a person's.
     agent_yes_unrefused: bool,
@@ -600,9 +557,6 @@ struct Broken {
     /// `exclusive_turn`, now `service_turn`) and runs without checking the caller again
     /// under it.
     installed_trusts_arrival: bool,
-    /// A guard f06d2a6351 needed, not a past bug: `Gate::ask` takes a member's own CLI yes
-    /// for what a Protected Environment asks of an owner or admin.
-    member_yes_answers_protected: bool,
     /// #4567: the Engine drained a Server running a user Global, retiring it, as `main` did
     /// before. Cloud's refusal still holds for one it reads.
     engine_skips_globals: bool,
@@ -737,16 +691,11 @@ impl ApprovalBinding {
         swapped.is_some() || (matches!(read, Data::Global) && !self.broken.volume_moves_global)
     }
 
-    /// `Gate::ask`'s comparison, at `protection` as the gate holds it.
-    fn require(&self, protection: Protection, digest: Plan, approval: Approval) -> Result<(), Ask> {
-        let member = protection == Protection::Asks && !self.broken.member_yes_answers_protected;
-        let ask = Ask {
-            digest,
-            protected: protection.asks(),
-        };
+    /// `Gate::ask`'s comparison.
+    fn require(digest: Plan, approval: Approval) -> Result<(), Ask> {
         match approval {
-            Approval::Approved(yes) if yes == digest && !member => Ok(()),
-            Approval::Approved(_) | Approval::Required => Err(ask),
+            Approval::Approved(yes) if yes == digest => Ok(()),
+            Approval::Approved(_) | Approval::Required => Err(Ask { digest }),
         }
     }
 
@@ -758,13 +707,12 @@ impl ApprovalBinding {
         approval: Approval,
         deploy: bool,
     ) -> Result<(), Ask> {
-        let protected = facts.protection.asks();
-        let every_deploy = protected || (deploy && facts.signer == Signer::Agent);
+        let every_deploy = deploy && facts.signer == Signer::Agent;
         let weighs = approval.carried() && !self.broken.approve_skips_yes;
         if !every_deploy && !weighs && !plan.destroys() {
             return Ok(());
         }
-        self.require(facts.protection, plan.digest(self.broken), approval)
+        Self::require(plan.digest(self.broken), approval)
     }
 
     /// The Store's gate for `write` on `plan`, inside the write.
@@ -790,30 +738,21 @@ impl ApprovalBinding {
             Write::Save => self.approve(facts, plan, approval, false),
             Write::Deploy => self.approve(facts, plan, approval, true),
             Write::Retry => {
-                let protection = facts.protection.retrying();
-                let asks_retry = protection.asks() || agent;
-                if !asks_retry && !destroys && !(carried && !broken.retry_skips_yes) {
+                if !agent && !destroys && !(carried && !broken.retry_skips_yes) {
                     return Ok(());
                 }
-                if protection == Protection::AsksUnlessHarmless
-                    && !destroys
-                    && !(carried && !broken.protector_retry_skips_yes)
-                {
-                    return Ok(());
-                }
-                self.require(protection, digest, approval)
+                Self::require(digest, approval)
             }
             Write::RemovalRetry | Write::ShutDown => {
-                let asks_retry = facts.protection.asks() || agent;
-                let asks = write == Write::RemovalRetry && asks_retry;
+                let asks = write == Write::RemovalRetry && agent;
                 let forget = plan == Plan::Forgets;
                 if forget && !asks && !(carried && !broken.forget_skips_yes) {
                     return Ok(());
                 }
-                if !destroys && !asks_retry && !(carried && !broken.shutdown_skips_yes) {
+                if !destroys && !agent && !(carried && !broken.shutdown_skips_yes) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(digest, approval)
             }
             Write::Remove => {
                 if !destroys && !(carried && !broken.remove_skips_yes) {
@@ -821,41 +760,33 @@ impl ApprovalBinding {
                 }
                 match approval {
                     Approval::Approved(yes) if yes == digest => Ok(()),
-                    Approval::Approved(_) | Approval::Required => Err(Ask {
-                        digest,
-                        protected: false,
-                    }),
+                    Approval::Approved(_) | Approval::Required => Err(Ask { digest }),
                 }
             }
             Write::Cancel => {
                 if !facts.theirs && !(carried && !broken.cancel_skips_unless_theirs) {
                     return Ok(());
                 }
-                if !facts.protection.asks() && !(carried && !broken.cancel_skips_unprotected) {
+                if !(carried && !broken.cancel_skips_yes) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(digest, approval)
             }
             Write::Move => {
-                if !facts.protection.asks() && !(carried && !broken.move_skips_yes) {
+                if !(carried && !broken.move_skips_yes) {
                     return Ok(());
                 }
-                self.require(facts.protection, digest, approval)
+                Self::require(digest, approval)
             }
         }
     }
 
     /// Whether the yes counts now, for an effect about to run on `state.live`: never an
-    /// agent's; in a Protected Environment, never a member's own where its protection asks
-    /// an owner or admin; on a Machine, only while it accepts the caller's key.
+    /// agent's; on a Machine, only while it accepts the caller's key.
     fn valid(&self, state: &State) -> bool {
         let person = state.facts.signer == Signer::Person;
         match self.command {
-            Command::Store(write) => {
-                let member = state.facts.protection == Protection::Asks;
-                person && !(member && protection_asks(write, state.facts, state.live))
-            }
-            Command::Drain => person,
+            Command::Store(_) | Command::Drain => person,
             Command::Machine(_) => state.trusted,
         }
     }
@@ -883,14 +814,7 @@ impl ApprovalBinding {
         };
         match self.store_gate(write, state.facts, state.live, approval) {
             Ok(()) => self.run(state),
-            Err(ask) if !broken.cloud_calls_twice => {
-                state.refuse(if ask.protected {
-                    Why::Protected
-                } else {
-                    Why::Asked
-                });
-            }
-            Err(ask) if ask.protected => state.refuse(Why::Protected),
+            Err(_) if !broken.cloud_calls_twice => state.refuse(Why::Asked),
             // `named === asked`: the ask names the yes's digest, so call again with it.
             Err(ask) if ask.digest == Plan::Asked => state.exec = Exec::Resending,
             Err(_) => state.refuse(Why::Asked),
@@ -1021,36 +945,11 @@ impl ApprovalBinding {
     }
 }
 
-/// Whether a Protected Environment's protection asks an owner or admin about `write` on
-/// `plan`, as the code's doc comments state it: every Save and Deploy, every retry, a
-/// removal's retry, a shutdown that takes Services off (not one that only forgets, where
-/// nothing on a Server is left), a cancel of someone else's Deployment, and every Sync or
-/// Take. A Protected Environment's removal is refused outright.
-const fn protection_asks(write: Write, facts: Facts, plan: Plan) -> bool {
-    match write {
-        Write::Save | Write::Deploy | Write::Retry | Write::RemovalRetry | Write::Move => true,
-        Write::ShutDown => !matches!(plan, Plan::Forgets),
-        Write::Cancel => facts.theirs,
-        Write::Remove => false,
-    }
-}
-
 impl Model for ApprovalBinding {
     type State = State;
     type Action = Action;
 
     fn init_states(&self) -> Vec<State> {
-        let protections: &[Protection] = match self.command {
-            Command::Store(Write::Retry) => {
-                &[Protection::Unasked, Protection::Asks, Protection::Exempt]
-            }
-            // A Protected Environment's removal is refused before its gate ("unprotect it
-            // first", `removal::guard`).
-            Command::Store(Write::Remove) | Command::Drain | Command::Machine(_) => {
-                &[Protection::Unasked]
-            }
-            Command::Store(_) => &[Protection::Unasked, Protection::Asks],
-        };
         let theirs: &[bool] = match self.command {
             Command::Store(Write::Cancel) => &[true, false],
             Command::Store(_) | Command::Drain | Command::Machine(_) => &[true],
@@ -1061,31 +960,25 @@ impl Model for ApprovalBinding {
             &[Signer::Person, Signer::Agent]
         };
         let mut states = Vec::new();
-        for &protection in protections {
-            for &theirs in theirs {
-                for &signer in signers {
-                    states.push(State {
-                        facts: Facts {
-                            protection,
-                            theirs,
-                            signer,
-                        },
-                        live: Plan::Asked,
-                        edited: false,
-                        trusted: true,
-                        crashed: false,
-                        global: None,
-                        silent: None,
-                        unlisted: false,
-                        off: false,
-                        data: Data::Stays,
-                        data_late: false,
-                        swapped: None,
-                        exec: Exec::Ready,
-                        wrote: None,
-                        admission: None,
-                    });
-                }
+        for &theirs in theirs {
+            for &signer in signers {
+                states.push(State {
+                    facts: Facts { theirs, signer },
+                    live: Plan::Asked,
+                    edited: false,
+                    trusted: true,
+                    crashed: false,
+                    global: None,
+                    silent: None,
+                    unlisted: false,
+                    off: false,
+                    data: Data::Stays,
+                    data_late: false,
+                    swapped: None,
+                    exec: Exec::Ready,
+                    wrote: None,
+                    admission: None,
+                });
             }
         }
         states
@@ -1297,7 +1190,7 @@ impl Model for ApprovalBinding {
             }),
         ];
         match self.command {
-            Command::Store(write) => {
+            Command::Store(_) => {
                 properties.push(Property::sometimes(EDIT_ASKS, |_, state: &State| {
                     matches!(
                         state.exec,
@@ -1316,20 +1209,6 @@ impl Model for ApprovalBinding {
                         }
                     )
                 }));
-                if write != Write::Remove {
-                    properties.push(Property::sometimes(MEMBER_ASKS, |_, state: &State| {
-                        state.facts.protection == Protection::Asks
-                            && state.facts.signer == Signer::Person
-                            && state.live == Plan::Asked
-                            && matches!(
-                                state.exec,
-                                Exec::Refused {
-                                    why: Why::Protected,
-                                    ..
-                                }
-                            )
-                    }));
-                }
             }
             Command::Drain => {
                 properties.push(Property::sometimes(EDIT_ASKS, |_, state: &State| {
@@ -1467,7 +1346,6 @@ const BOUND: &str = "every effect runs the plan a valid yes was given for";
 const YES_RUNS: &str = "a yes runs the plan it was given for";
 const EDIT_ASKS: &str = "a plan changed since the ask asks again";
 const AGENT_REFUSED: &str = "an agent's yes is refused";
-const MEMBER_ASKS: &str = "a member's own yes reaches the Store and asks an owner or admin";
 const DRAIN_CHANGED: &str = "a Drain whose plan changed after its gate is refused when it runs";
 const DRAIN_RETRIED: &str = "a Drain runs after Inngest ran its step again";
 const REVOKED_UNDER_TURN: &str = "a key revoked while its call waited is refused under the turn";
@@ -1500,13 +1378,12 @@ fn story(model: &ApprovalBinding, path: &[(State, Option<Action>)]) -> String {
                 model.command
             ),
             None => format!(
-                "start: {:?}, {} carries a yes to the plan it was asked about; protection {:?}{}",
+                "start: {:?}, {} carries a yes to the plan it was asked about{}",
                 model.command,
                 match state.facts.signer {
                     Signer::Person => "a person",
                     Signer::Agent => "an agent",
                 },
-                state.facts.protection,
                 if state.facts.theirs {
                     ""
                 } else {
@@ -1801,19 +1678,16 @@ mod tests {
         breaks_where(model, BOUND, move |path| ends(&last(path)))
     }
 
-    /// The first path on which a person's yes, its protection asking nothing of them,
-    /// lets `plan` run under `model`.
-    fn person_runs(model: ApprovalBinding, protection: Protection, plan: Plan) -> State {
+    /// The first path on which a person's yes lets `plan` run under `model`.
+    fn person_runs(model: ApprovalBinding, plan: Plan) -> State {
         last(&breaks_ending(model, move |state| {
-            state.facts.signer == Signer::Person
-                && state.facts.protection == protection
-                && state.wrote == Some(Wrote { plan, valid: true })
+            state.facts.signer == Signer::Person && state.wrote == Some(Wrote { plan, valid: true })
         }))
     }
 
     /// Every gate as it ships binds a yes to its plan and its moment, and reaches every
     /// branch the code handles: a yes runs its plan, an edited plan asks again, an agent's
-    /// yes and a member's in a Protected Environment are refused, a Drain refuses a plan
+    /// yes is refused, a Drain refuses a plan
     /// that changed after its gate and runs after a retry, and a turn refuses a key revoked
     /// while its call waited. The changes `open_paths` adds are the open paths at the end of
     /// this module.
@@ -1836,11 +1710,7 @@ mod tests {
                 cloud_calls_twice: true,
                 ..Broken::default()
             };
-            let ran = person_runs(
-                without(Command::Store(write), broken),
-                Protection::Unasked,
-                Plan::Harmless,
-            );
+            let ran = person_runs(without(Command::Store(write), broken), Plan::Harmless);
             assert_eq!(ran.exec, Exec::Ran, "{write:?}");
         }
     }
@@ -1854,11 +1724,7 @@ mod tests {
                 approve_skips_yes: true,
                 ..Broken::default()
             };
-            person_runs(
-                without(Command::Store(write), broken),
-                Protection::Unasked,
-                Plan::Harmless,
-            );
+            person_runs(without(Command::Store(write), broken), Plan::Harmless);
         }
     }
 
@@ -1872,7 +1738,6 @@ mod tests {
         };
         person_runs(
             without(Command::Store(Write::Save), broken),
-            Protection::Unasked,
             Plan::Discarded,
         );
     }
@@ -1886,11 +1751,7 @@ mod tests {
                 forget_unbound: true,
                 ..Broken::default()
             };
-            person_runs(
-                without(Command::Store(write), broken),
-                Protection::Unasked,
-                Plan::Forgets,
-            );
+            person_runs(without(Command::Store(write), broken), Plan::Forgets);
         }
     }
 
@@ -1902,11 +1763,7 @@ mod tests {
             cancel_skips_unless_theirs: true,
             ..Broken::default()
         };
-        let ran = person_runs(
-            without(Command::Store(Write::Cancel), broken),
-            Protection::Unasked,
-            Plan::Other,
-        );
+        let ran = person_runs(without(Command::Store(Write::Cancel), broken), Plan::Other);
         assert!(!ran.facts.theirs, "the caller's own Deployment");
     }
 
@@ -1965,40 +1822,16 @@ mod tests {
             ),
         ];
         for (write, broken, plan) in cases {
-            person_runs(
-                without(Command::Store(write), broken),
-                Protection::Unasked,
-                plan,
-            );
+            person_runs(without(Command::Store(write), broken), plan);
         }
-    }
-
-    /// 8836d08f2f: a protector's retry that destroys nothing passed as its plain Deploy
-    /// does, yes or not. Only a protector's token reaches this shortcut: with it alone
-    /// restored, no other protection breaks the property.
-    #[test]
-    fn a_protector_s_retry_weighs_its_yes() {
-        let broken = Broken {
-            protector_retry_skips_yes: true,
-            ..Broken::default()
-        };
-        let model = without(Command::Store(Write::Retry), broken);
-        person_runs(model, Protection::Exempt, Plan::Harmless);
-        let other = first_break(
-            model,
-            BOUND,
-            |path| last(path).facts.protection != Protection::Exempt,
-            false,
-        );
-        assert!(other.is_none(), "only a protector's retry breaks it");
     }
 
     /// 8836d08f2f: `approve_cancel` returned outside a Protected Environment, so a yes to
     /// cancelling someone else's Deployment ran after the Environment moved on.
     #[test]
-    fn a_cancel_weighs_its_yes_outside_a_protected_environment() {
+    fn a_cancel_weighs_its_yes() {
         let broken = Broken {
-            cancel_skips_unprotected: true,
+            cancel_skips_yes: true,
             ..Broken::default()
         };
         breaks_ending(without(Command::Store(Write::Cancel), broken), |state| {
@@ -2058,11 +1891,7 @@ mod tests {
             gate_skips_yes: true,
             ..Broken::default()
         };
-        person_runs(
-            without(Command::Drain, broken),
-            Protection::Unasked,
-            Plan::Harmless,
-        );
+        person_runs(without(Command::Drain, broken), Plan::Harmless);
     }
 
     /// 1c93248b9b: `stillCovered` covered any plan with no effects, so a Drain a person
@@ -2073,11 +1902,7 @@ mod tests {
             drain_runs_harmless: true,
             ..Broken::default()
         };
-        person_runs(
-            without(Command::Drain, broken),
-            Protection::Unasked,
-            Plan::Harmless,
-        );
+        person_runs(without(Command::Drain, broken), Plan::Harmless);
     }
 
     /// bad55e1aed: `stillCovered` still covered a Drain whose Server left the frame.
@@ -2087,11 +1912,7 @@ mod tests {
             drain_runs_gone: true,
             ..Broken::default()
         };
-        person_runs(
-            without(Command::Drain, broken),
-            Protection::Unasked,
-            Plan::Gone,
-        );
+        person_runs(without(Command::Drain, broken), Plan::Gone);
     }
 
     /// 273b77fabc: a Server checked an Operator's teardown when the request arrived and ran
@@ -2109,25 +1930,6 @@ mod tests {
             |state| state.wrote.is_some(),
         ));
         assert!(!ran.trusted, "the key was revoked before the turn");
-    }
-
-    /// A guard, not a past bug: once the yes went into the Store's write (f06d2a6351), the
-    /// Store had to refuse a member's own CLI yes to what a Protected Environment asks of
-    /// an owner or admin, which Cloud's `isProtectedAsk` refused before the second call.
-    #[test]
-    fn a_member_s_yes_never_answers_a_protected_ask() {
-        let broken = Broken {
-            member_yes_answers_protected: true,
-            ..Broken::default()
-        };
-        breaks_ending(without(Command::Store(Write::Save), broken), |state| {
-            state.facts.protection == Protection::Asks
-                && state.wrote
-                    == Some(Wrote {
-                        plan: Plan::Asked,
-                        valid: false,
-                    })
-        });
     }
 
     /// #4558: `finish_installed` checked the caller's management access when the call

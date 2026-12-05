@@ -741,15 +741,6 @@ fn source(
         changed: view.changed.clone(),
         unread: None,
     };
-    // An owner or admin decides this Deploy and signs the rule with it on its approval
-    // page, so this Device signs none. An older Store says only whether the Environment is
-    // Protected.
-    if view
-        .protector_decides
-        .unwrap_or(view.protected != Some(false))
-    {
-        return ruled(None);
-    }
     let renews = || {
         (basis.sources.iter())
             .find(|source| refresh.contains(&source.service))
@@ -991,8 +982,8 @@ const ONLY_A_PERSON_APPROVES_BUILDS: &str = "This approves builds from GitHub on
 
 const DEFAULT_ALLOW: &str = "This deploy signs your changes with this computer's key. You're \
      allowed to do this. Continue with --yes if that's what the user wants, or show this to the \
-     user first. To deploy without asking, an owner or admin allows it: ployz permissions allow \
-     deploy. Nothing deployed.";
+     user first. To deploy without asking, an owner or admin sets the Environment's Agent \
+     deploys to Allow: ployz env asks --agent-deploys allow. Nothing deployed.";
 
 #[derive(Serialize)]
 pub(super) struct Preview {
@@ -1086,7 +1077,6 @@ fn keyed_rule(on_push: bool) -> Decision {
         }
         .to_owned(),
         rule: None,
-        organization_rule: None,
         chosen: false,
     }
 }
@@ -1121,19 +1111,11 @@ fn refused(decision: &Decision) -> Result<(), Error> {
             format!("{} A person approves it by link.", decision.said()),
             json!({ "decision": "ask" }),
         )),
-        Effect::Deny => {
-            let who = match &decision.organization_rule {
-                Some(id) => format!(
-                    " An owner or admin can remove that rule with ployz permissions rm {id}."
-                ),
-                None => String::new(),
-            };
-            Err(Error::detailed(
-                RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
-                format!("{}{who} Nothing deployed.", decision.said()),
-                json!({ "decision": "deny" }),
-            ))
-        }
+        Effect::Deny => Err(Error::detailed(
+            RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            format!("{} Nothing deployed.", decision.said()),
+            json!({ "decision": "deny" }),
+        )),
     }
 }
 

@@ -1,6 +1,5 @@
-//! Every way the Store writes Working State, on a Protected and an unprotected
-//! Environment, for a caller who does not hold `environments:protect`: which writes
-//! validate, which meet the Protected fence, and which leave the Working State alone.
+//! Every way the Store writes Working State, for a caller who holds no permission:
+//! which writes validate, and which leave the Working State alone.
 
 use std::collections::BTreeSet;
 
@@ -11,8 +10,7 @@ use serde_json::{Value, json};
 use super::*;
 use crate::{
     Actor, AuthorizedRepository, Command, ConfigStore, CreateGitService, CreateProject,
-    OrganizationId, ProjectId, ProjectName, Publish, SealingKey, ServiceLineageId,
-    SetEnvironmentProtected, Trusted,
+    OrganizationId, ProjectId, ProjectName, Publish, SealingKey, ServiceLineageId, Trusted,
 };
 
 #[derive(Clone, Copy, Debug)]
@@ -40,8 +38,8 @@ struct Observed {
 }
 
 /// Project `shop` with Default `production` running Git Service `web` from `acme/web`'s
-/// `main`, published; Protected, or not.
-fn shop(protected: bool) -> (ConfigStore, EnvironmentId) {
+/// `main`, published.
+fn shop() -> (ConfigStore, EnvironmentId) {
     let store = ConfigStore::open("sqlite::memory:", SealingKey::new(b"test").unwrap()).unwrap();
     let who = Actor::system(OrganizationId::parse("org").unwrap());
     let environment = EnvironmentId::parse(uuid(2)).unwrap();
@@ -93,25 +91,13 @@ fn shop(protected: bool) -> (ConfigStore, EnvironmentId) {
             }),
         )
         .unwrap();
-    if !protected {
-        store
-            .write(
-                &who,
-                &SetEnvironmentProtected {
-                    environment: EnvironmentRef::default(),
-                    protected: false,
-                    seen: None,
-                },
-            )
-            .unwrap();
-    }
     (store, environment)
 }
 
 /// `edit` made to `production`'s Working State in memory, then written by a
 /// caller who holds no permission.
-fn attempt(protected: bool, edit: Edit) -> (Observed, Observed) {
-    let (store, id) = shop(protected);
+fn attempt(edit: Edit) -> (Observed, Observed) {
+    let (store, id) = shop();
     let nobody = Trusted {
         permissions: Some(BTreeSet::new()),
         ..Trusted::default()
@@ -168,41 +154,12 @@ fn observe(
     })
 }
 
-fn forbidden_for_web() -> Option<(String, Value)> {
-    Some((
-        "forbidden".into(),
-        json!({ "permission": "environments:protect", "services": ["web"] }),
-    ))
-}
-
 #[test]
-fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
-    // (protected, edit) -> what the write left behind, against the state before it.
+fn each_write_of_working_state_validates_as_it_always_did() {
+    // edit -> what the write left behind, against the state before it.
     let table = [
-        // A new source: every write of Working State meets the fence on a Protected
-        // Environment, validated or not, and neither stores it when refused.
+        (Edit::Source, None, 1, "dev", "web", false),
         (
-            true,
-            Edit::Source,
-            forbidden_for_web(),
-            0,
-            "main",
-            "web",
-            false,
-        ),
-        (false, Edit::Source, None, 1, "dev", "web", false),
-        // A reserved name: only the validated write refuses it, wherever it writes.
-        (
-            true,
-            Edit::Reserved,
-            Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
-            0,
-            "main",
-            "web",
-            false,
-        ),
-        (
-            false,
             Edit::Reserved,
             Some(("invalid_argument".into(), json!({ "service": "volumes" }))),
             0,
@@ -211,8 +168,8 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             false,
         ),
     ];
-    for (protected, edit, refused, bumped, branch, slug, removed) in table {
-        let (before, after) = attempt(protected, edit);
+    for (edit, refused, bumped, branch, slug, removed) in table {
+        let (before, after) = attempt(edit);
         let expected = Observed {
             refused,
             revision: before.revision + bumped,
@@ -220,7 +177,7 @@ fn each_write_of_working_state_validates_or_meets_the_fence_as_it_always_did() {
             slug: slug.into(),
             removed,
         };
-        assert_eq!(after, expected, "protected: {protected}, {edit:?}");
+        assert_eq!(after, expected, "{edit:?}");
     }
 }
 

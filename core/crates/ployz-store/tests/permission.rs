@@ -287,7 +287,7 @@ fn deploying_a_staged_destroy_needs_changes_destroy() {
     assert_eq!(
         refused.message,
         "Needs changes:destroy: this deploy would remove Service web. \
-         Have an owner or admin deploy it."
+         Have a member, owner or admin deploy it."
     );
     assert_eq!(refused.details, json!({ "permission": "changes:destroy" }));
     assert_eq!(revision(&store, &who), before);
@@ -295,11 +295,7 @@ fn deploying_a_staged_destroy_needs_changes_destroy() {
         .write_trusted(
             &who,
             &deploy_production(2),
-            &holding(&[
-                Permission::ChangesDeploy,
-                Permission::ChangesDestroy,
-                Permission::EnvironmentsProtect,
-            ]),
+            &holding(&[Permission::ChangesDeploy, Permission::ChangesDestroy]),
         )
         .unwrap();
 }
@@ -634,7 +630,7 @@ fn a_token_for_one_environment_writes_no_other_through_any_command() {
             { "command": "create_service", "id": "00000000-0000-4000-8000-000000000013", "name": "worker", "image": "nginx:1" },
         ] })),
         at(json!({ "command": "publish", "id": "00000000-0000-4000-8000-000000000014" })),
-        at(json!({ "command": "set_environment_protected", "protected": true })),
+        at(json!({ "command": "set_environment_asks", "agent_deploys": "allow" })),
         json!({ "command": "create_environment", "id": QA, "name": "qa" }),
     ];
     for command in writes {

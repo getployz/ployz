@@ -568,26 +568,6 @@ impl<'m> Store<'m> {
             .map_err(|error| self.fail(error))
     }
 
-    /// Apply `command`, which Cloud may ask the person about first: they say yes at the
-    /// prompt or with `--yes`, and it goes again carrying their yes. The in-process
-    /// Store asks nobody, so `ask` asks here first.
-    pub(crate) fn write_answered<C: Tell>(
-        &self,
-        command: &C,
-        ask: impl FnOnce() -> Result<(), crate::failure::Failure>,
-    ) -> Result<C::Written, Error> {
-        let Backend::Cloud(runtime, credential) = &self.backend else {
-            ask()?;
-            return self.write(command);
-        };
-        crate::yes::answered(self.matches, &self.again(), |approval| {
-            runtime.block_on(cloud::account::write_approved(
-                credential, command, approval,
-            ))
-        })
-        .map_err(|error| self.fail(error))
-    }
-
     pub(crate) const fn backend(&self) -> &Backend {
         &self.backend
     }

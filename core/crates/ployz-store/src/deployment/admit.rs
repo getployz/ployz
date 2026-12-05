@@ -362,15 +362,8 @@ fn retry_review<'a>(
 ) -> Result<Asked<'a>, RpcError> {
     let summary = deployment::owned(tx, who, source)?.summary;
     let id = summary.environment_id;
-    // Protection is read under the lock a Protect takes, so one that commits first
-    // is the one this retry asks under.
     scope::lock_all(tx, [id.clone()])?;
-    let gate = review::Gate::new(tx, &id, trusted)?;
-    let gate = if summary.remove {
-        gate
-    } else {
-        gate.retrying()
-    };
+    let gate = review::Gate::new(trusted);
     // Where Cloud requires approval, a retry that takes something off asks too.
     if !summary.remove && !gate.asks_retry() && trusted.approval == Approval::NotRequired {
         return Ok(Asked::Nothing);

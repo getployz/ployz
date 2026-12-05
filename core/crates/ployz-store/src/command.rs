@@ -495,11 +495,12 @@ commands! {
         needs ProjectEdit
         agent none "No tool sets the default Environment."
         => crate::teardown::set_default(tx, who, c);
-    /// Protect a Project's own Environment from removal, or unprotect it.
-    SetEnvironmentProtected(crate::SetEnvironmentProtected) -> Protected(crate::ProtectedView)
-        needs EnvironmentsProtect
-        agent [environment_protect]
-        => crate::teardown::set_protected(tx, who, c);
+    /// Change whether an agent's deploys into an Environment, and its deploys that
+    /// destroy something, ask a person first.
+    SetEnvironmentAsks(crate::SetEnvironmentAsks) -> EnvironmentAsks(crate::EnvironmentAsksView)
+        needs EnvironmentsApprovals
+        agent none "Only a person changes what asks first."
+        => crate::teardown::set_asks(tx, who, c);
     /// Remove an Environment or a Project: off the Servers, then out of the Store.
     Remove(crate::Remove) -> Removal(crate::Removal)
         needs EnvironmentDelete
@@ -734,8 +735,9 @@ written! {
     Synced(crate::Synced),
     /// The Default Environment changed: the Project's Environments after it.
     DefaultEnvironment(crate::EnvironmentsView),
-    /// An Environment was protected or unprotected: which, and the Project's Environments after it.
-    Protected(crate::ProtectedView),
+    /// An Environment's settings for agents changed: which, and the Project's Environments
+    /// after it.
+    EnvironmentAsks(crate::EnvironmentAsksView),
     /// Where a removal stands.
     Removal(crate::Removal),
     RemovalCancelled(crate::RemovalCancelled),
@@ -757,8 +759,8 @@ impl Written {
 pub(crate) enum Touched<'a> {
     /// Its config: Working State, Saved State or a Deployment.
     Config(&'a crate::EnvironmentId),
-    /// Whether it is protected, which is no config.
-    Protection(&'a crate::EnvironmentId),
+    /// Its settings for agents, which are no config.
+    Asks(&'a crate::EnvironmentId),
 }
 
 /// A command's answer, naming every Environment the command touched. A token
@@ -773,7 +775,7 @@ pub(crate) trait Answer {
             .into_iter()
             .find_map(|touched| match touched {
                 Touched::Config(id) => Some(id),
-                Touched::Protection(_) => None,
+                Touched::Asks(_) => None,
             })
     }
 }
@@ -821,7 +823,7 @@ touched! {
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
-    crate::ProtectedView => |it| [Touched::Protection(&it.environment)];
+    crate::EnvironmentAsksView => |it| [Touched::Asks(&it.environment)];
 }
 
 impl Answer for Batched {

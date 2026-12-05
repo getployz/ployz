@@ -128,7 +128,7 @@ const TRUSTED = {
   permissions: [
     "org:read", "org:settings", "org:billing", "org:delete", "members:read", "members:manage", "tokens:create", "tokens:manage",
     "agents:manage", "github:connect", "approvals:answer", "audit:read", "project:read", "project:create", "project:edit",
-    "project:delete", "environment:create", "environment:delete", "environments:protect", "changes:stage", "changes:deploy",
+    "project:delete", "environment:create", "environment:delete", "environments:approvals", "changes:stage", "changes:deploy",
     "changes:destroy", "changes:merge", "services:control", "variables:read", "logs:read", "metrics:read", "volumes:read",
     "volumes:delete-copy", "servers:read", "servers:add", "servers:operate", "servers:remove", "servers:shell",
   ],
@@ -182,7 +182,6 @@ const FIXTURES = [
   ["deployment_retry", { request_key: "retry-shop-0001" }],
   ["deployment_retry", { deployment: 2 * U32_MAX, request_key: "retry-shop-0002" }, "not_found"],
   ["environment_create", { name: "staging", from: "production", request_key: "env-staging-0001" }],
-  ["environment_protect", { protected: true }],
   ["environment_region", { region: "fsn" }],
   ["environment_setup", {}],
   ["github_ls", { repository: "acme/api", path: "src" }],

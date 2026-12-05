@@ -706,13 +706,12 @@ fn pushes_to_web(confirm: &[&str]) -> ployz_core::authority::RuleSummary {
     }
 }
 
-fn decided(effect: Effect, organization_rule: Option<&str>) -> Decision {
+fn decided(effect: Effect) -> Decision {
     Decision {
         effect,
         reason: "Rule says so.".to_owned(),
         rule: None,
-        chosen: organization_rule.is_some(),
-        organization_rule: organization_rule.map(str::to_owned),
+        chosen: false,
     }
 }
 
@@ -776,7 +775,7 @@ fn at_takes_a_commit_or_its_first_digits_in_either_case() {
 fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let approved = [approved(&spec(PINNED))];
     let rule = pushes_to_web(&[]);
-    assert!(refused(&decided(Effect::Allow, None)).is_ok());
+    assert!(refused(&decided(Effect::Allow)).is_ok());
     assert!(headless(true, (&approved, None, None), deploying()).is_ok());
     let default = headless(false, (&approved, None, None), deploying())
         .unwrap_err()
@@ -835,18 +834,11 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     assert_eq!(marked.code, ployz_core::RpcErrorCode::ConfirmationRequired);
     assert_eq!(marked.details.get("decision"), Some(&json!("ask")));
 
-    let ask = refused(&decided(Effect::Ask, None)).unwrap_err().report();
+    let ask = refused(&decided(Effect::Ask)).unwrap_err().report();
     assert_eq!(ask.code, ployz_core::RpcErrorCode::ConfirmationRequired);
 
-    let deny = refused(&decided(Effect::Deny, Some("rule-1")))
-        .unwrap_err()
-        .report();
+    let deny = refused(&decided(Effect::Deny)).unwrap_err().report();
     assert_eq!(crate::ui::exit_code(&deny.code), crate::ui::DENIED_EXIT);
-    assert!(
-        deny.message.contains("ployz permissions rm rule-1"),
-        "{}",
-        deny.message
-    );
 }
 
 #[test]
