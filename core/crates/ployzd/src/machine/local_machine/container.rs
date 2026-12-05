@@ -435,17 +435,22 @@ impl LocalMachine {
         acting: Option<DeploymentLogId>,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let service = self.service_of(&container_id).await?;
-        self.finish_service(&service.clone(), move |local| async move {
-            let _switch = switch;
-            if let Some(refusal) =
-                restored_start(&local, &service, &container_id, acting.as_ref()).await?
-            {
-                return Ok(Some(refusal));
-            }
-            local.start_kept(local.docker()?, &container_id).await?;
-            Ok(None)
-        })
-        .await
+        let started = self
+            .finish_service(&service.clone(), move |local| async move {
+                let _switch = switch;
+                if let Some(refusal) =
+                    restored_start(&local, &service, &container_id, acting.as_ref()).await?
+                {
+                    return Ok(Some(refusal));
+                }
+                local.start_kept(local.docker()?, &container_id).await?;
+                Ok(None)
+            })
+            .await;
+        match started {
+            Err(error) => Err(self.pool_missing_behind(error).await),
+            started => started,
+        }
     }
 
     /// The Service `container_id` is a copy of, as its labels say.
@@ -1625,6 +1630,10 @@ impl LocalMachine {
             }
             | ContainerWant::Stopped { .. }
             | ContainerWant::Gone { .. }) => self.ensure_docker(want, admitted, None).await,
+        };
+        let ensured = match ensured {
+            Err(error) if runs => Err(self.pool_missing_behind(error).await),
+            ensured => ensured,
         };
         if runs
             && self

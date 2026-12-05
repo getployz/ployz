@@ -1047,29 +1047,30 @@ impl Checked {
                 return Err(Error::DeployRefused(refusal));
             }
         }
-        match containers.lifecycle().start(id).await {
-            Ok(()) => Ok(()),
-            Err(error) => match self.pool_missing_behind(&error).await {
-                Some(missing) => Err(missing),
-                None => Err(error.into()),
-            },
-        }
+        containers.lifecycle().start(id).await?;
+        Ok(())
     }
 
-    /// The missing storage pool behind a start the ployz Volume driver failed, which Docker
-    /// reports only as the driver's hang-up.
-    async fn pool_missing_behind(&self, error: &crate::docker::Error) -> Option<Error> {
-        if !crate::docker::volume_driver_failed(&error.to_string()) {
-            return None;
+    /// `error`, or the missing storage pool behind it when the ployz Volume driver failed
+    /// a start, which Docker reports only as the driver's hang-up.
+    pub(super) async fn pool_missing_behind(&self, error: Error) -> Error {
+        let Error::Docker(docker) = &error else {
+            return error;
+        };
+        if !crate::docker::volume_driver_failed(&docker.to_string()) {
+            return error;
         }
-        let mut missing = (self.plugin())
+        let Some(mut missing) = (self.plugin())
             .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
             .await
             .err()
-            .filter(ployz_core::StorageCapacityError::pool_missing)?;
+            .filter(ployz_core::StorageCapacityError::pool_missing)
+        else {
+            return error;
+        };
         "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".clone_into(&mut missing.message);
         missing.cause.clear();
-        Some(Error::StoragePreparation(missing))
+        Error::StoragePreparation(missing)
     }
 
     /// Start `id`, a Container this Machine already holds that no create of this request
