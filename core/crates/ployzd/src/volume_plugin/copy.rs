@@ -97,8 +97,6 @@ pub(super) async fn baton_point(
     Json(storage.baton_point(&request).await)
 }
 
-/// Whether `name` is `pass-<8 hex>-<number>`, and the `pass-<8 hex>-` every pass of the
-/// same birth shares.
 fn pass_birth(name: &str) -> Option<&str> {
     let (birth, number) = name.rsplit_once('-')?;
     let hex = birth.strip_prefix("pass-")?;
@@ -111,8 +109,6 @@ fn pass_birth(name: &str) -> Option<&str> {
     valid.then(|| &name[..=birth.len()])
 }
 
-/// Flush what the Volume's filesystem holds in memory, so the snapshot after holds every
-/// write a stopped Container made.
 fn sync_filesystem(mountpoint: &str) -> Result<(), RpcError> {
     let synced = rustix::fs::open(
         mountpoint,
@@ -385,9 +381,6 @@ impl VolumeStorage {
         self.copy_now(&scope).await
     }
 
-    /// A Baton pass's point: with `fix`, the root's filesystem synced and the snapshot
-    /// taken when absent, and older pass snapshots of the same birth than the newest two
-    /// destroyed. Answers the root's newest snapshot of any name.
     async fn baton_point(
         &self,
         request: &BatonPointRequest,
