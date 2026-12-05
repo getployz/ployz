@@ -8,10 +8,12 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DockerVolumeName, MachineId, MachineName, MachineTarget, RpcErrorCode, VolumeCopy,
-    baton::{MirrorAsk, MirrorVolumeRequest, VolumeMirror, VolumeMirrors},
+    DockerVolumeName, MachineId, MachineName, MachineTarget, RpcErrorCode, SlotId, SlotRole,
+    VolumeCopy,
+    baton::{MirrorAsk, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage},
     op,
 };
+use serde::Serialize;
 use serde_json::json;
 
 use super::restore::{Seen, copies};
@@ -46,33 +48,34 @@ impl Servers {
             .ok_or_else(|| Error::not_found(format!("No Server named {name} is in this Cluster.")))
     }
 
-    fn name(&self, id: &MachineId) -> String {
-        self.seen
-            .iter()
-            .find(|seen| seen.id == *id)
-            .map_or_else(|| id.to_string(), |seen| seen.name.clone())
-    }
-
     async fn ask(
         &self,
         on: &MachineId,
         docker: &DockerVolumeName,
         ask: MirrorAsk,
     ) -> Result<VolumeMirrors, Error> {
-        Ok(self
-            .client
-            .call_shared::<op::MirrorVolume>(
-                MirrorVolumeRequest {
-                    name: docker.clone(),
-                    ask,
-                },
-                Call::once()
-                    .to(&MachineTarget::from(on))
-                    .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-            )
-            .await
-            .map_err(crate::connect::rpc_error)?)
+        asked(&self.client, on, docker, ask).await
     }
+}
+
+async fn asked(
+    client: &crate::connect::Client,
+    on: &MachineId,
+    docker: &DockerVolumeName,
+    ask: MirrorAsk,
+) -> Result<VolumeMirrors, Error> {
+    Ok(client
+        .call_shared::<op::MirrorVolume>(
+            MirrorVolumeRequest {
+                name: docker.clone(),
+                ask,
+            },
+            Call::once()
+                .to(&MachineTarget::from(on))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)?)
 }
 
 async fn servers(
@@ -105,7 +108,7 @@ async fn servers(
 
 fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
     match answer {
-        VolumeMirrors::Mirrors { mirrors } => mirrors,
+        VolumeMirrors::Mirrors { mirrors, .. } => mirrors,
         VolumeMirrors::Started { .. } | VolumeMirrors::Stopped => Vec::new(),
     }
 }
@@ -235,34 +238,202 @@ pub(in crate::handlers) fn list(
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let (volume, docker) = located(root)?;
-    let (servers, listed) = crate::handlers::runtime()?.block_on(async {
-        let servers = servers(matches, &volume, &docker).await?;
-        let listed = mirrors(
-            servers
-                .ask(&servers.home.0, &docker, MirrorAsk::List)
-                .await?,
-        );
-        Ok::<_, Error>((servers, listed))
+    let places = crate::handlers::runtime()?.block_on(async {
+        let client = crate::handlers::route::connect(matches, context(matches)).await?;
+        let rows = client.runtime_rows().await?;
+        Ok::<_, Error>(places(&client, &rows, &volume, &docker).await)
     })?;
     let mut table = Table::new(
-        ["MIRROR", "SERVER", "STATE"],
+        ["MIRROR", "SERVER", "STATE", "SIZE"],
         format!("{volume} has no Mirrors. It's not protected yet."),
     );
-    let mut rows = Vec::new();
-    for mirror in &listed {
-        let server = servers.name(&mirror.to);
-        let (text, tone) = state(mirror, &server);
+    for mirror in &places.mirrors {
         table.row([
-            Cell::from(format!("{volume}-{server}")),
-            Cell::from(server.clone()),
-            Cell::status(text.clone(), tone),
+            Cell::from(mirror.mirror.clone()),
+            Cell::from(mirror.server.clone()),
+            Cell::status(mirror.state.clone(), mirror.tone),
+            Cell::from(mirror.size_bytes.map(size).unwrap_or_default()),
         ]);
-        rows.push(json!({ "mirror": format!("{volume}-{server}"), "server": server, "state": text, "detail": mirror }));
     }
-    out.list(
-        &json!({ "volume": volume, "from": servers.home.1, "mirrors": rows }),
-        &table,
-    )
+    out.list(&json!({ "volume": volume, "places": places }), &table)
+}
+
+/// Where a deployed Volume's data lives, as its Servers say.
+#[derive(Debug, Serialize)]
+pub(in crate::handlers) struct Places {
+    /// The Server that writes it; none while no Server says it does.
+    pub(in crate::handlers) server: Option<String>,
+    /// The Container running on it, while one does.
+    pub(in crate::handlers) in_use: Option<String>,
+    pub(in crate::handlers) usage: Option<VolumeUsage>,
+    /// Said once its data passes 90% of its size limit.
+    pub(in crate::handlers) warning: Option<String>,
+    pub(in crate::handlers) mirrors: Vec<Placed>,
+    pub(in crate::handlers) not_in_use: Vec<Kept>,
+    /// Servers that didn't say what they hold, and why.
+    pub(in crate::handlers) silent: Vec<Kept>,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::handlers) struct Placed {
+    /// `VOLUME-SERVER`, as `volume mirror rm` takes it.
+    pub(in crate::handlers) mirror: String,
+    pub(in crate::handlers) server: String,
+    pub(in crate::handlers) slot: SlotId,
+    pub(in crate::handlers) state: String,
+    #[serde(skip)]
+    pub(in crate::handlers) tone: Tone,
+    pub(in crate::handlers) size_bytes: Option<u64>,
+}
+
+#[derive(Debug, Serialize)]
+pub(in crate::handlers) struct Kept {
+    pub(in crate::handlers) server: String,
+    pub(in crate::handlers) why: String,
+}
+
+impl Places {
+    /// `3.5 GB of 8 GB · snapshots 1.1 GB`.
+    pub(in crate::handlers) fn used(&self) -> Option<String> {
+        let usage = self.usage.as_ref()?;
+        let of = usage
+            .limit_bytes
+            .map_or_else(String::new, |limit| format!(" of {}", size(limit)));
+        Some(format!(
+            "{}{of} · snapshots {}",
+            size(usage.used_bytes),
+            size(usage.snapshot_bytes)
+        ))
+    }
+
+    /// The worst a Mirror reads, or that there is none.
+    pub(in crate::handlers) fn protection(&self) -> (String, Tone) {
+        if self
+            .mirrors
+            .iter()
+            .all(|mirror| mirror.state.starts_with("Not protected"))
+        {
+            return ("Not protected yet".to_owned(), Tone::Change);
+        }
+        let worst = self
+            .mirrors
+            .iter()
+            .find(|mirror| matches!(mirror.tone, Tone::Bad))
+            .or_else(|| self.mirrors.first());
+        match (worst, self.mirrors.len()) {
+            (Some(mirror), 1) => (mirror.state.clone(), mirror.tone),
+            (Some(mirror), count) => (format!("{count} · {}", mirror.state), mirror.tone),
+            (None, _) => ("Not protected yet".to_owned(), Tone::Change),
+        }
+    }
+}
+
+/// What every Server says of `docker`, and what the Server that writes it says of its
+/// Mirrors and its space.
+pub(in crate::handlers) async fn places(
+    client: &crate::connect::Client,
+    rows: &ployz_core::RuntimeView,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+) -> Places {
+    let seen = copies(client, rows, docker, false).await;
+    let mut places = Places {
+        server: None,
+        in_use: None,
+        usage: None,
+        warning: None,
+        mirrors: Vec::new(),
+        not_in_use: Vec::new(),
+        silent: Vec::new(),
+    };
+    let home = seen.iter().find(|seen| {
+        matches!(
+            seen.copy,
+            Ok(Some(VolumeCopy::Root {
+                readonly: false,
+                ..
+            }))
+        )
+    });
+    let mut listed = Vec::new();
+    if let Some(home) = home {
+        places.server = Some(home.name.clone());
+        match asked(client, &home.id, docker, MirrorAsk::List).await {
+            Ok(VolumeMirrors::Mirrors { mirrors, usage }) => {
+                places.in_use = usage.as_ref().and_then(|usage| usage.running.clone());
+                places.usage = usage;
+                listed = mirrors;
+            }
+            Ok(_) => {}
+            Err(error) => places.silent.push(Kept {
+                server: home.name.clone(),
+                why: format!("didn't list its Mirrors: {error}"),
+            }),
+        }
+    }
+    if let Some(usage) = &places.usage
+        && let Some(limit) = usage.limit_bytes
+        && u128::from(usage.used_bytes) * 10 >= u128::from(limit) * 9
+    {
+        places.warning = Some(format!(
+            "Nearly full: {} of {}",
+            size(usage.used_bytes),
+            size(limit)
+        ));
+    }
+    for seen in &seen {
+        let name = seen.name.clone();
+        match &seen.copy {
+            Err(super::restore::Unseen::Silent(why)) => places.silent.push(Kept {
+                server: name,
+                why: why.clone(),
+            }),
+            Err(super::restore::Unseen::Unfenced) => places.silent.push(Kept {
+                server: name,
+                why: "needs a newer Ployz to say what it holds".to_owned(),
+            }),
+            Ok(None) => {}
+            Ok(Some(VolumeCopy::Root { readonly: true, .. })) => places.not_in_use.push(Kept {
+                server: name,
+                why: "read-only; no Server writes it".to_owned(),
+            }),
+            Ok(Some(VolumeCopy::Root { .. })) => {}
+            Ok(Some(VolumeCopy::Slot {
+                role: Some(SlotRole::OldCopy),
+                ..
+            })) => places.not_in_use.push(Kept {
+                server: name,
+                why: "an old copy a move left".to_owned(),
+            }),
+            Ok(Some(VolumeCopy::Slot { slot, newest, .. })) => {
+                let tracked = listed.iter().find(|mirror| mirror.to == seen.id);
+                let (state, tone) = match tracked {
+                    Some(mirror) => state(mirror, &name),
+                    None => state(
+                        &VolumeMirror {
+                            to: seen.id,
+                            slot: *slot,
+                            newest: newest.clone(),
+                            copying: None,
+                            failure: None,
+                            silent: None,
+                            size_bytes: None,
+                        },
+                        &name,
+                    ),
+                };
+                places.mirrors.push(Placed {
+                    mirror: format!("{volume}-{name}"),
+                    server: name,
+                    slot: *slot,
+                    state,
+                    tone,
+                    size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
+                });
+            }
+        }
+    }
+    places
 }
 
 /// `volume mirror rm VOLUME-SERVER` without Cloud.
@@ -338,4 +509,31 @@ fn located_named(
     let (_, docker) =
         super::restore::docker_volume(&store, volume, &view.volume.volume.id, &view.environment)?;
     Ok((volume.clone(), docker))
+}
+
+/// [`places`] of each of `volumes`, over one connection; why not, when the Cluster can't be
+/// reached.
+pub(in crate::handlers) fn placed(
+    root: &ArgMatches,
+    volumes: &[(ployz_store::VolumeName, DockerVolumeName)],
+) -> Result<Vec<Places>, String> {
+    if volumes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let matches = leaf_matches(root);
+    let runtime = crate::handlers::runtime().map_err(|error| error.to_string())?;
+    runtime.block_on(async {
+        let client = crate::handlers::route::connect(matches, context(matches))
+            .await
+            .map_err(|error| error.to_string())?;
+        let rows = client
+            .runtime_rows()
+            .await
+            .map_err(|error| error.to_string())?;
+        let mut all = Vec::new();
+        for (volume, docker) in volumes {
+            all.push(places(&client, &rows, volume, docker).await);
+        }
+        Ok(all)
+    })
 }

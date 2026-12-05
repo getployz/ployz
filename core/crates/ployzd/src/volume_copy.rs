@@ -214,6 +214,9 @@ pub struct SnapshotTickRequest {
 pub struct SnapshotTicked {
     pub taken: Vec<String>,
     pub pruned: Vec<String>,
+    /// The Volumes whose data is past 90% of their size limit.
+    #[serde(default)]
+    pub nearly_full: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -265,6 +268,8 @@ pub const MIRROR_POINT_ROUTE: &str = "Ployz.Mirror.Point";
 pub const MIRROR_HOLD_ROUTE: &str = "Ployz.Mirror.Hold";
 /// On the Volume's own Server: the Mirror holds on its writer roots, which are its Mirrors.
 pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
+/// On the Volume's own Server: what its writer root takes, against its size limit.
+pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
 
 /// Start a Mirror slot of `name` for the Server at `home`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -316,6 +321,9 @@ pub enum MirrorSeen {
         pulling: Option<SnapshotName>,
         /// Why the last pull failed, until one lands.
         failure: Option<String>,
+        /// What the slot's copy takes.
+        #[serde(default)]
+        size_bytes: Option<u64>,
     },
 }
 
@@ -332,6 +340,11 @@ pub struct MirrorHoldRequest {
     pub tag: String,
     /// The run snapshots the tag holds afterwards; empty releases the Mirror.
     pub keep: Vec<SnapshotName>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct VolumeUsageRequest {
+    pub name: DockerVolumeName,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

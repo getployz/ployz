@@ -369,7 +369,23 @@ pub enum VolumeMirrors {
     Stopped,
     Mirrors {
         mirrors: Vec<VolumeMirror>,
+        /// The Volume on its own Server, answered to a list.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<VolumeUsage>,
     },
+}
+
+/// What a Volume takes on the Server that writes it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct VolumeUsage {
+    /// The data, as its size limit counts it.
+    pub used_bytes: u64,
+    /// What its snapshots hold on top.
+    pub snapshot_bytes: u64,
+    pub limit_bytes: Option<u64>,
+    /// The Container that runs on it, while one does.
+    #[serde(default)]
+    pub running: Option<String>,
 }
 
 /// One Mirror of a Volume, as its own Server holds points for it and the Mirror's Server
@@ -386,6 +402,9 @@ pub struct VolumeMirror {
     pub failure: Option<String>,
     /// Why the Mirror's Server didn't answer.
     pub silent: Option<String>,
+    /// What the Mirror's copy takes on its Server.
+    #[serde(default)]
+    pub size_bytes: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

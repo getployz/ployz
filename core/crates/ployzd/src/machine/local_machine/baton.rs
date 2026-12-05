@@ -522,9 +522,13 @@ impl LocalMachine {
                 Ok::<_, Error>(ticked)
             };
             match ticked.await {
-                Ok(ticked) if ticked.taken.is_empty() && ticked.pruned.is_empty() => {}
                 Ok(ticked) => {
-                    tracing::info!(taken = ?ticked.taken, pruned = ?ticked.pruned, "the Volume loop's hour")
+                    for volume in &ticked.nearly_full {
+                        tracing::warn!(%volume, "a Volume's data is past 90% of its size limit");
+                    }
+                    if !ticked.taken.is_empty() || !ticked.pruned.is_empty() {
+                        tracing::info!(taken = ?ticked.taken, pruned = ?ticked.pruned, "the Volume loop's hour");
+                    }
                 }
                 Err(error) => {
                     tracing::warn!(error = %inline(&error), "the Volume loop's hour failed")
