@@ -1341,7 +1341,7 @@ impl CaddyLoad {
                 };
             }
             Action::Reconnect => {
-                let started = !self.reads_absent(&state)
+                let started = !self.reads_absent(state)
                     && !self.broken.skips_the_reconnect
                     && !self.broken.unreachable_admin_reads_absent;
                 state.pc = Pc::Record {
