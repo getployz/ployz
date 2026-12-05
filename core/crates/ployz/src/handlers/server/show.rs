@@ -287,7 +287,7 @@ async fn inspect(
     let details = match details {
         Ok(details) => details,
         Err(error) => {
-            let message = if error.target_unanswered() {
+            let (message, linked) = if error.target_unanswered() {
                 // One listing from the entry explains a silent target both ways.
                 let machines =
                     tokio::time::timeout(crate::deploy::DIAGNOSIS_WAIT, client.machines())
@@ -313,11 +313,16 @@ async fn inspect(
                 let link = crate::deploy::dead_links(&machines, client.entry_machine())
                     .into_iter()
                     .find(|link| Some(link.machine) == target);
-                unshown(selector, link.as_ref())
+                (unshown(selector, link.as_ref()), link.is_some())
             } else {
-                unshown(selector, None)
+                (unshown(selector, None), false)
             };
-            return Err(Error::from(crate::connect::rpc_error(error)).context(message));
+            let mut error = crate::cluster::unanswered_kept(error);
+            if let Some(message) = stopped(selector, &error, linked) {
+                error.message = message;
+                return Err(Error::from(error));
+            }
+            return Err(Error::from(error).context(message));
         }
     };
     let mut server = serde_json::to_value(&details)?;
@@ -364,6 +369,23 @@ async fn inspect(
             }
         },
     )
+}
+
+fn stopped(selector: &MachineTarget, error: &ployz_core::RpcError, linked: bool) -> Option<String> {
+    let server = selector.as_str();
+    if error.is_docker_down() {
+        Some(format!(
+            "Docker isn't running on Server {server}, so it can't be shown. Start it there with {}.",
+            ployz_core::START_DOCKER
+        ))
+    } else if error.undialed() && !linked {
+        Some(format!(
+            "Server {server} is up, but its ployzd isn't answering, so it can't be shown. If ployzd stopped, start it there with {}.",
+            ployz_core::START_PLOYZD
+        ))
+    } else {
+        None
+    }
 }
 
 /// Why Server `selector` can't be shown: the link the entry sees down, when there is one, and

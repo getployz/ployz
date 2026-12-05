@@ -307,13 +307,16 @@ impl<'snapshot> VolumePlan<'snapshot> {
                     .then(|| (machine.machine.name.clone(), wanted))
             })
         };
-        unread(Unread::PoolMissing).or_else(|| unread(Unread::Silent))
+        unread(Unread::PoolMissing)
+            .or_else(|| unread(Unread::DockerDown))
+            .or_else(|| unread(Unread::Silent))
     }
 
     fn storage_unread(&self, machine: &MachineObservation) -> Option<Unread> {
         match self.snapshot.storage_capacity.get(&machine.machine.id) {
             Some(Ok(_)) => None,
             _ if self.snapshot.pool_missing(machine.machine.id) => Some(Unread::PoolMissing),
+            _ if self.snapshot.docker_down_on(&machine.machine.id) => Some(Unread::DockerDown),
             _ => Some(Unread::Silent),
         }
     }
@@ -343,7 +346,11 @@ impl<'snapshot> VolumePlan<'snapshot> {
             PlanError::CopiesUnknown {
                 name,
                 machine: machine.machine.name.clone(),
-                unread: self.storage_unread(machine).unwrap_or(Unread::Silent),
+                unread: match self.storage_unread(machine) {
+                    Some(unread) => unread,
+                    None if self.snapshot.docker_down_on(&machine.machine.id) => Unread::DockerDown,
+                    None => Unread::Silent,
+                },
             }
         } else {
             PlanError::VolumeHolderUnknown {

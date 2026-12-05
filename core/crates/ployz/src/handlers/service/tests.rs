@@ -90,6 +90,7 @@ fn ps_names_servers_and_shows_container_ids_on_every_row_once_two_rows_read_the_
     let mut out = Vec::new();
     process_table(
         &containers,
+        &[],
         Some(&scoped(&[])),
         &names,
         &HashSet::new(),
@@ -111,6 +112,7 @@ fn ps_names_servers_and_shows_container_ids_on_every_row_once_two_rows_read_the_
     let mut out = Vec::new();
     process_table(
         &containers[1..],
+        &[],
         Some(&scoped(&[])),
         &names,
         &HashSet::new(),
@@ -147,6 +149,7 @@ fn ps_reads_a_run_its_machine_stopped_as_stopped_and_any_other_exit_by_its_code(
     let mut out = Vec::new();
     process_table(
         &containers,
+        &[],
         Some(&scoped(&[])),
         &names,
         &HashSet::new(),
@@ -186,6 +189,7 @@ fn ps_shows_a_crash_loop_as_restarts_and_a_short_uptime() {
     let mut out = Vec::new();
     process_table(
         &[ContainerRef::Service(&looping)],
+        &[],
         Some(&scoped(&[])),
         &names,
         &HashSet::new(),
@@ -213,6 +217,7 @@ fn ps_names_a_renamed_service_by_its_name_now_not_its_private_name() {
     let mut out = Vec::new();
     process_table(
         &containers,
+        &[],
         Some(&scoped(&[("box2", "box"), ("web", "web")])),
         &names,
         &HashSet::new(),
@@ -255,6 +260,7 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
         let mut out = Vec::new();
         process_table(
             &containers,
+            &[],
             Some(&scoped(&[])),
             &names,
             retiring,
@@ -312,6 +318,82 @@ fn ps_folds_a_services_superseded_containers_into_one_draining_row() {
                 .into(),
             vec![yes.clone(), yes.clone(), yes, None, None]
         )
+    );
+}
+
+#[test]
+fn ps_lists_each_service_of_a_server_that_did_not_answer_as_unknown() {
+    let running = || ContainerRuntimeObservation::Running {
+        health: HealthObservation::NotConfigured,
+    };
+    let stored = [
+        observation('a', 'b', "db", running()),
+        observation('c', 'b', "db", running()),
+        hook_observation(
+            'e',
+            'b',
+            "db",
+            ContainerRuntimeObservation::Exited { code: 0 },
+        ),
+        observation('1', 'd', "worker", running()),
+        observation('2', 'f', "web", running()),
+    ];
+    let observed = |hex: char, name: &str, membership| {
+        MachineObservation::new(crate::global_fixtures::machine(hex, name), membership)
+    };
+    let machines = [
+        observed('b', "machine-1", MembershipObservation::Down),
+        observed('d', "machine-2", MembershipObservation::Up),
+        observed('f', "machine-3", MembershipObservation::Up),
+    ];
+    let gaps = Gaps::from_parts(
+        vec![
+            MachineFailure {
+                machine_id: machines[1].machine.id,
+                error: RpcError::unanswered_target(
+                    ployz_core::RpcErrorCode::Unavailable,
+                    "Server machine-2 did not respond".to_owned(),
+                ),
+            },
+            MachineFailure {
+                machine_id: machines[2].machine.id,
+                error: RpcError::docker_down(),
+            },
+        ],
+        vec![machines[0].machine.id],
+    );
+    let unheard = silent_services(&stored, &gaps, &machines)
+        .into_iter()
+        .collect::<Vec<_>>();
+    let names = machines
+        .iter()
+        .map(|observed| (observed.machine.id, &observed.machine.name))
+        .collect();
+    let mut out = Vec::new();
+    process_table(
+        &[],
+        &unheard,
+        Some(&scoped(&[])),
+        &names,
+        &HashSet::new(),
+        chrono::Utc::now(),
+    )
+    .write(&mut out, false)
+    .unwrap();
+    assert_eq!(
+        String::from_utf8(out).unwrap(),
+        "SERVICE\tSERVER\tSTATE\tRESTARTS\tUP\n\
+         db\tmachine-1\tunknown (machine-1 down)\t-\t-\n\
+         web\tmachine-3\tunknown (Docker stopped on machine-3)\t-\t-\n\
+         worker\tmachine-2\tunknown (machine-2 not answering)\t-\t-\n"
+    );
+    assert_eq!(
+        serde_json::to_value(unheard.iter().map(Listed::Unheard).collect::<Vec<_>>()).unwrap(),
+        json!([
+            { "service": "app/db", "machine_id": "b".repeat(32), "server": "down" },
+            { "service": "app/web", "machine_id": "f".repeat(32), "server": "docker_stopped" },
+            { "service": "app/worker", "machine_id": "d".repeat(32), "server": "not_answering" },
+        ])
     );
 }
 
