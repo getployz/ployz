@@ -22,7 +22,6 @@ import { LOADING_NODE, canvasNodeTypes } from "./canvas/canvas-node-types";
 import { useStorePendingNodes } from "#/modules/config-store/store-pending";
 import { BottomBarSlot, OpenReview } from "./canvas/BottomBar";
 import { CanvasFlow } from "./canvas/CanvasFlow";
-import { useCanvasCopies } from "./canvas/useCanvasCopies";
 import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasPlacements, volumeTrays } from "./canvas/nodes";
 import type { StoreCanvas } from "./canvas/types";
 import { configTrays } from "#/modules/config-store/store-configs";
@@ -80,7 +79,6 @@ function CanvasWithData() {
       .select(({ position }) => position),
   });
   const pending = useStorePendingNodes(organizationSlug, ref);
-  const copies = useCanvasCopies(organizationSlug, ref, environmentId, volumesResult.ok ? volumesResult.value.volumes : []);
   // A deleted Environment goes from under the open page; the canvas just stops drawing.
   if ([servicesResult, settingsResult, diffResult, volumesResult, configsResult].some((r) => !r.ok && r.refusal.code === "not_found")) {
     return <PendingCanvas />;
@@ -93,7 +91,7 @@ function CanvasWithData() {
   const configs = configTrays(services.services, configListings, diff);
   const canvasPositions = positionRows.map((row) => parseLiveQueryRow(canvasPositionSchema, row));
   const { trays, unmounted } = volumeTrays(services.services, volumes.volumes, diff,
-    (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")), copies);
+    (name) => replicaCount(serviceSettingRows(settings, name).get("replicas")));
   const store: StoreCanvas = {
     services: services.services.map((service) => {
       const changes = serviceChanges(diff, service.id);
@@ -117,7 +115,6 @@ function CanvasWithData() {
     configs: configListings,
     unmountedVolumes: unmounted,
     unmountedConfigs: configs.unmounted,
-    copies,
     diff,
     region: settings.region ?? DEFAULT_REGION,
     arriving: arrivingNodes(pending.arriving, [...services.services, ...volumes.volumes, ...configListings]),
