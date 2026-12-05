@@ -61,8 +61,7 @@ impl Client {
         intent: DeployIntent,
     ) -> Result<(DeployPlan, CensusTail), DeployError> {
         let machines = Box::pin(self.machines()).await?;
-        let (plan, tail) = Box::pin(plan_gathered(self, machines, &intent)).await?;
-        Ok((plan.with_chosen_ssh(self.ssh_named()), tail))
+        Box::pin(plan_gathered(self, machines, &intent)).await
     }
 
     /// Plan bringing back the Ingress Proxy, one confirmable plan per Server, with the
@@ -598,6 +597,15 @@ pub(crate) async fn plan_namespace(
 }
 
 async fn plan_gathered(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<(DeployPlan, CensusTail), DeployError> {
+    let (plan, tail) = Box::pin(planned(client, machines, intent)).await?;
+    Ok((plan.with_chosen_ssh(client.ssh_named()), tail))
+}
+
+async fn planned(
     client: &mut Client,
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
