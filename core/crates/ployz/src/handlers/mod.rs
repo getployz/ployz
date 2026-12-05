@@ -157,7 +157,7 @@ fn answers_in_json(matches: &ArgMatches) -> bool {
     }
 }
 
-const CLOUD_ASKS_FOR_REMOVALS: &[&str] = &["server rm", "server forget", "env rm", "project rm"];
+const CLOUD_ASKS_FOR_REMOVALS: &[&str] = &["env rm", "project rm"];
 
 /// The refusal of `--yes` from the agent login: it answers no ask of its own, so a person
 /// approves by link instead.
@@ -166,8 +166,7 @@ fn agent_says_yes(root: &ArgMatches) -> Option<Error> {
         return None;
     }
     let path = command_path(root);
-    let every_server = path == "server forget" && !leaf_matches(root).contains_id("server");
-    if CLOUD_ASKS_FOR_REMOVALS.contains(&path.as_str()) && !every_server {
+    if CLOUD_ASKS_FOR_REMOVALS.contains(&path.as_str()) {
         return None;
     }
     let mut rerun = crate::cli::Rerun::again(root).without("yes");
