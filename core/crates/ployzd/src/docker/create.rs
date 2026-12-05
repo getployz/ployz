@@ -198,7 +198,7 @@ pub(super) fn container_create_body(
         }),
         log_config: Some(container_log_config()),
         port_bindings: port_bindings.filter(|_| on_bridge),
-        restart_policy: Some(docker_restart(kind, spec)),
+        restart_policy: Some(docker_restart(kind, spec, namespace)),
         mounts: (!mounts.is_empty()).then_some(mounts),
         cap_add: (!container.cap_add.is_empty()).then(|| container.cap_add.clone()),
         cap_drop: Some(cap_drop(container)).filter(|drop| !drop.is_empty()),
@@ -319,9 +319,15 @@ fn sysctls(
     sysctls
 }
 
-pub(super) fn docker_restart(kind: ContainerKind, spec: &ResolvedServiceSpec) -> RestartPolicy {
+pub(super) fn docker_restart(
+    kind: ContainerKind,
+    spec: &ResolvedServiceSpec,
+    namespace: &ployz_core::Namespace,
+) -> RestartPolicy {
     let policy = match kind {
-        ContainerKind::ServiceContainer if super::baton_gate::docker_restarts(kind, spec) => {
+        ContainerKind::ServiceContainer
+            if super::baton_gate::docker_restarts(kind, spec, namespace) =>
+        {
             spec.container.restart
         }
         ContainerKind::ServiceContainer | ContainerKind::PreDeployHook => {

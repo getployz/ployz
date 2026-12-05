@@ -41,8 +41,13 @@ impl Governed {
 
 /// Whether Docker keeps the spec's restart policy for a Container of `kind` made from
 /// `spec`: not when the Baton may govern it, so only this Machine starts it again.
-pub(super) fn docker_restarts(kind: ContainerKind, spec: &ResolvedServiceSpec) -> bool {
+pub(super) fn docker_restarts(
+    kind: ContainerKind,
+    spec: &ResolvedServiceSpec,
+    namespace: &ployz_core::Namespace,
+) -> bool {
     let governable = kind == ContainerKind::ServiceContainer
+        && ployz_core::PreviewNamespace::of(namespace).is_none()
         && matches!(spec.mode, ServiceMode::Replicated { .. })
         && !super::holder::exclusive(spec).is_empty();
     ployz_decide::baton::docker_restarts(governable)
@@ -273,5 +278,30 @@ impl Lifecycle {
                     _ => None,
                 }
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{ContainerKind, Namespace};
+
+    use super::docker_restarts;
+    use crate::docker::test_support::{provisioned_source, spec_with_sources};
+
+    #[test]
+    fn only_a_preview_keeps_dockers_restart_policy_for_its_stateful_service() {
+        let spec = spec_with_sources(vec![provisioned_source("data", 1 << 30)]);
+        let preview = Namespace::parse("pv-0123456789abcdef-01234567-89abcdef").unwrap();
+        let app = Namespace::parse("app").unwrap();
+        assert!(docker_restarts(
+            ContainerKind::ServiceContainer,
+            &spec,
+            &preview
+        ));
+        assert!(!docker_restarts(
+            ContainerKind::ServiceContainer,
+            &spec,
+            &app
+        ));
     }
 }
