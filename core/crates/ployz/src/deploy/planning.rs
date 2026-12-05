@@ -2973,7 +2973,14 @@ fn eligible_machines<'snapshot>(
     }
     if machines.is_empty() {
         if !unknown.is_empty() {
-            return Err(PlanError::ProvisionedVolumeStorageUnknown { names: unknown });
+            let pool_missing = candidates
+                .iter()
+                .find(|(machine, _)| snapshot.pool_missing(machine.machine.id))
+                .map(|(machine, _)| machine.machine.name.clone());
+            return Err(PlanError::ProvisionedVolumeStorageUnknown {
+                names: unknown,
+                pool_missing,
+            });
         }
         if !requested.placement.constraints.is_empty() && candidates.len() == 1 {
             return Err(PlanError::ProvisionedVolumeStorageRequired {

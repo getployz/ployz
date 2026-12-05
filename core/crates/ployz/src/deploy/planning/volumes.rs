@@ -312,8 +312,8 @@ impl<'snapshot> VolumePlan<'snapshot> {
 
     fn storage_unread(&self, machine: &MachineObservation) -> Option<Unread> {
         match self.snapshot.storage_capacity.get(&machine.machine.id) {
-            Some(Ok(_)) if machine.storage.is_none() => Some(Unread::PoolMissing),
             Some(Ok(_)) => None,
+            _ if self.snapshot.pool_missing(machine.machine.id) => Some(Unread::PoolMissing),
             _ => Some(Unread::Silent),
         }
     }
@@ -1337,6 +1337,28 @@ fn volume_constraints<'spec>(
     for volume in mounted_volumes.iter().copied() {
         machines.retain(|machine| !plan.incompatible_on(machine.machine.id, volume));
         unread.retain(|machine| !plan.incompatible_on(machine.machine.id, volume));
+        if matches!(spec.mode, ServiceMode::Global)
+            && matches!(
+                volume.source.kind(),
+                ployz_core::RawVolumeSource::Provisioned { .. }
+            )
+            && machines.iter().any(|machine| {
+                !plan.observed_locations().any(|located| {
+                    located.machine_id == machine.machine.id && located.matches(volume)
+                })
+            })
+            && let Some((machine, unread @ Unread::PoolMissing)) = plan.unread_storage()
+        {
+            return Err(PlanError::CopiesUnknown {
+                name: plan
+                    .authored(
+                        managed_volume_name(volume).expect("mounted managed Volumes are named"),
+                    )
+                    .to_owned(),
+                machine,
+                unread,
+            });
+        }
         if matches!(spec.mode, ServiceMode::Replicated { .. }) {
             match plan.locality(volume)? {
                 VolumeLocality::Located { first, others } => {

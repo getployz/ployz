@@ -827,10 +827,10 @@ fn automatic_provisioned_volume_uses_a_storage_ready_machine() {
 fn a_volume_with_a_writer_deploys_beside_a_missing_pool_and_warns_about_it() {
     let intent = automatic_provisioned_intent();
     let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    pool_missing(&mut snapshot, '2');
     let [_, unknown] = snapshot.machines.as_mut_slice() else {
         panic!("two fixture Servers")
     };
-    unknown.storage = None;
     unknown.machine.name = MachineName::parse("unknown").unwrap();
 
     let preview = preview_deploy(&intent, &snapshot).unwrap();
@@ -846,7 +846,7 @@ fn a_volume_with_a_writer_deploys_beside_a_missing_pool_and_warns_about_it() {
     assert!(preview.warnings.contains(&warning));
     assert_eq!(
         warning.to_string(),
-        "The storage pool on unknown is missing, so this deploy placed no Managed volume on it. Reconnect its disk, or run zpool import on unknown, to place Managed volumes there again."
+        "The storage pool on unknown is missing, so this deploy placed no Managed volume on it. Reconnect its disk to place Managed volumes there again."
     );
 }
 
@@ -2390,10 +2390,7 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
 fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
     let (intent, physical) = lowered_echo(true);
     let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
-    let [_, second] = snapshot.machines.as_mut_slice() else {
-        panic!("two fixture Servers")
-    };
-    second.storage = None;
+    pool_missing(&mut snapshot, '2');
 
     let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
 
@@ -2410,10 +2407,7 @@ fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
 fn a_new_volume_is_not_created_while_a_pool_is_missing() {
     let (intent, physical) = lowered_echo(false);
     let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
-    let [_, second] = snapshot.machines.as_mut_slice() else {
-        panic!("two fixture Servers")
-    };
-    second.storage = None;
+    pool_missing(&mut snapshot, '2');
 
     let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
 
@@ -2422,6 +2416,67 @@ fn a_new_volume_is_not_created_while_a_pool_is_missing() {
             .starts_with("The storage pool on second is missing"),
         "{}",
         rpc.message
+    );
+}
+
+/// Server `hex` answers that its storage pool is missing, as its daemon does when it has
+/// held a pool that isn't imported.
+fn pool_missing(snapshot: &mut DeploySnapshot, hex: char) {
+    snapshot.storage_capacity.insert(
+        machine_id(hex),
+        Err(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error()),
+    );
+    for machine in &mut snapshot.machines {
+        if machine.machine.id == machine_id(hex) {
+            machine.storage = None;
+        }
+    }
+}
+
+/// The refusal a runner plan gives `snapshot`, whether it fails the plan or blocks one
+/// Service.
+fn refusal(intent: &DeployIntent, snapshot: &DeploySnapshot) -> String {
+    match runner_preview(intent, snapshot) {
+        Ok(preview) => only_blocked(&preview).message,
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn a_volume_whose_only_server_has_lost_its_pool_says_so() {
+    let (intent, physical) = lowered_echo(false);
+    let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
+    snapshot
+        .machines
+        .retain(|machine| machine.machine.id == machine_id('2'));
+    pool_missing(&mut snapshot, '2');
+
+    let message = refusal(&intent, &snapshot);
+
+    assert!(
+        message.starts_with("The storage pool on second is missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_new_global_volume_is_not_created_while_a_pool_is_missing() {
+    let mut service = requested(ServiceMode::Global);
+    add_named_volume(&mut service, "data");
+    make_provisioned(&mut service, "data", 1_073_741_824);
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&service],
+        PlanOptions::default(),
+    );
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    pool_missing(&mut snapshot, '2');
+
+    let message = refusal(&intent, &snapshot);
+
+    assert!(
+        message.contains("The storage pool on second is missing"),
+        "{message}"
     );
 }
 

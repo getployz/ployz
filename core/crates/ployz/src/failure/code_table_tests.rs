@@ -432,6 +432,7 @@ fn plain_rows() -> Vec<Row> {
             "plan/storage-unknown",
             PlanError::ProvisionedVolumeStorageUnknown {
                 names: vec![machine_name()],
+                pool_missing: None,
             },
         ),
         row(

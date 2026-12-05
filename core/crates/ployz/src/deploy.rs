@@ -689,6 +689,15 @@ impl DeploySnapshot {
         failed.chain(omitted)
     }
 
+    /// Whether `machine` answered this snapshot's storage read that its storage pool is
+    /// missing.
+    pub(crate) fn pool_missing(&self, machine: MachineId) -> bool {
+        matches!(
+            self.storage_capacity.get(&machine),
+            Some(Err(error)) if ployz_core::StorageCapacityError::pool_missing(error)
+        )
+    }
+
     /// Whether `machine` left this snapshot's Container listing unanswered as a
     /// [`listing_gap`].
     pub(crate) fn silent(&self, machine: &MachineObservation) -> bool {
@@ -1257,13 +1266,12 @@ pub enum PlanError {
     )]
     ProvisionedVolumeStorageUnavailable,
     /// Storage capability was unavailable for every otherwise eligible Machine.
-    #[error(
-        "storage could not be checked on {}; retry after those Machines can report storage capability",
-        MachineNames(.names)
-    )]
+    #[error("{}", storage_unknown(.names, .pool_missing.as_ref()))]
     ProvisionedVolumeStorageUnknown {
         /// Placement-matching Machines without storage evidence.
         names: Vec<MachineName>,
+        /// One of them, whose storage pool is missing.
+        pool_missing: Option<MachineName>,
     },
     /// An ordinary Docker Volume already owns the requested machine-local name.
     #[error(
@@ -1419,10 +1427,31 @@ impl Unread {
                 "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
             ),
             Self::PoolMissing => format!(
-                "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. Reconnect its disk, or run zpool import on {machine}, then deploy again. Services on {machine} start again on their own once the pool is back"
+                "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
+                pool_back(machine)
             ),
         }
     }
+}
+
+fn storage_unknown(names: &[MachineName], pool_missing: Option<&MachineName>) -> String {
+    match pool_missing {
+        Some(machine) => format!(
+            "The storage pool on {machine} is missing. {}",
+            pool_back(machine)
+        ),
+        None => format!(
+            "storage could not be checked on {}; retry after those Machines can report storage capability",
+            MachineNames(names)
+        ),
+    }
+}
+
+/// What brings a missing storage pool back: the daemon imports it again on its own.
+fn pool_back(machine: &MachineName) -> String {
+    format!(
+        "Reconnect its disk, then deploy again. Services on {machine} start again on their own once the pool is back"
+    )
 }
 
 /// Why the Server a Volume's first copy was placed on can't take it now.

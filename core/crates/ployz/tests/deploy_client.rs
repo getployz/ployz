@@ -1238,16 +1238,12 @@ async fn observing_a_server_that_answers_with_an_error_names_it_and_the_error() 
 
 #[tokio::test]
 async fn observing_a_server_whose_storage_pool_is_missing_refuses_the_removal_check() {
-    use ployz_core::{DockerVolumeName, StorageReading};
+    use ployz_core::DockerVolumeName;
     use ployz_store::ObservationStage;
 
-    let mut one = machine('a', "one");
-    one.machine.runtime.storage = Some(StorageReading {
-        storage: None,
-        observed_at_unix_seconds: 0,
-    });
+    let one = machine('a', "one");
     let id = one.machine.id;
-    let (address, server) = listening(DeployService::new(one)).await;
+    let (address, server) = listening(DeployService::new(one).lose_pool()).await;
 
     let observed = ployz::sdk::observe_volumes(
         vec![ployz::context::Connection::tcp(address)],

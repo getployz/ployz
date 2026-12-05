@@ -243,6 +243,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::ProvisionedVolumeStorageUnavailable,
         PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![machine()],
+            pool_missing: None,
         },
         PlanError::ExistingPlainVolume {
             name: volume(),
