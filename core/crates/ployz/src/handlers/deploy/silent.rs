@@ -152,17 +152,27 @@ pub(in crate::handlers) fn refuse_forget(matches: &ArgMatches) -> Result<(), Err
 }
 
 pub(in crate::handlers) fn refuse_over_cluster(matches: &ArgMatches) -> Result<(), Error> {
-    match route::names_cluster(matches) && key(matches)?.is_some() {
-        true => Err(cloud_only()),
-        false => Ok(()),
+    if !route::names_cluster(matches) || key(matches)?.is_none() {
+        return Ok(());
+    }
+    let store = crate::cloud::login::CredentialStore::beside(&super::super::config_path(matches)?);
+    let named = crate::cloud::account::named_cloud(
+        &store,
+        true,
+        crate::cloud::origin::CloudOrigin::named_by_env(),
+    )?;
+    match named {
+        Some(_) => Ok(()),
+        None => Err(cloud_only()),
     }
 }
 
 fn cloud_only() -> Error {
     Error::coded(
         RpcErrorCode::InvalidArgument,
-        "A CI or agent key deploys only through Ployz Cloud, not over --connect or --context. \
-         Run it again without them. Nothing signed or deployed.",
+        "A CI or agent key deploys only through Ployz Cloud, and none is set for --connect or \
+         --context. Set PLOYZ_CLOUD_URL, or run it again without them. Nothing signed or \
+         deployed.",
     )
 }
 

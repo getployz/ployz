@@ -4839,6 +4839,7 @@ fn a_ci_key_needs_ployz_cloud_and_never_deploys_over_connect() {
     for args in [&["deploy", "--yes"][..], &["deployment", "redeploy", "1"]] {
         let output = isolated(home.path())
             .env("PLOYZ_KEY", "11".repeat(32))
+            .env_remove("PLOYZ_CLOUD_URL")
             .args(["--json", "--connect", "ssh://root@192.0.2.1"])
             .args(args)
             .output()

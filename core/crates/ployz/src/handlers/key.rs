@@ -158,14 +158,6 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(leaf, typed, out);
     }
-    if runtime()?.block_on(person(leaf))?.is_none() {
-        return Err(Error::coded(
-            RpcErrorCode::Unauthenticated,
-            "A CI key deploys through Ployz Cloud, and this computer isn't signed in to it. \
-             Sign in, then make the key. Nothing made.",
-        )
-        .hint(Hint::Next("ployz login".into())));
-    }
     let (mut made, gaps) = make(root, GrantKind::Ci, |_| Ok(()))?;
     let seed = <[u8; 32]>::try_from(hex::decode(&made.ployz_key).expect("a made key is hex"))
         .expect("a made key is 32 bytes");
@@ -335,6 +327,14 @@ pub(super) fn make(
 ) -> Result<(Made, Gaps), Error> {
     let leaf = leaf_matches(root);
     let typed = Typed::of(leaf)?;
+    if kind == GrantKind::Ci && runtime()?.block_on(person(leaf))?.is_none() {
+        return Err(Error::coded(
+            RpcErrorCode::Unauthenticated,
+            "A CI key deploys through Ployz Cloud, and this computer isn't signed in to it. \
+             Sign in, then make the key. Nothing made.",
+        )
+        .hint(Hint::Next("ployz login".into())));
+    }
     let signing = own_signing(leaf)?;
     let store = super::store::store(root)?;
     let places = wanted::places(&store, &typed)?;
