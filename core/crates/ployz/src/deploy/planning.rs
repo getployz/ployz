@@ -1155,7 +1155,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             copy_volumes: snapshot
                 .containers
                 .iter()
-                .map(|copy| (copy.container_id.clone(), born_volumes(copy)))
+                .map(|copy| (copy.container_id, born_volumes(copy)))
                 .collect(),
             image_hints: crate::image::ImageHints::Unread,
             chosen_ssh: BTreeMap::new(),
@@ -3549,6 +3549,16 @@ fn pre_deploy_operations(
     operations
 }
 
+/// The born Volumes `copy` mounts.
+fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
+    copy.resolved_spec
+        .volume_graph()
+        .mounted_volumes()
+        .filter_map(|volume| volume.source.birth())
+        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{BlockedKind, blocked_behind};
@@ -3565,14 +3575,4 @@ mod tests {
             Some(("db", BlockedKind::Wait))
         );
     }
-}
-
-/// The born Volumes `copy` mounts.
-fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
-    copy.resolved_spec
-        .volume_graph()
-        .mounted_volumes()
-        .filter_map(|volume| volume.source.birth())
-        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
-        .collect()
 }

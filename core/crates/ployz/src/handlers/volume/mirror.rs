@@ -360,6 +360,7 @@ pub struct Placed {
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
+#[ts(rename = "PlaceNote")]
 pub struct Kept {
     pub(in crate::handlers) server: String,
     pub(in crate::handlers) why: String,
