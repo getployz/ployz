@@ -244,6 +244,9 @@ impl VolumeStorage {
         let Some(upto) = &request.upto else {
             return self.seen(&scope, &parent).await;
         };
+        if let Ok(Some(failure)) = self.receives.take_failure(&scope.name, Some(upto)) {
+            self.lagging(&scope, &parent, &failure).await?;
+        }
         let pull = PullRequest {
             name: request.name.clone(),
             from: request.from,
@@ -265,22 +268,30 @@ impl VolumeStorage {
                 _ => None,
             },
         };
-        let seen = self.seen(&scope, &parent).await?;
-        let lag = match (&failure, &seen) {
-            (Some(failure), _) => Some(Write::Set(Mark::MirrorLag, format!("{upto} {failure}"))),
-            (
-                None,
-                MirrorSeen::Here {
-                    newest: Some(newest),
-                    ..
-                },
-            ) if newest.name == *upto => Some(Write::Inherit(Mark::MirrorLag)),
-            (None, _) => None,
-        };
-        if let Some(lag) = lag {
-            self.marks(&parent).apply(&[lag]).await?;
+        if let Some(failure) = failure {
+            self.lagging(&scope, &parent, &failure).await?;
         }
         self.seen(&scope, &parent).await
+    }
+
+    /// Marks the slot as lagging behind the point it holds now, for `failure`.
+    async fn lagging(
+        &self,
+        scope: &Scope,
+        parent: &str,
+        failure: &str,
+    ) -> std::result::Result<(), RpcError> {
+        let newest = match self.copy_now(scope).await? {
+            Some(VolumeCopy::Slot {
+                newest: Some(newest),
+                ..
+            }) => newest.name.to_string(),
+            _ => "-".to_owned(),
+        };
+        self.marks(parent)
+            .apply(&[Write::Set(Mark::MirrorLag, format!("{newest} {failure}"))])
+            .await?;
+        Ok(())
     }
 
     async fn seen(&self, scope: &Scope, parent: &str) -> std::result::Result<MirrorSeen, RpcError> {
@@ -302,11 +313,9 @@ impl VolumeStorage {
                 .local(Mark::MirrorLag)
                 .await?
                 .and_then(|lag| {
-                    let (target, failure) = lag.split_once(' ')?;
-                    let landed = newest
-                        .as_ref()
-                        .is_some_and(|newest| newest.name.as_str() == target);
-                    (!landed).then(|| failure.to_owned())
+                    let (held, failure) = lag.split_once(' ')?;
+                    let now = newest.as_ref().map_or("-", |newest| newest.name.as_str());
+                    (now == held).then(|| failure.to_owned())
                 }),
         };
         let size_bytes = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
