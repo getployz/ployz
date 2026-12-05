@@ -47,6 +47,14 @@ struct Point {
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
 struct Dlc;
 
+/// The Service the Baton is for, and another one whose signed version mounts a Volume
+/// a move could land the first one's data in.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+enum Svc {
+    S,
+    T,
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 enum Mesh {}
 
@@ -57,6 +65,7 @@ impl Ids for Mesh {
     type Container = Container;
     type Run = Run;
     type Branch = Dlc;
+    type Service = Svc;
 }
 
 const MAX_WRITES: u8 = 2;
@@ -122,6 +131,7 @@ struct State {
     waived: bool,
     started_short: bool,
     lost: bool,
+    other_ran: bool,
 }
 
 impl State {
@@ -180,6 +190,7 @@ enum Action {
     Confirm,
     R3,
     Replay,
+    OtherStart(Server),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -192,6 +203,7 @@ enum Mutation {
     DropSkipped,
     GenesisAgain,
     GenesisOnArrived,
+    AnyService,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -349,6 +361,7 @@ impl BatonMesh {
             Request::Start(number, run) => {
                 let host = state.host(server);
                 let start = Start {
+                    service: Svc::S,
                     by: Starter::Run {
                         number: *number,
                         run: *run,
@@ -487,6 +500,7 @@ impl BatonMesh {
             proof: proof.clone(),
             run,
             me,
+            service: Some(Svc::S),
         };
         if let Ok(held) = take(record.as_ref(), &request) {
             if matches!(proof, Proof::Confirmation(_)) {
@@ -582,6 +596,8 @@ impl Model for BatonMesh {
                     skipped: Vec::new(),
                     fault: None,
                     served: true,
+                    service: Some(Svc::S),
+                    moved: false,
                 })
             }),
             data: if server == Server::A { 1 } else { 0 },
@@ -619,6 +635,7 @@ impl Model for BatonMesh {
             waived: false,
             started_short: false,
             lost: false,
+            other_ran: false,
         }]
     }
 
@@ -702,6 +719,20 @@ impl Model for BatonMesh {
         }
         if state.confirmation.is_none() && SERVERS.into_iter().any(|s| state.host(s).away) {
             actions.push(Action::Confirm);
+        }
+        if scenario == Scenario::Move {
+            for server in [Server::B, Server::C] {
+                let host = state.host(server);
+                if host.landed
+                    && !host.running
+                    && !state.other_ran
+                    && state
+                        .held(server)
+                        .is_some_and(|held| held.started.is_empty())
+                {
+                    actions.push(Action::OtherStart(server));
+                }
+            }
         }
         if state.confirmation.is_some() && state.r3 < 6 {
             actions.push(Action::R3);
@@ -813,6 +844,26 @@ impl Model for BatonMesh {
                 });
             }
             Action::R3 => self.r3(&mut state),
+            Action::OtherStart(server) => {
+                let held = state.held(server)?;
+                let start = Start {
+                    service: if self.has(Mutation::AnyService) {
+                        Svc::S
+                    } else {
+                        Svc::T
+                    },
+                    by: Starter::Run {
+                        number: held.number,
+                        run: held.owner,
+                    },
+                    container: server,
+                    kind: Kind::Service,
+                    volumes: vec![(server, state.host(server).newest)],
+                    beside: None,
+                };
+                admit_start(state.record(server), &start).ok()?;
+                state.other_ran = true;
+            }
             Action::Replay => {
                 state.replayed = true;
                 let confirmation = state.confirmation.clone()?;
@@ -832,6 +883,7 @@ impl Model for BatonMesh {
             Property::always(FORKS_SIGNED, |_, state: &State| forks_signed(state)),
             Property::always(POINT_CARRIED, |_, state: &State| !state.started_short),
             Property::always(NOTHING_LOST, |_, state: &State| !state.lost),
+            Property::always(ONE_SERVICE, |_, state: &State| !state.other_ran),
             Property::always(PROGRESS, |model: &Self, state: &State| {
                 let quiet = state.confirmation.is_none()
                     && !state.beside
@@ -918,6 +970,8 @@ fn forks_signed(state: &State) -> bool {
 }
 
 const ONE_HOLDER: &str = "M1: each number is Held on at most one Server per branch";
+const ONE_SERVICE: &str =
+    "M6: no other Service's Container makes the first start on Volumes a move brought";
 const FORKS_SIGNED: &str =
     "M2: two copies run only on two branches a Confirmation made, the holder naming the other";
 const POINT_CARRIED: &str = "M3: a number's first start holds every write before the previous stop, unless a signed version or a Confirmation names its data";
@@ -1042,6 +1096,11 @@ mod tests {
     #[test]
     fn every_pass_carries_the_skipped_holders() {
         breaks(mutated(Scenario::Away, Mutation::DropSkipped), FORKS_SIGNED);
+    }
+
+    #[test]
+    fn a_moved_baton_starts_only_its_own_service() {
+        breaks(mutated(Scenario::Move, Mutation::AnyService), ONE_SERVICE);
     }
 
     #[test]
