@@ -180,7 +180,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} />
-              {managed && where !== null ? <VolumeRecovery places={where} volumeName={volume.name} service={mover}
+              {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where} volumeName={volume.name} service={mover}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
               {managed ? <VolumeMirrors volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}

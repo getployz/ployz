@@ -11,7 +11,7 @@ import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
-import type { EnvironmentPlaces, VolumeSnapshots } from "./volumes";
+import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
 
 /** The verify lab's canned Servers, which `.verify/run/volumes-scenario` sets the states of. Production builds drop it. */
 const verifying = Effect.gen(function* () {
@@ -101,6 +101,44 @@ export const readSnapshots = Effect.fn("Volumes.snapshots")(function* (
     Effect.catch((error) => Effect.succeed<VolumeSnapshots>({ kind: "unread", message: refusalWords(error) })),
   );
 }, Effect.scoped);
+
+/** The Servers whose Mirror of `volumeId` could start its Service past a Server that isn't answering, newest point first. */
+export const readFailoverChoices = Effect.fn("Volumes.failoverChoices")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
+  const volume = yield* volumeNamed(organization.id, input.environment, input.volumeId);
+  const verify = yield* verifying;
+  if (verify !== null) return { kind: "read", choices: verify.fixture.verifyFailoverChoices(verify.scenario, volume.dockerVolume) } satisfies FailoverChoices;
+  const session = yield* connected(organization.id);
+  if (session === null) return { kind: "unread", message: SERVERS_UNANSWERED_MESSAGE } satisfies FailoverChoices;
+  const query = volume.movedFrom === null
+    ? { name: volume.name, docker_volume: volume.dockerVolume }
+    : { name: volume.name, docker_volume: volume.dockerVolume, moved_from: volume.movedFrom };
+  return yield* session.failoverChoices(query).pipe(
+    Effect.map((choices): FailoverChoices => ({ kind: "read", choices })),
+    Effect.catch((error) => Effect.succeed<FailoverChoices>({ kind: "unread", message: refusalWords(error) })),
+  );
+}, Effect.scoped);
+
+/**
+ * Retire an old copy on the Server a confirmation went past: what runs there on its Service's Volumes stops, and they
+ * stay read-only. The Server acts only on the person's passkey `approval` of exactly that Baton. Cloud only carries it.
+ */
+export const retireOldCopy = Effect.fn("Volumes.retire")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly approval: string },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
+  const step = yield* Effect.try({
+    // SAFETY: only the shape is assumed; the SDK and the Server parse the step in full and refuse one that doesn't check out.
+    try: () => JSON.parse(input.approval) as Signed,
+    catch: () => refuse("That approval didn't read. Try again."),
+  });
+  if ((yield* verifying) !== null) return { number: 0 };
+  return yield* withSession(organization.id, (session) => session.retire(step));
+});
 
 /** Start a Mirror of `volumeId` on `to`. It runs at once, outside any Deploy. */
 export const addMirror = Effect.fn("Volumes.addMirror")(function* (

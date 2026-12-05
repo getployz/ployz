@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
-import type { ListedSnapshot, Placed, Places } from "@ployz/sdk";
+import type { FailoverChoice, ListedSnapshot, Placed, Places } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 
@@ -56,6 +56,23 @@ export function verifyPlaces(scenario: string): Places {
     default:
       return base;
   }
+}
+
+/**
+ * The Servers whose Mirror could take over: syd-1's while fra-1 is down, and fra-1's, the copy a move left there, while
+ * syd-1, which the move handed it to, is down.
+ */
+export function verifyFailoverChoices(scenario: string, dockerVolume: string): FailoverChoice[] {
+  const from = scenario === "home-down" ? "syd-1" : scenario === "handed-down" ? "fra-1" : null;
+  if (from === null) return [];
+  const skipped = scenario === "home-down" ? "fra-1" : "syd-1";
+  const namespace = dockerVolume.split("_vol-")[0] ?? dockerVolume;
+  return [{
+    server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "", "good", null).slot, point: "7",
+    taken_at: (Math.floor(Date.now() / 60_000) - 6) * 60_000,
+    birth: { namespace, made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" },
+    skipped: { machine: MACHINES[skipped], number: 7 },
+  }];
 }
 
 export function verifySnapshots(now: number): ListedSnapshot[] {
