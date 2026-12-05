@@ -1,3 +1,4 @@
+import { and, eq } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { Uuid } from "#/lib/schema";
 import { TOKEN_KINDS } from "#/modules/identity/actor";
@@ -5,6 +6,8 @@ import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { ciEnvironment, createOrganizationToken, listCredentials, revokeCredential } from "#/modules/identity/organization-token.server";
 import { pendingServerRevocations, retireServerAccess } from "#/modules/machines/server-access.server";
 import { decodeBody, personOnly, type CliRoutes } from "#/modules/commands/cli-call.server";
+import { organizationToken } from "#/modules/identity/tables";
+import { Database } from "#/server/database.server";
 import { cliRefusalResponse, NotFound, Validation } from "#/server/public-error";
 
 const NewToken = Schema.Struct({
@@ -24,6 +27,13 @@ const pendingRevocation = Effect.fn("Cli.pendingRevocation")(function* (organiza
   if (pending === undefined) return yield* missing;
   return { id, kind: pending.kind };
 });
+
+const agentLogin = Effect.fn("Cli.agentLogin")(function* (organizationId: string, id: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ kind: organizationToken.kind }).from(organizationToken)
+    .where(and(eq(organizationToken.id, id), eq(organizationToken.organizationId, organizationId))).limit(1);
+  return row?.kind === "agent";
+}, Effect.orDie);
 
 /** Cloud tokens (CI keys' and agent logins'), and the signed-in devices that act as one Caller. */
 export const tokensCliRoutes = {
@@ -63,6 +73,9 @@ export const tokensCliRoutes = {
       const refused = personOnly(caller, "Only a signed-in person can revoke tokens; revoke it under Organization → Tokens. No changes made.");
       if (refused !== null) return refused;
       if (!Schema.is(Uuid)(id)) return yield* new NotFound({ message: "No such token or signed-in device." });
+      if (caller.via === "agent" && !(yield* agentLogin(caller.organization.id, id))) {
+        return cliRefusalResponse({ code: "forbidden", message: "An agent revokes only agent logins; revoke the rest under Organization → Tokens. No changes made.", details: null });
+      }
       const removed = yield* revokeCredential(caller, id).pipe(
         Effect.catchTag("NotFound", (missing) => pendingRevocation(caller.organization.id, id, missing)),
       );

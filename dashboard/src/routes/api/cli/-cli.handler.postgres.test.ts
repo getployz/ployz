@@ -56,6 +56,7 @@ import { postgresTestDatabase } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
 import { withRows } from "#/test/organization-runtime";
 import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
+import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
 
 const origin = "http://localhost:3000";
 
@@ -318,6 +319,7 @@ type As = {
   readonly bearer?: string;
   readonly approval?: string;
   readonly key?: string;
+  readonly agent?: true;
 };
 
 type CliBody = JsonObject;
@@ -328,6 +330,7 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
   if (bearer !== undefined) headers.set("authorization", `Bearer ${bearer}`);
   if (as.approval !== undefined) headers.set("x-ployz-approval", as.approval);
   if (as.key !== undefined) headers.set("x-ployz-request-key", as.key);
+  if (as.agent !== undefined) headers.set(AGENT_HEADER, "claude-code");
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
   const exit = yield* Effect.exit(cliReply(new Request(`${origin}/api/cli/${path}`, init)));
@@ -2146,6 +2149,24 @@ it.live(
         assert.strictEqual(yield* enroll(alice, { organizationId: "not-a-uuid" }), 422);
         // The slug no longer names an Organization to the CLI surface.
         assert.strictEqual(yield* enroll(alice, { organizationSlug: alice.organization.slug }), 422);
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
+it.live(
+  "an agent driving a person's ployz revokes their agent login but never their CI keys",
+  () =>
+    Effect.gen(function* () {
+      const layer = yield* cliLayer();
+      yield* Effect.gen(function* () {
+        const alice = yield* signUp("alice");
+        const ci = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const login = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
+        const agent = { ...alice, agent: true } as const;
+        assert.strictEqual((yield* cli("DELETE", `tokens/${ci.id}`, agent)).status, 403);
+        assert.strictEqual((yield* cli("GET", "tokens", { bearer: ci.secret })).status, 200);
+        assert.strictEqual((yield* cli("DELETE", `tokens/${login.id}`, agent)).status, 200);
       }).pipe(Effect.provide(layer));
     }),
   60_000,

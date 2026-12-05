@@ -7424,6 +7424,47 @@ fn an_agents_retry_replaying_a_teardown_names_what_it_removes() {
 }
 
 #[test]
+fn a_deploy_token_cannot_redeploy_a_cancelled_teardown() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
+    cancel(&store, &who, 2).unwrap();
+    let refused =
+        retry_as(&store, &who, (3, 2), &cannot_destroy(Approval::NotRequired)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+}
+
+#[test]
+fn a_deploy_token_ships_another_service_while_a_saved_removal_waits() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    save(&store, &who);
+    deploy_choosing(
+        &store,
+        &who,
+        2,
+        &cannot_destroy(Approval::NotRequired),
+        |deploy| {
+            deploy.services = vec![ServiceName::parse("api").unwrap()];
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_deploy_token_cannot_ship_a_saved_removal() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    save(&store, &who);
+    let refused =
+        deploy_trusted(&store, &who, 2, &cannot_destroy(Approval::NotRequired)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+}
+
+#[test]
 fn a_deploy_tokens_redeploy_refused_for_an_unseen_prune_names_a_way_out_redeploy_has() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);

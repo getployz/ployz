@@ -411,7 +411,6 @@ it.live("two steps staged in one turn are both refused, so each lands at its own
     expect(admits(writes)).toEqual([]);
   }));
 
-// Catches a restart from the sidebar waiting on a person, when a restart only interrupts.
 it.live("a Service restart from the sidebar runs at once, with no card or link", () =>
   Effect.gen(function* () {
     const { provided, say } = yield* sidebar({ removeWeb: false });

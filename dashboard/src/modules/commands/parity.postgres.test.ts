@@ -233,7 +233,6 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     }
   }));
 
-// Catches the sidebar's agent changing the team, or a person's own `ployz` change to the team made without their yes.
 it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
@@ -301,7 +300,6 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
     expect(yield* sidebar("uptime_show", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime_show" } } });
   }));
 
-// Catches an agent changing a role, which only a person does.
 it.live("an agent's role change is refused, and changes nothing", () =>
   Effect.gen(function* () {
     const { provided, team, userId } = yield* parity();

@@ -106,7 +106,6 @@ export const sealedNames = Effect.fn("ConfigStore.sealedNames")(function* (organ
   return names;
 });
 
-/** Environment `environmentId`'s settings for what asks first, or null when Project `project` has no such Environment. */
 export const environmentAsks = Effect.fn("ConfigStore.environmentAsks")(function* (organizationId: string, project: string, environmentId: string) {
   const { environments } = yield* readStore(organizationId, { query: "environments", project });
   return environments.find(({ id }) => id === environmentId)?.asks ?? null;

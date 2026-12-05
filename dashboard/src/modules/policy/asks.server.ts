@@ -17,7 +17,6 @@ export const serverRemovals = Effect.fn("Policy.serverRemovals")(function* (orga
   return row?.serverRemovals ?? "ask";
 }, Effect.orDie);
 
-/** Sets whether an agent's Server removal asks a person first. Only a person who may change what asks does. */
 export const setServerRemovals = Effect.fn("Policy.setServerRemovals")(function* (caller: Caller, serverRemovals: AskOrAllow) {
   const decision = decide({ ...caller, support: null }, "environments:approvals");
   if (decision.effect === "deny") return yield* new Forbidden({ message: decision.reason, userFacing: true });

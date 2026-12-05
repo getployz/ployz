@@ -487,6 +487,9 @@ pub(crate) fn approve(
         Shipping::Publish => ("this publish", "publish it"),
         Shipping::Deploy { .. } => ("this deploy", "deploy it"),
     };
+    if matches!(shipping, Shipping::Deploy { services, .. } if services.is_empty()) {
+        refuse_destroying(gate, effects, what, then)?;
+    }
     // A prune's removals, named or not, are new to every Deploy, even one that resaves.
     if asks == Asks::Destroys
         && !gate.carried()
@@ -896,24 +899,24 @@ pub(crate) fn approve_retry(
     // A redeploy of a pruning Deployment prunes again, what runs now.
     let effects: BTreeSet<DestructiveEffect> =
         effects.into_iter().chain(pruning.removes()).collect();
-    // Beyond where every retry asks, a retry asks only when it takes something off.
-    if !gate.asks_retry() && effects.is_empty() && !pruning.unseen() && !gate.carried() {
-        return Ok(());
-    }
-    // Only a rollback destroys anything fresh here: a plain redeploy's effects are its
-    // prune's, which `Pruning::admit` already refused a caller who can't destroy.
-    refuse_destroying(
-        gate,
-        &effects,
-        &format!("rolling back to #{}", rollback.number),
-        &format!("redeploy #{}", rollback.number),
-    )?;
-    // Its card names what it replays too, which its source's review already let it
-    // destroy: an approval binds what the card shows.
+    let takes_off = !effects.is_empty();
     let effects: BTreeSet<DestructiveEffect> = effects
         .into_iter()
         .chain(rollback.replays.iter().cloned())
         .collect();
+    let what = match rollback.rolls_back.is_empty() {
+        true => format!("redeploying #{}", rollback.number),
+        false => format!("rolling back to #{}", rollback.number),
+    };
+    refuse_destroying(
+        gate,
+        &effects,
+        &what,
+        &format!("redeploy #{}", rollback.number),
+    )?;
+    if !gate.asks_retry() && !takes_off && !pruning.unseen() && !gate.carried() {
+        return Ok(());
+    }
     let accepted: BTreeSet<&VolumeName> = retry.accept_volume_loss.iter().collect();
     let bound = json!({
         "organization": who.organization,

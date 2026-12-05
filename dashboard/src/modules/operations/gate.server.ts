@@ -95,7 +95,7 @@ export const gateOperation = Effect.fn("Operations.gate")(function* (caller: Cal
   if (caller.via === "dashboard" && approved !== null) {
     return approved === operationDigest(asked) ? { ok: true } satisfies Gated : { ok: false, refusal: refusal("conflict", OPERATION_MOVED) } satisfies Gated;
   }
-  const destroying = destroys(asked);
+  const destroying = destroys(asked) || asked.action === "volume.restore";
   const approver = kindOf(caller) === "agent" && destroying && (yield* hasApprover(caller.organization.id));
   const asks = approver ? yield* asksAt(caller.organization.id, lands, environmentAsks) : undefined;
   const confirms = asked.effects.length > 0 || asked.alwaysAsks !== undefined;

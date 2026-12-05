@@ -76,7 +76,6 @@ it("renames from the dashboard at once, and from ployz or an agent once whoever 
   expect(await as("dashboard", { name: "acme" })).toMatchObject({ ok: true, output: { name: "acme" } });
   expect(await row()).toMatchObject({ name: "acme", appliedName: null, refusal: null });
 
-  // A person's own `ployz` or an agent is asked, then sends it again with the digest Cloud named.
   for (const [via, name] of [["agent", "beta"], ["cli", "gamma"]] as const) {
     const asked = await as(via, { name });
     expect(asked, via).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you" }, writes: "none" } });
@@ -94,7 +93,6 @@ it("never lets a support visit rename the Cluster", async () => {
   expect(await row()).toBeUndefined();
 });
 
-// Catches a yes to a rename running though the name it renames from changed after it was given.
 it("runs a rename someone said yes to only from the name they saw", async () => {
   await as("dashboard", { name: "acme" });
   const asked = await as("agent", { name: "beta" });

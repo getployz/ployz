@@ -249,6 +249,11 @@ describe("member commands", () => {
     expect(await roleOf(ids.eve)).toBe("owner");
   });
 
+  it("never lets an agent driving a person's ployz leave for them", async () => {
+    expect(await as("ada", "org_leave", { organization: ACME }, "agent")).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
+    expect(await roleOf(ids.ada)).toBe("owner");
+  });
+
   it("refuses the last owner who leaves or steps down, and lets them once another owner exists", async () => {
     expect(await as("ada", "org_member_rm", { member: "eve@example.test" })).toMatchObject({ ok: true });
     expect(await as("ada", "org_leave", { organization: ACME })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
