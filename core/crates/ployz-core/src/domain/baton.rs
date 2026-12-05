@@ -359,7 +359,7 @@ pub struct KeptBaton {
     pub record: Record<MachineIds>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotVolumeRequest {
     pub name: crate::DockerVolumeName,
@@ -367,7 +367,7 @@ pub struct SnapshotVolumeRequest {
 }
 
 /// Who asks for a snapshot. Each names its snapshot, so a resend answers the one taken.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SnapshotAsk {
     /// A person, under a request id the client mints once.
@@ -380,7 +380,7 @@ pub enum SnapshotAsk {
 }
 
 /// The snapshot a Server took, or found already taken under the same name.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct VolumeSnapshotTaken {
     /// The part after `@`: `manual-<request>` or `asked-<deployment>-<service>`.
     pub snapshot: String,
@@ -454,7 +454,7 @@ pub enum VolumeMirrors {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct VolumeUsage {
     /// The data, as its size limit counts it.
     pub used_bytes: u64,
@@ -511,7 +511,6 @@ pub struct ListedSnapshot {
     pub kind: SnapshotKind,
     pub created_unix_seconds: i64,
     /// What deleting it would free.
-    #[ts(type = "number")]
     pub used_bytes: u64,
 }
 

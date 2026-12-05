@@ -78,6 +78,14 @@ async fn servers(
     docker: &DockerVolumeName,
 ) -> Result<Servers, Error> {
     let client = crate::handlers::route::connect(matches, context(matches)).await?;
+    servers_on(client, volume, docker).await
+}
+
+async fn servers_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+) -> Result<Servers, Error> {
     let rows = client.runtime_rows().await?;
     let seen = copies(&client, &rows, docker, false).await;
     let home = seen
@@ -144,46 +152,14 @@ pub(super) fn add(
     let matches = leaf_matches(root);
     let (volume, docker) = located(root)?;
     let wait = matches.get_flag("wait");
-    let request = uuid::Uuid::now_v7().simple().to_string();
     let runtime = crate::handlers::runtime()?;
     let (mirror, server) = runtime.block_on(async {
         let servers = servers(matches, &volume, &docker).await?;
-        let target = servers.named(to)?.id;
-        if target == servers.home.0 {
-            return Err(Error::usage(format!(
-                "{to} writes {volume}, so it can't also hold its Mirror; name another Server."
-            )));
-        }
-        let slot = match servers
-            .ask(
-                &target,
-                &docker,
-                MirrorAsk::Start {
-                    home: servers.home.0,
-                    request,
-                },
-            )
-            .await?
-        {
-            VolumeMirrors::Started { slot } => slot,
-            VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
-                return Err(Error::coded(
-                    RpcErrorCode::Conflict,
-                    format!("{to} stopped this Mirror of {volume} already; run the command again."),
-                ));
-            }
-        };
-        let mut mirror = mirrors(
-            servers
-                .ask(
-                    &servers.home.0,
-                    &docker,
-                    MirrorAsk::Pull { to: target, slot },
-                )
-                .await?,
-        )
-        .into_iter()
-        .next();
+        let Started {
+            target,
+            slot,
+            mut mirror,
+        } = start(&servers, &volume, &docker, to).await?;
         if wait {
             let until = Instant::now() + WAIT_PATIENCE;
             while mirror.as_ref().is_none_or(|mirror| mirror.newest.is_none()) {
@@ -223,6 +199,114 @@ pub(super) fn add(
     )
 }
 
+/// A Mirror a Server just started, and what its first pull says.
+pub(crate) struct Started {
+    target: MachineId,
+    pub(crate) slot: SlotId,
+    mirror: Option<VolumeMirror>,
+}
+
+/// Start a Mirror of `docker` on `to` and its first pull.
+async fn start(
+    servers: &Servers,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    to: &MachineName,
+) -> Result<Started, Error> {
+    let request = uuid::Uuid::now_v7().simple().to_string();
+    let target = servers.named(to)?.id;
+    if target == servers.home.0 {
+        return Err(Error::usage(format!(
+            "{to} writes {volume}, so it can't also hold its Mirror; name another Server."
+        )));
+    }
+    let slot = match servers
+        .ask(
+            &target,
+            docker,
+            MirrorAsk::Start {
+                home: servers.home.0,
+                request,
+            },
+        )
+        .await?
+    {
+        VolumeMirrors::Started { slot } => slot,
+        VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                format!("{to} stopped this Mirror of {volume} already; run the command again."),
+            ));
+        }
+    };
+    let mirror = mirrors(
+        servers
+            .ask(
+                &servers.home.0,
+                docker,
+                MirrorAsk::Pull { to: target, slot },
+            )
+            .await?,
+    )
+    .into_iter()
+    .next();
+    Ok(Started {
+        target,
+        slot,
+        mirror,
+    })
+}
+
+/// Start a Mirror of `volume` on `to` over `client`, as `volume mirror` does without
+/// waiting for its first copy.
+pub(crate) async fn add_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    to: &MachineName,
+) -> Result<Started, Error> {
+    let servers = servers_on(client, volume, docker).await?;
+    start(&servers, volume, docker, to).await
+}
+
+/// Stop the Mirror of `volume` on `server` over `client`, as `volume mirror rm` does.
+/// Whether the Volume's Server let go of the points it kept for it at once.
+pub(crate) async fn remove_on(
+    client: crate::connect::Client,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    server: &MachineName,
+) -> Result<bool, Error> {
+    let servers = servers_on(client, volume, docker).await?;
+    stop(&servers, volume, docker, server).await
+}
+
+async fn stop(
+    servers: &Servers,
+    volume: &ployz_store::VolumeName,
+    docker: &DockerVolumeName,
+    server: &MachineName,
+) -> Result<bool, Error> {
+    let target = servers.named(server)?;
+    let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
+        return Err(Error::not_found(format!(
+            "{server} holds no Mirror of {volume}."
+        )));
+    };
+    let (target, slot) = (target.id, *slot);
+    servers
+        .ask(&target, docker, MirrorAsk::Stop { slot })
+        .await?;
+    Ok(servers
+        .ask(
+            &servers.home.0,
+            docker,
+            MirrorAsk::Forget { to: target, slot },
+        )
+        .await
+        .is_ok())
+}
+
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -249,8 +333,8 @@ pub(in crate::handlers) fn list(
     out.list(&json!({ "volume": volume, "places": places }), &table)
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Places {
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct Places {
     /// The Server that writes it; none while no Server says it does.
     pub(in crate::handlers) server: Option<String>,
     pub(in crate::handlers) in_use: Option<String>,
@@ -262,22 +346,35 @@ pub(in crate::handlers) struct Places {
     pub(in crate::handlers) silent: Vec<Kept>,
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Placed {
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct Placed {
     /// `VOLUME-SERVER`, as `volume mirror rm` takes it.
     pub(in crate::handlers) mirror: String,
     pub(in crate::handlers) server: String,
     pub(in crate::handlers) slot: SlotId,
     pub(in crate::handlers) state: String,
-    #[serde(skip)]
+    #[ts(type = "\"good\" | \"change\" | \"bad\"")]
+    #[serde(serialize_with = "tone_word")]
     pub(in crate::handlers) tone: Tone,
     pub(in crate::handlers) size_bytes: Option<u64>,
 }
 
-#[derive(Debug, Serialize)]
-pub(in crate::handlers) struct Kept {
+#[derive(Debug, Serialize, ts_rs::TS)]
+pub struct Kept {
     pub(in crate::handlers) server: String,
     pub(in crate::handlers) why: String,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde hands a serializer a reference"
+)]
+fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(match tone {
+        Tone::Good => "good",
+        Tone::Bad => "bad",
+        Tone::Change | Tone::Muted | Tone::Name | Tone::Link | Tone::Label => "change",
+    })
 }
 
 impl Places {
@@ -314,7 +411,7 @@ impl Places {
     }
 }
 
-pub(in crate::handlers) async fn places(
+pub(crate) async fn places(
     client: &crate::connect::Client,
     rows: &ployz_core::RuntimeView,
     volume: &ployz_store::VolumeName,
@@ -473,25 +570,7 @@ pub(super) fn remove(
     let runtime = crate::handlers::runtime()?;
     let released = runtime.block_on(async {
         let servers = servers(matches, volume, &docker).await?;
-        let target = servers.named(server)?;
-        let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
-            return Err(Error::not_found(format!(
-                "{server} holds no Mirror of {volume}."
-            )));
-        };
-        let (target, slot) = (target.id, *slot);
-        servers
-            .ask(&target, &docker, MirrorAsk::Stop { slot })
-            .await?;
-        let released = servers
-            .ask(
-                &servers.home.0,
-                &docker,
-                MirrorAsk::Forget { to: target, slot },
-            )
-            .await
-            .is_ok();
-        Ok::<_, Error>(released)
+        stop(&servers, volume, &docker, server).await
     })?;
     out.reply(
         &json!({ "volume": volume, "server": server, "released": released }),
