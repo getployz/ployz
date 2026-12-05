@@ -5000,8 +5000,7 @@ mod set_volume_copy {
         assert!(
             refused
                 .message
-                .contains("copied to this Server outside a move")
-                && refused.message.contains("ployz service move"),
+                .contains("copied to this Server outside a move"),
             "{}",
             refused.message
         );

@@ -188,7 +188,7 @@ impl LocalMachine {
                 .await?;
             if arrived {
                 return Err(refused(format!(
-                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. Restore it as a new volume with ployz volume rollback, or move {service} with ployz service move.",
+                    "{service} doesn't start on {name}: its data was copied to this Server outside a move.",
                     service = governed.service.name
                 )));
             }

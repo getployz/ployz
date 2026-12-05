@@ -30,6 +30,10 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
         };
         let ended = |passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>| {
             passed.run != *this_run
+                && passed
+                    .volumes
+                    .iter()
+                    .any(|mount| volumes.contains(&mount.volume))
         };
         if let Err(why) = Box::pin(super::hand_over::bring_home(
             client,

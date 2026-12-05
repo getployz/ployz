@@ -42,9 +42,8 @@ run says when that was: `data restored on web-2 from <time>; writes after that t
 
 Restore doesn't start your service, so deploy it next. A service whose one container writes the
 volume doesn't start on a copy made the writer this way: the deploy is refused with
-`db doesn't start on …: its data was copied to this Server outside a move.` Roll back to one of the
-copy's snapshots as a new volume, which you confirm with your device, and deploy that. The
-[agent](../account/agent-sidebar.md) can run the same restore. A restore is destructive, so an
+`db doesn't start on …: its data was copied to this Server outside a move.` The [agent](../account/agent-sidebar.md)
+can run the same restore. A restore is destructive, so an
 agent's waits for a person unless the environment's
 [**Destructive deploys**](../account/permissions.md#choose-what-asks-first) is **Allow**.
 
