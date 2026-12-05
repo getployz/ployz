@@ -1256,7 +1256,7 @@ mod tests {
         let config = dir.path().join("config.yaml");
         std::fs::write(
             &config,
-            "contexts:\n  lab:\n    connections:\n      - unix: /absent.sock\n",
+            "current_context: lab\ncontexts:\n  lab:\n    connections:\n      - unix: /absent.sock\n",
         )
         .unwrap();
         let config = config.display().to_string();
