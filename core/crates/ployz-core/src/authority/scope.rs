@@ -231,7 +231,6 @@ pub enum Ask<'a> {
     Copy,
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
-    /// The removal of one Mirror of a Volume.
     MirrorStop,
 }
 

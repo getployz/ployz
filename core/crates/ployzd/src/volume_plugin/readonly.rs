@@ -1,6 +1,3 @@
-//! Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
-//! Held set keeps its data and takes no more writes.
-
 use axum::{Json, extract::State};
 use ployz_core::RpcError;
 

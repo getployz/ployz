@@ -634,9 +634,7 @@ batch_commands! {
     CreateService(CreateService);
     /// See [`Command::CreateVolume`].
     CreateVolume(CreateVolume);
-    /// See [`Command::StageMove`].
     StageMove(StageMove);
-    /// See [`Command::RestoreVolume`].
     RestoreVolume(RestoreVolume);
     /// See [`Command::CreateConfig`].
     CreateConfig(CreateConfig);
@@ -730,7 +728,6 @@ written! {
     ServiceRemoved(ServiceStaged),
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
-    /// A restore was staged, with what its Restore step names.
     Restored(RestoreStaged),
     /// A Volume was removed from Working State.
     VolumeRemoved(VolumeStaged),

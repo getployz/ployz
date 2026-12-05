@@ -247,8 +247,6 @@ impl Stale {
 struct Source {
     root: String,
     point: Snapshot,
-    /// The point's own name on the root. A person's, an hourly or a deploy's snapshot has
-    /// no run name, so the copy receives it under `point`'s run name.
     sent: String,
     /// The point's own origin, which a copy no Copy step binds records.
     record: Origin,
@@ -656,8 +654,6 @@ impl VolumeStorage {
         })
     }
 
-    /// The snapshot of `guid` on `root` whatever its name, as the run point a copy receives
-    /// it under: `f-<seconds it was taken>`, with its own name beside it.
     async fn named_point(
         &self,
         root: &str,

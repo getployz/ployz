@@ -5002,9 +5002,6 @@ mod set_volume_copy {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    /// The old move promotes a copy into the writer here, and the Service's first start on
-    /// it is refused: a stateful Service starts only on data a hand-over or a recorded
-    /// restore landed.
     #[tokio::test]
     async fn a_first_start_on_a_copy_promoted_outside_a_move_is_refused() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-arrived").await;
@@ -5049,8 +5046,6 @@ mod set_volume_copy {
         std::fs::remove_dir_all(data_dir).unwrap();
     }
 
-    /// Once a Baton record names the writer here, the old move's cut of it is refused,
-    /// pointing at the hand-over.
     #[tokio::test]
     async fn a_cut_of_a_writer_a_baton_names_is_refused() {
         let (data_dir, _store, service, fake) = fake_docker_service("ployzd-copy-baton-cut").await;

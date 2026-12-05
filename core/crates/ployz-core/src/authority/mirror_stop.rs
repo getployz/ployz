@@ -1,14 +1,3 @@
-//! A person's approval to remove one Mirror of a Volume: the stop of its slot on the
-//! Mirror's Server, and the forget on the Volume's own Server that lets go of the points
-//! held for it.
-//!
-//! A removal lowers the Volume's protection, so it is one-shot: it rides in a bundle, and
-//! a Machine takes it only while the bundle's window holds on its floored clock. The step
-//! names the Volume, both Servers and the slot, so Cloud can carry it to no other Mirror.
-//! A slot id is never minted twice, so the step sent again reaches nothing it didn't
-//! already: a stopped slot stays stopped, and a forget only lets go of holds once the
-//! Mirror's Server has no such slot.
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -30,11 +19,8 @@ pub struct MirrorStopStep {
     pub namespace: Namespace,
     pub proposal: ProposalRef,
     pub signer: SignerKey,
-    /// The Server that writes the Volume.
     pub volume_machine: MachineId,
-    /// The Volume's physical name.
     pub volume: DockerVolumeName,
-    /// The Server that holds the Mirror.
     pub mirror_machine: MachineId,
     pub slot: SlotId,
 }
@@ -64,7 +50,6 @@ impl StepBody for MirrorStopStep {
     }
 }
 
-/// What a client knows when it drafts a removal.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct MirrorStopTerms {
@@ -129,7 +114,6 @@ impl MirrorStopStep {
     }
 }
 
-/// Which end of the Mirror the Machine checking the step is.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum MirrorEnd<'a> {
     /// The Mirror's Server, asked to stop slot `slot` of `volume`.
@@ -145,7 +129,6 @@ pub enum MirrorEnd<'a> {
     },
 }
 
-/// What a Machine holds itself when a removal reaches it.
 #[derive(Clone, Copy, Debug)]
 pub struct MirrorStopFacts<'a> {
     pub trusted: &'a TrustedKeys,

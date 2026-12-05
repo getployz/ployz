@@ -56,7 +56,6 @@ fn step(signer: &Signer) -> MirrorStopStep {
     }
 }
 
-/// `step` as step 0 of a bundle `signer` signed.
 fn bundled(step: &MirrorStopStep, signer: &Signer) -> Signed<MirrorStopStep> {
     let unsigned = Signed::unsigned(step).unwrap();
     let plan = ProposalApproval {
@@ -75,7 +74,6 @@ fn bundled(step: &MirrorStopStep, signer: &Signer) -> Signed<MirrorStopStep> {
     Signed::proposed(step, Signed::sign(&plan, signer).unwrap()).unwrap()
 }
 
-/// A Machine trusting `device()` as a Device and `ci()` as a CI key in app.
 fn trusted() -> TrustedKeys {
     TrustedKeys::new(
         [DeviceKey::from(device().public())],

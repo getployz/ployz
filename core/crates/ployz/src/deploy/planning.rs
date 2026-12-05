@@ -156,14 +156,9 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
-    /// The data Volumes each copy a run handed off mounts, by its Server and that run.
     pub(super) handed_volumes:
         BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
-    /// Stopped copies of stateful Services with no copy running anywhere and no hand-off
-    /// mark, by Server, with the born Volumes each mounts: an ended run may have passed
-    /// their Baton on, which the run brings home first.
     pub(super) stranded: Vec<(MachineId, QualifiedService, Vec<ployz_core::VolumeOrigin>)>,
-    /// The born Volumes each copy mounts, by its Container.
     pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
@@ -3570,7 +3565,6 @@ fn pre_deploy_operations(
     operations
 }
 
-/// The born Volumes `copy` mounts.
 fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
     copy.resolved_spec
         .volume_graph()

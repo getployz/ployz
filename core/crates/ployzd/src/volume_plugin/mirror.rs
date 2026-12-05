@@ -270,10 +270,6 @@ impl VolumeStorage {
         self.seen(&scope, &parent).await
     }
 
-    /// Makes slot `slot` of `source` the root of `into`, born as `origin`, once its newest
-    /// snapshot is `point`. The root is marked restored for `origin` and unregistered, so
-    /// only Docker's Create of `into` for that origin adopts it. Run again, it finishes a
-    /// landing that stopped after its rename and changes nothing after.
     async fn mirror_land(
         &self,
         landing: &ployz_core::baton::Landing,

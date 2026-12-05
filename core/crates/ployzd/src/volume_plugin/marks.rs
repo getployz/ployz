@@ -103,8 +103,7 @@ pub(super) enum Mark {
     Image,
     Generation,
     /// On a root a Writer promote made of a copy: its data arrived outside a hand-over and
-    /// a Copy step, so a Baton's first start refuses it. Roots promoted before this mark
-    /// existed carry none and start as before.
+    /// a Copy step, so a Baton's first start refuses it.
     Arrived,
     /// On a slot parent a Mirror start made, set as ZFS makes it: the request id that
     /// started it. It goes with the slot into the Trash, where a late start finds it and

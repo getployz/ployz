@@ -1894,8 +1894,6 @@ fn replicated_operation(
     }
 }
 
-/// How many data Volumes a Baton governs for a Service mounting `graph`: its Managed Volumes
-/// without Shared Writes.
 fn governed_count(
     graph: &ployz_core::ServiceVolumeGraph,
     shared: &BTreeSet<ployz_core::ServiceVolumeReference>,

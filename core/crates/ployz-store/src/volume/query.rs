@@ -68,7 +68,6 @@ pub struct VolumeListing {
     pub restore: Option<RestoreListing>,
 }
 
-/// Where a restored or moved Volume's data comes from, and whether it holds it yet.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RestoreListing {
     /// The source Volume's name; none once the source is gone from Working State.
@@ -91,7 +90,6 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_birth: Option<ployz_core::VolumeBirth>,
-    /// This Volume's physical name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string")]
     pub into: Option<ployz_core::DockerVolumeName>,

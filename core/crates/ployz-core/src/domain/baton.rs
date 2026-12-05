@@ -290,7 +290,6 @@ impl BatonReceipt {
     }
 }
 
-/// A runner's step of a Baton across Servers.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BatonHandRequest {
@@ -322,16 +321,13 @@ pub enum BatonAsk {
     },
 }
 
-/// A Volume the successor lands from its Mirror slot of the giver's Volume.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Landing {
     /// The giver's Volume, whose Mirror slot is here.
     pub source: crate::DockerVolumeName,
     pub slot: crate::SlotId,
-    /// The new Volume.
     pub into: crate::DockerVolumeName,
-    /// The new Volume's origin, from its birth.
     pub origin: crate::VolumeOrigin,
     pub point: crate::SnapshotGuid,
 }
@@ -461,7 +457,6 @@ pub struct VolumeMirror {
     /// The newest whole point the Mirror holds; none until its first pull lands.
     pub newest: Option<crate::Snapshot>,
     pub copying: Option<MirrorCopying>,
-    /// The point a pull is bringing it now.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pulling: Option<crate::SnapshotName>,
     /// Why its last pull failed, until one lands.
@@ -478,7 +473,6 @@ pub struct MirrorCopying {
     pub total: Option<u64>,
 }
 
-/// List the snapshots a person can roll back or restore from, of a Volume this Server writes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct ListSnapshotsRequest {
@@ -491,7 +485,6 @@ pub struct VolumeSnapshots {
     pub snapshots: Vec<ListedSnapshot>,
 }
 
-/// One snapshot of a Volume.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct ListedSnapshot {
     /// The part after `@`, as `volume rollback` takes it.
@@ -503,7 +496,6 @@ pub struct ListedSnapshot {
     pub used_bytes: u64,
 }
 
-/// Why a snapshot was taken.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case")]
 pub enum SnapshotKind {
@@ -513,6 +505,5 @@ pub enum SnapshotKind {
     BeforeDeploy,
     /// Asked for by its Service before a Deploy started new Containers.
     Asked,
-    /// A person's.
     Manual,
 }

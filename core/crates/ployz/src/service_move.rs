@@ -85,7 +85,6 @@ pub enum MoveRefusal {
         service: QualifiedService,
         volume: ServiceVolumeReference,
         to: Option<MachineName>,
-        /// The Server the copy would move to.
         to_id: Box<ployz_core::MachineId>,
     },
     #[error(

@@ -667,7 +667,6 @@ pub struct RestoredFrom {
     pub moved: Option<Moved>,
 }
 
-/// How a move carries a Volume's data to another Server.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Moved {
@@ -675,7 +674,6 @@ pub struct Moved {
     pub to: crate::MachineId,
     /// The longest gap the move may estimate before it stops the Service.
     pub max_downtime_secs: u32,
-    /// Keep a Mirror of the new Volume on the old Server.
     pub keep_mirror: bool,
 }
 

@@ -1,7 +1,3 @@
-//! A staged move of a stateful Service: the copy placement starts on the move's Server,
-//! with the new Volume, replaces the old copy on its own Server through a hand-over, and
-//! the new Volume is made there from its Mirror instead of fresh.
-
 use ployz_core::{
     DeployIntent, DeployOperation, DockerVolumeName, HandOver, MachineName, RawVolumeSource,
     ReplacementOperation, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode,

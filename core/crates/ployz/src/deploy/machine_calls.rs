@@ -269,18 +269,15 @@ pub(crate) trait DeployOperations: Session {
         machine_id: &MachineId,
         request: ployz_core::baton::SnapshotVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
-    /// The Baton records `machine_id` keeps.
     async fn baton_status(
         &self,
         machine_id: &MachineId,
     ) -> Result<ployz_core::baton::BatonStatus, RpcError>;
-    /// An ask about a Volume's Mirrors, on `machine_id`.
     async fn mirror_volume(
         &self,
         machine_id: &MachineId,
         request: ployz_core::baton::MirrorVolumeRequest,
     ) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
-    /// One step of a Baton across Servers, on `machine_id`.
     async fn baton_hand(
         &self,
         machine_id: &MachineId,

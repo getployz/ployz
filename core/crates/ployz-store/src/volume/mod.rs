@@ -76,7 +76,6 @@ pub struct StageMove {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub volume: Option<VolumeName>,
-    /// The Server it moves to.
     #[ts(type = "string")]
     pub to: ployz_core::MachineId,
     /// The new Volume's name; the old name with `-moved` when none.
@@ -97,7 +96,6 @@ const fn keeps_mirror() -> bool {
     true
 }
 
-/// The gap a move estimates at most when its stage names none.
 pub const DEFAULT_MOVE_DOWNTIME_SECS: u32 = 20;
 
 pub(crate) fn stage_move(
@@ -253,21 +251,18 @@ pub struct RestoreVolume {
     pub keep_as_new: bool,
 }
 
-/// A staged restore, with what its Restore step names.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RestoreStaged {
     pub volume: VolumeSummary,
     pub environment: EnvironmentSummary,
     pub staged: Vec<SettingPath>,
     pub namespace: ployz_core::Namespace,
-    /// The restored Volume's physical name.
     #[ts(type = "string")]
     pub source: ployz_core::DockerVolumeName,
     /// The birth the restored Volume's points carry; none for data from before births.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub source_birth: Option<ployz_core::VolumeBirth>,
-    /// The new Volume's physical name.
     #[ts(type = "string")]
     pub into: ployz_core::DockerVolumeName,
 }

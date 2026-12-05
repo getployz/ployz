@@ -188,13 +188,11 @@ pub struct SnapshotTakeRequest {
     pub keep: Vec<SnapshotGuid>,
 }
 
-/// Ask whether `name`'s writer root holds data that arrived around the Baton.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ArrivedRequest {
     pub name: DockerVolumeName,
 }
 
-/// Make `name`'s writer root read-only, or writable again.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ReadonlyRequest {
     pub name: DockerVolumeName,

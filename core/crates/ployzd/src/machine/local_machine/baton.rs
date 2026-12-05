@@ -251,11 +251,6 @@ impl LocalMachine {
         Ok(ended)
     }
 
-    /// The pass to itself that swaps one data Volume for another, for `run`: a restored or
-    /// new Volume takes the place of the one the Held record names, at its own newest
-    /// snapshot. The Volume it replaces gets a last point, then goes read-only and Not in
-    /// use: its data stays until a person deletes it. One Volume at a time, and never more
-    /// or fewer of them.
     async fn swap_volumes(
         &self,
         containers: &ContainerRuntime,
@@ -341,7 +336,6 @@ impl LocalMachine {
         Ok(ended)
     }
 
-    /// Makes `name`'s writer root read-only, or writable again.
     pub(super) async fn set_readonly(
         &self,
         name: &ployz_core::DockerVolumeName,

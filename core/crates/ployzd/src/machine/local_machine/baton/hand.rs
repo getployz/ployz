@@ -1,8 +1,3 @@
-//! A Baton across Servers, as a Deploy's runner steps it: the giver passes the number its
-//! run holds after the stop and MACs the receipt; the runner carries the receipt to the
-//! successor, which takes with it and lands each Volume from its Mirror slot. Neither
-//! Server reaches the other.
-
 use ployz_core::{
     CopyRotation, DeploymentLogId, DockerVolumeName, MachineId, VolumeOrigin,
     baton::{
@@ -57,11 +52,6 @@ impl LocalMachine {
         }
     }
 
-    /// The pass of `pass.number`, held here with no copy started on it unless it goes back, to another
-    /// Server whose Volumes start at the points `pass.volumes` names. Unless the pass goes
-    /// back to a Server that still holds them, each point is this Server's own newest one
-    /// of the Volume it replaces, so the successor starts from every write made here. The
-    /// Volumes leaving go read-only.
     async fn hand_pass(
         &self,
         key: &SealingKey,
@@ -198,8 +188,6 @@ impl LocalMachine {
         Ok(BatonHanded::Passed { receipt })
     }
 
-    /// The take with a receipt a Server of this Cluster made, then each landing. A Volume
-    /// the receipt names that is still here, as a go-back finds its own, is writable again.
     async fn hand_take(
         &self,
         key: &SealingKey,
@@ -276,7 +264,6 @@ impl LocalMachine {
         Ok(BatonHanded::Taken { number })
     }
 
-    /// The newest snapshot of `name`'s writer root here.
     async fn root_newest(&self, name: &DockerVolumeName) -> Option<ployz_core::SnapshotGuid> {
         let view: ployz_core::VolumeCopyView = self
             .plugin
@@ -296,7 +283,6 @@ impl LocalMachine {
     }
 }
 
-/// The Docker name of each of `volumes` that a Container here mounts.
 async fn volume_names(
     containers: &crate::docker::ContainerRuntime,
     volumes: &[Mount<MachineIds>],
@@ -314,7 +300,6 @@ async fn volume_names(
         .collect())
 }
 
-/// Whether `record` is the Held number `number` that `run` took, since started.
 fn taken_by(record: Option<&Record<MachineIds>>, number: Number, run: &DeploymentLogId) -> bool {
     record
         .and_then(Record::held)

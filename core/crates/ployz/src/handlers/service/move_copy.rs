@@ -65,8 +65,6 @@ pub(in crate::handlers) fn move_copy(
     }
 }
 
-/// A move of a stateful Service with its Volume, staged for the next Deploy: a new Volume
-/// the move fills from the Mirror on `to`, mounted where the old one was.
 fn stage_move(
     root: &ArgMatches,
     out: crate::ui::Answer,

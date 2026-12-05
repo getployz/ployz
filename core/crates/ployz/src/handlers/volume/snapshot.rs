@@ -135,7 +135,6 @@ pub(in crate::handlers) fn run(
     )
 }
 
-/// `volume snapshots VOLUME`.
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -286,9 +285,6 @@ pub(in crate::handlers) fn rollback(
             },
             step: step.clone(),
         };
-        // The copy lands only on a call that finds it complete, so the same step is sent
-        // until the new Volume is a root. Sent again past its window, it only finishes the
-        // copy underway.
         loop {
             let seeded = writer
                 .client
@@ -327,8 +323,6 @@ pub(in crate::handlers) fn rollback(
     )
 }
 
-/// What a restore's step names: a restore just staged, or one staged before that never
-/// landed.
 struct Restoring {
     name: ployz_store::VolumeName,
     namespace: ployz_core::Namespace,
@@ -337,8 +331,6 @@ struct Restoring {
     into: ployz_core::DockerVolumeName,
 }
 
-/// A restore of `volume` to the point taken at `at` that was staged but never landed, so a
-/// rerun finishes it instead of staging another Volume.
 fn pending_restore(
     store: &store::Store<'_>,
     environment: &ployz_store::EnvironmentRef,
@@ -370,7 +362,6 @@ fn pending_restore(
     }))
 }
 
-/// This CLI's Device signer, which signs a restore's step.
 fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Error> {
     let key = crate::device::key::path(&crate::handlers::config_path(root)?);
     match crate::device::key::load(&key)? {
@@ -383,8 +374,6 @@ fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Err
     }
 }
 
-/// The Restore step for `staged`, of the point `guid` taken at `at` on `machine`, as step
-/// 0 of a bundle this CLI's Device signed.
 fn restore_step(
     signer: &ployz_core::authority::Signer,
     cluster: ployz_core::SealingPublicKey,
