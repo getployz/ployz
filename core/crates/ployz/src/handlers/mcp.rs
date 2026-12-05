@@ -10,11 +10,10 @@ use clap::{ArgMatches, Command};
 use futures_util::future::join_all;
 use ployz_agent_tools as tools;
 use ployz_agent_tools::{
-    Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, Standing, State, Step, StoreAt, ToolResult, Write,
+    Ask, CommandRun, HeldOn, INSTRUCTIONS, Place, Reread, State, Step, StoreAt, ToolResult, Write,
 };
 use ployz_core::{RpcError, RpcErrorCode};
 use ployz_store::{Actor, ConfigStore, OrganizationId};
-use reqwest::Method;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams,
     CancelledNotification, CancelledNotificationParam, ContentBlock, ElicitRequest,
@@ -49,6 +48,7 @@ use crate::failure::Failure;
 use crate::published::{self, Published, PublishedCommand, Setup};
 
 mod gated;
+mod proposal;
 mod tasks;
 
 use gated::{Raced, past, raced, writes_unknown};
@@ -479,11 +479,16 @@ impl Server {
             .map(tool)
             .collect();
         tools.push(agent_call::mcp::feedback_tool());
+        if self.local.is_none() {
+            tools.push(proposal::tool());
+        }
         tools
     }
 
     fn knows(&self, tool: &str) -> bool {
-        tools::facts(tool).is_some() || self.commands().iter().any(|command| command.name == tool)
+        tools::facts(tool).is_some()
+            || (tool == proposal::PROPOSAL_STATUS && self.local.is_none())
+            || self.commands().iter().any(|command| command.name == tool)
     }
 
     fn commands(&self) -> Vec<tools::PublishedCommand> {
@@ -813,6 +818,19 @@ impl Server {
             Ok(backend) => backend,
             Err(text) => return Ok(refused(text).into()),
         };
+        if tool == proposal::PROPOSAL_STATUS {
+            let Backend::Cloud(cloud) = &backend else {
+                return Ok(refused(cloud_only().message).into());
+            };
+            let until = tasks::deadline(context, self.deadline);
+            let status = proposal::status(&cloud.credential, input);
+            return Ok(match raced(context, until, status).await? {
+                Raced::Ran(Ok(value)) => CallToolResult::structured(value),
+                Raced::Ran(Err(text)) => refused(text),
+                Raced::Overdue => refused(overdue(tool, self.deadline)),
+            }
+            .into());
+        }
         let opens = Opens::of(context);
         if let (Opens::OnRetry, Backend::Cloud(cloud), Some(state)) =
             (&opens, &backend, &request.request_state)
@@ -854,7 +872,18 @@ impl Server {
         {
             return Ok(task.into());
         }
-        let (ToolResult::Held(held), Backend::Cloud(cloud)) = (&result, &backend) else {
+        let Backend::Cloud(cloud) = &backend else {
+            return Ok(rendered(result).into());
+        };
+        if let ToolResult::Refused(refusal) = &result
+            && let Some(id) = refusal.details.get("proposal_id").and_then(Value::as_str)
+            && let Raced::Ran(Ok(shown)) =
+                raced(context, until, proposal::followed(&cloud.credential, id, 0)).await?
+            && shown.decided
+        {
+            return Ok(CallToolResult::structured(shown.value).into());
+        }
+        let ToolResult::Held(held) = &result else {
             return Ok(rendered(result).into());
         };
         let HeldOn::Proposal { proposal_id, url } = &held.on else {
@@ -897,15 +926,14 @@ impl Server {
                         }
                     }
                 }
-                Ok(
-                    match raced(context, until, standing(&cloud.credential, proposal_id)).await? {
-                        Raced::Ran(Some(standing)) => {
-                            rendered(ToolResult::held_at(proposal_id, url, Some(&standing)))
-                        }
-                        Raced::Ran(None) | Raced::Overdue => rendered(result),
+                let read = proposal::followed(&cloud.credential, proposal_id, 0);
+                Ok(match raced(context, until, read).await? {
+                    Raced::Ran(Ok(shown)) if shown.decided => {
+                        CallToolResult::structured(shown.value)
                     }
-                    .into(),
-                )
+                    Raced::Ran(_) | Raced::Overdue => rendered(result),
+                }
+                .into())
             }
         }
     }
@@ -944,13 +972,12 @@ impl Server {
         tool: &str,
         input: &Value,
     ) -> CallToolResponse {
-        let standing = standing(credential, &waiting.proposal_id).await;
-        let answer = ToolResult::held_at(&waiting.proposal_id, &waiting.url, standing.as_ref());
-        match standing {
-            Some(Standing::Presented) if !declined => {
-                self.ask(waiting, credential, tool, input, answer)
-            }
-            _ => rendered(answer).into(),
+        let held = |reread| ToolResult::held_at(&waiting.proposal_id, &waiting.url, reread);
+        match proposal::followed(credential, &waiting.proposal_id, 0).await {
+            Ok(shown) if shown.decided => CallToolResult::structured(shown.value).into(),
+            Ok(_) if !declined => self.ask(waiting, credential, tool, input, held(Reread::Waiting)),
+            Ok(_) => rendered(held(Reread::Waiting)).into(),
+            Err(_) => rendered(held(Reread::Unread)).into(),
         }
     }
 }
@@ -1030,33 +1057,6 @@ fn approve(tool: &str) -> String {
     format!("Approve {tool} in Ployz Cloud. Nothing runs until you do.")
 }
 
-/// Where Proposal `proposal_id` stands, as one read of Cloud answers it; `None` when Cloud
-/// didn't say.
-async fn standing(credential: &Credential, proposal_id: &str) -> Option<Standing> {
-    #[derive(Deserialize)]
-    struct Read {
-        proposal: Proposal,
-    }
-    #[derive(Deserialize)]
-    struct Proposal {
-        status: String,
-        reason: Option<String>,
-    }
-    uuid::Uuid::parse_str(proposal_id).ok()?;
-    let path = format!("proposals/{proposal_id}");
-    let read: Read = cloud::account::refusable(credential, Method::GET, &path, None)
-        .await
-        .ok()?;
-    match read.proposal.status.as_str() {
-        "presented" => Some(Standing::Presented),
-        "approved" => Some(Standing::Approved),
-        "denied" => Some(Standing::Denied {
-            reason: read.proposal.reason,
-        }),
-        _ => None,
-    }
-}
-
 struct Settled {
     result: ToolResult,
     wrote: Option<Write>,
@@ -1105,7 +1105,9 @@ impl Server {
 fn rendered(result: ToolResult) -> CallToolResult {
     match result {
         ToolResult::Ok(value) => CallToolResult::structured(value),
-        ToolResult::Held(held) => CallToolResult::structured_error(json!(held.fallback)),
+        ToolResult::Held(held) => {
+            CallToolResult::structured_error(json!(proposal::followed_by(*held)))
+        }
         ToolResult::Refused(refusal) => CallToolResult::structured_error(json!(refusal)),
     }
 }

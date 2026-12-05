@@ -1332,6 +1332,7 @@ fn a_pinned_service_runs_only_the_digest_its_template_names() {
     let mut rule = preview_rule(Vec::new());
     rule.preview.as_mut().unwrap().pinned = vec![PinnedService {
         name: web(),
+        image: PINNED.to_owned(),
         template: preview_template(&requested(db(PINNED)), &namespace, true).unwrap(),
     }];
     assert_eq!(create_in(&rule, db(PINNED), &namespace, true), Ok(()));

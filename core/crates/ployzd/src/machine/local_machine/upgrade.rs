@@ -1,8 +1,12 @@
 //! Local ownership of Machine upgrade replay and admission.
 
-use ployz_core::{MachineUpgradeAttempt, RequestMachineUpgradeRequest};
+use ployz_core::{
+    MachineUpgradeAttempt, MachineUpgradeOutcome, MachineUpgradeStage, QualifiedService,
+    RequestMachineUpgradeRequest,
+};
 
 use super::{Caller, Checked, Error, LocalMachine, Scope};
+use crate::docker::RefusedStarts;
 use crate::installer::upgrade::ReleaseChoice;
 
 impl LocalMachine {
@@ -28,7 +32,7 @@ impl LocalMachine {
         if let Some(attempt) =
             crate::installer::upgrade::replay(&request, &data_dir, &run_dir).await?
         {
-            return Ok(attempt);
+            return self.settle_upgrade(attempt).await;
         }
         let super::turns::ExclusiveInstallation {
             local,
@@ -48,6 +52,60 @@ impl LocalMachine {
         )
         .await
         .map_err(Into::into)
+    }
+
+    pub(super) async fn settle_upgrade(
+        &self,
+        attempt: MachineUpgradeAttempt,
+    ) -> Result<MachineUpgradeAttempt, Error> {
+        let (MachineUpgradeOutcome::Succeeded { .. }, Some(containers)) =
+            (&attempt.outcome, self.containers())
+        else {
+            return Ok(attempt);
+        };
+        let lifecycle = containers.lifecycle();
+        let candidates = lifecycle.managed_at_rest().await?;
+        if lifecycle
+            .start_refused(self.owner.mutation_gate(), &candidates)
+            .await?
+            == RefusedStarts::InstallationActive
+        {
+            return Ok(MachineUpgradeAttempt {
+                outcome: MachineUpgradeOutcome::Running {
+                    stage: MachineUpgradeStage::Readiness,
+                },
+                ..attempt
+            });
+        }
+        let failed = lifecycle.failed_starts(&candidates).await;
+        let Some(first) = failed.first() else {
+            return Ok(attempt);
+        };
+        let mut services: Vec<&QualifiedService> = failed
+            .iter()
+            .filter_map(|failed| failed.service.as_ref())
+            .collect();
+        services.sort();
+        services.dedup();
+        let names: Vec<String> = services
+            .iter()
+            .map(|service| service.name.to_string())
+            .collect();
+        let starts: Vec<String> = services
+            .iter()
+            .map(|service| format!("`ployz service start {service}`"))
+            .collect();
+        let error = format!(
+            "{names} did not start again after the upgrade: {cause}. Run {starts}",
+            names = names.join(", "),
+            cause = first.error,
+            starts = starts.join(", "),
+        );
+        Ok(crate::installer::upgrade::record_services_down(
+            self.owner.data_dir(),
+            attempt,
+            error,
+        )?)
     }
 
     fn downgrade(&self) -> crate::installer::upgrade::Downgrade {

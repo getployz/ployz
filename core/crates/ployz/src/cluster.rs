@@ -583,6 +583,30 @@ impl Client {
             self.list_volumes(&machines),
             inspector.inspect_storage(storage)
         );
+        if let Some(missing) = inspected
+            .failures
+            .iter()
+            .find(|failure| ployz_core::StorageCapacityError::pool_missing(&failure.error))
+        {
+            let id = missing.machine_id;
+            let name = machines
+                .iter()
+                .find(|machine| machine.machine.id == id)
+                .map_or_else(
+                    || id.to_string(),
+                    |machine| machine.machine.name.to_string(),
+                );
+            return Ok(ployz_store::VolumeObservation::failed(
+                sought,
+                vec![id],
+                ployz_store::ObservationFailure::answered(
+                    Some(id),
+                    RpcError::unavailable(format!(
+                        "The storage pool on {name} is missing, so whether it holds this data is unknown. Reconnect its disk, then deploy again"
+                    )),
+                ),
+            ));
+        }
         let mut unanswered: BTreeSet<MachineId> = listed
             .failures
             .iter()

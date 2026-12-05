@@ -1028,6 +1028,7 @@ async fn a_preview_rules_pinned_service_runs_with_no_build() {
     });
     rule.preview.as_mut().unwrap().pinned = vec![ployz_core::authority::PinnedService {
         name: ServiceName::parse("db").unwrap(),
+        image: format!("postgres@sha256:{IMAGE}"),
         template: ployz_core::authority::preview_template(&requested(&db), &preview, true).unwrap(),
     }];
     let pinned = |claim: Option<BuildClaim>| RuleProof {

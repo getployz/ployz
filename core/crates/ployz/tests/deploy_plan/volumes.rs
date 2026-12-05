@@ -557,6 +557,7 @@ fn missing_storage_evidence_reports_that_storage_could_not_be_checked() {
         explicitly_targeted_provisioned_deploy(None, Vec::new()),
         Err(PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![MachineName::parse("first").unwrap()],
+            pool_missing: None,
         })
     );
 }
@@ -824,25 +825,16 @@ fn automatic_provisioned_volume_uses_a_storage_ready_machine() {
 }
 
 #[test]
-fn automatic_provisioned_volume_uses_known_eligible_and_warns_about_unknown() {
+fn a_volume_with_a_writer_deploys_beside_a_missing_pool_and_warns_about_it() {
     let intent = automatic_provisioned_intent();
-    let mut ready = machine('1', "ready");
-    ready.storage = Some(MachineStorageObservation::Ready);
-    let unknown = machine('2', "unknown");
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    pool_missing(&mut snapshot, '2');
+    let [_, unknown] = snapshot.machines.as_mut_slice() else {
+        panic!("two fixture Servers")
+    };
+    unknown.machine.name = MachineName::parse("unknown").unwrap();
 
-    let preview = preview_deploy(
-        &intent,
-        &DeploySnapshot {
-            machines: vec![ready, unknown],
-            volume_snapshot: VolumeSnapshot::try_from_observations(vec![observed_volume(
-                machine_id('2'),
-                "data",
-            )])
-            .expect("valid Volume Snapshot fixture"),
-            ..storage_snapshot()
-        },
-    )
-    .unwrap();
+    let preview = preview_deploy(&intent, &snapshot).unwrap();
 
     assert!(matches!(
         operations(&preview).as_slice(),
@@ -851,11 +843,12 @@ fn automatic_provisioned_volume_uses_known_eligible_and_warns_about_unknown() {
     let warning = ployz_core::DeployWarning::StorageObservationUnknown {
         machine_id: machine_id('2'),
         machine_name: Some(MachineName::parse("unknown").unwrap()),
+        pool_missing: true,
     };
     assert!(preview.warnings.contains(&warning));
     assert_eq!(
         warning.to_string(),
-        "Server unknown did not report its storage, so this deploy placed no Managed volume on it. Bring unknown back to place Managed volumes there again."
+        "The storage pool on unknown is missing, so this deploy placed no Managed volume on it. Reconnect its disk to place Managed volumes there again."
     );
 }
 
@@ -878,6 +871,7 @@ fn automatic_provisioned_volume_reports_unknown_storage_guidance() {
         error,
         PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![MachineName::parse("unobserved").unwrap()],
+            pool_missing: None,
         }
     );
     let error = error.to_string();
@@ -2393,6 +2387,150 @@ fn a_deployed_volume_no_member_holds_refuses_instead_of_starting_empty() {
         "Volume echo was deployed, but no Server in this Cluster holds a copy of it. If a Server you removed still holds its data, add that Server back, then run ployz volume restore echo --from <server>. If the data is gone, run ployz volume rm echo --env <environment> to delete the Volume's record, then add it back with ployz volume add echo --env <environment> --mount <service>:<path> and deploy"
     );
     assert_eq!(rpc.details.get("reason").unwrap(), "no_writer");
+}
+
+#[test]
+fn a_deployed_volume_beside_a_missing_pool_waits_for_the_pool() {
+    let (intent, physical) = lowered_echo(true);
+    let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
+    pool_missing(&mut snapshot, '2');
+
+    let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
+
+    assert!(
+        rpc.message
+            .starts_with("The storage pool on second is missing"),
+        "{}",
+        rpc.message
+    );
+    assert!(!rpc.message.contains("volume rm"), "{}", rpc.message);
+}
+
+#[test]
+fn a_new_volume_is_not_created_while_a_pool_is_missing() {
+    let (intent, physical) = lowered_echo(false);
+    let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
+    pool_missing(&mut snapshot, '2');
+
+    let rpc = only_blocked(&runner_preview(&intent, &snapshot).unwrap());
+
+    assert!(
+        rpc.message
+            .starts_with("The storage pool on second is missing"),
+        "{}",
+        rpc.message
+    );
+}
+
+fn pool_missing(snapshot: &mut DeploySnapshot, hex: char) {
+    snapshot.storage_capacity.insert(
+        machine_id(hex),
+        Err(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error()),
+    );
+    for machine in &mut snapshot.machines {
+        if machine.machine.id == machine_id(hex) {
+            machine.storage = None;
+        }
+    }
+}
+
+fn refusal(intent: &DeployIntent, snapshot: &DeploySnapshot) -> String {
+    match runner_preview(intent, snapshot) {
+        Ok(preview) => only_blocked(&preview).message,
+        Err(error) => error.to_string(),
+    }
+}
+
+#[test]
+fn a_volume_whose_only_server_has_lost_its_pool_says_so() {
+    let (intent, physical) = lowered_echo(false);
+    let mut snapshot = copies_snapshot_of(&physical, &[], vec![]);
+    snapshot
+        .machines
+        .retain(|machine| machine.machine.id == machine_id('2'));
+    pool_missing(&mut snapshot, '2');
+
+    let message = refusal(&intent, &snapshot);
+
+    assert!(
+        message.starts_with("The storage pool on second is missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_new_global_volume_is_not_created_while_a_pool_is_missing() {
+    let mut service = requested(ServiceMode::Global);
+    add_named_volume(&mut service, "data");
+    make_provisioned(&mut service, "data", 1_073_741_824);
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&service],
+        PlanOptions::default(),
+    );
+    let mut snapshot = copies_snapshot(&[], vec![]);
+    pool_missing(&mut snapshot, '2');
+
+    let message = refusal(&intent, &snapshot);
+
+    assert!(
+        message.contains("The storage pool on second is missing"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_global_redeploy_keeps_the_replica_on_a_server_whose_pool_is_missing() {
+    let mut old = requested(ServiceMode::Global);
+    add_named_volume(&mut old, "data");
+    make_provisioned(&mut old, "data", 1_073_741_824);
+    let mut new = old.clone();
+    new.container.image = "ghcr.io/getployz/api:2".into();
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    snapshot.containers = vec![
+        container('b', '1', &old, &service_id('a')),
+        container('c', '2', &old, &service_id('a')),
+    ];
+    pool_missing(&mut snapshot, '2');
+
+    let (preview, blocked) = blocked_beside_web(&[&new], &snapshot);
+
+    assert!(
+        blocked
+            .iter()
+            .any(|(_, message)| message.starts_with("The storage pool on second is missing")),
+        "{blocked:?}"
+    );
+    assert!(
+        !operations(&preview).iter().any(|operation| matches!(
+            operation,
+            DeployOperation::RemoveContainer { container_id: removed, .. }
+                if *removed == container_id('c')
+        )),
+        "{:?}",
+        operations(&preview)
+    );
+}
+
+#[test]
+fn a_global_redeploy_with_only_a_docker_volume_is_not_held_by_a_missing_pool() {
+    let mut old = requested(ServiceMode::Global);
+    add_named_volume(&mut old, "data");
+    let mut new = old.clone();
+    new.container.image = "ghcr.io/getployz/api:2".into();
+    let mut snapshot = copies_snapshot(&[('1', CopyRole::Writer)], vec![provisioned_row('1')]);
+    snapshot.containers = vec![
+        container('b', '1', &old, &service_id('a')),
+        container('c', '2', &old, &service_id('a')),
+    ];
+    pool_missing(&mut snapshot, '2');
+
+    let (_, blocked) = blocked_beside_web(&[&new], &snapshot);
+
+    assert!(
+        !blocked.iter().any(|(service, _)| service.as_str() == "api"),
+        "{blocked:?}"
+    );
 }
 
 #[test]

@@ -489,6 +489,9 @@ error: Server web-2 runs `shop-production/metrics` on every Server, and draining
 [Move that service off `deploy.mode: global`](../troubleshooting/servers.md#move-a-service-off-deploymode-global),
 then drain again.
 
+An agent's drain waits for you to approve it on a link, and so does an agent turning a server's
+services off.
+
 Ployz Cloud won't start a drain until it hears the server answer, since a server that doesn't
 answer may run a service it hasn't reported. It waits up to 20 seconds, both when you confirm and
 when the drain's turn comes, then says `web-2 isn't answering, so Cloud can't tell what draining it
@@ -759,6 +762,13 @@ SSH](#servers-on-02-or-030-beta6-and-earlier), upgrade every server back to back
 route traffic to apps on a server still on `0.3.0-beta.6` until it upgrades too
 ([#2892](https://github.com/getployz/ployz/issues/2892)). As each server restarts, its domains can
 answer `503` briefly, for about 6 seconds when the app runs on another server.
+
+An upgrade also brings a `ployz` CLI installed on the server, as the install line or
+`curl -fsSL https://ployz.sh | sh` puts it in `/usr/local/bin`, to the server's new release.
+
+A replica whose volume couldn't mount while the upgrade ran, say because Docker restarted then,
+starts again once the upgrade is over. If one still won't start, the upgrade reports it as failed
+and names the `ployz service start` command for each service still down.
 
 Containers already running keep starting and stopping after an upgrade. Redeploy each service that ran unsigned before it, so it's signed.
 See [After a server upgrade, deploy each unsigned service once](../deploy/deployments.md#after-a-server-upgrade-deploy-each-unsigned-service-once).
