@@ -80,7 +80,6 @@ fn refused_by_storage(inspected: &Inspected) -> bool {
         })
 }
 
-/// Whether Docker's `error` is a call to the ployz Volume driver that failed.
 pub(crate) fn volume_driver_failed(error: &str) -> bool {
     error.contains("/VolumeDriver.")
         && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\""))

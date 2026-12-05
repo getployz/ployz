@@ -435,27 +435,20 @@ impl LocalMachine {
         acting: Option<DeploymentLogId>,
     ) -> Result<Option<ContainerRefusal>, Error> {
         let service = self.service_of(&container_id).await?;
-        let started = self
-            .finish_service(&service.clone(), move |local| async move {
-                let _switch = switch;
-                if let Some(refusal) =
-                    restored_start(&local, &service, &container_id, acting.as_ref()).await?
-                {
-                    return Ok(Some(refusal));
-                }
-                local.start_kept(local.docker()?, &container_id).await?;
-                Ok(None)
-            })
-            .await;
-        match started {
-            Err(error) => Err(self.pool_missing_behind(error).await),
-            started => started,
-        }
+        self.finish_service(&service.clone(), move |local| async move {
+            let _switch = switch;
+            if let Some(refusal) =
+                restored_start(&local, &service, &container_id, acting.as_ref()).await?
+            {
+                return Ok(Some(refusal));
+            }
+            local.start_kept(local.docker()?, &container_id).await?;
+            Ok(None)
+        })
+        .await
     }
 
-    /// `error`, or the missing storage pool behind it when the ployz Volume driver failed
-    /// a start, which Docker reports only as the driver's hang-up.
-    pub(super) async fn pool_missing_behind(&self, error: Error) -> Error {
+    async fn pool_missing_behind(&self, error: Error) -> Error {
         let Error::Docker(docker) = &error else {
             return error;
         };
@@ -470,8 +463,8 @@ impl LocalMachine {
         else {
             return error;
         };
-        "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".clone_into(&mut missing.message);
-        missing.cause.clear();
+        "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again".clone_into(&mut missing.message);
+        missing.cause = ployz_core::error_chain::causes(docker);
         Error::StoragePreparation(missing)
     }
 
