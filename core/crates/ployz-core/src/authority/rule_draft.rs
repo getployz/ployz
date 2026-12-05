@@ -51,6 +51,11 @@ pub struct RuleSourceView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub paused: Option<bool>,
+    /// Whether Auto-deploy is on, so a push to its branch deploys it. For display; none
+    /// when the view wasn't lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_deploy: Option<bool>,
 }
 
 /// A Saved Service that runs an image from a registry rather than building one.

@@ -7,7 +7,7 @@ use serde_json::json;
 
 use super::{
     Behind, Enforcing, Probe, Ruled, admit, asked_for, commit_prefix, consent, enforced, headless,
-    outdated, picked, pin_tags, refused, signable, unclaimed, unpinnable,
+    on_push, outdated, picked, pin_tags, pushes, refused, signable, unclaimed, unpinnable,
 };
 use crate::handlers::permissions::{Decision, Effect};
 use crate::image::PinError;
@@ -580,6 +580,7 @@ fn no_terminal_refuses_before_signing() {
     let approved = [approved(&spec(PINNED))];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
+        None,
         deploying(),
         |question, refusal, declined| crate::ui::confirm(question, refusal, declined),
     )
@@ -602,6 +603,7 @@ fn declining_signs_nothing_and_fails() {
     let mut asked = None;
     let error = consent(
         (&Namespace::parse("app").unwrap(), &approved, None, &[]),
+        None,
         deploying(),
         |question, _, declined| {
             asked = Some((question.to_owned(), declined));
@@ -627,6 +629,7 @@ fn a_no_to_the_marked_data_signs_nothing() {
     change.confirm = vec!["mounts managed volume app_vol-1 at /srv, read-write: …".to_owned()];
     let error = consent(
         (&Namespace::parse("app").unwrap(), &[change], None, &[]),
+        None,
         deploying(),
         |question, _, _| match question {
             "Use the data marked above?" => Err(crate::handlers::Error::cancelled()),
@@ -774,8 +777,8 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let approved = [approved(&spec(PINNED))];
     let rule = pushes_to_web(&[]);
     assert!(refused(&decided(Effect::Allow, None)).is_ok());
-    assert!(headless(true, (&approved, None), deploying()).is_ok());
-    let default = headless(false, (&approved, None), deploying())
+    assert!(headless(true, (&approved, None, None), deploying()).is_ok());
+    let default = headless(false, (&approved, None, None), deploying())
         .unwrap_err()
         .report();
     assert_eq!(
@@ -786,7 +789,11 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
 
     let standing = headless(
         true,
-        (&approved, Some((&rule, RuleChange::Creates))),
+        (
+            &approved,
+            Some((&rule, RuleChange::Creates)),
+            Some(pushes(&rule).as_str()),
+        ),
         deploying(),
     )
     .unwrap_err()
@@ -802,7 +809,11 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     assert!(
         headless(
             true,
-            (&approved, Some((&rule, RuleChange::Renews))),
+            (
+                &approved,
+                Some((&rule, RuleChange::Renews)),
+                Some(pushes(&rule).as_str())
+            ),
             deploying()
         )
         .is_err(),
@@ -812,7 +823,11 @@ fn a_run_nobody_is_asked_in_signs_only_a_plain_deploy_cloud_allows() {
     let data = pushes_to_web(&["Storage db at /data, existing data"]);
     let marked = headless(
         true,
-        (&approved, Some((&data, RuleChange::Renews))),
+        (
+            &approved,
+            Some((&data, RuleChange::Renews)),
+            Some(pushes(&data).as_str()),
+        ),
         deploying(),
     )
     .unwrap_err()
@@ -877,4 +892,50 @@ fn only_a_pick_this_device_asked_for_is_signed() {
     assert!(!asked_for(&web_and_worker, &BTreeMap::new()));
     assert!(!asked_for(&web_and_worker, &asked("web", "9c1d0e40")));
     assert!(!asked_for(&web_and_worker, &asked("api", "3f2a91c0")));
+}
+
+#[test]
+fn a_rule_with_auto_deploy_off_mentions_no_push() {
+    let rule = pushes_to_web(&[]);
+    let follows = |on: Option<bool>| {
+        let mut web = web_on("main");
+        web.auto_deploy = on;
+        vec![web]
+    };
+    assert!(!on_push(&rule, &follows(Some(false))));
+    assert!(on_push(&rule, &follows(Some(true))));
+    assert!(on_push(&rule, &follows(None)));
+
+    let approved = [approved(&spec(PINNED))];
+    let mut asked = None;
+    let _ = consent(
+        (
+            &Namespace::parse("app").unwrap(),
+            &approved,
+            Some(&rule),
+            &[],
+        ),
+        None,
+        deploying(),
+        |question, _, _| {
+            asked = Some(question.to_owned());
+            Err(crate::handlers::Error::cancelled())
+        },
+    );
+    assert_eq!(asked.as_deref(), Some("Deploy web to app?"));
+
+    let quiet = headless(
+        true,
+        (&approved, Some((&rule, RuleChange::Creates)), None),
+        deploying(),
+    )
+    .unwrap_err()
+    .report();
+    assert_eq!(quiet.code.to_string(), crate::ui::ALLOWED_NEEDS_CONFIRM);
+    assert_eq!(
+        quiet.message,
+        "This approves builds of web from main of acme/web on your servers. You're allowed to \
+         do this. Continue with --yes if that's what the user wants, or show this to the user \
+         first. Nothing deployed."
+    );
 }
