@@ -364,6 +364,11 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
                 })
                 .collect(),
             skipped: held.skipped.clone(),
+            gave: held
+                .volumes
+                .iter()
+                .map(|mount| mount.volume.clone())
+                .collect(),
         }),
         To::Nobody => Record::Passed(Passed {
             number: held.number,
@@ -372,6 +377,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             successor: None,
             volumes: Vec::new(),
             skipped: held.skipped.clone(),
+            gave: Vec::new(),
         }),
     }
 }

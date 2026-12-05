@@ -39,7 +39,9 @@ pub(super) async fn restore_stopped_partway<C: MachineOperations>(
                 && passed
                     .volumes
                     .iter()
-                    .any(|mount| volumes.contains(&mount.volume))
+                    .map(|mount| &mount.volume)
+                    .chain(&passed.gave)
+                    .any(|volume| volumes.contains(volume))
         };
         if let Err(why) = Box::pin(super::hand_over::bring_home(
             client,
