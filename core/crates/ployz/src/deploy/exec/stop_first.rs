@@ -16,11 +16,11 @@ use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, AnswerWhen, CHECK_CONTAINER_CAPABILITY, ContainerId, ContainerKind,
-    ContainerLocator, ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation,
-    ContainerWant, CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId,
-    NewContainer, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
-    RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey,
+    AnonymousVolumes, AnswerWhen, ContainerId, ContainerKind, ContainerLocator,
+    ContainerObservation, ContainerRefusalReason, ContainerRuntimeObservation, ContainerWant,
+    CopyRotation, DeploymentLogId, Drain, ExecutionError, MachineAction, MachineId, NewContainer,
+    OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec, RpcError,
+    RpcErrorCode, RunRotation, RunTarget, SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;

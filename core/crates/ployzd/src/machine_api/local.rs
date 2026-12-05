@@ -767,6 +767,20 @@ impl MachineRpc for MachineService {
     async fn check_container(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::CheckContainer>(request)?;
+        if !matches!(
+            request.want,
+            ployz_core::ContainerWant::Running {
+                container: ployz_core::RunTarget::New(_),
+                ..
+            }
+        ) {
+            return respond(RpcError::invalid_argument(
+                "a check names a new Container to create",
+            ));
+        }
+        if let Some(refusal) = pin_on_ensure(&request.want) {
+            return respond(refusal);
+        }
         match local
             .admit_spec(
                 &request.want,
