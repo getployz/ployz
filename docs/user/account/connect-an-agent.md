@@ -80,9 +80,9 @@ Otherwise the agent gets a link to the deploy and passes it to you.
 To deploy a specific commit, the agent names one service and the commit's full SHA. You approve
 it the same way. See [Deploy a specific commit](../deploy/github.md#deploy-a-specific-commit).
 
-A service stop or restart waits on a link the same way. Anything else that removes something,
-such as a save that removes a service, a redeploy, removing or draining a server, removing a
-project or environment, or releasing a volume, is refused. The agent tells you it needs a person
+A service stop or restart waits on a link the same way, and so does draining a server or turning
+its services off. Anything else that removes something, such as a save that removes a service, a
+redeploy, removing a server, removing a project or environment, or releasing a volume, is refused. The agent tells you it needs a person
 and where to do it: in Ployz Cloud, or the `ployz` command when there is one. None of this waits in
 an [Agent sandbox](try-without-an-account.md) nobody has claimed yet.
 
