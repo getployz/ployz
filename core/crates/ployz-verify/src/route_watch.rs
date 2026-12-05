@@ -38,8 +38,6 @@ pub(crate) enum Mutation {
     /// A dropped waiter leaves nothing, as a future without `Place`'s `Drop` would.
     NoLeave,
     LeadBesideOut,
-    /// The observer's lane keeps reading once every poll of it has returned, as a reader
-    /// kept alive past its wait would.
     LaneOutlivesItsWait,
 }
 
@@ -91,8 +89,7 @@ pub(crate) struct State {
     unwaited: bool,
     /// A waiter took a round its first leader opened and left before sending.
     handed_on: bool,
-    /// Whether each observer's lane has a read of a proxy in flight.
-    lanes: Vec<bool>,
+    lane_read_in_flight: Vec<bool>,
     lane_after_wait: bool,
 }
 
@@ -166,7 +163,7 @@ impl State {
     }
 
     fn lane(&self, observer: u8) -> bool {
-        self.lanes.get(usize::from(observer)) == Some(&true)
+        self.lane_read_in_flight.get(usize::from(observer)) == Some(&true)
     }
 
     fn sleeping(&self) -> bool {
@@ -200,7 +197,7 @@ impl Model for RouteWatch {
             early: false,
             unwaited: false,
             handed_on: false,
-            lanes: vec![false; usize::from(OBSERVERS)],
+            lane_read_in_flight: vec![false; usize::from(OBSERVERS)],
             lane_after_wait: false,
         }]
     }
@@ -321,13 +318,13 @@ impl Model for RouteWatch {
             Action::LaneRead(observer) => {
                 state.lane_after_wait |= !state.polled(observer);
                 *state
-                    .lanes
+                    .lane_read_in_flight
                     .get_mut(usize::from(observer))
                     .expect("an observer") = true;
             }
             Action::LaneAnswer(observer) => {
                 *state
-                    .lanes
+                    .lane_read_in_flight
                     .get_mut(usize::from(observer))
                     .expect("an observer") = false;
             }

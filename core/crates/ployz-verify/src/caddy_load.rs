@@ -670,11 +670,7 @@ struct Broken {
     loads_without_if_match: bool,
     unknown_reads_as_unchanged: bool,
     skips_the_reconnect: bool,
-    /// The Docker check in `caddy::run`'s connect: an admin that doesn't answer reads as
-    /// no Caddy though one runs.
     unreachable_admin_reads_absent: bool,
-    /// `CaddyHost::DockerUnavailable` reads as no Caddy, as `CaddyHost::NoContainers`
-    /// does.
     unavailable_docker_reads_absent: bool,
     settles_before_loading: bool,
     settles_failed_passes: bool,
