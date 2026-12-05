@@ -741,15 +741,6 @@ fn source(
         changed: view.changed.clone(),
         unread: None,
     };
-    // An owner or admin decides this Deploy and signs the rule with it on its approval
-    // page, so this Device signs none. An older Store says only whether the Environment is
-    // Protected.
-    if view
-        .protector_decides
-        .unwrap_or(view.protected != Some(false))
-    {
-        return ruled(None);
-    }
     let renews = || {
         (basis.sources.iter())
             .find(|source| refresh.contains(&source.service))

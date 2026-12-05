@@ -117,8 +117,8 @@ pub use region::{
     deserialize_key, deserialize_optional_key, region_key, region_servers,
 };
 pub use removal::{
-    CancelRemoval, ConsentedQuery, ConsentedView, Due, DueQuery, Fix, GoesFirst, Left, LeftStatus,
-    Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Waiting,
+    CancelRemoval, ConsentedQuery, ConsentedView, Due, DueQuery, Fix, Left, LeftStatus, Removal,
+    RemovalCancelled, Remove, RemovedQuery, RemovedView, Waiting,
 };
 pub use reseal::{LegacyCount, Resealed};
 pub use review::history::{HistoryAction, SavedRevision};
@@ -135,9 +135,9 @@ pub use settings::{
 pub use storage::Converted;
 pub use tag_follow::TagObserved;
 pub use teardown::{
-    AppliedVolume, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView, OrganizationRemoved,
-    ProjectsQuery, ProjectsView, ProtectedView, RemovedBecause, SeenProtection,
-    SetDefaultEnvironment, SetEnvironmentProtected,
+    AppliedVolume, AskOrAllow, EnvironmentAsks, EnvironmentAsksView, EnvironmentRemoval,
+    EnvironmentsQuery, EnvironmentsView, OrganizationRemoved, ProjectsQuery, ProjectsView,
+    RemovedBecause, SetDefaultEnvironment, SetEnvironmentAsks,
 };
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,

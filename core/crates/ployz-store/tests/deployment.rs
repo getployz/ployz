@@ -7281,131 +7281,56 @@ fn a_raw_tail_stored_before_scrubbing_is_never_shown() {
     assert!(matches!(empty, RowState::Failed { log: None, .. }));
 }
 
-/// Cloud's evidence for a person who holds every permission but `environments:protect`.
-fn unprotecting(approval: Approval) -> Trusted {
+/// Cloud's evidence for a member: every permission but `environments:approvals`.
+fn without_approvals(approval: Approval) -> Trusted {
     Trusted {
         approval,
         permissions: Some(
             Permission::ALL
                 .iter()
                 .copied()
-                .filter(|permission| *permission != Permission::EnvironmentsProtect)
+                .filter(|permission| *permission != Permission::EnvironmentsApprovals)
                 .collect(),
         ),
         ..Trusted::default()
     }
 }
 
-fn assert_admin_asked(refused: &RpcError) {
-    assert_eq!(refused.code.as_str(), "approval_required");
-    assert_eq!(
-        refused.message,
-        "production is Protected; an admin must approve this deploy."
-    );
-    assert_eq!(refused.details["protected"], json!(true));
-}
-
 #[test]
-fn a_deploy_into_a_protected_environment_asks_an_admin_even_when_cloud_requires_nothing() {
+fn a_members_deploy_into_production_ships_unasked_when_cloud_requires_nothing() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     set_replicas(&store, &who, "api", 2);
-    let refused =
-        deploy_trusted(&store, &who, 2, &unprotecting(Approval::NotRequired)).unwrap_err();
-    assert_admin_asked(&refused);
-    deploy_trusted(&store, &who, 2, &unprotecting(approved(&refused))).unwrap();
-
-    set_replicas(&store, &who, "api", 3);
-    let admin = Trusted {
-        permissions: Some(Permission::ALL.iter().copied().collect()),
-        ..Trusted::default()
-    };
-    deploy_trusted(&store, &who, 3, &admin).unwrap();
+    deploy_trusted(&store, &who, 2, &without_approvals(Approval::NotRequired)).unwrap();
 }
 
 #[test]
-fn a_retry_into_a_protected_environment_asks_an_admin() {
+fn a_members_retry_into_production_ships_unasked_when_cloud_requires_nothing() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     set_replicas(&store, &who, "api", 2);
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let retry = |approval| {
-        store.write_trusted(
-            &who,
-            &Admit::Retry(Retry {
-                id: id(3),
-                deployment: id(2),
-                rolls_back: None,
-                version: None,
-                accept_volume_loss: Vec::new(),
-                versions: Vec::new(),
-                copies: Vec::new(),
-            }),
-            &unprotecting(approval),
-        )
+    let member = Trusted {
+        running: nothing_else_runs(),
+        ..without_approvals(Approval::NotRequired)
     };
-    let refused = retry(Approval::NotRequired).unwrap_err();
-    assert_admin_asked(&refused);
-    retry(approved(&refused)).unwrap();
+    let retried = retry_as(&store, &who, (3, 2), &member).unwrap();
+    assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
-/// Cloud's evidence for an owner's Deploy token: it can protect, but its grant leaves
-/// out `environments:protect` and `changes:destroy`. Nothing runs that a prune removes.
-fn protectors_deploy_token(approval: Approval) -> Trusted {
+/// Cloud's evidence for a Deploy token whose grant leaves out `changes:destroy`.
+/// Nothing runs that a prune removes.
+fn cannot_destroy(approval: Approval) -> Trusted {
     Trusted {
-        protector: true,
         running: Some(RunningObservation::default()),
-        permissions: unprotecting(approval.clone()).permissions.map(|held| {
+        permissions: without_approvals(approval.clone()).permissions.map(|held| {
             held.into_iter()
                 .filter(|p| *p != Permission::ChangesDestroy)
                 .collect()
         }),
-        ..unprotecting(approval)
+        ..without_approvals(approval)
     }
-}
-
-#[test]
-fn a_protectors_deploy_token_ships_into_protected_production_unasked() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_trusted(
-        &store,
-        &who,
-        2,
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap();
-}
-
-#[test]
-fn a_protectors_agent_still_asks_an_admin_in_protected_production() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    let agent = Trusted {
-        asks: Asks::EveryDeploy,
-        ..protectors_deploy_token(Approval::NotRequired)
-    };
-    let refused = deploy_trusted(&store, &who, 2, &agent).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_deploy_token_cannot_ship_a_saved_removal_into_protected_production() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    remove_web(&store, &who);
-    save(&store, &who);
-    let refused = deploy_trusted(
-        &store,
-        &who,
-        2,
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap_err();
-    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
 }
 
 /// Retry `source` as `id` under `trusted`, confirming no rollback.
@@ -7431,105 +7356,24 @@ fn retry_as(
 }
 
 #[test]
-fn a_protectors_deploy_token_retries_what_destroys_nothing_unasked() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let retried = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
-}
-
-#[test]
-fn a_members_retry_that_destroys_nothing_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let member = Trusted {
-        running: nothing_else_runs(),
-        ..unprotecting(Approval::NotRequired)
-    };
-    let refused = retry_as(&store, &who, (3, 2), &member).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-/// Cloud's evidence for an admin's token that can protect and destroy, but whose
-/// grant leaves out `environments:protect`.
-fn admins_token(running: Option<RunningObservation>) -> Trusted {
-    Trusted {
-        protector: true,
-        running,
-        ..unprotecting(Approval::NotRequired)
-    }
-}
-
-#[test]
-fn a_protectors_retry_that_prunes_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &admins_token(running(&["web", "api", "extra2"])),
-    )
-    .unwrap_err();
-    assert_admin_asked(&refused);
-    let unseen = running(&["web", "api"]).map(|running| RunningObservation {
-        unanswered: vec![MachineId::parse("e".repeat(32)).unwrap()],
-        ..running
-    });
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(unseen)).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_rollback_still_asks_an_admin_even_when_it_takes_nothing_off() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    apply(&store, 2);
-    let refused = retry_as(&store, &who, (3, 1), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(refused.details["effects"], json!([]));
-    assert_eq!(refused.details["redeploy"]["rolls_back"], json!([2]));
-}
-
-#[test]
-fn a_protectors_rollback_that_takes_a_service_off_still_asks_an_admin() {
-    let (store, who) = cron_added();
-    let refused = retry_as(&store, &who, (3, 1), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(refused.details["effects"][0]["name"], json!("cron"));
-}
-
-#[test]
-fn a_protectors_retry_whose_revision_removes_a_domain_still_asks_an_admin() {
+fn an_agents_retry_whose_revision_removes_a_domain_names_it() {
     let (store, who) = shop();
     add_web_domain(&store, &who, "app.example.com");
     apply_both(&store, &who, 1);
     remove_domain(&store, &who, "app.example.com");
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (3, 2), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
     assert_eq!(
         effects(&refused),
         [("removes_domain".to_owned(), "app.example.com".to_owned())]
     );
+}
+
+/// Cloud's evidence for an agent acting as an admin: every Deploy asks.
+fn agent() -> Trusted {
+    admin(Approval::Required, Asks::EveryDeploy)
 }
 
 /// Add domain `hostname` to `web`, as staged.
@@ -7560,20 +7404,6 @@ fn remove_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
         .unwrap();
 }
 
-#[test]
-fn a_protectors_retry_removing_a_domain_an_unknown_deployment_may_have_left_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    add_web_domain(&store, &who, "app.example.com");
-    // #2 lost track after preparing: it may have put the domain in place.
-    lose_track(&store, &who, 2);
-    remove_domain(&store, &who, "app.example.com");
-    deploy_as(&store, &who, 3, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 3).unwrap();
-    let refused = retry_as(&store, &who, (4, 3), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
 /// Admit Deployment `n` of every Service, then lose track of it after preparing.
 fn lose_track(store: &ConfigStore, who: &Actor, n: u8) {
     deploy_as(store, who, n, Approval::NotRequired).unwrap();
@@ -7586,104 +7416,15 @@ fn lose_track(store: &ConfigStore, who: &Actor, n: u8) {
 }
 
 #[test]
-fn a_protectors_retry_weighs_every_unknown_deployment_of_a_service() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    add_web_domain(&store, &who, "a.example.com");
-    lose_track(&store, &who, 2);
-    add_web_domain(&store, &who, "b.example.com");
-    lose_track(&store, &who, 3);
-    remove_domain(&store, &who, "b.example.com");
-    deploy_as(&store, &who, 4, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 4).unwrap();
-    let refused = retry_as(&store, &who, (5, 4), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_retry_replaying_a_teardown_still_asks_an_admin() {
+fn an_agents_retry_replaying_a_teardown_names_what_it_removes() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (3, 2), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
     assert_eq!(effects(&refused), removes(&["web"]));
-}
-
-#[test]
-fn a_protectors_deploy_token_redeploying_a_teardown_asks_an_admin_naming_what_it_removes() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    remove_web(&store, &who);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    // Its source's review let it remove web, so it asks rather than refuses, and
-    // its card names what the admin lets it remove.
-    let refused = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(effects(&refused), removes(&["web"]));
-    assert_eq!(
-        refused.details["redeploy"],
-        json!({ "deployment": 2, "rolls_back": [] })
-    );
-    let retried = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &protectors_deploy_token(approved(&refused)),
-    )
-    .unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
-}
-
-#[test]
-fn a_protectors_deploy_token_redeploys_an_applied_teardown_unasked() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    remove_web(&store, &who);
-    let trusted = Trusted {
-        approval: Approval::NotRequired,
-        running: nothing_else_runs(),
-        ..Trusted::default()
-    };
-    // No prune, so only its teardown of web can remove anything.
-    deploy_choosing(&store, &who, 2, &trusted, |deploy| deploy.no_prune = true).unwrap();
-    let a = runner("runner-a");
-    store.claim(&id(2), &a).unwrap();
-    store
-        .record(&id(2), &a, RunEvidence::Prepared(preview(&["web", "api"])))
-        .unwrap();
-    let applied = store
-        .record(&id(2), &a, succeeded(&["web", "api"]))
-        .unwrap();
-    assert_eq!(applied.status, DeploymentStatus::Applied);
-    let token = |running| Trusted {
-        running,
-        ..protectors_deploy_token(Approval::NotRequired)
-    };
-    // A copy of web on a Server #2 couldn't reach still runs: replaying the
-    // teardown removes it, so it asks.
-    let refused = retry_as(&store, &who, (3, 2), &token(running(&["api", "web"]))).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(effects(&refused), removes(&["web"]));
-    // So it does while a Server that should answer didn't.
-    let unanswered = Some(RunningObservation {
-        unanswered: vec![MachineId::parse("b".repeat(32)).unwrap()],
-        ..RunningObservation::default()
-    });
-    assert_admin_asked(&retry_as(&store, &who, (3, 2), &token(unanswered)).unwrap_err());
-    // #2 took web off and every Server answered without it: replaying its teardown
-    // destroys nothing.
-    let retried = retry_as(&store, &who, (3, 2), &token(running(&["api"]))).unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
 #[test]
@@ -8393,8 +8134,8 @@ fn verifier_failed_retry_of_a_pre_0022_upload_does_not_replace_current_upload() 
 
 /// Cloud's evidence for a caller who holds every permission, as an owner's or
 /// admin's sign-in or token does, asking as `asks` does: `EveryDeploy` for an
-/// agent's token, such as `ployz mcp`'s.
-fn protector(approval: Approval, asks: Asks) -> Trusted {
+/// agent's.
+fn admin(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         approval,
         asks,
@@ -8404,12 +8145,12 @@ fn protector(approval: Approval, asks: Asks) -> Trusted {
     }
 }
 
-/// [`unprotecting`], a member's sign-in or token, asking as `asks` does.
+/// [`without_approvals`], a member's sign-in or token, asking as `asks` does.
 fn member(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         asks,
         running: nothing_else_runs(),
-        ..unprotecting(approval)
+        ..without_approvals(approval)
     }
 }
 
@@ -8467,15 +8208,14 @@ fn a_rollback_that_takes_a_service_off_asks_and_names_it() {
             trusted,
         )
     };
-    for (trusted, protected) in [
-        (protector(Approval::Required, Asks::Destroys), false),
-        (protector(Approval::Required, Asks::EveryDeploy), false),
-        (member(Approval::Required, Asks::Destroys), true),
-        (member(Approval::Required, Asks::EveryDeploy), true),
+    for trusted in [
+        admin(Approval::Required, Asks::Destroys),
+        admin(Approval::Required, Asks::EveryDeploy),
+        member(Approval::Required, Asks::Destroys),
+        member(Approval::Required, Asks::EveryDeploy),
     ] {
         let refused = rollback(&trusted).unwrap_err();
         assert_eq!(refused.code.as_str(), "approval_required", "{trusted:?}");
-        assert_eq!(refused.details.get("protected").is_some(), protected);
         let removes: Vec<&str> = refused.details["effects"]
             .as_array()
             .unwrap()
@@ -8485,7 +8225,7 @@ fn a_rollback_that_takes_a_service_off_asks_and_names_it() {
             .collect();
         assert_eq!(removes, ["cron"], "{trusted:?}");
     }
-    let owner = protector(Approval::Required, Asks::Destroys);
+    let owner = admin(Approval::Required, Asks::Destroys);
     let refused = rollback(&owner).unwrap_err();
     let rolled = rollback(&Trusted {
         approval: approved(&refused),
@@ -8512,139 +8252,31 @@ fn a_retry_that_takes_nothing_off_still_asks_nothing() {
                 versions: Vec::new(),
                 copies: Vec::new(),
             }),
-            &protector(Approval::Required, Asks::Destroys),
+            &admin(Approval::Required, Asks::Destroys),
         )
         .unwrap();
     assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
 #[test]
-fn cancelling_someone_elses_deployment_in_protected_production_asks_an_admin() {
-    let (store, system) = shop();
-    let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
-    let cancel_as = |who: &Actor, n: u8, trusted: &Trusted| {
-        store.write_trusted(who, &Cancel { deployment: id(n) }, trusted)
-    };
-    deploy_trusted(
-        &store,
-        &grace,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-
-    for asks in [Asks::Destroys, Asks::EveryDeploy] {
-        let refused = cancel_as(&linus, 1, &member(Approval::Required, asks)).unwrap_err();
-        assert_eq!(refused.code.as_str(), "approval_required");
-        assert_eq!(
-            refused.message,
-            "production is Protected; an admin must approve this cancel."
-        );
-        assert_eq!(refused.details["protected"], json!(true));
-        assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-    }
-    let refused = cancel_as(&linus, 1, &member(Approval::NotRequired, Asks::Destroys)).unwrap_err();
-    let cancelled = cancel_as(&linus, 1, &member(approved(&refused), Asks::Destroys)).unwrap();
-    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
-
-    // Grace may cancel anyone's, and Linus his own once it runs as his.
-    deploy_trusted(
-        &store,
-        &linus,
-        2,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-    cancel_as(
-        &linus,
-        2,
-        &signed_in("u-linus", member(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-    deploy_trusted(
-        &store,
-        &linus,
-        3,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    cancel_as(&grace, 3, &protector(Approval::Required, Asks::Destroys)).unwrap();
-
-    // Cancelling one already stopping changes nothing, so nobody is asked.
-    deploy_trusted(
-        &store,
-        &grace,
-        4,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    store.claim(&id(4), &runner("runner-a")).unwrap();
-    let stopping = cancel_as(&grace, 4, &protector(Approval::Required, Asks::Destroys)).unwrap();
-    assert_eq!(stopping.status, DeploymentStatus::Cancelling);
-    let again = cancel_as(&linus, 4, &member(Approval::Required, Asks::Destroys)).unwrap();
-    assert_eq!(again.status, DeploymentStatus::Cancelling);
-}
-
-#[test]
-fn a_member_named_like_the_admitter_still_asks_before_cancelling_their_deployment() {
-    let (store, system) = shop();
-    let linus = as_person(&system, "linus");
-    deploy_trusted(
-        &store,
-        &linus,
-        1,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-
-    // Another member who calls themselves linus too.
-    let namesake = signed_in("u-other", member(Approval::Required, Asks::Destroys));
-    let refused = store
-        .write_trusted(&linus, &Cancel { deployment: id(1) }, &namesake)
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
-    assert_eq!(refused.details["protected"], json!(true));
-    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-}
-
-#[test]
-fn a_deployment_admitted_without_a_user_id_is_someones_own_by_name() {
-    // As one an older Cloud admitted, or one from before the id: its row holds none.
+fn a_member_cancels_someone_elses_deployment_unasked() {
     let (store, system) = shop();
     let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
     deploy_trusted(
         &store,
-        &linus,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-
-    // Linus cancels his own by name, though Cloud sends his id now.
-    let mine = signed_in("u-linus", member(Approval::Required, Asks::Destroys));
-    store
-        .write_trusted(&linus, &Cancel { deployment: id(1) }, &mine)
-        .unwrap();
-    // Grace's is someone else's to him, with his id sent or not.
-    deploy_trusted(
-        &store,
         &grace,
-        2,
-        &protector(Approval::NotRequired, Asks::Destroys),
+        1,
+        &signed_in("u-grace", admin(Approval::NotRequired, Asks::Destroys)),
     )
     .unwrap();
-    let refused = store
-        .write_trusted(&linus, &Cancel { deployment: id(2) }, &mine)
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
-    let refused = store
+    let cancelled = store
         .write_trusted(
             &linus,
-            &Cancel { deployment: id(2) },
-            &member(Approval::Required, Asks::Destroys),
+            &Cancel { deployment: id(1) },
+            &signed_in("u-linus", member(Approval::Required, Asks::Destroys)),
         )
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
+        .unwrap();
+    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
 }
 
 #[test]
@@ -8689,7 +8321,7 @@ fn a_rollback_asks_about_a_service_a_deployment_of_unknown_outcome_may_have_star
                 versions: Vec::new(),
                 copies: Vec::new(),
             }),
-            &protector(Approval::Required, Asks::Destroys),
+            &admin(Approval::Required, Asks::Destroys),
         )
         .unwrap_err();
     assert_eq!(refused.code.as_str(), "approval_required");
@@ -8788,7 +8420,7 @@ fn rollback_to(
             versions: Vec::new(),
             copies: Vec::new(),
         }),
-        &protector(Approval::Required, Asks::Destroys),
+        &admin(Approval::Required, Asks::Destroys),
     )
 }
 
@@ -8873,8 +8505,12 @@ fn a_full_deploy_that_leaves_a_service_waiting_keeps_the_domain_an_unknown_deplo
     apply_with_waiting(&store, 3, &["api"], "web");
     assert_eq!(status(&store, &who, 3), DeploymentStatus::Applied);
 
-    let refused = retry_as(&store, &who, (4, 3), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (4, 3), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(
+        effects(&refused),
+        [("removes_domain".to_owned(), "app.example.com".to_owned())]
+    );
 }
 
 #[test]
@@ -8926,13 +8562,8 @@ fn a_deploy_queued_behind_one_that_is_later_lost_asks_about_its_services_when_ad
         )
         .unwrap();
 
-    let refused = deploy_trusted(
-        &store,
-        &who,
-        3,
-        &protector(Approval::Required, Asks::Destroys),
-    )
-    .unwrap_err();
+    let refused =
+        deploy_trusted(&store, &who, 3, &admin(Approval::Required, Asks::Destroys)).unwrap_err();
     assert_eq!(refused.code.as_str(), "approval_required");
     let removes: Vec<&str> = refused.details["effects"]
         .as_array()
@@ -9070,43 +8701,32 @@ fn a_deploy_tokens_rollback_that_destroys_names_what_and_who_can() {
     store
         .record(&id(2), &a, succeeded(&["web", "api", "extra"]))
         .unwrap();
-    // Rolling back to #1 takes extra off, which a protector's Deploy token can't
-    // destroy: it names what and who can, rather than a bare permission.
+    // Rolling back to #1 takes extra off, which this Deploy token can't destroy: it
+    // names what and who can, rather than a bare permission.
     let token = Trusted {
         running: running(&["web", "api", "extra"]),
-        ..protectors_deploy_token(Approval::NotRequired)
+        ..cannot_destroy(Approval::NotRequired)
     };
     let refused = retry_as(&store, &who, (3, 1), &token).unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
         "Needs changes:destroy: rolling back to #1 would remove Service extra. \
-         Have an owner or admin redeploy #1."
+         Have a member, owner or admin redeploy #1."
     );
 }
 
 #[test]
-fn a_deploy_tokens_destroying_deploy_outside_protection_names_any_member() {
+fn a_deploy_tokens_destroying_deploy_names_any_member() {
     let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
-    // A member's Deploy token: it can't protect, so only protection would make it ask.
     let token = Trusted {
         approval: Approval::Required,
         running: running(&["web", "api"]),
         permissions: deploy_token().permissions.map(|held| {
             held.into_iter()
-                .filter(|p| *p != Permission::EnvironmentsProtect)
+                .filter(|p| *p != Permission::EnvironmentsApprovals)
                 .collect()
         }),
         ..deploy_token()
@@ -11472,86 +11092,7 @@ fn a_yes_to_a_redeploy_whose_prune_target_left_queues_nothing_and_asks_again() {
 }
 
 #[test]
-fn a_protectors_yes_to_a_retry_whose_prune_target_left_asks_again() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let asked = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &admins_token(running(&["web", "api", "extra2"])),
-    )
-    .unwrap_err();
-    assert_admin_asked(&asked);
-    let carried = Trusted {
-        approval: approved(&asked),
-        ..admins_token(running(&["web", "api"]))
-    };
-    let stale = retry_as(&store, &who, (3, 2), &carried).unwrap_err();
-    assert_admin_asked(&stale);
-    assert_eq!(stale.details["effects"], json!([]));
-    let fresh = Trusted {
-        approval: approved(&stale),
-        ..carried
-    };
-    assert_eq!(
-        retry_as(&store, &who, (3, 2), &fresh).unwrap().status,
-        DeploymentStatus::Queued
-    );
-}
-
-#[test]
-fn a_yes_to_cancel_someone_elses_deployment_asks_again_once_production_is_unprotected() {
-    let (store, system) = shop();
-    let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
-    let cancel_as =
-        |trusted: &Trusted| store.write_trusted(&linus, &Cancel { deployment: id(1) }, trusted);
-    deploy_trusted(
-        &store,
-        &grace,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    let asked = cancel_as(&member(Approval::Required, Asks::Destroys)).unwrap_err();
-    store
-        .write(
-            &system,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
-    let stale = cancel_as(&member(approved(&asked), Asks::Destroys)).unwrap_err();
-    assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
-    assert_eq!(stale.message, "A human must approve this cancel first.");
-    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-    let cancelled = cancel_as(&member(approved(&stale), Asks::Destroys)).unwrap();
-    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
-    // Without a yes, nothing asks there now.
-    deploy_trusted(
-        &store,
-        &grace,
-        2,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    store
-        .write_trusted(
-            &linus,
-            &Cancel { deployment: id(2) },
-            &member(Approval::Required, Asks::Destroys),
-        )
-        .unwrap();
-}
-
-#[test]
-fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
+fn a_yes_to_cancel_one_deployment_cancels_no_other() {
     let (store, system) = shop();
     let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
     let cancel_as = |n: u8, trusted: &Trusted| {
@@ -11561,15 +11102,18 @@ fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
         &store,
         &grace,
         1,
-        &protector(Approval::NotRequired, Asks::Destroys),
+        &admin(Approval::NotRequired, Asks::Destroys),
     )
     .unwrap();
-    let asked = cancel_as(1, &member(Approval::Required, Asks::Destroys)).unwrap_err();
+    let unrelated = Approval::Approved(ApprovalDigest::parse("0:0000000000000000").unwrap());
+    let asked = cancel_as(1, &member(unrelated, Asks::Destroys)).unwrap_err();
+    assert_eq!(asked.code.as_str(), "approval_required", "{asked:?}");
+    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
     deploy_trusted(
         &store,
         &linus,
         2,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
+        &signed_in("u-linus", admin(Approval::NotRequired, Asks::Destroys)),
     )
     .unwrap();
     let mine = |approval| signed_in("u-linus", member(approval, Asks::Destroys));
@@ -11577,7 +11121,7 @@ fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
     assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
     assert_ne!(stale.details["approval"], asked.details["approval"]);
     assert_eq!(status(&store, &system, 2), DeploymentStatus::Queued);
-    // Without a yes, cancelling his own asks nothing, as before.
+    // Without a yes, cancelling asks nothing.
     let cancelled = cancel_as(2, &mine(Approval::Required)).unwrap();
     assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
 }

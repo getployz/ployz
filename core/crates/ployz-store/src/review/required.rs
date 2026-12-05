@@ -24,7 +24,6 @@ pub enum OperationVerb {
     RemoveMirror,
     Stop,
     Restart,
-    Unprotect,
     Move,
     Restore,
     Resize,
@@ -94,10 +93,6 @@ pub struct ApprovalRequired<Diff> {
     /// last acted in once a browser has moved the session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub organization: Option<String>,
-    /// Set when a Protected Environment asks someone who can't protect it: only another
-    /// person, an owner or admin, can approve, so even a terminal waits.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub protected: Option<Value>,
     /// Set when the Deploy also removes every other Service running in its
     /// Environment, which only the Servers can name.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -134,7 +129,6 @@ mod tests {
             (OperationVerb::RemoveMirror, "remove_mirror"),
             (OperationVerb::Stop, "stop"),
             (OperationVerb::Restart, "restart"),
-            (OperationVerb::Unprotect, "unprotect"),
             (OperationVerb::Move, "move"),
             (OperationVerb::Restore, "restore"),
             (OperationVerb::Resize, "resize"),
@@ -153,6 +147,7 @@ mod tests {
             "deploy",
             "retry",
             "Restart",
+            "unprotect",
             "set-cluster-name",
             "",
         ] {

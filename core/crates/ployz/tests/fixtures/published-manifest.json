@@ -20,7 +20,7 @@
     "project:delete",
     "environment:create",
     "environment:delete",
-    "environments:protect",
+    "environments:approvals",
     "changes:stage",
     "changes:deploy",
     "changes:destroy",

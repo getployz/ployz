@@ -103,7 +103,6 @@ pub(crate) fn retry(
         removes: Vec::new(),
         retires: Vec::new(),
         ships: None,
-        replays_destruction: false,
         replays: BTreeSet::new(),
     };
     if let Some(confirmed) = &retry.rolls_back
@@ -186,13 +185,6 @@ pub(crate) fn retry(
         (&stored.summary.environment_id, &head),
         (&running, &revision),
     )?;
-    // A Service teardown it queues destroys nothing once an applied Deployment took
-    // the Service off and Cloud saw every Server without it. A Volume delete always
-    // counts: a failed Deployment may have left its data where Head can't see.
-    let observed = trusted
-        .running
-        .as_ref()
-        .filter(|running| running.failure.is_none() && running.unanswered.is_empty());
     let seen = |removals: &ployz_core::ServiceRemovals| {
         trusted.running.as_ref().is_some_and(|running| {
             running.services.iter().any(|service| {
@@ -200,29 +192,6 @@ pub(crate) fn retry(
             })
         })
     };
-    let gone = |id: &ServiceLineageId, removals: &ployz_core::ServiceRemovals| {
-        running
-            .services
-            .iter()
-            .all(|service| service.id != id.as_str())
-            && observed.is_some()
-            && !seen(removals)
-    };
-    rollback.replays_destruction = !dropped.is_empty()
-        || nodes.iter().any(|node| match node {
-            TargetNode::Service {
-                id,
-                removals: owned,
-                ..
-            }
-            | TargetNode::Retire {
-                id,
-                runtimes: owned,
-                ..
-            } => !owned.is_empty() && !gone(id, owned),
-            TargetNode::Volume { deletes, .. } => deletes.is_some(),
-            TargetNode::Config { .. } => false,
-        });
     // What its revision dropped, it destroys only on a Service or Volume it ships;
     // a Service it tears down that Cloud saw running, it removes.
     let stray = nodes.iter().filter_map(|node| match node {
@@ -336,13 +305,9 @@ pub(crate) struct Rollback {
     /// Service that runs, or may. None for one of some Services, which leaves the
     /// rest as they are.
     pub(crate) ships: Option<Vec<ServiceLineageId>>,
-    /// Whether it may destroy anything, as its source's review accepted: what it
-    /// queues deletes a Docker Volume or takes a runtime Service off that the Servers
-    /// may hold or Cloud saw running, or its revision
-    /// drops a Service, Volume, mount or domain the Servers may hold.
-    pub(crate) replays_destruction: bool,
-    /// What of that it names: each Service it removes, Volume it deletes or
-    /// detaches, and domain it drops, of what the Servers may hold now.
+    /// What it may destroy, as its source's review accepted: each Service it removes,
+    /// Volume it deletes or detaches, and domain it drops, of what the Servers may hold
+    /// now.
     pub(crate) replays: BTreeSet<crate::review::DestructiveEffect>,
 }
 

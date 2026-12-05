@@ -16,7 +16,6 @@ use crate::review;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::settings::SettingPath;
 use crate::storage::Tx;
-use crate::trusted::Evidence;
 use crate::{Actor, Trusted, deployment};
 
 /// Put Working State in Saved State without deploying it.
@@ -212,9 +211,8 @@ pub(crate) struct Save<'a> {
 }
 
 /// Save Working State as the next Saved revision, or keep the latest when it holds
-/// the same document. In order, it refuses a Volume loss not accepted, a source
-/// change the caller may not protect, and a prune the caller may not destroy, then
-/// asks for approval. Returns the revision Saved State is now at, whether this
+/// the same document. In order, it refuses a Volume loss not accepted and a prune
+/// the caller may not destroy, then asks for approval. Returns the revision Saved State is now at, whether this
 /// created it, and the losses it reviewed, saved as the next Deploy's consent: a
 /// loss that deletes nothing too, since the Servers held no data, so a push removes
 /// it while they still hold none.
@@ -249,19 +247,11 @@ pub(crate) fn save(
         ),
         trusted.volumes.as_ref(),
     )?;
-    review::guard_saving(
-        tx,
-        Evidence::Caller(trusted),
-        id,
-        review.saved.as_ref(),
-        target,
-    )?;
     pruning.admit(trusted, None)?;
-    let gate = review::Gate::new(tx, id, trusted)?;
+    let gate = review::Gate::new(trusted);
     review::approve(who, review, (target, shipping, pruning), &gate)?;
     let (saved, created) = review::publish(
         tx,
-        Evidence::Caller(trusted),
         who,
         id,
         environment.working.clone(),
@@ -314,7 +304,7 @@ pub(crate) fn publish(
         // match what this Save does now: one given to a discarded draft asks again.
         if trusted.approval.carried() {
             let target = canonicalize_environment_intent(environment.working.clone());
-            let gate = review::Gate::new(tx, &environment.summary.id, trusted)?;
+            let gate = review::Gate::new(trusted);
             review::approve(
                 who,
                 &review,
@@ -379,7 +369,7 @@ pub(crate) fn discard(
         discard.path.as_ref(),
         trusted,
     )?;
-    let (environment, changed) = prepared.persist(tx, Evidence::Caller(trusted))?;
+    let (environment, changed) = prepared.persist(tx)?;
     let before = reviewed.view.review_changes();
     let region = reviewed.view.region.clone();
     let view = if changed {
