@@ -2644,7 +2644,7 @@ const ownerOf = Effect.fn(function* (organizationId: string) {
 // Catches an agent token forgetting a Server that holds a Volume's only copy with no person, or a person's own `ployz
 // server forget` starting it before they said yes to what Cloud names.
 it.live(
-  "a forget of a Server holding a Volume's only copy waits on a person for an agent token, and asks the person's own ployz first",
+  "a forget of a Server holding a Volume's only copy waits on a person's approval link for an agent token, and asks the person's own ployz first",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-forget-volume-test" });
@@ -2657,7 +2657,9 @@ it.live(
         const agent = (yield* cli("POST", "tokens", alice, { name: "mcp", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no agent token");
 
         const byAgent = yield* cli(forget.method, forget.path, { bearer: agent.secret }, forget.body);
-        assert.deepStrictEqual(refusedWith(byAgent), [403, "This forget of fra-1 needs a person. Do it in Ployz Cloud (or run `ployz server forget fra-1`)."], byAgent.text);
+        assert.strictEqual(byAgent.status, 409, byAgent.text);
+        assert.match(byAgent.json.error?.message ?? "", /^Waiting for approval at .+\. Nothing ran yet\.$/, byAgent.text);
+        assert.include(byAgent.text, "\"proposal_id\"", byAgent.text);
         assert.lengthOf(sent.mock.calls, 0);
 
         const asked = yield* cli(forget.method, forget.path, alice, forget.body);
