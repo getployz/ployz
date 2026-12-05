@@ -435,13 +435,12 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 - **Docs:** troubleshooting/deployments.md#ployz-restarted-on-a-server-during-my-deploy
 
 ### DEP-49 Deploy a directory with ployz up
-- **Surface:** CLI
+- **Surface:** CLI, hidden: the `PLOYZ_STORE` test mode only. Anywhere else `ployz up` refuses with `ployz up isn't supported` before it creates anything
 - **Reach:** in a Node app's Git checkout, `ployz up` (also `--server root@<ip>`, `--detach`, `--no-prune`); in an empty directory
 - **Proof:** creates and links a Project named after the directory, uploads, builds on a Server and prints the https address that answers; `.env` listed in `.gitignore` isn't in the upload (`ployz exec web -- ls`); an empty directory stops with `Nothing to deploy` and exit 2; an upload over 95 MiB is refused; on Servers that enforce approval a data-reaching service fails at build with `This server runs only builds an approved device starts.`
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon
-- **Docs:** cli/overview.md#deploy-a-directory
 
 ### DEP-50 Add a service from a GitHub repository
 - **Surface:** dashboard

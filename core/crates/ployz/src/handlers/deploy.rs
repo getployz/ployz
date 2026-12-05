@@ -158,7 +158,6 @@ pub(super) fn deploy_command(command: Command) -> Command {
         ),
     )
     .arg(
-        // Hidden: `ployz up` is how users upload; tests upload any directory.
         value("upload", None)
             .value_name("DIR")
             .value_hint(ValueHint::DirPath)
