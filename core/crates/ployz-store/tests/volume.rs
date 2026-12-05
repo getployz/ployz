@@ -2709,6 +2709,44 @@ fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
     );
 }
 
+/// A staged move's Volume is another resource, so the spec the person signs for its new
+/// copy names it differently from the old one: the giver of the move can bind the two only
+/// by where the Service mounts them.
+#[test]
+fn a_staged_move_lowers_its_new_volume_under_another_reference_at_the_same_path() {
+    let (store, who) = shop();
+    let runner = RunnerId::parse("runner").unwrap();
+    let lowered = |n: u8| {
+        admit(&store, &who, n, &[], None).unwrap();
+        let claimed = store.claim(&id(n), &runner).unwrap();
+        store
+            .record(&id(n), &runner, RunEvidence::NotExecuted("Lost".into()))
+            .unwrap();
+        let graph = claimed.intent.target[0].volume_graph().clone();
+        let mount = graph.mounts()[0].clone();
+        (mount.volume, mount.target)
+    };
+    let (was, at) = lowered(1);
+    store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to: machine('b'),
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    let (is, still) = lowered(2);
+    assert_ne!(was, is);
+    assert_eq!(at, still);
+}
+
 #[test]
 fn a_move_of_a_service_with_two_volumes_names_the_one_it_takes() {
     let (store, who) = shop();

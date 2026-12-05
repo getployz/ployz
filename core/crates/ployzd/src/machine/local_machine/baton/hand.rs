@@ -212,7 +212,7 @@ impl LocalMachine {
     /// Refuses a pass to another Server unless a person signed the successor's new
     /// Container: `signed` admits it as its create would, short of an Auto Deploy rule,
     /// for the Service the Baton last started, and it mounts each Volume `successor`
-    /// names by birth under the reference this Server's copy mounts the one it replaces.
+    /// names by birth at the paths where this Server's copy mounts the one it replaces.
     async fn signed_successor(
         &self,
         signed: Option<&EnsureContainerRequest>,
@@ -270,18 +270,19 @@ impl LocalMachine {
             }
         }
         for (to, from) in successor.iter().zip(&held.volumes) {
-            let Some(reference) = reference_of(&new.resolved_spec, &to.volume) else {
+            let mounts = new.resolved_spec.volume_graph();
+            if mounts.mounts_of(&to.volume).next().is_none() {
                 return Err(refused(format!(
                     "the version {service} starts with doesn't mount Volume {}",
                     to.volume
                 )));
-            };
-            if !kept
-                .iter()
-                .any(|spec| reference_of(spec, &from.volume) == Some(reference))
-            {
+            }
+            if !kept.iter().any(|spec| {
+                spec.volume_graph()
+                    .mounts_alike(&from.volume, mounts, &to.volume)
+            }) {
                 return Err(refused(format!(
-                    "the version {service} starts with mounts Volume {} as {reference}, not where this Server's copy mounts {}",
+                    "the version {service} starts with doesn't mount Volume {} where this Server's copy mounts {}",
                     to.volume, from.volume
                 )));
             }
@@ -397,24 +398,6 @@ async fn volume_names(
                 .cloned()
         })
         .collect())
-}
-
-/// The reference under which `spec` mounts the Volume born as `volume`.
-fn reference_of<'a>(
-    spec: &'a ployz_core::ResolvedServiceSpec,
-    volume: &VolumeOrigin,
-) -> Option<&'a ployz_core::ServiceVolumeReference> {
-    spec.volume_graph()
-        .mounted_volumes()
-        .find(|mounted| {
-            mounted
-                .source
-                .birth()
-                .and_then(|birth| VolumeOrigin::of(birth).ok())
-                .as_ref()
-                == Some(volume)
-        })
-        .map(|mounted| &mounted.reference)
 }
 
 fn taken_by(record: Option<&Record<MachineIds>>, number: Number, run: &DeploymentLogId) -> bool {
