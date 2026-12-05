@@ -15,7 +15,9 @@ use super::{
     canonical::Timestamp,
     keys::{Approver, Purpose, Signed, SignerKey, Statement},
     open::{bundle_window, open_approval},
-    proposal::{ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind},
+    proposal::{
+        ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind, listed_step,
+    },
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
@@ -320,6 +322,25 @@ pub fn verify(
         digest,
         window,
     })
+}
+
+/// The confirmation `step` carries, as the bundle it rides in lists it, for a reader that
+/// records what a Server already checked: the signature itself is the target's to verify.
+///
+/// # Errors
+/// Returns a step that rides in no signed bundle, or one the bundle doesn't list.
+pub fn open_listed(step: &Signed<ConfirmationStep>) -> Result<ConfirmationStep, AuthorityRefusal> {
+    let Some(bundle) = step.proposal.as_deref() else {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Proposal,
+        });
+    };
+    if bundle.signatures.is_empty() && bundle.assertions.is_empty() {
+        return Err(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
+        });
+    }
+    listed_step(bundle, step)
 }
 
 fn in_namespace(namespace: &Namespace, physical: &DockerVolumeName) -> bool {

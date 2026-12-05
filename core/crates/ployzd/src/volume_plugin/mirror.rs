@@ -392,10 +392,7 @@ impl VolumeStorage {
         parent: &str,
         stamp: &ployz_core::baton::StampedBaton,
     ) -> std::result::Result<(), RpcError> {
-        let older = self.stamp_here(parent).await?.is_some_and(|kept| {
-            kept.baton.birth == stamp.baton.birth && kept.baton.number > stamp.baton.number
-        });
-        if older {
+        if !replaces(self.stamp_here(parent).await?.as_ref(), stamp) {
             return Ok(());
         }
         let value = serde_json::to_string(stamp)
@@ -691,5 +688,54 @@ impl VolumeStorage {
             }
         }
         Ok(())
+    }
+}
+
+/// Whether `stamp` replaces the stamp `kept` on a slot: never with a lower number for the
+/// same birth, so a replayed older pull can't roll the slot's record back.
+fn replaces(
+    kept: Option<&ployz_core::baton::StampedBaton>,
+    stamp: &ployz_core::baton::StampedBaton,
+) -> bool {
+    kept.is_none_or(|kept| {
+        kept.baton.birth != stamp.baton.birth || kept.baton.number <= stamp.baton.number
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{
+        BirthNonce, DockerVolumeName, MachineId, Namespace, SlotId,
+        authority::Timestamp,
+        baton::{MirrorBaton, Number, ServiceBirth, StampedBaton},
+    };
+
+    use super::replaces;
+
+    fn stamp(nonce: u8, number: u64) -> StampedBaton {
+        StampedBaton {
+            baton: MirrorBaton {
+                home: MachineId::parse("a".repeat(32)).unwrap(),
+                volume: DockerVolumeName::parse("app_vol-data").unwrap(),
+                slot: SlotId::new(9),
+                birth: ServiceBirth {
+                    namespace: Namespace::parse("app").unwrap(),
+                    made_at: Timestamp::from_millis(1).unwrap(),
+                    nonce: BirthNonce::from_bytes([nonce; 16]),
+                },
+                number: Number(number),
+                skipped: Vec::new(),
+                passed: None,
+            },
+            mac: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_replayed_older_pull_never_lowers_a_slots_baton_number() {
+        assert!(!replaces(Some(&stamp(4, 7)), &stamp(4, 6)));
+        assert!(replaces(Some(&stamp(4, 7)), &stamp(4, 8)));
+        assert!(replaces(Some(&stamp(4, 7)), &stamp(5, 1)));
+        assert!(replaces(None, &stamp(4, 1)));
     }
 }
