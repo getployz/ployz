@@ -156,6 +156,9 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
+    /// The data Volumes each copy a run handed off mounts, by its Server and that run.
+    pub(super) handed_volumes:
+        BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
@@ -1134,6 +1137,21 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .filter(|copy| not_switched.holds(copy))
                 .filter_map(|copy| {
                     Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
+                })
+                .collect(),
+            handed_volumes: snapshot
+                .containers
+                .iter()
+                .filter(|copy| not_switched.holds(copy))
+                .filter_map(|copy| {
+                    let origins = copy
+                        .resolved_spec
+                        .volume_graph()
+                        .mounted_volumes()
+                        .filter_map(|volume| volume.source.birth())
+                        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
+                        .collect();
+                    Some(((copy.machine_id, copy.handed_off.clone()?), origins))
                 })
                 .collect(),
             image_hints: crate::image::ImageHints::Unread,
