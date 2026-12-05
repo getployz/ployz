@@ -15,7 +15,7 @@ import { Database } from "#/server/database.server";
 export const approvalUrl = (appUrl: URL, organizationSlug: string, proposalId: string) =>
   new URL(`/cloud/${organizationSlug}/approve/${proposalId}`, appUrl).href;
 
-/** The Environment a proposal runs in, or null for a call in none, such as a Server's removal. */
+/** The Environment a proposal runs in, or null for a call in none, such as a Server's or a Project's removal. */
 export type ProposalPlace = { readonly environmentId: string; readonly project: string; readonly environment: string; readonly namespace: string | null } | null;
 
 const isEffect = Schema.is(Schema.Struct({ kind: Schema.String, node: Schema.String, path: Schema.String }));
@@ -33,6 +33,13 @@ export const RefusedReview = Schema.Struct({
   prunes: Schema.optional(Schema.Literal(true)),
   dropped: Schema.optional(Schema.mutable(Schema.Array(Schema.String))),
   services: Schema.optional(Schema.Array(Schema.String)),
+});
+
+/** A Project removal's review: each Environment's diff by name, so no one Environment holds the proposal. */
+const RefusedProjectReview = Schema.Struct({
+  approval: Schema.String,
+  effects: RefusedReview.fields.effects,
+  diff: Schema.Record(Schema.String, Schema.declare<DiffView>((value): value is DiffView => isDiff(value))),
 });
 
 /**
@@ -116,6 +123,12 @@ const latestTitle = (at: Readonly<Record<string, string>> | undefined, services:
  * refusal carries no review to bind.
  */
 export const proposeStoreWrite = Effect.fn("Proposals.proposeStoreWrite")(function* (caller: Caller, command: ConfigCommand, asked: StoreRefusal) {
+  if (command.command === "remove" && (command.environment === undefined || command.environment === null)) {
+    const project = Schema.decodeUnknownOption(RefusedProjectReview)(asked.details);
+    if (Option.isNone(project)) return null;
+    const { approval, effects } = project.value;
+    return yield* proposeCall(caller, null, { verb: "call", call: { write: command }, title: storeWriteTitle(command, command.project, undefined), effects, digest: approval });
+  }
   const reviewed = Schema.decodeUnknownOption(RefusedReview)(asked.details);
   if (Option.isNone(reviewed)) return null;
   const { approval, effects, diff, services } = reviewed.value;
