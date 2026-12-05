@@ -93,6 +93,10 @@ pub struct RestoreListing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional, type = "string")]
     pub into: Option<ployz_core::DockerVolumeName>,
+    /// The birth every retry of the restore signs; none for a move's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub birth: Option<ployz_core::VolumeBirth>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -321,6 +325,7 @@ fn listed(
                         source: physical(&from.volume)?,
                         source_birth: born.get(&from.volume).cloned(),
                         into: physical(&node.resource_id)?,
+                        birth: from.birth.clone(),
                     })
                 })
                 .transpose()?;

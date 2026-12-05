@@ -272,6 +272,7 @@ pub(in crate::handlers) fn rollback(
                     source: staged.source,
                     source_birth: staged.source_birth,
                     into: staged.into,
+                    birth: staged.birth,
                 }
             }
         };
@@ -336,6 +337,7 @@ struct Restoring {
     source: ployz_core::DockerVolumeName,
     source_birth: Option<ployz_core::VolumeBirth>,
     into: ployz_core::DockerVolumeName,
+    birth: ployz_core::VolumeBirth,
 }
 
 fn pending_restore(
@@ -353,10 +355,10 @@ fn pending_restore(
             && !restore.moved
             && restore.at == at
             && restore.from.as_ref() == Some(volume);
-        let (source, into) = (restore.source?, restore.into?);
-        retry.then_some((listing.volume, source, restore.source_birth, into))
+        let (source, into, birth) = (restore.source?, restore.into?, restore.birth?);
+        retry.then_some((listing.volume, source, restore.source_birth, into, birth))
     });
-    let Some((restored, source, source_birth, into)) = pending else {
+    let Some((restored, source, source_birth, into, birth)) = pending else {
         return Ok(None);
     };
     let (namespace, _) = docker_volume(store, &restored.name, &restored.id, &view.environment)?;
@@ -366,6 +368,7 @@ fn pending_restore(
         source,
         source_birth,
         into,
+        birth,
     }))
 }
 
@@ -389,8 +392,15 @@ fn restore_step(
 ) -> Result<ployz_core::authority::Signed<ployz_core::authority::CopyStep>, Error> {
     use ployz_core::authority::{CopyStep, CopyTerms, Signed, SignerKey, Timestamp};
     let now = Timestamp::now();
-    let mut nonce = [0u8; 16];
-    getrandom::fill(&mut nonce).map_err(Error::command)?;
+    if staged.birth.namespace != staged.namespace || staged.birth.name != staged.name.as_str() {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "The restore staged as {} names another volume's birth, so this CLI won't sign it.",
+                staged.name
+            ),
+        ));
+    }
     let terms = CopyTerms {
         cluster,
         namespace: staged.namespace.clone(),
@@ -400,12 +410,7 @@ fn restore_step(
         point: guid,
         taken_at: Timestamp::from_millis(at.saturating_mul(1000)).map_err(Error::command)?,
         into: staged.into.clone(),
-        birth: ployz_core::VolumeBirth {
-            namespace: staged.namespace.clone(),
-            name: staged.name.to_string(),
-            made_at: now,
-            nonce: ployz_core::BirthNonce::from_bytes(nonce),
-        },
+        birth: staged.birth.clone(),
         operation: ployz_core::OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(Error::command)?,
         issued_at: now,

@@ -491,6 +491,7 @@ fn a_volume_restores_only_from_a_volume_in_its_environment() {
                     volume: volume.to_owned(),
                     at: 1_790_000_000,
                     moved: None,
+                    birth: None,
                 }),
                 storage: VolumeKind::Docker {},
                 id: VolumeId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
@@ -2834,6 +2835,30 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
         refused.message,
         "data-restored hasn't been restored yet. Restore it again, or discard it."
     );
+}
+
+#[test]
+fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, false);
+    assert_eq!(
+        (staged.birth.namespace.clone(), staged.birth.name.as_str()),
+        (staged.namespace.clone(), "data-restored")
+    );
+    let listed = store
+        .read(
+            &who,
+            &VolumeQuery {
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data-restored").unwrap(),
+            },
+        )
+        .unwrap()
+        .volume
+        .restore
+        .unwrap()
+        .birth;
+    assert_eq!(listed, Some(staged.birth));
 }
 
 #[test]

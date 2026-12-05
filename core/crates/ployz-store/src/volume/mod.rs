@@ -193,6 +193,7 @@ pub(crate) fn stage_move(
                         .unwrap_or(DEFAULT_MOVE_DOWNTIME_SECS),
                     keep_mirror: stage.keep_mirror,
                 }),
+                birth: None,
             }),
         },
         trusted,
@@ -265,6 +266,8 @@ pub struct RestoreStaged {
     pub source_birth: Option<ployz_core::VolumeBirth>,
     #[ts(type = "string")]
     pub into: ployz_core::DockerVolumeName,
+    /// The birth the restore's Copy step names, on every retry.
+    pub birth: ployz_core::VolumeBirth,
 }
 
 pub(crate) fn stage_restore(
@@ -320,6 +323,7 @@ pub(crate) fn stage_restore(
     drop(environment);
     let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
     let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
+    let restore_birth = birth::mint(&namespace, &name)?;
     let created = create_volume(
         tx,
         who,
@@ -335,6 +339,7 @@ pub(crate) fn stage_restore(
                 volume: old.resource_id.clone(),
                 at: restore.at,
                 moved: None,
+                birth: Some(restore_birth.clone()),
             }),
         },
         trusted,
@@ -376,6 +381,7 @@ pub(crate) fn stage_restore(
         staged,
         namespace,
         source_birth,
+        birth: restore_birth,
     })
 }
 
@@ -404,12 +410,6 @@ pub(crate) fn record_restore(
         )
     })?;
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
-    birth::record_copies(
-        tx,
-        (&environment.summary.id, &namespace),
-        &environment.working,
-        std::slice::from_ref(&step),
-    )?;
     let node = environment
         .working
         .volumes
@@ -419,6 +419,23 @@ pub(crate) fn record_restore(
                 .is_ok_and(|declared| namespace.volume_name(&declared) == step.into)
         })
         .ok_or_else(|| error::not_found("The restored volume is gone.", json!({})))?;
+    if let Some(staged) = node
+        .restored_from
+        .as_ref()
+        .and_then(|from| from.birth.as_ref())
+        && *staged != step.birth
+    {
+        return Err(error::invalid(
+            "The restore's approval names another birth than the one it was staged with. Restore again.",
+            json!({}),
+        ));
+    }
+    birth::record_copies(
+        tx,
+        (&environment.summary.id, &namespace),
+        &environment.working,
+        std::slice::from_ref(&step),
+    )?;
     Ok(VolumeStaged {
         volume: summary(node)?,
         environment: environment.summary.clone(),

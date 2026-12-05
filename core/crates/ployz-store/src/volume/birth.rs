@@ -233,6 +233,24 @@ fn insert(
     Ok(())
 }
 
+/// A new birth for the Volume `name` in `namespace`, made now.
+pub(crate) fn mint(
+    namespace: &Namespace,
+    name: &crate::id::VolumeName,
+) -> Result<VolumeBirth, RpcError> {
+    use ring::rand::{SecureRandom as _, SystemRandom};
+    let mut nonce = [0_u8; 16];
+    SystemRandom::new()
+        .fill(&mut nonce)
+        .map_err(|_| error::unavailable("No randomness to make a restore's birth from"))?;
+    Ok(VolumeBirth {
+        namespace: namespace.clone(),
+        name: name.to_string(),
+        made_at: ployz_core::authority::Timestamp::now(),
+        nonce: ployz_core::BirthNonce::from_bytes(nonce),
+    })
+}
+
 /// The name a Volume's specs declare it under.
 pub(crate) fn declared(resource_id: &str) -> Result<DockerVolumeName, RpcError> {
     DockerVolumeName::for_resource(resource_id).map_err(|_| error::corrupt("Volume"))

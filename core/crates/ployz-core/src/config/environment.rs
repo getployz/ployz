@@ -665,6 +665,11 @@ pub struct RestoredFrom {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub moved: Option<Moved>,
+    /// A restore's: the birth its Copy step names, minted once when the restore is staged
+    /// so every retry signs the same one. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub birth: Option<crate::VolumeBirth>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

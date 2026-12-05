@@ -11276,6 +11276,7 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                     volume: DATA.to_owned(),
                     at,
                     moved: None,
+                    birth: None,
                 }),
                 mounts: Vec::new(),
             },
