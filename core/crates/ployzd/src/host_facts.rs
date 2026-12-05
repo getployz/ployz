@@ -141,10 +141,8 @@ async fn local_storage_at(
     files: &DevicePoolFiles,
     volume_root: &Path,
 ) -> Option<MachineStorageObservation> {
-    let mut command = tokio::process::Command::new(program);
-    command.args(machine_pool::ZPOOL_LIST).kill_on_drop(true);
-    match tokio::time::timeout(timeout, command.output()).await {
-        Ok(Ok(output)) if output.status.success() => {
+    match listed_pools(program, timeout).await {
+        Some(Ok(output)) if output.status.success() => {
             let output = String::from_utf8(output.stdout).ok()?;
             match machine_pool::one_usable(&output) {
                 Ok(Some(pool)) => Some(MachineStorageObservation::Pool {
@@ -157,11 +155,46 @@ async fn local_storage_at(
                 Err(_) => None,
             }
         }
-        Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
+        Some(Err(error)) if error.kind() == io::ErrorKind::NotFound => {
             Some(MachineStorageObservation::Stateless)
         }
-        Ok(Ok(_)) | Ok(Err(_)) | Err(_) => None,
+        Some(Ok(_) | Err(_)) | None => None,
     }
+}
+
+/// Whether `zpool` answered that this Machine, which has held a Pool, has none imported.
+pub(crate) async fn pool_missing(program: &Path, timeout: Duration) -> bool {
+    pool_missing_at(
+        program,
+        timeout,
+        &DevicePoolFiles::new(MachineLayout::production().machine_pool_file()),
+        Path::new(crate::dataset_layout::MOUNT_ROOT),
+    )
+    .await
+}
+
+async fn pool_missing_at(
+    program: &Path,
+    timeout: Duration,
+    files: &DevicePoolFiles,
+    volume_root: &Path,
+) -> bool {
+    let Some(Ok(output)) = listed_pools(program, timeout).await else {
+        return false;
+    };
+    output.status.success()
+        && String::from_utf8(output.stdout)
+            .is_ok_and(|output| matches!(machine_pool::one_usable(&output), Ok(None)))
+        && files.has_held_a_pool(volume_root).unwrap_or(false)
+}
+
+async fn listed_pools(
+    program: &Path,
+    timeout: Duration,
+) -> Option<io::Result<std::process::Output>> {
+    let mut command = tokio::process::Command::new(program);
+    command.args(machine_pool::ZPOOL_LIST).kill_on_drop(true);
+    tokio::time::timeout(timeout, command.output()).await.ok()
 }
 
 fn docker_version(program: &Path, timeout: Duration) -> String {
@@ -339,6 +372,33 @@ mod tests {
             local_storage_at(&program, Duration::from_secs(1), &files, &volume_root).await,
             None
         );
+    }
+
+    #[tokio::test]
+    async fn a_pool_is_missing_only_when_zpool_lists_none_on_a_machine_that_held_one() {
+        let root = tempfile::tempdir().unwrap();
+        let program = root.path().join("zpool");
+        let files = DevicePoolFiles::new(root.path().join("machine-pool"));
+        let volume_root = root.path().join("volumes");
+        let missing = || pool_missing_at(&program, Duration::from_secs(1), &files, &volume_root);
+        fs::write(&program, "#!/bin/sh\nexit 0\n").unwrap();
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(!missing().await);
+        fs::write(files.backing(), "").unwrap();
+        assert!(missing().await);
+
+        fs::write(
+            &program,
+            "#!/bin/sh\nprintf 'tank\\t2147483648\\t0\\t2147483648\\tONLINE\\toff\\n'\n",
+        )
+        .unwrap();
+        assert!(!missing().await);
+
+        fs::write(&program, "#!/bin/sh\nwhile :; do :; done\n").unwrap();
+        let started = std::time::Instant::now();
+        assert!(!pool_missing_at(&program, Duration::from_millis(10), &files, &volume_root).await);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]

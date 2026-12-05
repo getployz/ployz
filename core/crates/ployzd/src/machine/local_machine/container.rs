@@ -449,15 +449,10 @@ impl LocalMachine {
     }
 
     pub(super) async fn refuse_without_pool(&self) -> Result<(), Error> {
-        let Err(mut missing) = (self.plugin())
-            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
-            .await
-        else {
-            return Ok(());
-        };
-        if !ployz_core::StorageCapacityError::pool_missing(&missing) {
+        if !crate::host_facts::pool_missing(&self.zpool, STORAGE_OBSERVATION_TIMEOUT).await {
             return Ok(());
         }
+        let mut missing = ployz_core::StorageCapacityError::PoolMissing.into_rpc_error();
         "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again".clone_into(&mut missing.message);
         Err(Error::StoragePreparation(missing))
     }

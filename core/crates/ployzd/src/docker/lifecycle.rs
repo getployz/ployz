@@ -1219,18 +1219,24 @@ impl Lifecycle {
             .and_then(|namespace| Namespace::parse(namespace).ok()))
     }
 
-    pub(crate) async fn mounts_provisioned(
-        &self,
-        container_id: &ContainerId,
-    ) -> Result<bool, Error> {
-        Ok((self.observation.ensure_managed(container_id).await?)
-            .mounts_driver(ployz_core::PROVISIONED_VOLUME_DRIVER))
+    pub async fn start(&self, container_id: &ContainerId) -> Result<(), Error> {
+        self.start_unless(container_id, |_| async { Ok(()) }).await
     }
 
-    pub async fn start(&self, container_id: &ContainerId) -> Result<(), Error> {
+    /// Start `container_id` unless `refuse`, given its inspection, answers why not.
+    pub(crate) async fn start_unless<E, F>(
+        &self,
+        container_id: &ContainerId,
+        refuse: impl FnOnce(&Inspected) -> F,
+    ) -> Result<(), E>
+    where
+        F: Future<Output = Result<(), E>>,
+        E: From<Error>,
+    {
         let inspected = self.observation.ensure_managed(container_id).await?;
+        refuse(&inspected).await?;
         self.recovery.release(container_id).await;
-        self.start_inspected(container_id, &inspected).await
+        Ok(self.start_inspected(container_id, &inspected).await?)
     }
 
     pub(super) async fn start_inspected(
