@@ -79,7 +79,6 @@ const shop = Effect.fn(function* (kind: "cli" | "agent" = "cli") {
     const view = viewOf(await store.read(ORGANIZATION, query), query) ?? assert.fail("no environment view");
     return Object.fromEntries(view.settings.map((setting) => [setting.path, setting.value]));
   });
-  /** `web` deployed and running. */
   const webDeployed = Effect.gen(function* () {
     yield* enrollStoreServer(ORGANIZATION);
     yield* Effect.promise(() => store.write(ORGANIZATION, {
@@ -91,7 +90,6 @@ const shop = Effect.fn(function* (kind: "cli" | "agent" = "cli") {
       select environment_id, service->>'id', organization_id, ${DEPLOYMENT}, 'service', service::text
       from config_saved, lateral jsonb_array_elements(intent::jsonb->'services') service where environment_id = ${ENVIRONMENT}`);
   });
-  /** `web` deployed, then removed from the Config, so the next Save stops it. */
   const webDeployedThenRemoved = Effect.gen(function* () {
     yield* webDeployed;
     yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove_service", environment: here, service: "web" }));
@@ -221,7 +219,6 @@ it.live("an agent's Save that stops a Service runs as the agent's member once ap
     }).pipe(Effect.provide(yield* cloud));
   }), 60_000);
 
-// Catches an agent's `project rm` refused for a person to do instead of held in a proposal, as `env rm` is.
 it.live("an agent's removal of a deployed Project waits in a proposal, and its approval removes the Project", () =>
   Effect.gen(function* () {
     yield* Effect.gen(function* () {

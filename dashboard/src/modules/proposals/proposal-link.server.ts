@@ -15,7 +15,7 @@ import { Database } from "#/server/database.server";
 export const approvalUrl = (appUrl: URL, organizationSlug: string, proposalId: string) =>
   new URL(`/cloud/${organizationSlug}/approve/${proposalId}`, appUrl).href;
 
-/** The Environment a proposal runs in, or null for a call in none, such as a Server's or a Project's removal. */
+/** The Environment a proposal runs in, or null for a call in none, such as a Server's removal. */
 export type ProposalPlace = { readonly environmentId: string; readonly project: string; readonly environment: string; readonly namespace: string | null } | null;
 
 const isEffect = Schema.is(Schema.Struct({ kind: Schema.String, node: Schema.String, path: Schema.String }));
@@ -35,7 +35,6 @@ export const RefusedReview = Schema.Struct({
   services: Schema.optional(Schema.Array(Schema.String)),
 });
 
-/** A Project removal's review: each Environment's diff by name, so no one Environment holds the proposal. */
 const RefusedProjectReview = Schema.Struct({
   approval: Schema.String,
   effects: RefusedReview.fields.effects,
