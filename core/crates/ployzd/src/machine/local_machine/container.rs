@@ -459,7 +459,7 @@ impl LocalMachine {
         let Error::Docker(docker) = &error else {
             return error;
         };
-        if !crate::docker::volume_driver_failed(&docker.to_string()) {
+        if !crate::docker::volume_driver_failed(&ployz_core::error_chain::inline(docker)) {
             return error;
         }
         let Some(mut missing) = (self.plugin())
