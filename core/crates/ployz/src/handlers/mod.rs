@@ -166,7 +166,8 @@ fn agent_says_yes(root: &ArgMatches) -> Option<Error> {
         return None;
     }
     let path = command_path(root);
-    if CLOUD_ASKS_FOR_REMOVALS.contains(&path.as_str()) {
+    let every_server = path == "server forget" && !leaf_matches(root).contains_id("server");
+    if CLOUD_ASKS_FOR_REMOVALS.contains(&path.as_str()) && !every_server {
         return None;
     }
     let mut rerun = crate::cli::Rerun::again(root).without("yes");
