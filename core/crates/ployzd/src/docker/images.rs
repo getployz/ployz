@@ -933,7 +933,7 @@ mod tests {
         let failure = failed_peer_pull(PEER_EXTRACT, 0);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 0 MB free under /var/lib/docker"
+            "The Server's disk is full: 0 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
@@ -1092,7 +1092,7 @@ mod tests {
                 },
                 48_000_000
             ),
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 
@@ -1139,7 +1139,7 @@ mod tests {
     #[test]
     fn docker_saying_the_disk_is_out_of_space_names_the_disk() {
         let out_of_space = "write /var/lib/docker/tmp/GetImageBlob1: no space left on device";
-        let full = "The Server's disk is full: 48 MB free under /var/lib/docker";
+        let full = "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again";
         assert_eq!(reason(streamed(out_of_space), 48_000_000), full);
         assert_eq!(
             reason(
@@ -1162,7 +1162,7 @@ mod tests {
                 ),
                 74_000_000
             ),
-            "The Server's disk is full: 74 MB free under /var/lib/docker"
+            "The Server's disk is full: 74 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 
