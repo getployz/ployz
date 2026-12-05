@@ -1051,28 +1051,6 @@ impl Checked {
         Ok(())
     }
 
-    /// `error`, or the missing storage pool behind it when the ployz Volume driver failed
-    /// a start, which Docker reports only as the driver's hang-up.
-    pub(super) async fn pool_missing_behind(&self, error: Error) -> Error {
-        let Error::Docker(docker) = &error else {
-            return error;
-        };
-        if !crate::docker::volume_driver_failed(&docker.to_string()) {
-            return error;
-        }
-        let Some(mut missing) = (self.plugin())
-            .call::<ployz_core::StorageCapacity>(crate::volume_copy::STORAGE_INSPECT_ROUTE, &())
-            .await
-            .err()
-            .filter(ployz_core::StorageCapacityError::pool_missing)
-        else {
-            return error;
-        };
-        "This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk; it starts again on its own once the pool is back".clone_into(&mut missing.message);
-        missing.cause.clear();
-        Error::StoragePreparation(missing)
-    }
-
     /// Start `id`, a Container this Machine already holds that no create of this request
     /// made, as [`Self::start_checked`] does, after [`Self::refuse_operator_hook`].
     ///
