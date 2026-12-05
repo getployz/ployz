@@ -66,6 +66,9 @@ pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
 /// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
 pub const ROLLBACK_ROUTE: &str = "Ployz.Volume.Rollback";
+/// Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
+/// Held set keeps its data and takes no more writes.
+pub const READONLY_ROUTE: &str = "Ployz.Volume.Readonly";
 /// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
 /// then every Volume's snapshots pruned as the Pool's room calls for.
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
@@ -186,6 +189,13 @@ pub struct RollbackRequest {
     pub name: DockerVolumeName,
     /// The part after `@`.
     pub snapshot: String,
+}
+
+/// Make `name`'s writer root read-only, or writable again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct ReadonlyRequest {
+    pub name: DockerVolumeName,
+    pub readonly: bool,
 }
 
 /// The rolled-back root's newest snapshot, the chosen one, and the Trash entry the data

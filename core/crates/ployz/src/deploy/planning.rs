@@ -2102,6 +2102,7 @@ fn assemble_plan(
                 | PlanError::CopiesUnknown { .. }
                 | PlanError::VolumeHolderUnknown { .. }
                 | PlanError::VolumeServerTakesNoServices { .. }
+                | PlanError::StatefulVolumeCount { .. }
                 | PlanError::FirstCopyUnfit { .. }
                 | PlanError::RegionUnmatched { .. }
                 | PlanError::VolumeInSeveralRegions { .. }

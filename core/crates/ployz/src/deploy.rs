@@ -1168,6 +1168,18 @@ pub enum PlanError {
         /// The Machine holding the Volume's writer.
         machine: MachineName,
     },
+    /// A stateful Service's Deploy adds or drops one of its data Volumes. Its Baton swaps one
+    /// data Volume for another, but never changes how many, so a Server would refuse the start
+    /// after the old copy stopped.
+    #[error(
+        "{service} keeps its data on {running} volume{} and this deploy mounts {wanted}. A stateful service can swap a volume for another, but not add or drop one yet. Nothing changed.",
+        if *running == 1 { "" } else { "s" }
+    )]
+    StatefulVolumeCount {
+        service: ServiceName,
+        running: usize,
+        wanted: usize,
+    },
     /// A Managed Volume no Server holds yet was placed on a Server that can't take it now.
     #[error(
         "Volume {volume} was placed on {}. {}",
@@ -1639,6 +1651,7 @@ impl PlanError {
                 false,
             ),
             Self::VolumeServerTakesNoServices { .. }
+            | Self::StatefulVolumeCount { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
@@ -1703,6 +1716,7 @@ impl PlanError {
             | Self::CopiesUnknown { .. }
             | Self::VolumeHolderUnknown { .. }
             | Self::VolumeServerTakesNoServices { .. }
+            | Self::StatefulVolumeCount { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
             | Self::RegionUnmatched { .. }
@@ -1729,6 +1743,9 @@ impl PlanError {
                 serde_json::json!({ "reason": "volume_server_takes_no_services" })
             }
             Self::FirstCopyUnfit { .. } => serde_json::json!({ "reason": "first_copy_unfit" }),
+            Self::StatefulVolumeCount { .. } => {
+                serde_json::json!({ "reason": "stateful_volume_count" })
+            }
             Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
