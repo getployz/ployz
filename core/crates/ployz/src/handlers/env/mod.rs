@@ -486,6 +486,7 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
     let typed = format!("{}/{name}", inventory.environment.project);
     let environment = inventory.environment.clone();
     let target = (&environment.project, Some(&name));
+    teardown::person_removes(&format!("Environment {typed}"))?;
     let mut shown = None;
     confirm(matches, &format!("Remove Environment {typed}?"), || {
         shown = Some(teardown::Shown::of([&inventory]));
@@ -516,7 +517,7 @@ fn unconfirmed(
 ) -> (impl FnOnce(crate::ui::Unasked) -> Error, Tree) {
     let loss = Tree::new(
         format!(
-            "Removing Environment {}/{} deletes, for good:",
+            "Removing Environment {}/{} takes these off your Servers:",
             inventory.environment.project, inventory.environment.name
         ),
         inventory.branches(),
@@ -525,9 +526,8 @@ fn unconfirmed(
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
-                "Removing Environment {} deletes its configuration, history and every Service \
-                 and Volume in it, for good. It needs your yes, and {why}. Nothing was \
-                 removed.",
+                "Removing Environment {} takes every Service and Volume in it off your \
+                 Servers. It needs your yes, and {why}. Nothing was removed.",
                 inventory.environment.name
             ),
             json!({

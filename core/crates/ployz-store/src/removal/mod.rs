@@ -1155,28 +1155,31 @@ pub(crate) fn project_marked(
 
 /// Where `environment`'s removal stands, as `env ls` shows it: its latest
 /// Deployment when that removes it, else a live mark waiting for the sweep.
+/// A removal that applied with no live mark left was restored from Trash, so
+/// nothing is shown.
 pub(crate) fn listed(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
 ) -> Result<Option<EnvironmentRemoval>, RpcError> {
-    if let Some(removal) = deployment::latest_removal(tx, environment)? {
+    let mark = mark::naming(tx, environment)?;
+    if let Some(removal) = deployment::latest_removal(tx, environment)?
+        .filter(|removal| mark.is_some() || removal.status != DeploymentStatus::Applied)
+    {
         return Ok(Some(EnvironmentRemoval::Deployment(Box::new(removal))));
     }
-    Ok(
-        mark::naming(tx, environment)?.map(|mark| EnvironmentRemoval::Pending {
-            because: match mark.accepted.get(environment) {
-                Some(Accepted::Everything { because }) => match because {
-                    Closed::PullRequest => RemovedBecause::PullRequest,
-                    Closed::Idle => RemovedBecause::Idle,
-                    Closed::Synced => RemovedBecause::Synced,
-                    Closed::Moved => RemovedBecause::Moved,
-                    Closed::Person => RemovedBecause::Removed,
-                },
-                _ => RemovedBecause::Removed,
+    Ok(mark.map(|mark| EnvironmentRemoval::Pending {
+        because: match mark.accepted.get(environment) {
+            Some(Accepted::Everything { because }) => match because {
+                Closed::PullRequest => RemovedBecause::PullRequest,
+                Closed::Idle => RemovedBecause::Idle,
+                Closed::Synced => RemovedBecause::Synced,
+                Closed::Moved => RemovedBecause::Moved,
+                Closed::Person => RemovedBecause::Removed,
             },
-            since: mark.at,
-        }),
-    )
+            _ => RemovedBecause::Removed,
+        },
+        since: mark.at,
+    }))
 }
 
 /// Refuse to take the Default Environment off the Servers while any other Environment

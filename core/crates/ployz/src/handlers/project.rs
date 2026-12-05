@@ -183,6 +183,7 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
     let matches = leaf_matches(root);
     let name = ProjectName::parse(required(matches, "name")?)?;
     let store = store(root)?;
+    teardown::person_removes(&format!("Project {name}"))?;
     let mut shown = None;
     confirm(matches, &format!("Remove Project {name}?"), || {
         unconfirmed(&store, &name).map(|(refusal, loss, listed)| {
@@ -245,7 +246,7 @@ fn unconfirmed(
         .collect::<Result<Vec<_>, _>>()?;
     let retry = store.again();
     let loss = Tree::new(
-        format!("Removing Project {project} deletes, for good:"),
+        format!("Removing Project {project} takes these off your Servers:"),
         environments
             .iter()
             .map(|inventory| {
@@ -260,9 +261,9 @@ fn unconfirmed(
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
-                "Removing Project {project} deletes every Environment in it ({named}) with its \
-                 configuration, history, Services and Volumes, for good. It needs your yes, \
-                 and {why}. Nothing was removed."
+                "Removing Project {project} takes every Environment in it ({named}) off your \
+                 Servers, with their Services and Volumes. It needs your yes, and {why}. \
+                 Nothing was removed."
             ),
             json!({ "project": project, "environments": environments }),
         )

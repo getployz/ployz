@@ -102,6 +102,21 @@ fn members(
     })
 }
 
+/// The refusal of `env rm` or `project rm` from the agent login: removing needs a
+/// person's yes, which it can't give.
+pub(super) fn person_removes(what: &str) -> Result<(), Error> {
+    if !crate::agent_login::acting() {
+        return Ok(());
+    }
+    Err(Error::coded(
+        RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+        format!(
+            "An agent login can't remove {what}. A person removes it in Ployz Cloud or with \
+             their own login. Nothing was removed."
+        ),
+    ))
+}
+
 /// Remove `environment` of `project`, or the whole Project, in one write, bound to
 /// the review its refusal handed back, or to `--expect-version`. Then run each
 /// removal Deployment it admitted. In process, this CLI also moves the removal on

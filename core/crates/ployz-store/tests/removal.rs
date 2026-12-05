@@ -2631,6 +2631,11 @@ fn a_removed_environment_leaves_the_servers_at_once_and_waits_in_trash_until_res
         )
         .unwrap();
     assert_eq!(listed(&store, &who), ["production", "staging*"]);
+    let restored = store
+        .read(&who, &EnvironmentsQuery::default())
+        .unwrap()
+        .environments;
+    assert!(restored.iter().all(|listing| listing.removal.is_none()));
     assert!(in_trash(&store, &who).is_empty());
     assert!(sweep(&store, &who).removed.is_empty());
     deploy(&store, &who, "production", 3, &["web", "db"]);
