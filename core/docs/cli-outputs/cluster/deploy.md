@@ -41,6 +41,8 @@ Staged web.startCommand in shop/production.
 
 stderr:
 ```
+1 other change is staged in shop/production.
+inspect: ployz diff
 next: ployz deploy
 ```
 
@@ -58,6 +60,8 @@ Staged web.replicas in shop/production.
 
 stderr:
 ```
+1 other change is staged in shop/production.
+inspect: ployz diff
 next: ployz deploy
 ```
 
@@ -92,6 +96,8 @@ Staged api.startCommand in shop/production.
 
 stderr:
 ```
+2 other changes are staged in shop/production.
+inspect: ployz diff
 next: ployz deploy
 ```
 
@@ -114,6 +120,7 @@ web (create)
 api → default
 web → default
 Also removes any other service running in this environment; --no-prune keeps them.
+Decision: allow. This deploy is allowed: this computer runs its Config Store.
 ```
 
 stderr:
@@ -131,15 +138,16 @@ $ ployz deploy --plan --json
 stdout:
 ```
 {
+  "automatic_deploys": null,
   "changes": [
     {
       "comparison": "introduction",
       "data": null,
-      "id": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f",
+      "id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1",
       "lifecycle": "create",
       "name": "api",
       "restarts": [],
-      "row": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f:node",
+      "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:node",
       "settings": [
         {
           "after": "alpine:3.23.3",
@@ -147,7 +155,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "api.image",
-          "row": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f:source"
+          "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:source"
         },
         {
           "after": "sh -c 'echo api up; sleep 100000'",
@@ -155,7 +163,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "api.startCommand",
-          "row": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f:startCommand"
+          "row": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1:startCommand"
         }
       ],
       "type": "service"
@@ -163,11 +171,11 @@ stdout:
     {
       "comparison": "introduction",
       "data": null,
-      "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+      "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
       "lifecycle": "create",
       "name": "web",
       "restarts": [],
-      "row": "08689560-8767-4dea-bb0c-fc80b63c084f:node",
+      "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:node",
       "settings": [
         {
           "after": "alpine:3.23.3",
@@ -175,7 +183,7 @@ stdout:
           "canRestore": false,
           "kind": "add",
           "path": "web.image",
-          "row": "08689560-8767-4dea-bb0c-fc80b63c084f:source"
+          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:source"
         },
         {
           "after": "sh -c 'echo started; while true; do echo tick; sleep 2; done'",
@@ -183,7 +191,7 @@ stdout:
           "canRestore": true,
           "kind": "add",
           "path": "web.startCommand",
-          "row": "08689560-8767-4dea-bb0c-fc80b63c084f:startCommand"
+          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:startCommand"
         },
         {
           "after": 2,
@@ -191,22 +199,25 @@ stdout:
           "canRestore": true,
           "kind": "update",
           "path": "web.replicas",
-          "row": "08689560-8767-4dea-bb0c-fc80b63c084f:replicas"
+          "row": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9:replicas"
         }
       ],
       "type": "service"
     }
   ],
+  "decision": "allow",
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 6
   },
   "ingress": [],
   "namespace": "shop-production",
+  "needs_yes": false,
   "next": "ployz --json deploy --expect-version 6:0:0.0",
   "prunes": true,
+  "reason": "This deploy is allowed: this computer runs its Config Store.",
   "regions": {
     "api": "default",
     "web": "default"
@@ -233,10 +244,10 @@ Add --show-signed to see every detail and the exact text your key signs.
 Deploying #1 of shop/production
   api (depth 0): waiting 0/1 (pulling alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659)
   web (depth 0): waiting 0/2 (pulling alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659)
-  api (depth 0): booting 0/1
+  api (depth 0): pulling 0/1
+  web (depth 0): pulling 0/2
   web (depth 0): booting 0/2
-  api (depth 0): switching 1/1
-  web (depth 0): switching 2/2
+  api (depth 0): booting 0/1
 Deployment #1 Live.
 Deployment #1 of shop/production
   api (depth 0): switched 1/1
@@ -270,7 +281,6 @@ $ ployz deploy --yes --message greeting
 
 TTY rendering (ANSI stripped; carriage-return redraws shown as separate lines; raw in .ansi):
 ```
-api  No setting changes
 web  1 variable added
 Add --show-signed to see every detail and the exact text your key signs.
 Deploying #2 of shop/production  1/2                                            depth 0                                                                           ✔ api  unchanged                                                                ⠋ web  booting 0/2  0.8s
@@ -354,1358 +364,1298 @@ Deploying #2 of shop/production  1/2                                            
 
 
 Deployment #2 Live.
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.8s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.9s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.1s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.2s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.3s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.4s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.5s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.6s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 cleaning up  2/2                                                  depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.7s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 stopping_old  2/2                                                 depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
-
-
-
-Deployment #2 of shop/production  2/2                                           depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  3.0s
+Deployment #2 of shop/production  2/2                                           depth 0                                                                           ✔ api  unchanged                                                                ✔ web  switched 2/2  2.0s
 
 
 
 Deployment #2 of shop/production
 depth 0
   ✔ api  unchanged
-  ✔ web  switched 2/2  3.0s
+  ✔ web  switched 2/2  2.0s
 ───────────────────────────────────────────
 1 deployed · 1 unchanged · across 2 servers
 # exit 0
@@ -1737,36 +1687,30 @@ $ ployz deploy --yes --json --events /tmp/ployz-cap-home/events.ndjson
 
 stdout:
 ```
-{"at":"2026-12-02T07:41:03Z","event":"note","message":"api  1 variable added"}
-{"at":"2026-12-02T07:41:03Z","event":"note","message":"web  No setting changes"}
-{"at":"2026-12-02T07:41:03Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
-{"at":"2026-12-02T07:41:03Z","event":"deployment","id":"7520a177-d05d-4497-8c6b-1e162b9125bf","number":3,"state":"started"}
-{"at":"2026-12-02T07:41:03Z","deployment":"7520a177-d05d-4497-8c6b-1e162b9125bf","environment":"shop/production","event":"plan","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","type":"service"}]}
-{"at":"2026-12-02T07:41:04Z","deployment":"7520a177-d05d-4497-8c6b-1e162b9125bf","event":"service","phase":"booting 0/1","service":"api"}
-{"at":"2026-12-02T07:41:04Z","deployment":"7520a177-d05d-4497-8c6b-1e162b9125bf","event":"service","phase":"unchanged","service":"web"}
-{"at":"2026-12-02T07:41:04Z","event":"note","message":"Deploying #3 of shop/production"}
-{"at":"2026-12-02T07:41:04Z","event":"note","message":"  api (depth 0): booting 0/1"}
-{"at":"2026-12-02T07:41:04Z","event":"note","message":"  web (depth 0): unchanged"}
-{"at":"2026-12-02T07:41:05Z","event":"note","message":"  api (depth 0): switching 1/1"}
-{"at":"2026-12-02T07:41:05Z","deployment":"7520a177-d05d-4497-8c6b-1e162b9125bf","event":"service","phase":"switching 1/1","service":"api"}
-{"at":"2026-12-02T07:41:06Z","event":"note","message":"Deployment #3 Live."}
-{"at":"2026-12-02T07:41:06Z","event":"note","message":"Deployment #3 cleaning up"}
-{"at":"2026-12-02T07:41:06Z","event":"note","message":"  api (depth 0): switched 1/1"}
-{"at":"2026-12-02T07:41:06Z","deployment":"7520a177-d05d-4497-8c6b-1e162b9125bf","event":"service","phase":"switched 1/1","service":"api"}
-{"at":"2026-12-02T07:41:07Z","event":"note","message":"Deployment #3 stopping_old"}
-{"at":"2026-12-02T07:41:38Z","event":"note","message":"Deployment #3 of shop/production"}
-{"at":"2026-12-02T07:41:38Z","event":"note","message":"1 deployed · 1 unchanged · across 1 server"}
-{"admitted_at":1796197263,"admitted_by":null,"approved":[{"digest":"850bbed71501ac4dd255bc736e6ed2fbeacd2711c44af9b716aadcc18d37ed39","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"api","settings":["variables MODE=fast, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo api up; sleep 100000\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"9d0150c4-13ca-4b6e-bc6b-520308bcce5f\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"},{"digest":"4c159931a36b1b8c367dfb74a709547546e0f07099b238106b4bd3303232aafb","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"web","settings":["variables GREETING=hello, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo started; while true; do echo tick; sleep 2; done\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"08689560-8767-4dea-bb0c-fc80b63c084f\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"}],"builds":[],"ci":null,"ended_at":1796197266,"environment":{"id":"0368a78f-79fc-4f14-a26f-96f29a13db9a","name":"production","project":"shop","revision":8},"environment_id":"0368a78f-79fc-4f14-a26f-96f29a13db9a","held":false,"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","in_flight":false,"live_at":1796197265,"message":null,"namespace":"shop-production","next":"ployz deployment show 3","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"deployed","rows":[{"finished_at":1796197266,"history":[{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":1},"state":"pending"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":2},"phase":"starting","serving":false,"state":"running"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796197265,"marks":{"ca496b83f10f44f8ae5c628c08f37684":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796197266,"marks":{"ca496b83f10f44f8ae5c628c08f37684":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796197266,"marks":{"ca496b83f10f44f8ae5c628c08f37684":6},"state":"completed"}],"machine_id":"948c356514904d9586900376f48a4bda","server":"beta","started_at":1796197263,"state":"completed"}],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"outcome":{"cause":[],"reason":null,"services":[{"result":"new","service":"api"}],"summary":{"completed":1,"type":"success"},"type":"executed"},"preview":{"dependencies":[],"depths":{"api":0,"web":0},"namespace":"shop-production","operations":[{"display_name":"api-934cce7858fd","index":0,"machine_id":"948c356514904d9586900376f48a4bda","machine_name":"beta","operation":{"machine_id":"948c356514904d9586900376f48a4bda","old_container_id":"107b8feac1fb6bc47433dae9ae4d43dbdbecb74dd6d4e40328e0a75f83431459","skip_health_monitor":false,"spec":{"configs":[],"container":{"cap_add":[],"cap_drop":[],"command":[],"config_mounts":[],"entrypoint":["sh","-c","echo api up; sleep 100000"],"environment":{},"extra_hosts":[],"healthcheck":{"state":"disabled"},"hostname":null,"image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","init":null,"labels":{"cloud.ployz.service.id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f"},"open_stdin":false,"pid_mode":null,"privileged":false,"pull_policy":"missing","resources":{"cpu_nanos":null,"device_reservations":[],"devices":[],"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"ulimits":{}},"restart":{"name":"unless-stopped"},"stop_signal":"SIGTERM","stop_timeout_secs":30,"sysctls":{},"tty":false,"user":null,"working_directory":null},"mode":{"mode":"replicated","replicas":1},"mounts":[],"name":"api","placement":{"constraints":["node.labels.region==default"]},"ports":[],"pre_deploy":null,"service_id":"01c3e7c0ba2445b3a36fee6eb49e2358","update":{"monitor_millis":null,"order":"start_first"},"volumes":[]},"type":"replace_container"},"service_name":"api","status":{"type":"pending"}}],"placed_on":{"api":["948c356514904d9586900376f48a4bda"],"web":["1703d190e9484706859888437e9e39f0","742f8b958f2a481284f94f290a1a4101"]},"preserved_volumes":[],"prune_refusal":null,"storage":[],"volumes_to_create":[],"warnings":[],"would_remove":[]},"prune":true,"push":null,"remove":false,"rolls_back":[],"runner":"cli-36ac468a-50bf-4302-99ad-be386f75c4c1","runtime_names":{"api":"api","web":"web"},"saved":3,"services":[],"ships":["web","api"],"started_at":1796197263,"status":"applied","steps":[{"ended_at":1796197263000,"name":"queued","started_at":1796197263000},{"ended_at":1796197263336,"name":"planning","started_at":1796197263239},{"ended_at":1796197263680,"name":"pulling_images","started_at":1796197263347},{"ended_at":1796197265019,"name":"starting","service":"api","started_at":1796197263681},{"ended_at":1796197266007,"name":"waiting_for_new_routes","service":"api","started_at":1796197265118},{"ended_at":1796197265940,"name":"switching_traffic","started_at":1796197265932},{"ended_at":1796197266731,"name":"waiting_for_old_routes","service":"api","started_at":1796197266034},{"ended_at":1796197298174,"name":"stopping_old","service":"api","started_at":1796197266731},{"ended_at":1796197266843,"name":"checking_ingress","started_at":1796197266763},{"ended_at":1796197298181,"name":"recording","started_at":1796197298174}],"trace_id":"7520a177d05d44978c6b1e162b9125bf","upload":null}
+{"at":"2026-12-05T05:49:01Z","event":"note","message":"api  1 variable added"}
+{"at":"2026-12-05T05:49:01Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
+{"at":"2026-12-05T05:49:01Z","event":"deployment","id":"199c7767-4e40-4f4a-9293-09adec123193","number":3,"state":"started"}
+{"at":"2026-12-05T05:49:01Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","environment":"shop/production","event":"plan","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","type":"service"}]}
+{"at":"2026-12-05T05:49:02Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"booting 0/1","service":"api"}
+{"at":"2026-12-05T05:49:02Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"unchanged","service":"web"}
+{"at":"2026-12-05T05:49:02Z","event":"note","message":"Deploying #3 of shop/production"}
+{"at":"2026-12-05T05:49:02Z","event":"note","message":"  api (depth 0): booting 0/1"}
+{"at":"2026-12-05T05:49:02Z","event":"note","message":"  web (depth 0): unchanged"}
+{"at":"2026-12-05T05:49:04Z","event":"note","message":"Deployment #3 Live."}
+{"at":"2026-12-05T05:49:04Z","event":"note","message":"Deployment #3 stopping_old"}
+{"at":"2026-12-05T05:49:04Z","event":"note","message":"  api (depth 0): switched 1/1"}
+{"at":"2026-12-05T05:49:04Z","deployment":"199c7767-4e40-4f4a-9293-09adec123193","event":"service","phase":"switched 1/1","service":"api"}
+{"at":"2026-12-05T05:49:36Z","event":"note","message":"Deployment #3 of shop/production"}
+{"at":"2026-12-05T05:49:36Z","event":"note","message":"1 deployed · 1 unchanged · across 1 server"}
+{"admitted_at":1796449741,"admitted_by":null,"approved":[{"digest":"5f481179cfbba51420aa83e5b4f9c407ab1ea28a0e5016210a1c65ed025bc709","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"api","settings":["variables MODE=fast, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo api up; sleep 100000\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"ef35f5a0-e24b-45f6-893b-acc6df1aafa1\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"},{"digest":"832abae812ca2cf22c9c4b9139f102580c736e800e4b135636c8b30d958de658","image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","service":"web","settings":["variables GREETING=hello, PORT=8080","entrypoint [\"sh\",\"-c\",\"echo started; while true; do echo tick; sleep 2; done\"]","healthcheck {\"state\":\"disabled\"}","labels {\"cloud.ployz.service.id\":\"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9\"}","stop_signal \"SIGTERM\"","stop_timeout_secs 30"],"tag":"alpine:3.23.3"}],"builds":[],"ci":null,"ended_at":1796449744,"environment":{"id":"e8bb44c5-39e5-445f-90b7-970476f2bb93","name":"production","project":"shop","revision":8},"environment_id":"e8bb44c5-39e5-445f-90b7-970476f2bb93","held":false,"id":"199c7767-4e40-4f4a-9293-09adec123193","in_flight":false,"live_at":1796449744,"message":null,"namespace":"shop-production","next":"ployz deployment show 3","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"deployed","rows":[{"finished_at":1796449744,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":6},"state":"completed"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","server":"alpha","started_at":1796449742,"state":"completed"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"outcome":{"cause":[],"reason":null,"services":[{"result":"new","service":"api"}],"summary":{"completed":1,"type":"success"},"type":"executed"},"preview":{"dependencies":[],"depths":{"api":0,"web":0},"namespace":"shop-production","operations":[{"display_name":"api-eb545a2f9f7d","index":0,"machine_id":"eca3f4f59dcb41b5957b35286a13566d","machine_name":"alpha","operation":{"machine_id":"eca3f4f59dcb41b5957b35286a13566d","old_container_id":"6d5e289810b0457b5ae5a991269d0434229765773d4443b5dc25df643ca1d5a9","skip_health_monitor":false,"spec":{"configs":[],"container":{"cap_add":[],"cap_drop":[],"command":[],"config_mounts":[],"entrypoint":["sh","-c","echo api up; sleep 100000"],"environment":{},"extra_hosts":[],"healthcheck":{"state":"disabled"},"hostname":null,"image":"alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659","init":null,"labels":{"cloud.ployz.service.id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1"},"open_stdin":false,"pid_mode":null,"privileged":false,"pull_policy":"missing","resources":{"cpu_nanos":null,"device_reservations":[],"devices":[],"memory_bytes":null,"memory_reservation_bytes":null,"shared_memory_bytes":null,"ulimits":{}},"restart":{"name":"unless-stopped"},"stop_signal":"SIGTERM","stop_timeout_secs":30,"sysctls":{},"tty":false,"user":null,"working_directory":null},"mode":{"mode":"replicated","replicas":1},"mounts":[],"name":"api","placement":{"constraints":["node.labels.region==default"]},"ports":[],"pre_deploy":null,"service_id":"e425b92a28414a60b1cefcdf5744efb1","update":{"monitor_millis":null,"order":"start_first"},"volumes":[]},"type":"replace_container"},"service_name":"api","status":{"type":"pending"}}],"placed_on":{"api":["eca3f4f59dcb41b5957b35286a13566d"],"web":["794b9aaad0d344c6a5eb43b50c148a7b","d3dfcbbd27c84a789f589eb8d618dcd5"]},"preserved_volumes":[],"prune_refusal":null,"storage":[],"volumes_to_create":[],"warnings":[],"would_remove":[]},"prune":true,"push":null,"remove":false,"rolls_back":[],"runner":"cli-1896025a-28bf-463e-b28e-5f6c793cd2b9","runtime_names":{"api":"api","web":"web"},"saved":3,"services":[],"ships":["web","api"],"started_at":1796449741,"status":"applied","steps":[{"ended_at":1796449741000,"name":"queued","started_at":1796449741000},{"ended_at":1796449742105,"name":"planning","started_at":1796449741862},{"ended_at":1796449742621,"name":"pulling_images","started_at":1796449742128},{"ended_at":1796449744081,"name":"starting","service":"api","started_at":1796449742621},{"ended_at":1796449744192,"name":"waiting_for_new_routes","service":"api","started_at":1796449744168},{"ended_at":1796449744177,"name":"switching_traffic","started_at":1796449744168},{"ended_at":1796449776777,"name":"stopping_old","service":"api","started_at":1796449744253},{"ended_at":1796449744411,"name":"checking_ingress","started_at":1796449744318},{"ended_at":1796449776785,"name":"recording","started_at":1796449776777}],"trace_id":"199c77674e404f4a929309adec123193","upload":null}
 ```
 
 ### deploy --events NDJSON (first 15 lines)
 
 ```
-{"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"pending","rows":[],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"pending","rows":[],"type":"service"}],"number":3,"status":"queued","type":"deployment"}
-{"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":1},"state":"pending"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":2},"phase":"starting","serving":false,"state":"running"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":3},"phase":"creating_container","serving":false,"state":"running"}],"machine_id":"948c356514904d9586900376f48a4bda","phase":"creating_container","server":"beta","serving":false,"started_at":1796197263,"state":"running"}],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
-{"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":1},"state":"pending"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":2},"phase":"starting","serving":false,"state":"running"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796197265,"marks":{"ca496b83f10f44f8ae5c628c08f37684":4},"phase":"waiting_for_switch","serving":false,"state":"running"}],"machine_id":"948c356514904d9586900376f48a4bda","phase":"waiting_for_switch","server":"beta","serving":false,"started_at":1796197263,"state":"running"}],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
-{"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":1},"state":"pending"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":2},"phase":"starting","serving":false,"state":"running"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796197265,"marks":{"ca496b83f10f44f8ae5c628c08f37684":4},"phase":"waiting_for_switch","serving":false,"state":"running"}],"machine_id":"948c356514904d9586900376f48a4bda","server":"beta","started_at":1796197263,"state":"completed"}],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
-{"id":"7520a177-d05d-4497-8c6b-1e162b9125bf","nodes":[{"id":"9d0150c4-13ca-4b6e-bc6b-520308bcce5f","name":"api","outcome":"deployed","rows":[{"finished_at":1796197266,"history":[{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":1},"state":"pending"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":2},"phase":"starting","serving":false,"state":"running"},{"at":1796197263,"marks":{"ca496b83f10f44f8ae5c628c08f37684":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796197265,"marks":{"ca496b83f10f44f8ae5c628c08f37684":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796197266,"marks":{"ca496b83f10f44f8ae5c628c08f37684":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796197266,"marks":{"ca496b83f10f44f8ae5c628c08f37684":6},"state":"completed"}],"machine_id":"948c356514904d9586900376f48a4bda","server":"beta","started_at":1796197263,"state":"completed"}],"type":"service"},{"id":"08689560-8767-4dea-bb0c-fc80b63c084f","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"applied","type":"deployment"}
+{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"pending","rows":[],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"pending","rows":[],"type":"service"}],"number":3,"status":"queued","type":"deployment"}
+{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"pending","rows":[{"finished_at":null,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","phase":"creating_container","server":"alpha","serving":false,"started_at":1796449742,"state":"running"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"running","type":"deployment"}
+{"id":"199c7767-4e40-4f4a-9293-09adec123193","nodes":[{"id":"ef35f5a0-e24b-45f6-893b-acc6df1aafa1","name":"api","outcome":"deployed","rows":[{"finished_at":1796449744,"history":[{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":1},"state":"pending"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":2},"phase":"starting","serving":false,"state":"running"},{"at":1796449742,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":3},"phase":"creating_container","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":4},"phase":"waiting_for_switch","serving":false,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":5},"phase":"stopping_container","serving":true,"state":"running"},{"at":1796449744,"marks":{"5746b7214ca3423384dd6c9d1216fb8b":6},"state":"completed"}],"machine_id":"eca3f4f59dcb41b5957b35286a13566d","server":"alpha","started_at":1796449742,"state":"completed"}],"type":"service"},{"id":"6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9","name":"web","outcome":"unchanged","rows":[],"type":"service"}],"number":3,"status":"applied","type":"deployment"}
 ```
 
 ### deploy with nothing staged
@@ -1778,8 +1722,6 @@ $ ployz deploy --yes
 
 stderr:
 ```
-api  No setting changes
-web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
 Nothing changed on the Servers; Deployment #4 shipped version #3.
 ```
@@ -1825,13 +1767,13 @@ stdout:
 {
   "deployments": [
     {
-      "admitted_at": 1796197301,
+      "admitted_at": 1796449780,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796197301,
-      "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+      "ended_at": 1796449780,
+      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
       "held": false,
-      "id": "63c5e0de-5a73-4af2-af47-3d720d6199aa",
+      "id": "dfe780b5-ea0e-4aba-973c-08e890b7771b",
       "in_flight": false,
       "message": null,
       "number": 5,
@@ -1848,25 +1790,25 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-9b4d6ff0-1ce1-42af-899b-a15f3b308105",
+      "runner": "cli-31d9683e-9373-4f85-8dba-5117cd168922",
       "saved": 3,
       "services": [],
       "ships": [
         "web",
         "api"
       ],
-      "started_at": 1796197301,
+      "started_at": 1796449780,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796197299,
+      "admitted_at": 1796449778,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796197300,
-      "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+      "ended_at": 1796449779,
+      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
       "held": false,
-      "id": "b07b8d8b-8681-4c6f-b7ef-5a721d5322f3",
+      "id": "6fa8ef7b-20c8-4a47-afee-7b66ac5f0ae2",
       "in_flight": false,
       "message": null,
       "number": 4,
@@ -1883,27 +1825,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-5132d3ab-58f2-498f-99c8-9a2d8dcb6ffe",
+      "runner": "cli-d2825b17-71b6-41b1-8302-df013b3f2a9c",
       "saved": 3,
       "services": [],
       "ships": [
         "web",
         "api"
       ],
-      "started_at": 1796197299,
+      "started_at": 1796449778,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796197263,
+      "admitted_at": 1796449741,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796197266,
-      "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+      "ended_at": 1796449744,
+      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
       "held": false,
-      "id": "7520a177-d05d-4497-8c6b-1e162b9125bf",
+      "id": "199c7767-4e40-4f4a-9293-09adec123193",
       "in_flight": false,
-      "live_at": 1796197265,
+      "live_at": 1796449744,
       "message": null,
       "number": 3,
       "outcome": {
@@ -1924,27 +1866,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-36ac468a-50bf-4302-99ad-be386f75c4c1",
+      "runner": "cli-1896025a-28bf-463e-b28e-5f6c793cd2b9",
       "saved": 3,
       "services": [],
       "ships": [
         "web",
         "api"
       ],
-      "started_at": 1796197263,
+      "started_at": 1796449741,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796197224,
+      "admitted_at": 1796449704,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796197228,
-      "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+      "ended_at": 1796449707,
+      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
       "held": false,
-      "id": "017cd2a1-8084-441b-970c-71b1b5bd4f2c",
+      "id": "d2703bc8-c184-413e-b99e-a2cc10c1847e",
       "in_flight": false,
-      "live_at": 1796197227,
+      "live_at": 1796449707,
       "message": "greeting",
       "number": 2,
       "outcome": {
@@ -1965,27 +1907,27 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-94f5a7c0-2066-4fc8-b499-13e88ce495d3",
+      "runner": "cli-f3abc0dd-5d1e-46a8-be7e-baee48104eba",
       "saved": 2,
       "services": [],
       "ships": [
         "web",
         "api"
       ],
-      "started_at": 1796197224,
+      "started_at": 1796449704,
       "status": "applied",
       "upload": null
     },
     {
-      "admitted_at": 1796197216,
+      "admitted_at": 1796449697,
       "admitted_by": null,
       "ci": null,
-      "ended_at": 1796197223,
-      "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+      "ended_at": 1796449703,
+      "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
       "held": false,
-      "id": "91b625f5-57f5-45bf-8613-5f1b35dcc68b",
+      "id": "d9546b65-dce3-44df-9933-dd2a8bbe9f03",
       "in_flight": false,
-      "live_at": 1796197223,
+      "live_at": 1796449703,
       "message": "first deploy",
       "number": 1,
       "outcome": {
@@ -2010,33 +1952,33 @@ stdout:
       "prune": true,
       "push": null,
       "remove": false,
-      "runner": "cli-5ceef913-d487-4bd0-b33c-4b8f384fc3df",
+      "runner": "cli-edd4b450-d028-4bd6-9f56-5a3e73679cff",
       "saved": 1,
       "services": [],
       "ships": [
         "web",
         "api"
       ],
-      "started_at": 1796197216,
+      "started_at": 1796449697,
       "status": "applied",
       "upload": null
     }
   ],
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 8
   },
   "in_flight": [],
   "latest": {
-    "admitted_at": 1796197301,
+    "admitted_at": 1796449780,
     "admitted_by": null,
     "ci": null,
-    "ended_at": 1796197301,
-    "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "ended_at": 1796449780,
+    "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "held": false,
-    "id": "63c5e0de-5a73-4af2-af47-3d720d6199aa",
+    "id": "dfe780b5-ea0e-4aba-973c-08e890b7771b",
     "in_flight": false,
     "message": null,
     "number": 5,
@@ -2053,14 +1995,14 @@ stdout:
     "prune": true,
     "push": null,
     "remove": false,
-    "runner": "cli-9b4d6ff0-1ce1-42af-899b-a15f3b308105",
+    "runner": "cli-31d9683e-9373-4f85-8dba-5117cd168922",
     "saved": 3,
     "services": [],
     "ships": [
       "web",
       "api"
     ],
-    "started_at": 1796197301,
+    "started_at": 1796449780,
     "status": "applied",
     "upload": null
   },
@@ -2071,222 +2013,270 @@ stdout:
 ### deployment show
 
 ```console
-$ ployz deployment show 91b625f5-57f5-45bf-8613-5f1b35dcc68b
+$ ployz deployment show d9546b65-dce3-44df-9933-dd2a8bbe9f03
 # exit 0
 ```
 
 stdout:
 ```
 Deployment #1 of shop/production: applied
-  Live at 2026-12-02T07:40:23+00:00
+  Live at 2026-12-05T05:48:23+00:00
   web: serves its new copies
   api: serves its new copies
   api: deployed
   web: deployed
   Steps:
     queued                      +0ms      0ms
-    planning                    +142ms    108ms
-    pulling_images              +265ms    4.1s
-    starting api                +4.2s     2.1s
-    starting web                +4.3s     2.1s
-    waiting_for_new_routes web  +6.5s     813ms
-    waiting_for_new_routes api  +6.5s     594ms
-    waiting_for_switch api      +7.1s     214ms
-    switching_traffic           +7.3s     9ms
-    recording                   +7.3s     131ms
-    checking_ingress            +7.3s     86ms
+    planning                    +367ms    182ms
+    pulling_images              +563ms    3.9s
+    starting web                +4.3s     1.5s
+    starting api                +4.5s     1.4s
+    waiting_for_new_routes web  +5.9s     0ms
+    waiting_for_switch web      +5.9s     148ms
+    waiting_for_new_routes api  +6.0s     0ms
+    switching_traffic           +6.0s     12ms
+    recording                   +6.0s     174ms
+    checking_ingress            +6.1s     81ms
 ```
 
 ### deployment show --json
 
 ```console
-$ ployz deployment show 91b625f5-57f5-45bf-8613-5f1b35dcc68b --json
+$ ployz deployment show d9546b65-dce3-44df-9933-dd2a8bbe9f03 --json
 # exit 0
 ```
 
 stdout:
 ```
 {
-  "admitted_at": 1796197216,
+  "admitted_at": 1796449697,
   "admitted_by": null,
   "builds": [],
   "ci": null,
-  "ended_at": 1796197223,
+  "ended_at": 1796449703,
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 8
   },
-  "environment_id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+  "environment_id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
   "held": false,
-  "id": "91b625f5-57f5-45bf-8613-5f1b35dcc68b",
+  "id": "d9546b65-dce3-44df-9933-dd2a8bbe9f03",
   "in_flight": false,
-  "live_at": 1796197223,
+  "live_at": 1796449703,
   "message": "first deploy",
   "namespace": "shop-production",
   "nodes": [
     {
-      "id": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f",
+      "id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1",
       "name": "api",
       "outcome": "deployed",
       "rows": [
         {
-          "finished_at": 1796197223,
+          "finished_at": 1796449703,
           "history": [
             {
-              "at": 1796197216,
+              "at": 1796449697,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 1
+                "7b45cdd5b77545628762b21141126fc6": 1
               },
               "state": "pending"
             },
             {
-              "at": 1796197220,
+              "at": 1796449699,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 4
+                "7b45cdd5b77545628762b21141126fc6": 6
+              },
+              "phase": "pulling_image",
+              "serving": false,
+              "state": "running"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 13
+              },
+              "state": "pending"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 14
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197220,
+              "at": 1796449701,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 5
+                "7b45cdd5b77545628762b21141126fc6": 15
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197222,
+              "at": 1796449702,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 12
+                "7b45cdd5b77545628762b21141126fc6": 18
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197223,
+              "at": 1796449703,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 15
+                "7b45cdd5b77545628762b21141126fc6": 19
               },
               "state": "completed"
             }
           ],
-          "machine_id": "948c356514904d9586900376f48a4bda",
-          "server": "beta",
-          "started_at": 1796197220,
+          "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
+          "server": "alpha",
+          "started_at": 1796449699,
           "state": "completed"
         }
       ],
       "type": "service"
     },
     {
-      "id": "08689560-8767-4dea-bb0c-fc80b63c084f",
+      "id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9",
       "name": "web",
       "outcome": "deployed",
       "rows": [
         {
-          "finished_at": 1796197223,
+          "finished_at": 1796449703,
           "history": [
             {
-              "at": 1796197216,
+              "at": 1796449697,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 2
+                "7b45cdd5b77545628762b21141126fc6": 2
               },
               "state": "pending"
             },
             {
-              "at": 1796197220,
+              "at": 1796449699,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 8
+                "7b45cdd5b77545628762b21141126fc6": 5
+              },
+              "phase": "pulling_image",
+              "serving": false,
+              "state": "running"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 7
+              },
+              "state": "pending"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 8
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197220,
+              "at": 1796449701,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 9
+                "7b45cdd5b77545628762b21141126fc6": 9
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197222,
+              "at": 1796449702,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 10
+                "7b45cdd5b77545628762b21141126fc6": 16
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197223,
+              "at": 1796449703,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 13
+                "7b45cdd5b77545628762b21141126fc6": 20
               },
               "state": "completed"
             }
           ],
-          "machine_id": "1703d190e9484706859888437e9e39f0",
-          "server": "alpha",
-          "started_at": 1796197220,
+          "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
+          "server": "beta",
+          "started_at": 1796449699,
           "state": "completed"
         },
         {
-          "finished_at": 1796197223,
+          "finished_at": 1796449703,
           "history": [
             {
-              "at": 1796197216,
+              "at": 1796449697,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 3
+                "7b45cdd5b77545628762b21141126fc6": 3
               },
               "state": "pending"
             },
             {
-              "at": 1796197220,
+              "at": 1796449698,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 6
+                "7b45cdd5b77545628762b21141126fc6": 4
+              },
+              "phase": "pulling_image",
+              "serving": false,
+              "state": "running"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 10
+              },
+              "state": "pending"
+            },
+            {
+              "at": 1796449701,
+              "marks": {
+                "7b45cdd5b77545628762b21141126fc6": 11
               },
               "phase": "starting",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197220,
+              "at": 1796449701,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 7
+                "7b45cdd5b77545628762b21141126fc6": 12
               },
               "phase": "creating_container",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197222,
+              "at": 1796449702,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 11
+                "7b45cdd5b77545628762b21141126fc6": 17
               },
               "phase": "waiting_for_switch",
               "serving": false,
               "state": "running"
             },
             {
-              "at": 1796197223,
+              "at": 1796449703,
               "marks": {
-                "834f014ed49341e9a52def15f770f5df": 14
+                "7b45cdd5b77545628762b21141126fc6": 21
               },
               "state": "completed"
             }
           ],
-          "machine_id": "742f8b958f2a481284f94f290a1a4101",
+          "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
           "server": "gamma",
-          "started_at": 1796197220,
+          "started_at": 1796449698,
           "state": "completed"
         }
       ],
@@ -2324,10 +2314,10 @@ stdout:
       {
         "display_name": null,
         "index": 0,
-        "machine_id": "742f8b958f2a481284f94f290a1a4101",
-        "machine_name": "gamma",
+        "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
+        "machine_name": "beta",
         "operation": {
-          "machine_id": "742f8b958f2a481284f94f290a1a4101",
+          "machine_id": "794b9aaad0d344c6a5eb43b50c148a7b",
           "skip_health_monitor": false,
           "spec": {
             "configs": [],
@@ -2350,7 +2340,7 @@ stdout:
               "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
               "init": null,
               "labels": {
-                "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f"
+                "cloud.ployz.service.id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9"
               },
               "open_stdin": false,
               "pid_mode": null,
@@ -2388,7 +2378,7 @@ stdout:
             },
             "ports": [],
             "pre_deploy": null,
-            "service_id": "3f59052643214399beebc83da489626e",
+            "service_id": "7fb555232b9d415699491b971451be17",
             "update": {
               "monitor_millis": null,
               "order": "start_first"
@@ -2405,10 +2395,10 @@ stdout:
       {
         "display_name": null,
         "index": 1,
-        "machine_id": "1703d190e9484706859888437e9e39f0",
-        "machine_name": "alpha",
+        "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
+        "machine_name": "gamma",
         "operation": {
-          "machine_id": "1703d190e9484706859888437e9e39f0",
+          "machine_id": "d3dfcbbd27c84a789f589eb8d618dcd5",
           "skip_health_monitor": false,
           "spec": {
             "configs": [],
@@ -2431,7 +2421,7 @@ stdout:
               "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
               "init": null,
               "labels": {
-                "cloud.ployz.service.id": "08689560-8767-4dea-bb0c-fc80b63c084f"
+                "cloud.ployz.service.id": "6ec1ff6c-2199-40cb-9346-2ddb19dfa2f9"
               },
               "open_stdin": false,
               "pid_mode": null,
@@ -2469,7 +2459,7 @@ stdout:
             },
             "ports": [],
             "pre_deploy": null,
-            "service_id": "3f59052643214399beebc83da489626e",
+            "service_id": "7fb555232b9d415699491b971451be17",
             "update": {
               "monitor_millis": null,
               "order": "start_first"
@@ -2486,10 +2476,10 @@ stdout:
       {
         "display_name": null,
         "index": 2,
-        "machine_id": "948c356514904d9586900376f48a4bda",
-        "machine_name": "beta",
+        "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
+        "machine_name": "alpha",
         "operation": {
-          "machine_id": "948c356514904d9586900376f48a4bda",
+          "machine_id": "eca3f4f59dcb41b5957b35286a13566d",
           "skip_health_monitor": false,
           "spec": {
             "configs": [],
@@ -2512,7 +2502,7 @@ stdout:
               "image": "alpine:3.23.3@sha256:25109184c71bdad752c8312a8623239686a9a2071e8825f20acb8f2198c3f659",
               "init": null,
               "labels": {
-                "cloud.ployz.service.id": "9d0150c4-13ca-4b6e-bc6b-520308bcce5f"
+                "cloud.ployz.service.id": "ef35f5a0-e24b-45f6-893b-acc6df1aafa1"
               },
               "open_stdin": false,
               "pid_mode": null,
@@ -2550,7 +2540,7 @@ stdout:
             },
             "ports": [],
             "pre_deploy": null,
-            "service_id": "01c3e7c0ba2445b3a36fee6eb49e2358",
+            "service_id": "e425b92a28414a60b1cefcdf5744efb1",
             "update": {
               "monitor_millis": null,
               "order": "start_first"
@@ -2567,11 +2557,11 @@ stdout:
     ],
     "placed_on": {
       "api": [
-        "948c356514904d9586900376f48a4bda"
+        "eca3f4f59dcb41b5957b35286a13566d"
       ],
       "web": [
-        "1703d190e9484706859888437e9e39f0",
-        "742f8b958f2a481284f94f290a1a4101"
+        "794b9aaad0d344c6a5eb43b50c148a7b",
+        "d3dfcbbd27c84a789f589eb8d618dcd5"
       ]
     },
     "preserved_volumes": [],
@@ -2590,7 +2580,7 @@ stdout:
     4,
     5
   ],
-  "runner": "cli-5ceef913-d487-4bd0-b33c-4b8f384fc3df",
+  "runner": "cli-edd4b450-d028-4bd6-9f56-5a3e73679cff",
   "runtime_names": {
     "api": "api",
     "web": "web"
@@ -2601,71 +2591,71 @@ stdout:
     "web",
     "api"
   ],
-  "started_at": 1796197216,
+  "started_at": 1796449697,
   "status": "applied",
   "steps": [
     {
-      "ended_at": 1796197216000,
+      "ended_at": 1796449697000,
       "name": "queued",
-      "started_at": 1796197216000
+      "started_at": 1796449697000
     },
     {
-      "ended_at": 1796197216250,
+      "ended_at": 1796449697549,
       "name": "planning",
-      "started_at": 1796197216142
+      "started_at": 1796449697367
     },
     {
-      "ended_at": 1796197220318,
+      "ended_at": 1796449701502,
       "name": "pulling_images",
-      "started_at": 1796197216265
+      "started_at": 1796449697563
     },
     {
-      "ended_at": 1796197222398,
-      "name": "starting",
-      "service": "api",
-      "started_at": 1796197220250
-    },
-    {
-      "ended_at": 1796197222389,
+      "ended_at": 1796449702770,
       "name": "starting",
       "service": "web",
-      "started_at": 1796197220253
+      "started_at": 1796449701274
     },
     {
-      "ended_at": 1796197223288,
+      "ended_at": 1796449702910,
+      "name": "starting",
+      "service": "api",
+      "started_at": 1796449701502
+    },
+    {
+      "ended_at": 1796449702884,
       "name": "waiting_for_new_routes",
       "service": "web",
-      "started_at": 1796197222475
+      "started_at": 1796449702884
     },
     {
-      "ended_at": 1796197223084,
-      "name": "waiting_for_new_routes",
-      "service": "api",
-      "started_at": 1796197222490
-    },
-    {
-      "ended_at": 1796197223298,
+      "ended_at": 1796449703032,
       "name": "waiting_for_switch",
+      "service": "web",
+      "started_at": 1796449702884
+    },
+    {
+      "ended_at": 1796449703020,
+      "name": "waiting_for_new_routes",
       "service": "api",
-      "started_at": 1796197223084
+      "started_at": 1796449703020
     },
     {
-      "ended_at": 1796197223297,
+      "ended_at": 1796449703032,
       "name": "switching_traffic",
-      "started_at": 1796197223288
+      "started_at": 1796449703020
     },
     {
-      "ended_at": 1796197223429,
+      "ended_at": 1796449703207,
       "name": "recording",
-      "started_at": 1796197223298
+      "started_at": 1796449703033
     },
     {
-      "ended_at": 1796197223416,
+      "ended_at": 1796449703179,
       "name": "checking_ingress",
-      "started_at": 1796197223330
+      "started_at": 1796449703098
     }
   ],
-  "trace_id": "91b625f557f545bf86135f1b35dcc68b",
+  "trace_id": "d9546b65dce344df9933dd2a8bbe9f03",
   "upload": null
 }
 ```
@@ -2753,8 +2743,6 @@ $ ployz deploy --yes
 
 stderr:
 ```
-api  No setting changes
-web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
 Nothing changed on the Servers; Deployment #6 shipped version #3.
 ```

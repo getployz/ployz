@@ -41,7 +41,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -52,7 +52,7 @@ stdout:
     "api.mounts.cache"
   ],
   "volume": {
-    "id": "f3340eab-40f9-4c84-b483-3c1dea79342e",
+    "id": "1060a020-3944-4e6d-bb92-7723b4c71c92",
     "name": "cache",
     "shared_writes": false,
     "storage": {
@@ -76,7 +76,6 @@ $ ployz deploy --yes
 stderr:
 ```
 api  Volume cache new, Volume data new, Placement changed
-web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
 Deploying #7 of shop/production
   api: not started
@@ -114,7 +113,7 @@ stdout:
 ```
 {
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -124,7 +123,7 @@ stdout:
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "f3340eab-40f9-4c84-b483-3c1dea79342e",
+      "id": "1060a020-3944-4e6d-bb92-7723b4c71c92",
       "mounts": [
         {
           "path": "/cache",
@@ -143,7 +142,7 @@ stdout:
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
+      "id": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
       "mounts": [
         {
           "path": "/data",
@@ -193,13 +192,13 @@ stdout:
   "change": "create",
   "deployed": false,
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "e8bb44c5-39e5-445f-90b7-970476f2bb93",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
-  "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
-  "lineage": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
+  "id": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
+  "lineage": "a82f6e2c-fdd4-402c-9545-ec584b0844a7",
   "mounts": [
     {
       "path": "/data",
@@ -290,23 +289,18 @@ $ ployz deploy --yes
 stderr:
 ```
 api  Volume store uses existing data, Placement changed, 1 other setting changed
-web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
 Needs your yes:
-  api: mounts Docker volume data at /data, read-write: data made as data, 2 Dec 07:44 UTC, today (Ployz Cloud calls it store), that no server lists a container using
+  api: mounts Docker volume data at /data, read-write: data made as data, 5 Dec 05:52 UTC, today (Ployz Cloud calls it store), that no server lists a container using
 Deploying #8 of shop/production
-  api (depth 0): booting 0/1 (moving copy from beta to alpha)
+  api (depth 0): stopping old 0/1
   web (depth 0): unchanged
   Volume store: pending
-  api (depth 0): switching 1/1 (moving copy from beta to alpha)
+  api (depth 0): stopping old 0/1 · waiting on alpha · stopping
+  api (depth 0): booting 0/1
 Deployment #8 Live.
-Deployment #8 cleaning up
-  api (depth 0): switched 1/1 (moving copy from beta to alpha)
-  api: draining old
-Deployment #8 stopping_old
-  still waiting: api (switched 1/1, moving copy from beta to alpha), Volume store (pending)
 Deployment #8 of shop/production
-  api (depth 0): switched 1/1, removed from 1 other server (moved copy from beta to alpha)
+  api (depth 0): switched 1/1
   Volume store: completed
 ──────────────────────────────────────────
 2 deployed · 1 unchanged · across 1 server
@@ -352,11 +346,10 @@ $ ployz deploy
 stderr:
 ```
 api  Placement changed, 3 other settings changed
-web  No setting changes
 Add --show-signed to see every detail and the exact text your key signs.
-error: Signing this deploy needs your yes, and there's no terminal to ask in. Nothing deployed.
+This deletes the data of store. Accept each by name
+error: Delete the data of store needs your yes, and there's no terminal to ask in. Nothing deleted.
 retry: ployz deploy --yes
-retry: ployz deploy --approve link
 ```
 
 ### deploy that deletes a Volume --json, without --yes
@@ -368,10 +361,9 @@ $ ployz deploy --json
 
 stdout:
 ```
-{"at":"2026-12-02T07:45:08Z","event":"note","message":"api  Placement changed, 3 other settings changed"}
-{"at":"2026-12-02T07:45:08Z","event":"note","message":"web  No setting changes"}
-{"at":"2026-12-02T07:45:08Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
-{"error":{"cause":[],"code":"confirmation_required","details":{"retry":"ployz --json deploy --approve link","services":["api","web"]},"message":"Signing this deploy needs your yes, and nothing prompts under --json. Nothing deployed."}}
+{"at":"2026-12-05T05:52:59Z","event":"note","message":"api  Placement changed, 3 other settings changed"}
+{"at":"2026-12-05T05:52:59Z","event":"note","message":"Add --show-signed to see every detail and the exact text your key signs."}
+{"error":{"cause":[],"code":"confirmation_required","details":{"accept":["store"],"asked":"Delete the data of store?","does":["This deletes the data of store. Accept each by name"],"retry":"ployz --json deploy --yes","version":"17:5:0.8:fbe18d369a36957e","volumes":[{"deletes":[{"machine_id":"eca3f4f59dcb41b5957b35286a13566d","name":"shop-production_vol-a82f6e2c-fdd4-402c-9545-ec584b0844a7"}],"docker_volume":"shop-production_vol-a82f6e2c-fdd4-402c-9545-ec584b0844a7","id":"a82f6e2c-fdd4-402c-9545-ec584b0844a7","name":"store"}]},"message":"Delete the data of store needs your yes, and nothing prompts under --json. Nothing deleted."}}
 ```
 
 ### volume inspect unknown
