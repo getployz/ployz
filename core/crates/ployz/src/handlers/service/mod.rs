@@ -33,8 +33,13 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     let labels = scoped.clone();
     let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
-            let machines = client.machines().await?;
-            let live = client.observe_services(&machines).await?;
+            let listed = client.machines().await?;
+            let mut machines = listed.clone();
+            let (live, ()) = tokio::join!(
+                client.observe_services(&listed),
+                client.observe_full_disks(&mut machines)
+            );
+            let live = live?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
