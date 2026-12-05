@@ -387,24 +387,6 @@ pub struct VolumeSnapshotTaken {
     pub guid: crate::SnapshotGuid,
 }
 
-/// A person's rollback of a Volume to one of its snapshots on the Server that writes it.
-/// Nothing may run on the Volume.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RollbackVolumeRequest {
-    pub name: crate::DockerVolumeName,
-    /// The part after `@`, as `ployz volume snapshot` prints it.
-    pub snapshot: String,
-}
-
-/// The data a rollback replaced, kept in the Server's Trash.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct VolumeRolledBack {
-    pub snapshot: String,
-    /// None when a rollback run again found it already done.
-    pub trash: Option<crate::TrashId>,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MirrorVolumeRequest {

@@ -67,7 +67,6 @@ pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
 /// A Volume's snapshots a person can roll back or restore from, newest first.
 pub const SNAPSHOT_LIST_ROUTE: &str = "Ployz.Snapshot.List";
-pub const ROLLBACK_ROUTE: &str = "Ployz.Volume.Rollback";
 /// Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
 /// Held set keeps its data and takes no more writes.
 pub const READONLY_ROUTE: &str = "Ployz.Volume.Readonly";
@@ -186,26 +185,11 @@ pub struct SnapshotTakeRequest {
     pub keep: Vec<SnapshotGuid>,
 }
 
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct RollbackRequest {
-    pub name: DockerVolumeName,
-    /// The part after `@`.
-    pub snapshot: String,
-}
-
 /// Make `name`'s writer root read-only, or writable again.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct ReadonlyRequest {
     pub name: DockerVolumeName,
     pub readonly: bool,
-}
-
-/// The rolled-back root's newest snapshot, the chosen one, and the Trash entry the data
-/// it replaced went to; none when a rollback run again found that already done.
-#[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct RolledBack {
-    pub point: SnapshotGuid,
-    pub trash: Option<ployz_core::TrashId>,
 }
 
 /// The snapshot a take named, and the Volume's newest after it: a kept point nothing was
