@@ -174,7 +174,8 @@ const online = ({ machine, membership, heard }: RuntimeView["machines"][number])
 export function ingressOffPlan(frame: RuntimeView, machineId: string, change: ServerPolicyChange): OperationAsked | null {
   const name = serverName(frame, machineId);
   if (name === undefined) return null;
-  const last = frame.machines.some((observed) => observed.machine.id === machineId && servesWeb(observed))
+  const last = change.acceptsIngress === false
+    && frame.machines.some((observed) => observed.machine.id === machineId && servesWeb(observed))
     && !frame.machines.some((observed) => observed.machine.id !== machineId && servesWeb(observed) && online(observed));
   const domains = last ? [...new Set(frame.certificates.map(({ hostname }) => hostname))].sort(byName) : [];
   return {

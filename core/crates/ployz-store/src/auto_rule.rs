@@ -520,6 +520,7 @@ fn view_of(
                     && view.branch.as_deref() == Some(branch.as_str())
             });
             view.paused = Some(follows && (held || !approved.contains(&view.service)));
+            view.auto_deploy = Some(follows);
         }
     }
     Ok(RuleView {
@@ -612,6 +613,7 @@ pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
                 build: service.config.build.clone(),
                 shared_by: shared_by(service),
                 paused: None,
+                auto_deploy: None,
             }),
             ServiceSource::Image { .. }
             | ServiceSource::Empty { .. }

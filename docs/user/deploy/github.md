@@ -220,6 +220,10 @@ Approving automatic deploys for production:
     command ["node server.js"]
 ```
 
+With **Auto-deploy** off for every service the rule covers, pushes don't deploy them, so it reads
+`Approving builds for production:`, the workflow runs `on deploys you approve`, and
+`ployz deploy` asks only whether to deploy.
+
 `ployz github rule approve` is gone, from an older CLI too:
 `ployz github rule approve is gone. Deploy from Ployz Cloud or with ployz deploy to approve automatic deploys.`
 
@@ -241,10 +245,10 @@ Ployz's pinned builder, and each server checks that the image is the one built f
 current head, under these settings. **Organization → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
-Until a rule for the pushed branch is on and approved, that push's run ends without building.
-A run Ployz refuses for another reason fails and says why. When Ployz's pinned builder changes,
-**Update workflow** shows the new file: commit it and approve the rule again, since a rule pins
-the builder it was approved with.
+Until a rule for the pushed branch is on and approved, that push's run ends without building,
+with `Ployz Cloud has nothing for this run to build.` A run Ployz refuses for another reason fails
+and says why. When Ployz's pinned builder changes, **Update workflow** shows the new file: commit
+it and approve the rule again, since a rule pins the builder it was approved with.
 Commit it exactly as Ployz gives it:
 
 ```yaml
@@ -284,6 +288,11 @@ deploy of another environment from it builds on your servers.
   **Approve again**. Your next Deploy, or `ployz deploy`, also signs the rule with it and names
   what changed, as `changed     web since the last approval`. A push that changes only
   the code deploys as before, and so does a new replica count.
+- **A push carries every saved change.** It deploys the environment as saved, so a service
+  no rule approves, such as a new one that builds from another repository, goes with it and
+  fails that push's deployment at its build with
+  `This server runs only builds an approved device starts.` Deploy it once, or remove it,
+  and the next push deploys.
 - **A new server waits for a service that keeps data there.** The rule names the servers it was
   approved for. A service with a volume, a folder from its server or other host access runs only
   on those, so after you [add a server](../servers/add-a-server.md), click **Approve again**
@@ -292,7 +301,8 @@ deploy of another environment from it builds on your servers.
   **Deploy** still builds the branch's newest commit with no prompt.
 - **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When pushes to more
   than one branch deploy, name one with `--branch`. Pushes to that branch no longer deploy on
-  those servers, until a deploy approves the rule again.
+  those servers, until a deploy approves the rule again. A push's deployment fails with
+  `Automatic deploys from acme/web:main are revoked, so your servers refuse this build. Run ployz deploy to approve them again.`
 - **A server checks the approval's time.** It refuses a rule approved more than 10 minutes ahead
   of its own clock. Fix the clock on the device or the server, and pushes deploy again.
 - **An older approval stops starting containers.** Once a server has seen a newer approval of
