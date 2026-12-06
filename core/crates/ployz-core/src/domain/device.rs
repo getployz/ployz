@@ -372,7 +372,6 @@ mod tests {
     fn an_install_code_names_only_the_key_its_fingerprint_hashes() {
         let key = "pk1_eyJraW5kIjoiZGV2aWNlIn0";
         let fingerprint = digest_bits(key.as_bytes(), 80);
-        // Cloud's keyFingerprint (install-code.server.ts) checks the same vector.
         assert_eq!(fingerprint, "6ncnqpn5dng4mtdj");
         let code = InstallCode::parse(&format!("ABCD-efgh {fingerprint}")).unwrap();
         assert_eq!(code.fingerprint(), fingerprint);

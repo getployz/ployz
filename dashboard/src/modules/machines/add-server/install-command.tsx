@@ -20,10 +20,6 @@ import { MissingKey } from "./copy-block";
 import { pendingJoinsQueryOptions } from "./passkey-join.queries";
 import { ADD_SERVERS_REFUSED, useKeepInstallCode, useMintInstallCode } from "./use-install-line";
 
-/**
- * The card's install line: a code minted when it opens, for one Server or as many as Options says, and the newest
- * Server's progress under it. Before the first Server, `cluster` adds the Cluster's name and web traffic to Options.
- */
 export function InstallCommand({ organizationSlug, cluster }: {
   organizationSlug: string;
   /** The Cluster's choices, for the line that founds it. Null once a Server is in. */
@@ -46,7 +42,6 @@ export function InstallCommand({ organizationSlug, cluster }: {
     if (allowed) remint(servers);
   }, [allowed, remint, servers, tunnel]);
 
-  // A first line copied before any choice founds with public ports, as the Organization's saved plan.
   const copied = () => {
     if (cluster !== null && plan === null) void cluster.traffic.choose({ kind: "public" }).catch(() => undefined);
   };
@@ -85,12 +80,10 @@ export function InstallCommand({ organizationSlug, cluster }: {
 function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onCloudInit, options, onOptions, onCopied }: {
   organizationSlug: string;
   code: InstallCode;
-  /** A new code is on its way, and this one stops working when it lands. */
   stale: boolean;
   founding: boolean;
   cloudInit: boolean;
   onCloudInit: (cloudInit: boolean) => void;
-  /** Shown when Options is open. */
   options: ReactNode;
   onOptions: () => void;
   onCopied: () => void;
@@ -120,7 +113,6 @@ function MintedCode({ organizationSlug, code, stale, founding, cloudInit, onClou
   );
 }
 
-/** What the code still adds, and until when. */
 function reach(code: InstallCode, progress: InstallCodeProgress | undefined) {
   const until = new Date(code.expiresAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
   if (code.servers === 1) return "Works for one server, for 24 hours";
@@ -191,7 +183,6 @@ const STEPS: readonly { readonly step: InstallStep; readonly label: string; read
   { step: "online", label: "Online" },
 ];
 
-/** The newest Server that hasn't joined yet, or the newest one, step by step. */
 function Timeline({ organizationSlug, progress, founding }: { organizationSlug: string; progress: InstallCodeProgress | undefined; founding: boolean }) {
   const all = progress?.servers ?? [];
   const server = [...all].reverse().find((candidate) => !candidate.joined) ?? all.at(-1);
@@ -223,7 +214,6 @@ function Timeline({ organizationSlug, progress, founding }: { organizationSlug: 
   );
 }
 
-/** Whether the Server named `name` waits for a person to approve its join. */
 function useApproval(organizationSlug: string, name: string | null) {
   const joins = useQuery({ ...pendingJoinsQueryOptions(organizationSlug, null), enabled: name !== null }).data ?? [];
   return name !== null && joins.some((pending) => pending.join.machine.name === name);

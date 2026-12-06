@@ -38,7 +38,6 @@ export function clusterIngressObservationQueryOptions(organizationSlug: string, 
   });
 }
 
-/** Every public address in the Cluster's Environments. Rereads while one settles, since certificates and DNS change without a write. */
 export function publicAddressesQueryOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: [...clusterIngressKeys.all, organizationSlug, "addresses"] as const,
@@ -48,7 +47,6 @@ export function publicAddressesQueryOptions(organizationSlug: string) {
   });
 }
 
-/** Everything a switch to `to` changes, read afresh when the review step opens and kept no longer. */
 export function planDoorsSwitchQueryOptions(organizationSlug: string, to: DoorsWant) {
   return queryOptions({
     queryKey: [...clusterIngressKeys.all, organizationSlug, "plan", to] as const,

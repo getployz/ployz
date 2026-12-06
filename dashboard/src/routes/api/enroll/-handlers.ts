@@ -104,7 +104,6 @@ export const handleInstallKey = Effect.fn("Enrollment.installKey")(function* (re
   return Result.isFailure(served) ? errorResponse(served.failure) : Response.json(served.success, { headers: noStore });
 });
 
-/** One Server's enrollment token for an install code. */
 export const handleInstallCode = Effect.fn("Enrollment.installCode")(function* (request: Request) {
   const parsed = Schema.decodeUnknownOption(InstallCodeBody)(Option.getOrNull(yield* readJson(request)));
   if (Option.isNone(parsed)) return errorResponse(new Validation({ message: "Invalid install code request." }));

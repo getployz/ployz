@@ -109,10 +109,6 @@ export class CloudStore extends Context.Service<CloudStore, {
   readonly open: Effect.Effect<ConfigStore, ConfigStoreOpenFailure>;
 }>()("ployz/CloudStore") {}
 
-/**
- * `opened` holds each URL's open Store. The SDK has no close: a Store's connections go only when it is collected, so
- * runtimes that would otherwise each open their own, like the dev server's after every reload, share one map.
- */
 export const cloudStoreLayer = (shared?: Map<string, ConfigStore>) => Layer.effect(CloudStore, Effect.gen(function* () {
   const config = yield* AppConfig;
   const database = yield* Database;

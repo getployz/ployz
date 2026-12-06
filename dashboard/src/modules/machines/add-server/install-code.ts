@@ -3,7 +3,6 @@ import { PLOYZ_ORIGIN } from "#/lib/docs";
 import { StrictOrganizationSlug, Uuid } from "#/lib/schema";
 import { INSTALL_ORIGIN } from "#/modules/machines/installer";
 
-/** How many Servers one Install Code can add. */
 export const INSTALL_CODE_SERVERS_MAX = 100;
 
 export const MintInstallCodeInput = Schema.Struct({
@@ -27,7 +26,6 @@ export type InstallCode = {
   readonly ployzVersion: string;
 };
 
-/** One Server that traded the code for its token, by how far its join got. */
 export type InstallCodeServer = {
   readonly connectedAt: string;
   readonly claimedAt: string | null;

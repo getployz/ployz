@@ -25,7 +25,6 @@ import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
-/** Sections that moved under Servers, so an old link still lands on the page. */
 const MOVED_SECTIONS = {
   network: "/cloud/$organizationSlug/~/servers/public-networking",
   builds: "/cloud/$organizationSlug/~/servers/builds",

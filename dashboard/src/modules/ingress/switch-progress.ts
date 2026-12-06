@@ -3,7 +3,6 @@ import { DOORS_STAGES, type DoorsStage, type DoorsWant } from "#/modules/ingress
 
 export type StepState = "waiting" | "running" | "done" | "failed";
 
-/** One step of a switch as the page lists it, from the stages the switch's row records. */
 export type SwitchStep = { readonly stage: DoorsStage; readonly label: string; readonly state: StepState; readonly detail: string | null };
 
 const LABELS = {
@@ -11,7 +10,6 @@ const LABELS = {
   public: { opening: "Open ports 80 and 443", moving: "Move addresses back", closing: "Disconnect the tunnel" },
 } as const satisfies Record<DoorsWant, Record<DoorsStage, string>>;
 
-/** How many servers taking web traffic hold `door`, while every one was seen. */
 const serversWith = (observed: ClusterIngressObservation | null, door: "public" | "tunnel") =>
   observed === null || observed.partial || observed.servers.length === 0 ? null : { holding: holdingCount(observed.servers, door), of: observed.servers.length };
 

@@ -61,9 +61,7 @@ const themes = [
 ] as const;
 
 /**
- * The account menu: Account, Security, switching or creating an organization (Ployz support sees the Organizations that allow it apart), Theme, Home (the public page) and Log out. The organization's
- * pages are places, and so are Account and Security: while either is open, this trigger is marked current. As a `row` (the wide rail)
- * its trigger names you and the organization beside the avatar; otherwise it's the avatar alone. `minimal`, on Setup,
+ * As a `row` (the wide rail) its trigger names you and the organization beside the avatar; otherwise it's the avatar alone. `minimal`, on Setup,
  * leaves out Account and Home, which lead past the gate.
  */
 export default function DashboardAccountMenu({

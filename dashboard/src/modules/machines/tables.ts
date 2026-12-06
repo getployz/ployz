@@ -396,7 +396,6 @@ export const machineEnrollmentToken = pgTable(
     claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true }),
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
-    /** The Install Code this token was traded for, one per Server. */
     installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),
     createdAt,
     updatedAt,

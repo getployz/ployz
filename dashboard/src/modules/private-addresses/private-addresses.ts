@@ -1,4 +1,3 @@
-/** One deployed Service's Private DNS name, with the Environment and Namespace it runs in. */
 export type PrivateAddress = {
   readonly project: string;
   readonly environment: string;

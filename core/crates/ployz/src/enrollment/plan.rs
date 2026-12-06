@@ -201,7 +201,6 @@ pub(crate) struct EnrollPlan {
     destination: Option<Destination>,
     no_install: bool,
     show_recovery_code: bool,
-    /// Added with an install code: a join that needs a person's approval waits for it.
     waits_for_approval: bool,
     reach: Reach,
 }

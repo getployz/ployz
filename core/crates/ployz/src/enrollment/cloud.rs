@@ -47,7 +47,6 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
 }
 
-/// How often a join waiting for approval asks Cloud again.
 const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// The Server this enrollment asked Cloud for, as its daemon reported it.

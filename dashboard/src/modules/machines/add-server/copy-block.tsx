@@ -13,7 +13,6 @@ export function CopyBlock({ value }: { value: string }) {
   );
 }
 
-/** Why a line can't carry a key of yours yet, and what to do about it. */
 export function MissingKey({ organizationSlug, installKey }: { organizationSlug: string; installKey: Exclude<InstallKey, { kind: "key" }> }) {
   if (installKey.kind === "unreachable") {
     return <p role="status" className="text-sm text-muted-foreground">Your servers can't be reached. Try again when they're online.</p>;

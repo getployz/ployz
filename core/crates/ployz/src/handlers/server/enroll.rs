@@ -210,8 +210,6 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
     )
 }
 
-/// Enroll this host with an install code: trust the key Cloud serves for the code only if it
-/// hashes to the code's fingerprint, then trade the code for this Server's token.
 fn with_code(
     root: &ArgMatches,
     out: crate::ui::Follow,

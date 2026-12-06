@@ -3,7 +3,6 @@ import { type CloudflareSetup, type ClusterIngressObservation, type MovedHostnam
 import { tunnelTarget } from "#/modules/ingress/cloudflare.zone";
 import type { DoorsWant } from "#/modules/ingress/doors.states";
 
-/** Where a Service lives, by the names the Store gives its Project and Environment. */
 export type ServicePlace = { readonly project: string; readonly environment: string; readonly service: string };
 
 /** One public address a Service has in Working State, with the Store's status for it. */
@@ -53,10 +52,8 @@ export type PlannedRecord = ServicePlace & {
   readonly tooDeep: boolean;
 };
 
-/** An Environment the switch redeploys, with the Services whose generated addresses move. */
 export type PlannedRedeploy = { readonly project: string; readonly environment: string; readonly services: readonly string[] };
 
-/** Everything a switch to `to` changes, listed for the person before it starts. */
 export type SwitchPlan = {
   readonly to: DoorsWant;
   readonly zone: string | null;
@@ -73,7 +70,6 @@ export type SwitchPlan = {
   readonly partial: boolean;
 };
 
-/** The record name relative to the registrable domain, the way the Store names it: the last two labels are the domain. */
 const recordName = (hostname: string) => {
   const labels = hostname.split(".");
   return labels.length > 2 ? labels.slice(0, -2).join(".") : "@";
@@ -84,7 +80,6 @@ const depthUnder = (hostname: string, zone: string) => {
   return hostname.slice(0, -(zone.length + 1)).split(".").length;
 };
 
-/** The record that points `hostname` at the way in `to` leads to. */
 function nextRecord(hostname: string, to: DoorsWant, setup: CloudflareSetup | null, hosted: string | null) {
   if (to === "tunnel") {
     const depth = setup === null ? null : depthUnder(hostname, setup.zone);

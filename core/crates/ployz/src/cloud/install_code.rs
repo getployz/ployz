@@ -1,6 +1,3 @@
-//! An Install Line's code: Cloud serves the key its fingerprint names, which this Server
-//! checks before it trusts anything, and trades the code for one Server's enrollment token.
-
 use std::path::{Path, PathBuf};
 
 use ployz_core::first_key::LineKey;

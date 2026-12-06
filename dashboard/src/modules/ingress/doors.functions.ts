@@ -27,7 +27,6 @@ export const observeClusterIngressServerFn = createServerFn({ method: "GET" })
     return yield* observeClusterIngress(organization.id);
   })));
 
-/** Every public address in the Cluster's Environments, with the Store's status for each. */
 export const listPublicAddressesServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(OrganizationSlugInput))
@@ -36,7 +35,6 @@ export const listPublicAddressesServerFn = createServerFn({ method: "GET" })
     return yield* listPublicAddresses(organization.id);
   })));
 
-/** Everything a switch would change, for the review page before the human confirms. */
 export const planDoorsSwitchServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(SwitchDoorsInput))

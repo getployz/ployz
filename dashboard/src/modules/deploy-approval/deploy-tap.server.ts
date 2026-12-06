@@ -38,7 +38,6 @@ export function outdated(servers: readonly { readonly name: string; readonly run
 
 const UNREACHED = "Couldn't reach your servers. Try again.";
 
-/** Why no Server can check a passkey: each checks a signature against the Sealing Key it holds, and none holds it. */
 function lacksKey(servers: readonly { readonly name: string; readonly runtime: { readonly sealing?: { readonly kind: string } | null } }[]): DeployTap {
   const awaiting = servers.filter(({ runtime }) => runtime.sealing?.kind === "awaits_recovery");
   if (awaiting.length > 0) {

@@ -126,7 +126,6 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
     readonly userId: string;
     /** The first Server it enrolls founds the Cluster with ports 80 and 443 closed. */
     readonly ingressClosed?: boolean;
-    /** The Install Code a Server traded for this token. */
     readonly installCodeId?: string;
   }) {
     const { drizzle } = yield* Database;

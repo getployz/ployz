@@ -3,7 +3,6 @@ import { InstallCodeInput, MintInstallCodeInput } from "#/modules/machines/add-s
 import { keepInstallCode, mintInstallCode, readInstallCodeProgress } from "#/modules/machines/add-server/install-code.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
-/** A fresh code for the card that just opened, or why the line can't carry a key of yours. */
 export const mintInstallCodeServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(MintInstallCodeInput))

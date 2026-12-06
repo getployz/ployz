@@ -25,11 +25,7 @@ const FINGERPRINT_DIGITS = 16;
 const CODE_PATTERN = new RegExp(`^[${BASE32}]{${TOKEN_DIGITS + FINGERPRINT_DIGITS}}$`, "u");
 const FINGERPRINT_PATTERN = new RegExp(`^[${BASE32}]{${FINGERPRINT_DIGITS}}$`, "u");
 
-/**
- * Wrong codes tried against an Organization's live codes. A guess must carry a real fingerprint to land anywhere, so it
- * counts against the Organization whose code holds it: 20 an hour leaves 40 bits of token out of reach.
- */
-const FAILED_CLAIMS = { seconds: 60 * 60, limit: 20 } as const;
+const WRONG_CODES_PER_ORGANIZATION = { seconds: 60 * 60, limit: 20 } as const;
 
 /** The first 80 bits of the SHA-256 of `key`, as 16 base32 digits. It matches `ployz_core::InstallCode::names`. */
 export function keyFingerprint(key: string): string {
@@ -45,7 +41,6 @@ const randomDigits = (count: number) => Array.from(crypto.randomBytes(count), (b
 
 const grouped = (digits: string) => digits.match(/.{1,4}/gu)?.join("-") ?? digits;
 
-/** A code as a person pasted it: case, dashes and spaces dropped. */
 const normalized = (code: string) => code.replace(/[\s-]/gu, "").toLowerCase();
 
 const failureKey = (organizationId: string) => `install-code-failure:${organizationId}`;
@@ -141,7 +136,7 @@ export const tradeInstallCode = Effect.fn("InstallCode.trade")(function* (code: 
     .where(and(eq(machineInstallCode.keyFingerprint, digits.slice(TOKEN_DIGITS)), live()));
   const organizations = [...new Set(candidates.map((candidate) => candidate.organizationId))];
   for (const organizationId of organizations) {
-    const retryAfterSeconds = yield* rateLimitWait(failureKey(organizationId), [FAILED_CLAIMS]);
+    const retryAfterSeconds = yield* rateLimitWait(failureKey(organizationId), [WRONG_CODES_PER_ORGANIZATION]);
     if (retryAfterSeconds > 0) {
       return yield* new RateLimited({
         message: "Too many wrong install codes. Try again in an hour.",

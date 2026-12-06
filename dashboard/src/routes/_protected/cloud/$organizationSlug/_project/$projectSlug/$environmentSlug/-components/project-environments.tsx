@@ -23,10 +23,6 @@ import { StoreRenameLock } from "./StoreRenameLock";
 const settingsRoute = getRouteApi("/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/settings/");
 const SETTINGS_FROM = "/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings/";
 
-/**
- * The Project's Environments, one row each, then Pull requests: the copy each preview starts as. A row opens its
- * settings in a sheet, named in the URL by `?environment=` or `?previews=`.
- */
 export function ProjectEnvironments({ place }: { place: EnvironmentRouteParams }) {
   const { environment: openEnvironment, previews: openRepository, edit } = settingsRoute.useSearch();
   const navigate = settingsRoute.useNavigate();

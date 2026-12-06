@@ -104,8 +104,6 @@ for reach in github fallback; do
     fi
 done
 
-# `join CODE` installs the pinned release, then adds this server with the code and the flags after it, through sudo
-# when it isn't root.
 printf '#!/bin/sh\nexec "$@"\n' > "$TMP/bin/sudo"
 chmod 0755 "$TMP/bin/sudo"
 joined=$(PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" INSTALL_BIN_DIR="$TMP/install" \

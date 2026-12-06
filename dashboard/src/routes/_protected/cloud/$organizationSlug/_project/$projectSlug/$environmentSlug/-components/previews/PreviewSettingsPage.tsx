@@ -51,7 +51,6 @@ export function RepositoryPreviewSettings({ params, repository, repositoryId, ed
     : <Settings key={result.value.settings?.generation ?? 0} view={result.value} params={params} repositoryId={repositoryId} edit={edit} />;
 }
 
-/** The repository picker and the way to its pull requests, for the top of Preview settings. */
 export function PreviewSettingsActions({ params, repository }: { params: PreviewRouteParams; repository: string }) {
   return (
     <div className="flex flex-wrap gap-2">
