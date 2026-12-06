@@ -211,8 +211,8 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 
 ### BLD-25 Connect GitHub from the CLI or an agent
 - **Surface:** CLI
-- **Reach:** `ployz github connect` (`--json` prints the link at once, `--wait` waits); MCP `github_connect`
-- **Proof:** prints the connect link and returns once the account shows in `ployz github ls`; `github_connect` returns whether GitHub is connected, the readable repositories and the connect page
+- **Reach:** `ployz github connect` (`--json` prints the link at once, `--wait` waits); MCP `github` (no repository)
+- **Proof:** prints the connect link and returns once the account shows in `ployz github ls`; `github` without a repository returns whether GitHub is connected, the readable repositories and the connect page
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard FAKE_GITHUB=1 (run the CLI against its Cloud)
 - **Compat:** CLI→Cloud
@@ -229,8 +229,8 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 
 ### BLD-27 Read a repository's files from the CLI or an agent
 - **Surface:** CLI
-- **Reach:** `ployz github tree acme/blog`; `ployz github tree acme/blog apps/web --ref dev`; `ployz github tree acme/blog --match '**/Dockerfile'`; `ployz github cat acme/blog package.json`; MCP `github_ls`
-- **Proof:** tree lists paths, stopping at 500 with a note; a missing path fails with `No path` and exit 1; `cat` prints text up to 64 KiB, says so for a larger or binary file, and `No file` with exit 1 when missing; `github_ls` on a Dockerfile returns its exposed ports and ENV/ARG names
+- **Reach:** `ployz github tree acme/blog`; `ployz github tree acme/blog apps/web --ref dev`; `ployz github tree acme/blog --match '**/Dockerfile'`; `ployz github cat acme/blog package.json`; MCP `github` with a repository
+- **Proof:** tree lists paths, stopping at 500 with a note; a missing path fails with `No path` and exit 1; `cat` prints text up to 64 KiB, says so for a larger or binary file, and `No file` with exit 1 when missing; `github` on a Dockerfile returns its exposed ports and ENV/ARG names
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard FAKE_GITHUB=1
 - **Compat:** CLI→Cloud

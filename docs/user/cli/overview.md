@@ -206,11 +206,11 @@ Some things are not tools. Run these yourself in a terminal:
   set: `ployz env new --from` lists them, like
   `1 secret not set in staging: web.env.TOKEN`, with the command to set one.
 
-Tools that can delete something when they run are marked destructive: `deploy`,
-`deployment_retry`, `deployment_start`, `discard`, `environment_remove`, `project_remove`, the
-server commands that drain, clean, forget or remove a server, the Volume commands that move,
-mirror, release or restore a copy or remove a mirror, and removing an organization member or
-invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
+Tools that can delete something when they run are marked destructive: `deploy` (a redeploy
+with `retry` too), `deployment_start`, `discard`, `environment_remove`, `project_remove`, the
+server commands that drain, clean or remove a server (forgetting a gone one included), the Volume
+commands that move, mirror, release or restore a copy or remove a mirror, and
+`org_member_remove`, which removes a member or revokes an invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
 isn't marked.
 
 By default an agent's deploy comes back with a link where you review and approve it, and so does
@@ -259,8 +259,8 @@ who runs it gets "You can't deploy here." and exit code 5. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime show`
-and `check`, and the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`, and
+the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches
@@ -282,14 +282,15 @@ ployz org member invite bob@example.com --role admin
 ployz org member role bob@example.com member
 ployz org member rm bob@example.com
 ployz org invite ls
-ployz org invite revoke bob@example.com
+ployz org member rm --invite bob@example.com
 ```
 
 `invite` prints the link, which works once and lasts 7 days. When Ployz Cloud sends email, it
 emails the link to the address you gave and says so. Otherwise, send the link yourself.
 Roles are `owner`, `admin` and `member`. Only an owner can make, change or remove an owner.
 Any member can run `ployz org member ls`. Pending invites name who was invited, so
-`ployz org invite ls` refuses anyone but an owner or admin.
+`ployz org invite ls` refuses anyone but an owner or admin. `member rm --invite` revokes
+an invite, by its ID or the email it names.
 
 Through Ployz Cloud, commands that talk to your servers directly need an owner or admin too: `exec`,
 `service start`, `service stop`, `service restart`, `service move`, `service port-forward`,
@@ -325,10 +326,10 @@ even before anything is deployed to production. See
 Pick a member by email or by name. When two members share a name, the command refuses with
 `ambiguous`, lists both emails and exits 2, so name the one you mean by email.
 
-`role`, `rm` and `revoke` show what they will change, and in which Organization, and ask yes or no
+`role` and `rm` show what they will change, and in which Organization, and ask yes or no
 before they run. Without a terminal they change nothing and name the command to run again with
 `--yes`. Through `ployz mcp`, your agent is refused and told to do it in Ployz Cloud. The
-dashboard's Members page never asks. `ployz org member ls` and `ployz org invite ls` never ask.
+dashboard's Members page never asks. `ployz org member ls` never asks.
 
 `ployz org leave` takes you out of the Organization this device acts in, after you confirm. It
 leaves that Organization even if you switched to another one in the dashboard since.

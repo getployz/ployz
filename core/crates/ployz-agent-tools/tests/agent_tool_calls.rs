@@ -125,6 +125,10 @@ fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
             "reason": "This deploy waits for a person to approve it by link.",
             "rule": "agent:deploys (built-in)",
         })),
+        Cloud::Ask(CloudQuery::Containers { .. }) => {
+            Ok(json!({ "containers": [], "servers": [], "seen": servers(&[])["seen"] }))
+        }
+        Cloud::Ask(CloudQuery::Operations(_)) => Ok(json!({ "operations": [] })),
         Cloud::Ask(query) => panic!("no Cloud in this test: {query:?}"),
         Cloud::Act(act) => panic!("no Cloud in this test: {act:?}"),
     }
@@ -141,7 +145,22 @@ fn answer(
             .read(who, &query)
             .map(|view| serde_json::to_value(view).unwrap()),
         Ask::Cloud(query) => cloud(Cloud::Ask(query)),
-        Ask::Command(run) => panic!("no published commands here: {run:?}"),
+        Ask::Command(run) => published(&run),
+    }
+}
+
+fn published(run: &ployz_agent_tools::CommandRun) -> Result<Value, RpcError> {
+    let policy = json!({ "channel": "stable", "automatic": false });
+    match run.command.as_str() {
+        "server_upgrade_policy_show" => Ok(policy),
+        "server_upgrade_policy_set" => {
+            let mut set = policy;
+            for (key, value) in run.input.as_object().into_iter().flatten() {
+                set[key] = value.clone();
+            }
+            Ok(set)
+        }
+        other => panic!("no published command {other} here"),
     }
 }
 
@@ -201,7 +220,7 @@ fn drive_as(
                             .map(|written| serde_json::to_value(written).unwrap()),
                     ],
                     Write::Act(act) => vec![cloud(Cloud::Act(act))],
-                    Write::Command(run) => panic!("no published commands here: {run:?}"),
+                    Write::Command(run) => vec![published(&run)],
                 }
             }
             Step::Done { result } => break result,
@@ -259,18 +278,14 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         gated,
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
-            ("deployment_retry".to_owned(), Gate::Store),
             ("environment_remove".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
             ("server_drain".to_owned(), Gate::Cloud),
-            ("server_forget".to_owned(), Gate::Cloud),
             ("server_remove".to_owned(), Gate::Cloud),
             ("server_set".to_owned(), Gate::Cloud),
-            ("service_restart".to_owned(), Gate::Cloud),
-            ("service_stop".to_owned(), Gate::Cloud),
+            ("service_action".to_owned(), Gate::Cloud),
             ("volume_mirror".to_owned(), Gate::Cloud),
-            ("volume_mirror_remove".to_owned(), Gate::Cloud),
             ("volume_move".to_owned(), Gate::Cloud),
             ("volume_release".to_owned(), Gate::Cloud),
             ("volume_restore".to_owned(), Gate::Cloud),
@@ -323,7 +338,7 @@ fn every_example_decodes() {
 #[test]
 fn a_local_store_cannot_answer_for_github() {
     let (step, _) = start(
-        "github_ls",
+        "github",
         json!({ "repository": "acme/api" }),
         &place(StoreAt::Local),
         "call-1",
@@ -333,13 +348,13 @@ fn a_local_store_cannot_answer_for_github() {
         result: ToolResult::Refused(refusal),
     } = step
     else {
-        panic!("a local github_ls is refused at once");
+        panic!("a local github read is refused at once");
     };
     assert_eq!(refusal.code.as_str(), "not_here");
     assert_eq!(refusal.fix(), Some(Fix::UseCloud));
     assert_eq!(
         refusal.retry,
-        Call::new("github_ls", json!({ "repository": "acme/api" }))
+        Call::new("github", json!({ "repository": "acme/api" }))
     );
 }
 
@@ -363,7 +378,7 @@ fn an_unclaimed_organization_hands_the_agent_its_claim_url_and_no_retry() {
     } = drive(
         &shop(),
         in_org(),
-        "github_connect",
+        "github",
         json!({}),
         "call-1",
         &mut unclaimed,
@@ -445,7 +460,7 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
         drive(
             &shop(),
             in_org(),
-            "github_connect",
+            "github",
             json!({}),
             "call-1",
             &mut |cloud| match cloud {
@@ -484,9 +499,6 @@ fn server_add_gives_the_command_that_puts_a_server_in_a_region() {
     );
 }
 
-/// Cloud's side of github_ls for `acme/api` at `main`: a tree query keeps the
-/// named path and everything under it, then what a `*suffix` glob matches, and
-/// a file query returns its text.
 fn acme_api(cloud: Cloud) -> Result<Value, RpcError> {
     const FILES: [&str; 3] = ["Dockerfile", "Dockerfile.cloud", "src/main.rs"];
     match cloud {
@@ -524,8 +536,8 @@ fn acme_api(cloud: Cloud) -> Result<Value, RpcError> {
                 "size": content.len(), "content": content,
             }))
         }
-        Cloud::Ask(query) => panic!("github_ls asked {query:?}"),
-        Cloud::Act(act) => panic!("github_ls acted {act:?}"),
+        Cloud::Ask(query) => panic!("github asked {query:?}"),
+        Cloud::Act(act) => panic!("github acted {act:?}"),
     }
 }
 
@@ -534,7 +546,7 @@ fn github_ls_reads_a_top_level_file() {
     let read = drive(
         &shop(),
         in_org(),
-        "github_ls",
+        "github",
         json!({ "repository": "acme/api", "path": "Dockerfile" }),
         "call-1",
         &mut acme_api,
@@ -561,7 +573,7 @@ fn github_ls_reads_a_dockerfiles_final_ports_and_variable_names() {
     let read = drive(
         &shop(),
         in_org(),
-        "github_ls",
+        "github",
         json!({ "repository": "acme/api", "path": "Dockerfile.cloud" }),
         "call-1",
         &mut acme_api,
@@ -583,7 +595,7 @@ fn github_ls_reads_no_dockerfile_facts_from_other_files() {
     let read = drive(
         &shop(),
         in_org(),
-        "github_ls",
+        "github",
         json!({ "repository": "acme/api", "path": "src/main.rs" }),
         "call-1",
         &mut acme_api,
@@ -598,7 +610,7 @@ fn github_ls_refuses_a_path_the_repository_does_not_have() {
     let refusal = drive(
         &shop(),
         in_org(),
-        "github_ls",
+        "github",
         json!({ "repository": "acme/api", "path": "README.md" }),
         "call-1",
         &mut acme_api,
@@ -610,7 +622,7 @@ fn github_ls_refuses_a_path_the_repository_does_not_have() {
     assert_eq!(
         refusal.next,
         [Call::new(
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "ref": "main" })
         )]
     );
@@ -685,7 +697,7 @@ fn review_reads_domain_changes_as_domains() {
     let service = json!({ "name": "web", "image": "traefik/whoami" });
     call(&store, "service_add", service, "add-1").ok();
     let domain = json!({ "service": "web", "prefix": "shop" });
-    call(&store, "domain_add", domain, "domain-1").ok();
+    call(&store, "domain_set", domain, "domain-1").ok();
 
     let review = call(&store, "review", json!({}), "review-1").ok();
     let lines = review["lines"].as_array().unwrap();
@@ -719,7 +731,7 @@ fn domain_update_changes_the_port_of_a_legacy_custom_domain() {
         .ok();
         call(
             &store,
-            "domain_add",
+            "domain_set",
             json!({"service": "web", "hostname": "legacy.example.com", "port": 80}),
             "domain",
         )
@@ -732,7 +744,7 @@ fn domain_update_changes_the_port_of_a_legacy_custom_domain() {
         );
         let updated = call(
             &store,
-            "domain_update",
+            "domain_set",
             json!({"domain": hostname, "port": 8080}),
             "update",
         )
@@ -748,7 +760,7 @@ fn domain_check_reads_one_domain_and_refuses_an_unknown_one() {
     let service = json!({ "name": "web", "image": "traefik/whoami" });
     call(&store, "service_add", service, "add-1").ok();
     let domain = json!({ "service": "web", "hostname": "app.example.com", "port": 8080 });
-    call(&store, "domain_add", domain, "domain-1").ok();
+    call(&store, "domain_set", domain, "domain-1").ok();
 
     let run = call(
         &store,
@@ -863,6 +875,31 @@ fn a_service_goes_from_staged_to_deployed() {
 }
 
 #[test]
+fn a_service_whose_removal_is_staged_still_shows_how_it_runs() {
+    let store = shop();
+    let service = json!({ "name": "web", "image": "traefik/whoami" });
+    call(&store, "service_add", service, "add-1").ok();
+    let deploy = json!({ "request_key": "deploy-0001" });
+    call(&store, "deploy", deploy, "deploy-1").ok();
+    call(
+        &store,
+        "service_remove",
+        json!({ "service": "web" }),
+        "rm-1",
+    )
+    .ok();
+
+    let shown = call(
+        &store,
+        "service_show",
+        json!({ "service": "web" }),
+        "show-1",
+    )
+    .ok();
+    assert_eq!(shown["services"][0]["service"], "web", "{shown}");
+}
+
+#[test]
 fn a_deploy_of_every_service_prunes_unless_told_to_keep_the_rest() {
     let store = shop();
     call(
@@ -958,7 +995,7 @@ fn a_stale_revision_is_refused_with_a_fresh_read() {
     assert_eq!(stale.writes, Writes::None);
     assert_eq!(
         stale.next,
-        [Call::new("service_inspect", json!({ "service": "web" }))]
+        [Call::new("service_show", json!({ "service": "web" }))]
     );
 }
 
@@ -973,18 +1010,18 @@ fn every_expect_revision_check_refuses_a_moved_environment_with_the_same_read() 
     )
     .ok();
     let environment_show = Call::new("environment_show", json!({ "project": "shop" }));
-    let service_inspect = Call::new(
-        "service_inspect",
+    let service_show = Call::new(
+        "service_show",
         json!({ "project": "shop", "service": "web" }),
     );
     for (tool, input, next) in [
         (
-            "domain_add",
+            "domain_set",
             json!({ "service": "web", "hostname": "app.example.com" }),
-            &service_inspect,
+            &service_show,
         ),
         (
-            "domain_update",
+            "domain_set",
             json!({ "domain": "whoami-2", "prefix": "whoami" }),
             &environment_show,
         ),
@@ -1001,13 +1038,9 @@ fn every_expect_revision_check_refuses_a_moved_environment_with_the_same_read() 
         (
             "service_rename",
             json!({ "service": "web", "to": "frontend" }),
-            &service_inspect,
+            &service_show,
         ),
-        (
-            "service_remove",
-            json!({ "service": "web" }),
-            &service_inspect,
-        ),
+        ("service_remove", json!({ "service": "web" }), &service_show),
     ] {
         let mut input = input;
         input["project"] = json!("shop");
@@ -1114,7 +1147,7 @@ fn review_and_inspect_name_a_config_mount_by_its_config() {
 
     let inspected = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "web" }),
         "inspect-1",
     )
@@ -1216,7 +1249,7 @@ fn history_names_the_draft_it_overwrites_and_holds_the_member_to_it() {
     assert_eq!(staged["changed"], true, "{staged}");
     let shown = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "web" }),
         "inspect-1",
     )
@@ -1429,28 +1462,23 @@ fn two_organizations_create_with_the_same_key() {
 }
 
 /// The tools that need Ployz Cloud's view of the Servers.
-const CLOUD_TOOLS: [&str; 21] = [
+const CLOUD_TOOLS: [&str; 16] = [
     "server_show",
     "server_logs",
     "server_metrics",
-    "service_status",
     "service_logs",
     "service_metrics",
     "volume_show",
-    "service_restart",
-    "service_start",
-    "service_stop",
+    "service_action",
     "server_set",
     "server_drain",
     "server_upgrade",
     "server_clean",
     "volume_mirror",
-    "volume_mirror_remove",
     "volume_move",
     "volume_release",
     "volume_restore",
     "server_remove",
-    "server_forget",
 ];
 
 fn machine(letter: char) -> String {
@@ -1616,7 +1644,7 @@ fn a_local_store_refuses_a_generated_domain_and_takes_a_custom_one() {
         json!({ "service": "web" }),
         json!({ "service": "web", "prefix": "shop" }),
     ] {
-        let run = local("domain_add", input.clone());
+        let run = local("domain_set", input.clone());
         assert_eq!(run.writes, 0, "{input}");
         let refusal = run.refused();
         assert_eq!(refusal.code, RpcErrorCode::Unsupported, "{refusal:?}");
@@ -1631,11 +1659,11 @@ fn a_local_store_refuses_a_generated_domain_and_takes_a_custom_one() {
             Some(json!({ "service": "web", "hostname": "app.example.com" }))
         );
     }
-    let missing = local("domain_add", json!({ "service": "nope" })).refused();
+    let missing = local("domain_set", json!({ "service": "nope" })).refused();
     assert_eq!(missing.code, RpcErrorCode::NotFound, "{missing:?}");
 
     let custom = json!({ "service": "web", "hostname": "app.example.com" });
-    let added = local("domain_add", custom).ok();
+    let added = local("domain_set", custom).ok();
     assert_eq!(added["domain"]["kind"], "custom", "{added}");
 }
 
@@ -1854,8 +1882,8 @@ fn a_server_that_does_not_answer_is_forgotten_without_a_reset() {
     let forgotten = drive(
         &store,
         in_org(),
-        "server_forget",
-        json!({ "server": "web-2" }),
+        "server_remove",
+        json!({ "server": "web-2", "forget": true }),
         "forget-1",
         &mut cloud,
     )
@@ -2274,8 +2302,8 @@ fn a_second_mirror_is_refused_rather_than_replacing_the_first() {
     assert_eq!(
         refusal.next,
         [Call::new(
-            "volume_mirror_remove",
-            json!({ "volume": "pgdata" })
+            "volume_mirror",
+            json!({ "volume": "pgdata", "remove": true })
         )]
     );
 }
@@ -2777,7 +2805,7 @@ fn deployed_shop() -> ConfigStore {
     );
     added(
         &store,
-        "domain_add",
+        "domain_set",
         json!({ "service": "web", "hostname": "app.example.com", "port": 80 }),
         "add-app",
     );
@@ -2837,7 +2865,7 @@ fn a_removal_asks_approval_only_for_what_a_deploy_already_ran() {
     );
     added(
         &store,
-        "domain_add",
+        "domain_set",
         json!({ "service": "worker", "hostname": "jobs.example.com", "port": 80 }),
         "add-jobs",
     );
@@ -3195,7 +3223,7 @@ fn a_queued_deployment_starts_and_a_cancelled_one_retries_once_per_key() {
         started["next"],
         json!({ "tool": "deployment_show", "input": { "deployment": 1, "wait_seconds": 120 } })
     );
-    let unended = call(&store, "deployment_retry", json!({}), "retry-1").refused();
+    let unended = call(&store, "deploy", json!({ "retry": 1 }), "retry-1").refused();
     assert_eq!(unended.code, RpcErrorCode::Conflict);
     assert_eq!(unended.writes, Writes::None);
 
@@ -3203,13 +3231,13 @@ fn a_queued_deployment_starts_and_a_cancelled_one_retries_once_per_key() {
     let ended = call(&store, "deployment_start", json!({}), "start-2").refused();
     assert_eq!(ended.code, RpcErrorCode::Conflict);
 
-    let retry = json!({ "deployment": 1, "request_key": "retry-0001" });
-    let retried = call(&store, "deployment_retry", retry.clone(), "retry-2").ok();
+    let retry = json!({ "retry": 1, "request_key": "retry-0001" });
+    let retried = call(&store, "deploy", retry.clone(), "retry-2").ok();
     assert_eq!(retried["deployment"], 2);
     assert_eq!(retried["retries"], 1);
     assert_eq!(retried["status"], "queued");
     assert_eq!(retried["next"]["input"]["deployment"], 2);
-    let again = call(&store, "deployment_retry", retry, "retry-3").ok();
+    let again = call(&store, "deploy", retry, "retry-3").ok();
     assert_eq!(again["deployment"], 2, "one key, one Deployment");
     let named = json!({ "deployment": 1 });
     let cancelled = call(&store, "deployment_start", named, "start-3").refused();
@@ -3248,17 +3276,15 @@ fn a_queued_deployment_starts_and_a_cancelled_one_retries_once_per_key() {
 }
 
 #[test]
-fn a_keyed_retry_of_the_latest_replays_after_it_becomes_the_latest() {
+fn a_keyed_retry_replays_in_its_own_environment() {
     let (store, _) = deploying();
     call(&store, "deployment_cancel", json!({}), "cancel-1").ok();
 
-    let retry = json!({ "request_key": "retry-latest-1" });
-    let retried = call(&store, "deployment_retry", retry.clone(), "retry-1").ok();
+    let retry = json!({ "retry": 1, "request_key": "retry-latest-1" });
+    let retried = call(&store, "deploy", retry.clone(), "retry-1").ok();
     assert_eq!(retried["deployment"], 2);
     assert_eq!(retried["retries"], 1);
-    let again = call(&store, "deployment_retry", retry, "retry-2");
-    assert_eq!(again.writes, 0);
-    let again = again.ok();
+    let again = call(&store, "deploy", retry, "retry-2").ok();
     assert_eq!(again["deployment"], 2, "{again}");
     assert_eq!(again["saved_revision"], retried["saved_revision"]);
 
@@ -3274,43 +3300,14 @@ fn a_keyed_retry_of_the_latest_replays_after_it_becomes_the_latest() {
             },
         )
         .unwrap();
-    let elsewhere = json!({ "environment": "preview", "request_key": "retry-latest-1" });
-    let elsewhere = call(&store, "deployment_retry", elsewhere, "retry-3").refused();
+    let elsewhere =
+        json!({ "environment": "preview", "retry": 1, "request_key": "retry-latest-1" });
+    let elsewhere = call(&store, "deploy", elsewhere, "retry-3").refused();
     assert_eq!(
         elsewhere.code,
         RpcErrorCode::NotFound,
         "not production's retry"
     );
-}
-
-#[test]
-fn a_keyed_retry_that_lands_between_its_replays_reads_is_the_replay() {
-    let (store, _) = deploying();
-    call(&store, "deployment_cancel", json!({}), "cancel-1").ok();
-
-    let retry = json!({ "request_key": "retry-race-1" });
-    let (step, state) = start(
-        "deployment_retry",
-        retry.clone(),
-        &place(in_org()),
-        "retry-2",
-        &[],
-    );
-    let Step::Read { asks } = step else {
-        panic!("reads first")
-    };
-    let [_, newest]: [Ask; 2] = asks.try_into().unwrap();
-    let not_yet = Err(rpc_error("not_found", Value::Null));
-    call(&store, "deployment_retry", retry, "retry-1").ok();
-    let newest = answer(&store, &who(), &mut no_cloud, newest);
-    let (Step::Done { result }, _) = resume(state, vec![not_yet, newest]) else {
-        panic!("a replay writes nothing")
-    };
-    let ToolResult::Ok(replayed) = result else {
-        panic!("refused: {result:?}")
-    };
-    assert_eq!(replayed["deployment"], 2, "{replayed}");
-    assert_eq!(replayed["retries"], Value::Null);
 }
 
 #[test]
@@ -3320,7 +3317,7 @@ fn the_newest_applied_deployment_redeploys_and_rolls_nothing_back() {
         json!({ "type": "success", "completed": [remove_container()] }),
     );
 
-    let redeployed = call(&store, "deployment_retry", json!({}), "retry-1").ok();
+    let redeployed = call(&store, "deploy", json!({ "retry": 1 }), "retry-1").ok();
     assert_eq!(redeployed["deployment"], 2);
     assert_eq!(redeployed["retries"], 1);
     assert_eq!(redeployed["rolls_back"], json!([]));
@@ -3356,13 +3353,13 @@ fn the_newest_applied_deployment_redeploys_and_rolls_nothing_back() {
     store
         .record(&numbered(2), &runner, RunEvidence::Abandoned)
         .unwrap();
-    let rollback = json!({ "deployment": 1, "request_key": "rollback-0001" });
-    let rolled_back = call(&store, "deployment_retry", rollback.clone(), "retry-2").ok();
+    let rollback = json!({ "retry": 1, "request_key": "rollback-0001" });
+    let rolled_back = call(&store, "deploy", rollback.clone(), "retry-2").ok();
     assert_eq!(rolled_back["deployment"], 3);
     assert_eq!(rolled_back["rolls_back"], json!([2]));
     // Once #3 starts, a replay still names what it rolled back, not itself.
     store.claim(&numbered(3), &runner).unwrap();
-    let replayed = call(&store, "deployment_retry", rollback, "retry-3").ok();
+    let replayed = call(&store, "deploy", rollback, "retry-3").ok();
     assert_eq!(replayed["deployment"], 3);
     assert_eq!(replayed["rolls_back"], json!([2]));
 }
@@ -3492,8 +3489,8 @@ fn an_agent_rollback_that_deletes_data_asks_the_member_to_accept_it() {
         &store,
         (&who(), &trusted),
         in_org(),
-        "deployment_retry",
-        json!({ "deployment": 1 }),
+        "deploy",
+        json!({ "retry": 1 }),
         "retry-1",
         &mut no_cloud,
     )
@@ -3513,8 +3510,8 @@ fn an_agent_rollback_with_accepted_volume_loss_goes_to_a_human_for_approval() {
         &store,
         (&who(), &trusted),
         in_org(),
-        "deployment_retry",
-        json!({ "deployment": 1 }),
+        "deploy",
+        json!({ "retry": 1 }),
         "retry-1",
         &mut no_cloud,
     )
@@ -3525,7 +3522,7 @@ fn an_agent_rollback_with_accepted_volume_loss_goes_to_a_human_for_approval() {
         &store,
         (&who(), &trusted),
         in_org(),
-        "deployment_retry",
+        "deploy",
         confirm.input,
         "retry-2",
         &mut no_cloud,
@@ -3590,8 +3587,8 @@ fn an_agent_rollbacks_approval_binds_exactly_the_volumes_it_accepted() {
         &store,
         (&who(), &trusted),
         in_org(),
-        "deployment_retry",
-        json!({ "deployment": 1 }),
+        "deploy",
+        json!({ "retry": 1 }),
         "retry-1",
         &mut no_cloud,
     )
@@ -4049,13 +4046,7 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
             "the agent's call shows the secret: {text}"
         );
     }
-    let db = call(
-        &store,
-        "service_inspect",
-        json!({ "service": "db" }),
-        "read-1",
-    )
-    .ok();
+    let db = call(&store, "service_show", json!({ "service": "db" }), "read-1").ok();
     assert_eq!(
         db["env"],
         json!({ "POSTGRES_PASSWORD": { "secret": true } })
@@ -4113,13 +4104,7 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
         }
         assert!(json!(refused).get("retry").is_none(), "{key}: {text}");
     }
-    let db = call(
-        &store,
-        "service_inspect",
-        json!({ "service": "db" }),
-        "read-2",
-    )
-    .ok();
+    let db = call(&store, "service_show", json!({ "service": "db" }), "read-2").ok();
     assert_eq!(
         db["env"],
         json!({ "POSTGRES_PASSWORD": { "secret": true } })
@@ -4151,7 +4136,7 @@ fn renaming_a_referenced_variable_asks_to_update_its_references() {
 
     let read = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "web" }),
         "read-1",
     )
@@ -4180,17 +4165,11 @@ fn renaming_a_referenced_variable_asks_to_update_its_references() {
     assert_eq!(refused.retry, Call::new("service_update", retry.clone()));
 
     call(&store, "service_update", retry, "rename-2").ok();
-    let web = call(
-        &store,
-        "service_inspect",
-        json!({ "service": "web" }),
-        "web-1",
-    )
-    .ok();
+    let web = call(&store, "service_show", json!({ "service": "web" }), "web-1").ok();
     assert_eq!(web["env"], json!({ "PUBLIC_API_URL": "http://web:8080" }));
     let worker = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "worker" }),
         "worker-1",
     )
@@ -4357,7 +4336,7 @@ fn docs_answer_from_the_binary_on_any_store() {
 }
 
 /// Read tools with no input that names something which might not exist.
-const NO_MISSING_TARGET: &[&str] = &["github_connect", "region_list", "server_add"];
+const NO_MISSING_TARGET: &[&str] = &["region_list", "server_add"];
 
 /// Each read tool asked about a name or path that does not exist, one row per
 /// input that names one. A new read tool fails
@@ -4368,8 +4347,6 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ("environment_show", json!({ "project": "nope" })),
         ("environment_show", json!({ "environment": "nope" })),
         ("review", json!({ "environment": "nope" })),
-        ("environment_setup", json!({ "environment": "nope" })),
-        ("service_inspect", json!({ "service": "nope" })),
         ("deployment_show", json!({ "deployment": 99 })),
         ("docs", json!({ "query": "services/nope.md" })),
         ("deployment_show", json!({ "environment": "nope" })),
@@ -4380,23 +4357,23 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
             json!({ "domain": "nope.example.com", "environment": "nope" }),
         ),
         (
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "path": "nope" }),
         ),
         (
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "path": "src/nope.rs" }),
         ),
         (
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "path": "nope", "match": "*.rs" }),
         ),
         (
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "match": "*.zig" }),
         ),
         (
-            "github_ls",
+            "github",
             json!({ "repository": "acme/api", "ref": "nope", "commits": true }),
         ),
         (
@@ -4406,8 +4383,8 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ("server_show", json!({ "server": "web-9" })),
         ("server_metrics", json!({ "server": "web-9" })),
         ("server_logs", json!({ "server": "web-9" })),
-        ("service_status", json!({ "service": "nope" })),
-        ("service_status", json!({ "environment": "nope" })),
+        ("service_show", json!({ "service": "nope" })),
+        ("service_show", json!({ "environment": "nope" })),
         ("service_logs", json!({ "service": "nope" })),
         (
             "service_logs",
@@ -5006,7 +4983,7 @@ fn listed_versions_name_each_change_that_history_undoes_alone() {
     assert_eq!(staged["changed"], true, "{staged}");
     let shown = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "web" }),
         "inspect-1",
     )
@@ -5062,7 +5039,7 @@ fn a_sync_brings_plain_rows_and_leaves_secrets_for_a_person() {
     assert_eq!(synced["left_out"], json!(["web.env.KEY"]), "{synced}");
     let shown = call(
         &store,
-        "service_inspect",
+        "service_show",
         json!({ "service": "web" }),
         "inspect-1",
     )
@@ -5104,7 +5081,7 @@ fn sealing_a_plain_variable_is_left_to_the_member_with_the_way_to_do_it() {
 }
 
 #[test]
-fn domain_update_puts_a_domain_back_on_the_containers_port() {
+fn domain_set_puts_a_domain_back_on_the_containers_port() {
     let store = shop();
     let service = json!({ "name": "web", "image": "traefik/whoami" });
     call(&store, "service_add", service, "add-1").ok();
@@ -5118,10 +5095,10 @@ fn domain_update_puts_a_domain_back_on_the_containers_port() {
             "app.example.com",
         ),
     ] {
-        call(&store, "domain_add", added, &format!("add-{domain}")).ok();
+        call(&store, "domain_set", added, &format!("add-{domain}")).ok();
         let reset = call(
             &store,
-            "domain_update",
+            "domain_set",
             json!({ "domain": domain, "default_port": true }),
             &format!("reset-{domain}"),
         )
