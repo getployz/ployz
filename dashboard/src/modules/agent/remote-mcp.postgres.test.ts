@@ -535,23 +535,19 @@ it.live("a remote agent's restart runs at once, a stop it stages waits in the pr
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const { tools } = yield* Effect.promise(() => agent.client.listTools());
-    for (const name of ["service_restart", "service_stop", "service_start"]) {
-      expect(tools.find((tool) => tool.name === name)?.description).toContain("stage them in a proposal");
-    }
-    for (const name of ["service_restart", "service_stop"]) {
-      expect(tools.find((tool) => tool.name === name)?.description).toContain("May need a person.");
-    }
-    expect(tools.find((tool) => tool.name === "service_start")?.description).toContain("a human approves it in the dashboard");
-    expect(tools.find((tool) => tool.name === "service_start")?.description).toContain("It runs without approval");
+    const described = tools.find((tool) => tool.name === "service_action")?.description;
+    expect(described).toContain("stage them in a proposal");
+    expect(described).toContain("May need a person.");
+    expect(described).toContain("A start runs without approval");
     const answers: Array<unknown> = [];
     const call = (name: string, args: JsonObject) => agent.call(name, args).pipe(Effect.tap((answer) => Effect.sync(() => answers.push(answer))));
 
-    const single = yield* call("service_restart", { ...SHOP, service: "web" });
+    const single = yield* call("service_action", { ...SHOP, service: "web", action: "restart" });
     expect(single).toMatchObject({ isError: false, body: { ok: true, value: { run: "restart web", state: "accepted" } } });
 
     const created = yield* call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(created.body).value.proposal_id;
-    expect(yield* call("service_stop", { ...SHOP, service: "web", proposal })).toMatchObject({ isError: false, body: { ok: true } });
+    expect(yield* call("service_action", { ...SHOP, service: "web", action: "stop", proposal })).toMatchObject({ isError: false, body: { ok: true } });
     const presented = yield* call("proposal_present", { proposal });
     expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\?chat=/) } } });
     expect(JSON.stringify(presented.body)).toContain("A human must approve it");
@@ -677,7 +673,7 @@ it.live("presenting a staged proposal asks to open its approval page, and the re
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const created = yield* agent.call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ structuredContent: Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }) }))(created).structuredContent.value.proposal_id;
-    expect(yield* agent.call("service_stop", { ...SHOP, service: "web", proposal })).toMatchObject({ isError: false });
+    expect(yield* agent.call("service_action", { ...SHOP, service: "web", action: "stop", proposal })).toMatchObject({ isError: false });
 
     const first = askedOf(yield* agent.call("proposal_present", { proposal }));
     expect(first.elicitation.url).toBe(`http://localhost:3000/cloud/shop/approve/${proposal}`);

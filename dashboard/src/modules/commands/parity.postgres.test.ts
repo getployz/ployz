@@ -24,7 +24,6 @@ import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
-import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
@@ -92,6 +91,8 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
   yield* execute(sql`insert into uptime_result ${resultColumns} ${failed(sql`date_trunc('seconds', now()) - interval '2 minutes'`, "routine")} from uptime_check`);
   yield* execute(sql`insert into uptime_incident (id, organization_id, check_id, check_revision, opened_at, opened_by)
     select gen_random_uuid(), organization_id, id, 1, date_trunc('seconds', now()) - interval '2 minutes', ${SERVES_500} from uptime_check`);
+  yield* execute(sql`insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at, traffic, checked_at)
+    values (${ORGANIZATION}, 'https://dns.test/', 'shop.ployz.app', '{}', now(), now(), ${JSON.stringify({ kind: "probed", unreachable: [{ machineId: "m1", address: "203.0.113.1" }] })}, now())`);
   const answer = provided(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return yield* drizzle.execute(sql`
@@ -208,15 +209,13 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
   Effect.gen(function* () {
     const { route, sidebar, rows, restore } = yield* parity();
     const fixtures: ReadonlyArray<readonly [string, JsonValue]> = [
-      ["server_upgrade_policy_show", {}],
-      ["server_upgrade_policy_set", { channel: "beta" }],
-      ["org_member_ls", {}],
+      ["org_members", {}],
       ["uptime", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
+      ["cluster_domain", {}],
     ];
-    const personOnly = ["org_invite_ls"];
-    const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use"];
+    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use"];
     const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...personOnly, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    expect([...fixtures.map(([name]) => name), ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -228,14 +227,9 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
-    expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
-    for (const name of personOnly) {
-      expect((yield* route(name, {})).status, name).toBe(403);
-      expect(yield* sidebar(name, {}), name).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
-    }
   }));
 
-it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>
+it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and holds the sidebar's for a person, so the agent never changes the team alone", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
@@ -249,8 +243,8 @@ it.live("changes a role, removes a member or revokes an invite through ployz onc
     const before = yield* team;
     const writes: ReadonlyArray<readonly [string, JsonValue, (now: typeof before) => void]> = [
       ["org_member_role", { member: "Bob", role: "admin" }, (now) => expect(now.members).toContainEqual({ userId: bob, role: "admin" })],
-      ["org_member_rm", { member: "Bob" }, (now) => expect(now.members.map((row) => row.userId)).not.toContain(bob)],
-      ["org_invite_revoke", { invite: "cy@example.test" }, (now) => expect(now.invites).toContainEqual({ email: "cy@example.test", status: "revoked" })],
+      ["org_member_remove", { member: "Bob" }, (now) => expect(now.members.map((row) => row.userId)).not.toContain(bob)],
+      ["org_member_remove", { invite: "cy@example.test" }, (now) => expect(now.invites).toContainEqual({ email: "cy@example.test", status: "revoked" })],
     ];
     for (const [name, input] of writes) {
       const model = scriptedAgent();
@@ -259,7 +253,7 @@ it.live("changes a role, removes a member or revokes an invite through ployz onc
       const asking = chunks.flatMap((chunk) =>
         chunk.type === EventType.RUN_FINISHED && chunk.outcome?.type === "interrupt" ? chunk.outcome.interrupts : []);
       expect(asking, name).toEqual([]);
-      expect(JSON.stringify(chunks), name).toContain(PERSON_ONLY_REFUSAL);
+      expect(JSON.stringify(chunks), name).toContain("Waiting for approval");
       expect(yield* team, name).toEqual(before);
     }
     for (const [name, input, changed] of writes) {
@@ -277,13 +271,13 @@ it.live("refuses a bad input the same way through ployz and the sidebar, naming 
   Effect.gen(function* () {
     const { route, sidebar, rows } = yield* parity();
     const before = yield* rows;
-    const viaRoute = yield* route("server_upgrade_policy_set", { channel: "alpha" });
-    const viaSidebar = yield* sidebar("server_upgrade_policy_set", { channel: "alpha" });
+    const viaRoute = yield* route("org_member_role", { member: "Bob", role: "boss" });
+    const viaSidebar = yield* sidebar("org_member_role", { member: "Bob", role: "boss" });
     expect(viaRoute.status).toBe(422);
     const error = asRecord(asRecord(viaRoute.body)?.["error"]);
-    expect(error).toMatchObject({ code: "invalid_argument", field: "channel", expected: { enum: ["stable", "beta"] }, writes: "none" });
+    expect(error).toMatchObject({ code: "invalid_argument", field: "role", expected: { enum: ["owner", "admin", "member"] }, writes: "none" });
     const { details: _details, ...told } = error ?? {};
-    expect(viaSidebar).toEqual({ ok: false, refusal: { ...told, next: [], retry: { tool: "server_upgrade_policy_set", input: { channel: "alpha" } } } });
+    expect(viaSidebar).toEqual({ ok: false, refusal: { ...told, next: [], retry: { tool: "org_member_role", input: { member: "Bob", role: "boss" } } } });
     expect(yield* rows).toEqual(before);
   }));
 
@@ -291,18 +285,18 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
   Effect.gen(function* () {
     const { route, sidebar } = yield* parity();
     const secret = "ghp_s3cr3tTokenThatMustNotEcho";
-    const viaRoute = (yield* route("org_member_rm", { member: "Ada", [secret]: true })).body;
+    const viaRoute = (yield* route("org_member_role", { member: "Ada", role: "admin", [secret]: true })).body;
     const unknown = asRecord(asRecord(viaRoute)?.["error"]);
-    expect(unknown).toMatchObject({ code: "invalid_argument", message: "This command takes only member.", expected: { properties: { member: {} }, additionalProperties: false }, writes: "none" });
+    expect(unknown).toMatchObject({ code: "invalid_argument", message: "This command takes only member, role.", expected: { properties: { member: {}, role: {} }, additionalProperties: false }, writes: "none" });
     expect(unknown).not.toHaveProperty("field");
     expect(JSON.stringify(viaRoute)).not.toContain(secret);
-    const viaSidebar = yield* sidebar("org_member_rm", { member: "Ada", [secret]: true });
-    expect(viaSidebar).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none", retry: { tool: "org_member_rm", input: { member: "Ada" } } } });
+    const viaSidebar = yield* sidebar("org_member_role", { member: "Ada", role: "admin", [secret]: true });
+    expect(viaSidebar).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none", retry: { tool: "org_member_role", input: { member: "Ada", role: "admin" } } } });
     expect(JSON.stringify(viaSidebar)).not.toContain(secret);
     expect(yield* sidebar("uptime", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime" } } });
   }));
 
-it.live("an agent's role change is refused, and changes nothing", () =>
+it.live("an agent's role change waits for a person, and changes nothing until one approves", () =>
   Effect.gen(function* () {
     const { provided, team, userId } = yield* parity();
     const bob = yield* provided(Effect.gen(function* () {
@@ -317,7 +311,7 @@ it.live("an agent's role change is refused, and changes nothing", () =>
     const input = { member: "bob@example.test", role: "member" };
 
     const asked = yield* provided(runAsAgent(agent, { tool: "org_member_role", input, key: "demote-ask", page: { at: "organization" } }));
-    expect(asked).toMatchObject({ outcome: { ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } } });
+    expect(asked).toMatchObject({ outcome: { ok: true, value: { status: "presented" } } });
     expect(yield* roleOf).toBe("owner");
   }));
 
@@ -375,6 +369,29 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
     expect(yield* rows).toEqual(before);
     expect(yield* route("uptime", { check: true })).toMatchObject({ body: { error: { code: "invalid_argument" } } });
   }), 15_000);
+
+it.live("says why the Cluster Domain needs attention through ployz and the sidebar alike, worded as the dashboard words it", () =>
+  Effect.gen(function* () {
+    const { route, sidebar, provided } = yield* parity();
+    const shown = yield* route("cluster_domain", {});
+    expect(shown.status).toBe(200);
+    expect(asRecord(shown.body)?.["output"]).toMatchObject({
+      domain: "shop.ployz.app",
+      state: "needs_attention",
+      hint: "Traffic can’t reach 203.0.113.1. Open port 80 in the Server’s firewall (for example ufw allow 80/tcp).",
+      checking: false,
+    });
+    expect(yield* sidebar("cluster_domain", {})).toEqual({ ok: true, value: asRecord(shown.body)?.["output"] });
+
+    yield* provided(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      yield* drizzle.execute(sql`insert into organization_cloudflare_ingress (organization_id, zone, tunnel_id, tunnel_name, state)
+        values (${ORGANIZATION}, 'example.com', 'tunnel-1', 'shop', 'active')`);
+    }));
+    const tunneled = { domain: null, state: null, hint: "Web traffic goes through Cloudflare, so generated addresses live under example.com instead.", checked_at: null, checking: false };
+    expect(asRecord((yield* route("cluster_domain", { check: true })).body)?.["output"]).toEqual(tunneled);
+    expect(yield* sidebar("cluster_domain", {})).toEqual({ ok: true, value: tunneled });
+  }));
 
 it.live("refuses every kind of uptime read and check to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
   Effect.gen(function* () {

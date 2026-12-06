@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "3d25716ca9ae",
+  "revision": "72c171053c15",
   "permissions": [
     "org:read",
     "org:settings",
@@ -57,7 +57,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -106,7 +106,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -198,6 +198,88 @@
         "additionalProperties": false
       },
       "render": "message"
+    },
+    {
+      "name": "cluster_domain",
+      "path": [
+        "cluster",
+        "domain"
+      ],
+      "about": "Show the Cluster Domain generated addresses live under, whether it is ready, and why not: no Server takes web traffic, no public IP, port 80 closed or taken, or Ingress not running. With check true, runs the check again first, as the dashboard's Check again does, and waits up to about ten seconds; if checking is still true, the check hasn't landed yet. Changes no setting",
+      "title": "Show the Cluster Domain's health",
+      "examples": [
+        "ployz cluster domain",
+        "ployz cluster domain --check true"
+      ],
+      "requires": "org:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": true,
+      "agents": true,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "boolean",
+            "description": "true runs the check again first, as the dashboard's Check again does"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "setting_up",
+                  "needs_attention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domain",
+          "state",
+          "hint",
+          "checked_at",
+          "checking"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
     },
     {
       "name": "web_traffic_use",
@@ -335,7 +417,7 @@
       "render": "message"
     },
     {
-      "name": "org_member_ls",
+      "name": "org_members",
       "path": [
         "org",
         "member",
@@ -557,17 +639,18 @@
       "render": "message"
     },
     {
-      "name": "org_member_rm",
+      "name": "org_member_remove",
       "path": [
         "org",
         "member",
         "rm"
       ],
-      "about": "Remove a member from the Organization. This permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers.",
-      "title": "Remove a member",
+      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+      "title": "Remove a member or invite",
       "examples": [
         "ployz org member rm bob@example.com",
-        "ployz org member rm Bob"
+        "ployz org member rm Bob",
+        "ployz org member rm --invite bob@example.com"
       ],
       "requires": "members:manage",
       "kind": "write",
@@ -586,24 +669,50 @@
             "type": "string",
             "minLength": 1,
             "description": "The member's email, e.g. bob@example.com, or their name if no other member shares it"
+          },
+          "invite": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A pending invite to revoke instead, by its ID from the list of invites or by the email it names, e.g. bob@example.com. Give this or member, not both"
           }
         },
-        "required": [
-          "member"
-        ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": []
       },
       "output": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "email"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "email"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "email"
-        ],
-        "additionalProperties": false
+        ]
       },
       "render": "message"
     },
@@ -625,7 +734,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -672,63 +781,6 @@
         }
       },
       "render": "table"
-    },
-    {
-      "name": "org_invite_revoke",
-      "path": [
-        "org",
-        "invite",
-        "revoke"
-      ],
-      "about": "Revoke a pending invite so its link stops working at once. This can't be undone, but inviting again makes a new link.",
-      "title": "Revoke an invite",
-      "examples": [
-        "ployz org invite revoke bob@example.com"
-      ],
-      "requires": "members:manage",
-      "kind": "write",
-      "gate": "ask",
-      "removes": true,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "positional": [
-        "invite"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "invite": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The pending invite, by its ID from the list of invites or by the email it names, e.g. bob@example.com"
-          }
-        },
-        "required": [
-          "invite"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "email"
-        ],
-        "additionalProperties": false
-      },
-      "render": "message"
     },
     {
       "name": "uptime",
