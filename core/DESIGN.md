@@ -4,7 +4,6 @@ Ployz deploys containers across a Cluster of user-owned Docker Machines joined
 by a flat WireGuard mesh. There is no control plane. Every Machine is an equal
 Entry Machine, state replicates as CRDTs, and the CLI and the dashboard are
 equal surfaces over one Config Store that Cloud hosts per Organization.
-Capitalized terms mean what [CONTEXT.md](CONTEXT.md) says.
 
 ## How to use this document
 
