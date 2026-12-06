@@ -10,6 +10,7 @@ import { rememberSelectedOrganization, useOrganizationName } from "#/modules/org
 import { RuntimeProvider } from "#/providers/runtime-provider";
 import { useRunHeldCloudflareOnFounding } from "#/modules/ingress/cloudflare-setup";
 import { setPostHogOrganization } from "#/modules/analytics/posthog";
+import { usePasskeyCopySetup } from "#/modules/sealing/use-passkey-copy";
 
 /** `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put. */
 const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String) });
@@ -57,6 +58,7 @@ function OrganizationLayout() {
   const { access } = Route.useLoaderData();
   const organizationName = useOrganizationName(organizationSlug);
   const navigate = useNavigate();
+  usePasskeyCopySetup(organizationSlug, access === "member");
   const bare = useMatches({ select: (matches) => matches.some((match) => match.staticData.bare === true) });
   const scope: DashboardScope = projectSlug && environmentSlug
     ? { kind: "environment", organizationSlug, projectSlug, environmentSlug }

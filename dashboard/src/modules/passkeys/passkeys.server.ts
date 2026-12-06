@@ -14,9 +14,10 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
-import { passkey } from "#/modules/passkeys/tables";
+import { organizationPasskeyCopy, passkey } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
+import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
@@ -68,6 +69,15 @@ export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) 
     code: passkey.code, credentialId: passkey.credentialId, algorithm: passkey.algorithm,
     publicKey: passkey.publicKey, account: passkey.account, createdAt: passkey.createdAt,
   }).from(passkey).where(eq(passkey.userId, userId)).orderBy(desc(passkey.createdAt));
+});
+
+export const copiedPasskeyCodes = Effect.fn("Passkeys.copied")(function* (organizationId: string, userId: string, sealingPublicKey: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
+    eq(organizationPasskeyCopy.sealingPublicKey, sealingPublicKey),
+  ));
+  return new Set(rows.map(({ code }) => code));
 });
 
 /**
@@ -156,6 +166,8 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const answering = servers.flatMap(({ keys }) => keys === null ? [] : [keys.devices.map(deviceCode)]);
   const devices = (answering[0] ?? []).filter((device) => answering.every((held) => held.includes(device)));
   const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const sealingKey = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
+  const copied = sealingKey === undefined ? new Set<string>() : yield* copiedPasskeyCodes(organizationId, actor.userId, sealingKey);
   return {
     observed: servers.some((server) => server.passkeys !== null),
     approveFrom: yield* approvingDevice(actor.userId, devices),
@@ -164,6 +176,7 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
       checkCode: passkeyCheckCode(filedPasskey(row, rp).public_key),
       account: row.account,
       createdAt: row.createdAt.toISOString(),
+      recovery: copied.has(row.code),
       servers: servers.map(({ server, passkeys }): ServerTrust =>
         ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
     })),

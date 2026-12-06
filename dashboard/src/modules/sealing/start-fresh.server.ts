@@ -11,7 +11,7 @@ import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { backfillClusterSealingKey, handleSealingBackfillReport } from "#/modules/sealing/sealing-backfill.server";
-import { forgetClusterSealingKey, forgetOrganizationSealingKey, readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
+import { forgetClusterSealingKey, forgetOrganizationSealingKey, forgetPasskeyCopies, readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
 import { Conflict, Unavailable, Validation } from "#/server/public-error";
 
@@ -86,6 +86,7 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
   const current = yield* database.transaction(Effect.gen(function* () {
     if ((yield* lockWitnessedPairing(organizationId, pairing.generation)).kind !== "witnessed") return false;
     yield* forgetOrganizationSealingKey(organizationId, replaces);
+    yield* forgetPasskeyCopies(organizationId);
     yield* forgetClusterSealingKey(organizationId, pairing.generation, replaces);
     yield* handleSealingBackfillReport(organizationId, target, report);
     return true;
@@ -97,9 +98,8 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
   return { publicKey: report.public_key };
 });
 
-export const readRecoveryBackupState = Effect.fn("StartFresh.readBackup")(function* (actor: Actor, organizationSlug: string) {
+export const readRecoveryAwaited = Effect.fn("StartFresh.readAwaited")(function* (actor: Actor, organizationSlug: string) {
   const { organization } = yield* requireAccess(actor, organizationSlug, "servers:operate");
-  const stored = yield* readOrganizationSealingKey(organization.id);
   const awaits = yield* readAwaitedKey(organization.id).pipe(Effect.orElseSucceed(() => null));
-  return { backup: stored?.recoveryBlob != null, awaits: awaits !== null };
+  return { awaits: awaits !== null };
 });

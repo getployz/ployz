@@ -31,8 +31,16 @@ owner or admin can rotate the code.
 Rotate the code too if you lose it or think someone else has seen it. You need a running
 server to do that.
 
-While your organization has no code, the **Servers** page shows owners and admins **No recovery
-code yet** with this command, filled in with one of your servers.
+## Recover with a passkey
+
+Your passkeys can hold the key too. Once a server holds it, the dashboard asks each of your
+trusted passkeys, with two passkey prompts each, to keep a copy of it. A passkey whose
+authenticator doesn't support it is skipped. **Account → Passkeys** tags each passkey that holds
+a copy with **Recovery**. [Start fresh](#start-fresh) removes every copy.
+
+When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
+shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
+passkey prompt. The server takes the key back, as with `ployz recover`.
 
 ## When a server shows Needs recovery
 
@@ -97,8 +105,8 @@ deploy that needs one fails with "does not open with this Cluster's Sealing Key"
 
 After that:
 
-- The **Servers** page shows **No recovery code yet**. Run the command it shows to get a new
-  code.
+- Run `ployz recovery rotate` to get a new code. Your passkeys are asked for copies of the new
+  key.
 - The CLI still has the old key pinned, so it refuses to seal. Pin the new key with
   `ployz device pin --connect ssh://root@203.0.113.10`.
 

@@ -22,7 +22,14 @@ import { PostHog } from "#/modules/analytics/posthog.server";
 import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
-import { forgetOrganizationSealingKey, lockOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import {
+  forgetOrganizationSealingKey,
+  forgetPasskeyCopies,
+  hasPasskeyCopy,
+  lockOrganizationSealingKey,
+  recordFirstRecoveryBackup,
+  recordReportedSealingPublicKey,
+} from "#/modules/sealing/sealing-key.server";
 import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
@@ -471,6 +478,7 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
   );
   if (sealed === null || sealed.length > 0) return false;
   yield* forgetOrganizationSealingKey(organizationId, publicKey);
+  yield* forgetPasskeyCopies(organizationId);
   yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
     .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
   return true;
@@ -478,7 +486,10 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
 
 const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
-  if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
+  if (organizationKey === undefined) return { kind: "back_up" as const };
+  if (organizationKey.recoveryBlob === null && !(yield* hasPasskeyCopy(organizationId, organizationKey.publicKey))) {
+    return { kind: "back_up" as const };
+  }
   if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
   return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });

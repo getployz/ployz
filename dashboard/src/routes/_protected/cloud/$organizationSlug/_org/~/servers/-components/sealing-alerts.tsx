@@ -20,12 +20,15 @@ import { Field, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
-import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { Server } from "#/modules/machines/use-servers";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readStartFreshFn, startFreshFn } from "#/modules/sealing/start-fresh.functions";
-import { recoveryBackupQueryOptions } from "#/modules/sealing/start-fresh.queries";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { CopyUnopenable } from "#/modules/sealing/passkey-copy-crypto";
+import { passkeyRecoveryQueryOptions, type PasskeyRecovery } from "#/modules/sealing/passkey-copy.queries";
+import { recoveryAwaitedQueryOptions } from "#/modules/sealing/start-fresh.queries";
+import { recoverWithPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
 
 type SealedValue = { readonly project: string; readonly environment: string; readonly service: string; readonly key: string };
 
@@ -35,15 +38,13 @@ export function SealingAlerts({ organizationSlug, servers }: { organizationSlug:
   if (!allowed) return null;
   const dialog = starting ? <StartFreshDialog organizationSlug={organizationSlug} onClose={() => setStarting(false)} /> : null;
   if (awaitedSealingKey(servers.map(({ machine }) => machine.sealing)) !== null) {
-    return <><LockedAlert onStart={() => setStarting(true)} />{dialog}</>;
+    return <><LockedAlert organizationSlug={organizationSlug} onStart={() => setStarting(true)} />{dialog}</>;
   }
-  const holders = servers.filter(({ machine }) => machine.sealing?.kind === "held");
-  const ip = holders.find(({ machine }) => machine.publicIp !== null)?.machine.publicIp;
-  const address = ip === undefined || ip === null ? "SERVER_IP" : ip.includes(":") ? `[${ip}]` : ip;
-  return <>{holders.length > 0 ? <NoRecoveryCode organizationSlug={organizationSlug} address={address} onStart={() => setStarting(true)} /> : null}{dialog}</>;
+  const held = servers.some(({ machine }) => machine.sealing?.kind === "held");
+  return <>{held ? <ReplacedKeyAwaited organizationSlug={organizationSlug} onStart={() => setStarting(true)} /> : null}{dialog}</>;
 }
 
-function LockedAlert({ onStart }: { onStart: () => void }) {
+function LockedAlert({ organizationSlug, onStart }: { organizationSlug: string; onStart: () => void }) {
   return (
     <Alert>
       <KeyRoundIcon />
@@ -51,26 +52,44 @@ function LockedAlert({ onStart }: { onStart: () => void }) {
       <AlertDescription>
         Run <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.
       </AlertDescription>
-      <AlertAction>
+      <AlertAction className="flex gap-2">
         <Button variant="outline" size="sm" onClick={onStart}>Start fresh</Button>
+        <RecoverButton organizationSlug={organizationSlug} />
       </AlertAction>
     </Alert>
   );
 }
 
-function NoRecoveryCode({ organizationSlug, address, onStart }: { organizationSlug: string; address: string; onStart: () => void }) {
-  const backup = useQuery(recoveryBackupQueryOptions(organizationSlug));
-  if (backup.data?.awaits === true) return <LockedAlert onStart={onStart} />;
-  if (backup.data?.backup !== false) return null;
+function RecoverButton({ organizationSlug }: { organizationSlug: string }) {
+  const queryClient = useQueryClient();
+  const recovery = useQuery(passkeyRecoveryQueryOptions(organizationSlug)).data;
+  const [pending, setPending] = useState(false);
+  if (recovery == null) return null;
+  async function recover(available: PasskeyRecovery) {
+    setPending(true);
+    try {
+      await recoverWithPasskeyCopy(organizationSlug, available);
+      void queryClient.invalidateQueries({ queryKey: ["sealing", organizationSlug] });
+      toast.success("Recovered.");
+    } catch (error) {
+      toast.error(error instanceof PasskeyDeclined || error instanceof CopyUnopenable ? error.message
+        : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
+        : toErrorMessage(error, "Couldn't recover. Try again."));
+    } finally {
+      setPending(false);
+    }
+  }
   return (
-    <Alert>
-      <KeyRoundIcon />
-      <AlertTitle>No recovery code yet</AlertTitle>
-      <AlertDescription className="mt-1.5">
-        <CopyBlock value={`ployz recovery rotate --connect ssh://root@${address}`} />
-      </AlertDescription>
-    </Alert>
+    <Button size="sm" disabled={pending} onClick={() => void recover(recovery)}>
+      {pending ? <Spinner data-icon="inline-start" /> : null}
+      Recover
+    </Button>
   );
+}
+
+function ReplacedKeyAwaited({ organizationSlug, onStart }: { organizationSlug: string; onStart: () => void }) {
+  const awaited = useQuery(recoveryAwaitedQueryOptions(organizationSlug));
+  return awaited.data?.awaits === true ? <LockedAlert organizationSlug={organizationSlug} onStart={onStart} /> : null;
 }
 
 type Check =
