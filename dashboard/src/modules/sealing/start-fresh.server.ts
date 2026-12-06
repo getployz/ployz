@@ -23,11 +23,10 @@ const readAwaitedKey = Effect.fn("StartFresh.awaitedKey")(function* (organizatio
   );
   if (rows === null) return null;
   const sealings = rows.machines.map(({ machine }) => machine.runtime.sealing);
-  return awaitedSealingKey(sealings) ?? (yield* unfinishedReplacement(organizationId, sealings));
+  return awaitedSealingKey(sealings) ?? (yield* replacedKeyStillRecorded(organizationId, sealings));
 });
 
-/** The key Cloud still records after the Servers took another one, as when a Start fresh lost its answer. */
-const unfinishedReplacement = Effect.fn("StartFresh.unfinished")(function* (
+const replacedKeyStillRecorded = Effect.fn("StartFresh.replacedKeyStillRecorded")(function* (
   organizationId: string, sealings: readonly ({ readonly kind: string; readonly public_key?: string } | null | undefined)[],
 ) {
   const held = new Set(sealings.flatMap((sealing) => sealing?.kind === "held" && sealing.public_key !== undefined ? [sealing.public_key] : []));

@@ -638,9 +638,9 @@ impl ConfigStore {
             .await
     }
 
-    /// Every Sealed variable in the Working State, Saved head or Applied State of the Organization's Environments
-    /// (`SealedVariable`), ordered by Project, Environment, Service and key. Empty when
-    /// it holds no Sealed value.
+    /// Every Sealed variable in the Working State, Saved head or Applied State of the
+    /// Organization's Environments (`SealedVariable`), ordered by Project, Environment,
+    /// Service and key. Empty when it holds no Sealed value.
     ///
     /// # Errors
     /// Returns a storage error.
