@@ -22,7 +22,8 @@ import { PostHog } from "#/modules/analytics/posthog.server";
 import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
-import { readOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { forgetOrganizationSealingKey, lockOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
@@ -462,12 +463,26 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
-  const organizationKey = yield* readOrganizationSealingKey(organizationId);
-  // Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key.
-  return organizationKey?.recoveryBlob == null
-    ? { kind: "back_up" as const }
-    : { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
+const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupThatSealsNothing")(function* (
+  organizationId: string, publicKey: string,
+) {
+  const sealed = yield* readSealedValues(organizationId).pipe(
+    Effect.tapError((cause) => Effect.logWarning("Cloud couldn't list the Organization's Sealed values, so it keeps its Sealing Key.")
+      .pipe(Effect.annotateLogs({ organizationId, cause }))),
+    Effect.orElseSucceed(() => null),
+  );
+  if (sealed === null || sealed.length > 0) return false;
+  yield* forgetOrganizationSealingKey(organizationId, publicKey);
+  yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
+    .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
+  return true;
+});
+
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
+  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
+  if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
+  if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
+  return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });
 
 const enrolledInPairing = Effect.fn("MachineEnrollment.enrolledInPairing")(function* (
@@ -516,7 +531,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: false,
             pairing: { secret },
-            recovery: yield* foundingRecovery(input.organizationId),
+            recovery: yield* foundingRecovery(input.organizationId, "new"),
           };
         }
 
@@ -542,7 +557,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: true,
             pairing,
-            recovery: yield* foundingRecovery(input.organizationId),
+            recovery: yield* foundingRecovery(input.organizationId, "resumed"),
           };
         }
         if (current.founderMachineId) {

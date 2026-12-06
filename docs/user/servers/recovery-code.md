@@ -31,6 +31,9 @@ owner or admin can rotate the code.
 Rotate the code too if you lose it or think someone else has seen it. You need a running
 server to do that.
 
+While your organization has no code, the **Servers** page shows owners and admins **No recovery
+code yet** with this command, filled in with one of your servers.
+
 ## When sealed values are locked
 
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
@@ -38,7 +41,7 @@ the new server doesn't have the key yet. Adding it says "This Server needs acces
 Sealing Key; ployz recover restores it.", the server's page says **Sealed values are locked**,
 a deploy that needs a sealed value fails with "this Machine holds no Sealing Key", and
 `ployz set --secret` says "Your server needs the Sealing Key back before it can take sealed
-values."
+values." Owners and admins also see **Sealed values are locked** on the **Servers** page.
 
 1. On that server, run `sudo ployz recover`, or from your computer
    `ployz recover --connect ssh://root@203.0.113.10`.
@@ -73,7 +76,36 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
 ## If you have no recovery code
 
 If you lose every server and have no code, no one can open the values you sealed for them,
-Ployz included.
+Ployz included. You can start fresh with a new key instead, and set those values again.
+
+If your organization has no sealed values when you add a server after forgetting the others,
+Ployz doesn't ask for the code. The new server makes a new key, as when your organization never
+had a code, and `ployz server add` prints a new recovery code.
+
+### Start fresh
+
+On the **Servers** page, **Sealed values are locked** has a **Start fresh** button. Only an owner
+or admin can use it.
+
+1. Click **Start fresh**. Ployz lists every sealed value as project / environment / service and
+   variable name. These are the values to set again.
+2. Type your organization's name and click **Start fresh**.
+
+Your servers make a new key, and Ployz forgets the old key and its backup, so your old code stops
+working. The list stays open: set each value again with its value, then deploy. Until you do, a
+deploy that needs one fails with "does not open with this Cluster's Sealing Key".
+
+After that:
+
+- The **Servers** page shows **No recovery code yet**. Run the command it shows to get a new
+  code.
+- The CLI still has the old key pinned, so it refuses to seal. Pin the new key with
+  `ployz device pin --connect ssh://root@203.0.113.10`.
+
+Start fresh refuses unless your servers are waiting for recovery. If it fails partway, click it
+again.
+
+### Other cases
 
 - **Your organization never had a code.** The next first server makes a new key, and gives you
   a new code as above. Values sealed with the old key fail to deploy, and the error names the variable
@@ -86,10 +118,9 @@ Ployz included.
   [forget your servers](manage-servers.md#forget-servers-you-deleted) once more and add one
   again. It starts with a new key and a new code, as above. To add the same server again, first
   start Ployz on it with `sudo systemctl start ployz.socket ployz`, then add `--reset`, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
-- **You had a code but lost it.** There is no way to reset it, and the values you sealed are
-  gone for good. A new server's sealed values stay locked without that code, and forgetting
-  it again doesn't help. On ployz.dev, contact Ployz support for help getting going again, and
-  plan to set every sealed value again. Rotate the code while you still have a server, so this
-  never happens.
+- **You had a code but lost it.** The values you sealed are gone for good. A new server's sealed
+  values stay locked without that code, and forgetting it again doesn't help.
+  [Start fresh](#start-fresh) and set every sealed value again. Rotate the code while you still
+  have a server, so this never happens.
 
 Next: [seal a secret](../services/variables.md#seal-a-secret).

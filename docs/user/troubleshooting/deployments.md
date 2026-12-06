@@ -865,5 +865,6 @@ one again.
 - The first message, and the server's page says **Sealed values are locked**. Give it your recovery code with
   `ployz recover`, then deploy again. See
   [When sealed values are locked](../servers/recovery-code.md#when-sealed-values-are-locked).
+  Without the code, [start fresh](../servers/recovery-code.md#start-fresh).
 - The second message names a variable sealed with a key no server has any more. Delete the
   variable and add it again with its value, then deploy again.
