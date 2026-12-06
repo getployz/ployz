@@ -7,6 +7,9 @@ use ts_rs::TS;
 
 use crate::ValueError;
 
+const FIRST_MINOR_LINE: u64 = 4;
+const PRE_MINOR_LINES: &str = "v0";
+
 /// One exact supported Machine release version, `X.Y.Z` or `X.Y.Z-beta.N`, in release order.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
@@ -34,14 +37,11 @@ impl MachineVersion {
             .ok_or_else(|| ValueError::new("Machine version", value, "X.Y.Z or X.Y.Z-beta.N"))
     }
 
-    /// The release line a channel pointer is scoped to: `v1` from 1.0 on, `v0.4` for each 0.x
-    /// minor from 0.4, whose minors break, and `v0` for 0.3 and older, which read it before
-    /// lines split by minor.
     #[must_use]
     pub fn line(&self) -> String {
         match (self.0.major, self.0.minor) {
-            (0, minor) if minor >= 4 => format!("v0.{minor}"),
-            (0, _) => "v0".to_owned(),
+            (0, minor) if minor >= FIRST_MINOR_LINE => format!("v0.{minor}"),
+            (0, _) => PRE_MINOR_LINES.to_owned(),
             (major, _) => format!("v{major}"),
         }
     }

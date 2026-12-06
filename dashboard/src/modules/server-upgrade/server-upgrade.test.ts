@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   compareVersions,
-  newMajorLine,
+  newerReleaseLine,
   releaseFromPointer,
   releaseLine,
   serverUpgradeLine,
@@ -198,17 +198,17 @@ describe("serversUpgradeLine", () => {
   });
 });
 
-describe("newMajorLine", () => {
+describe("newerReleaseLine", () => {
   it("names the unscoped stable release only when its major line is newer than the Servers'", () => {
-    expect(newMajorLine("v0", "1.0.0")).toEqual({ release: "1.0.0", name: "1.0", running: "0.x" });
-    expect(newMajorLine("v1", "3.2.0")).toEqual({ release: "3.2.0", name: "3.2", running: "1.x" });
-    expect(newMajorLine("v0", "0.3.0")).toBeNull();
-    expect(newMajorLine("v0.4", "0.4.2")).toBeNull();
-    expect(newMajorLine("v0.4", "0.5.0")).toEqual({ release: "0.5.0", name: "0.5", running: "0.4.x" });
-    expect(newMajorLine("v0.4", "0.3.19")).toBeNull();
-    expect(newMajorLine("v1", "0.9.0")).toBeNull();
-    expect(newMajorLine(null, "1.0.0")).toBeNull();
-    expect(newMajorLine("v0", null)).toBeNull();
+    expect(newerReleaseLine("v0", "1.0.0")).toEqual({ release: "1.0.0", name: "1.0", running: "0.x" });
+    expect(newerReleaseLine("v1", "3.2.0")).toEqual({ release: "3.2.0", name: "3.2", running: "1.x" });
+    expect(newerReleaseLine("v0", "0.3.0")).toBeNull();
+    expect(newerReleaseLine("v0.4", "0.4.2")).toBeNull();
+    expect(newerReleaseLine("v0.4", "0.5.0")).toEqual({ release: "0.5.0", name: "0.5", running: "0.4.x" });
+    expect(newerReleaseLine("v0.4", "0.3.19")).toBeNull();
+    expect(newerReleaseLine("v1", "0.9.0")).toBeNull();
+    expect(newerReleaseLine(null, "1.0.0")).toBeNull();
+    expect(newerReleaseLine("v0", null)).toBeNull();
   });
 });
 

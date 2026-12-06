@@ -116,7 +116,6 @@ grep -Fq 'release asset set differs' "$TMP/error"
     PLOYZ_SH_SITE_DIR="$TMP/site" PLOYZ_SH_CHANNELS_DIR="$channels" \
         bash "$ROOT/scripts/stage-ployz-sh-site.sh" > /dev/null
     expect "$TMP/site" v0/stable v0.2.10 v1/beta v1.0.0 stable v1.0.0
-    # From 0.4 each 0.x minor is its own line; v0 stays with 0.3, and the unscoped pointers move.
     channels="$TMP/channels-0x"
     publish v0.3.18
     publish v0.4.0-beta.2

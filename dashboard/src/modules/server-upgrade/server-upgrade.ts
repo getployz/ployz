@@ -56,16 +56,15 @@ export function releaseFromPointer(text: string) {
   return versionParts(version) === null ? null : version;
 }
 
-/**
- * The release line a version belongs to, as the pointer path names it: `v1` from 1.0 on, `v0.4` for each 0.x minor from
- * 0.4, whose minors break, and `v0` for 0.3 and older, which read it before lines split by minor.
- */
+const FIRST_MINOR_LINE = 4;
+const PRE_MINOR_LINES = "v0";
+
 export function releaseLine(version: string) {
   const parts = versionParts(version);
   if (parts === null) return null;
   const [major, minor] = parts;
   if (major !== 0) return `v${major}`;
-  return minor !== undefined && minor >= 4 ? `v0.${minor}` : "v0";
+  return minor !== undefined && minor >= FIRST_MINOR_LINE ? `v0.${minor}` : PRE_MINOR_LINES;
 }
 
 export const ReleaseLine = Schema.String.check(Schema.isPattern(/^v\d{1,4}(?:\.\d{1,4})?$/u));
@@ -80,11 +79,7 @@ export type ChannelPointer = typeof ChannelPointer.Type;
 /** The installer's unscoped pointer: the only place a newer major line shows. */
 export const NEWEST_RELEASE = { channel: "stable", line: null } as const satisfies ChannelPointer;
 
-/**
- * The new-line notice: the release the unscoped `stable` pointer names, when its line is newer than the Servers'
- * `line` (`v0.4`). `name` reads it as its line (`0.5`, `1.0`), `running` the Servers' line (`0.4.x`).
- */
-export function newMajorLine(line: string | null, newest: string | null) {
+export function newerReleaseLine(line: string | null, newest: string | null) {
   const newestLine = newest === null ? null : releaseLine(newest);
   if (line === null || newest === null || newestLine === null || newestLine === line) return null;
   const [major, minor] = versionParts(newest) ?? [];

@@ -24,7 +24,6 @@ use ployz_core::{
     release_channel_url, release_mirrors, verify_release_checksums,
 };
 
-/// Channels are scoped to this daemon's release line, so a breaking release never reaches it.
 fn release_line() -> String {
     MachineVersion::parse(env!("CARGO_PKG_VERSION"))
         .expect("the workspace version is a release version")
@@ -166,7 +165,6 @@ pub(super) async fn resolve_release(
         .unwrap_or(pointer))
 }
 
-/// `X.Y.patch` on this daemon's release line.
 #[cfg(test)]
 pub(super) fn on_this_line(patch: &str) -> String {
     format!(
@@ -689,7 +687,6 @@ mod tests {
             Err(Error::ReleaseSelection(message)) if message.contains("not on release line")
         ));
 
-        // A missing pointer answers with the installer script, which is no release.
         fs::write(line.join("stable"), "#!/bin/sh\nset -eu\n").unwrap();
         assert!(matches!(
             resolve(&MachineRelease::Stable, None).await,
