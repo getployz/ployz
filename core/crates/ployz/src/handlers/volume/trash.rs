@@ -58,7 +58,8 @@ pub(in crate::handlers) fn empty_command(command: Command) -> Command {
             clap::Arg::new("keep-restoring")
                 .long("keep-restoring")
                 .action(ArgAction::SetTrue)
-                .help("Keep entries being restored, even when named"),
+                .help("Keep entries being restored, even when named")
+                .conflicts_with("server"),
         )
         .arg(server_arg())
 }
@@ -387,12 +388,8 @@ fn empty_request(root: &ArgMatches, ids: Vec<TrashId>) -> EmptyTrashRequest {
 /// reaches the Server.
 fn empty_retry(root: &ArgMatches, ids: &[TrashId]) -> Rerun {
     let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
-    let server = leaf_matches(root)
-        .get_one::<String>("server")
-        .map(|name| ["--server", name.as_str()]);
     let args: Vec<&str> = ["volume", "trash", "empty", "--keep-restoring"]
         .into_iter()
-        .chain(server.into_iter().flatten())
         .chain(ids.iter().map(String::as_str))
         .collect();
     Rerun::then(root, &args).sudo_as_invoked()
@@ -403,6 +400,20 @@ pub(in crate::handlers) fn empty(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let named = named(root);
+    if named.is_empty()
+        && let Some(name) = leaf_matches(root).get_one::<String>("server")
+    {
+        let name = shell_words::quote(name);
+        return Err(Error::usage(
+            "Through Ployz Cloud, name the entries to delete. Nothing deleted.",
+        )
+        .hint(Hint::Inspect(format!(
+            "ployz volume trash ls --server {name}"
+        )))
+        .hint(Hint::Next(format!(
+            "ployz volume trash empty --server {name} ID..."
+        ))));
+    }
     let runtime = runtime()?;
     let (server, ids, kept, restoring, shown) = runtime.block_on(async {
         let server = connect(root).await?;
@@ -412,29 +423,32 @@ pub(in crate::handlers) fn empty(
             let (restoring, ids): (Vec<&TrashEntry>, Vec<&TrashEntry>) =
                 trash.entries.iter().partition(|entry| entry.restoring);
             let id = |entry: &&TrashEntry| entry.id;
-            let shown = ids
-                .iter()
-                .map(|entry| format!("  {}  {}  {}", entry.id, entry.name, size(entry.used_bytes)))
-                .collect();
+            let shown = ids.iter().map(|entry| row(entry)).collect();
             (
                 ids.iter().map(id).collect(),
                 trash.unreadable,
                 restoring.iter().map(id).collect(),
                 shown,
             )
-        } else if let Reach::Cloud(cloud) = &server.reach
-            && leaf_matches(root).get_flag("keep-restoring")
-        {
-            let (restoring, ids): (Vec<TrashId>, Vec<TrashId>) = named.iter().partition(|id| {
-                cloud
-                    .trash
-                    .entries
-                    .iter()
-                    .any(|entry| entry.id == **id && entry.restoring)
-            });
-            (ids, Vec::new(), restoring, Vec::new())
         } else {
-            (named.clone(), Vec::new(), Vec::new(), Vec::new())
+            let shown = match &server.reach {
+                Reach::Socket(_) => Vec::new(),
+                Reach::Cloud(cloud) => named
+                    .iter()
+                    .map(|id| {
+                        cloud
+                            .trash
+                            .entries
+                            .iter()
+                            .find(|entry| entry.id == *id)
+                            .map_or_else(
+                                || format!("  {id}  isn't in {}'s Trash", server.name),
+                                row,
+                            )
+                    })
+                    .collect(),
+            };
+            (named.clone(), Vec::new(), Vec::new(), shown)
         };
         Ok::<_, Error>((server, ids, kept, restoring, shown))
     })?;
@@ -469,6 +483,9 @@ pub(in crate::handlers) fn empty(
     }
     if let Reach::Cloud(cloud) = &server.reach {
         cloud.signing("Nothing deleted.")?;
+        if crate::ui::can_prompt() {
+            confirm_all(&server.name, Rerun::again(root), &shown)?;
+        }
     }
     if named.is_empty()
         && let Err(refused) = confirm_all(&server.name, empty_retry(root, &ids), &shown)
@@ -543,6 +560,16 @@ fn unreadable(server: &str, kept: &[UnreadableTrash]) -> Result<(), Error> {
     } else {
         Err(Error::partial())
     }
+}
+
+fn row(entry: &TrashEntry) -> String {
+    let restoring = if entry.restoring { "  restoring" } else { "" };
+    format!(
+        "  {}  {}  {}{restoring}",
+        entry.id,
+        entry.name,
+        size(entry.used_bytes)
+    )
 }
 
 /// Ask before emptying every entry; `--json` and a script get `retry`, which names each one.

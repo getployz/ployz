@@ -866,3 +866,20 @@ fn a_key_from_ployz_key_never_signs_a_trash_approval_with_this_computers_device(
     let bodies = cloud.cloud.lock().unwrap().bodies.clone();
     assert_eq!(bodies.len(), 1, "only the list reached Cloud: {bodies:?}");
 }
+
+#[test]
+fn an_empty_through_cloud_that_names_no_entries_is_refused_before_cloud_is_asked() {
+    let cloud = trash_fixture();
+
+    let output = cloud.ployz(&["volume", "trash", "empty", "--server", "web-1", "--json"]);
+
+    assert_eq!(output.status.code(), Some(2), "{}", text(&output.stdout));
+    assert!(
+        cloud
+            .routes()
+            .iter()
+            .all(|route| !route.starts_with("POST /api/cli/run/")),
+        "{:?}",
+        cloud.routes()
+    );
+}

@@ -175,8 +175,8 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 
 ### VOL-19a A Server's trash through Ployz Cloud
 - **Surface:** CLI
-- **Reach:** signed in, on an approved computer: `ployz volume trash ls --server web-1`, `… restore <ID> --server web-1`, `… empty --server web-1`
-- **Proof:** the same lines and `--json` as on the Server, with no SSH; restore and empty go through under this computer's device approval of those entries on web-1, and the Server refuses one signed by a device it doesn't trust; a computer with no device key is refused before anything is sent; an agent token is refused (`Only a person does this`)
+- **Reach:** signed in, on an approved computer: `ployz volume trash ls --server web-1`, `… restore <ID> --server web-1`, `… empty <ID>… --server web-1`; `… empty --server web-1` with no IDs; `… empty --keep-restoring --server web-1`
+- **Proof:** the same lines and `--json` as on the Server, with no SSH; restore and empty go through under this computer's device approval of those entries on web-1, and the Server refuses one signed by a device it doesn't trust; empty lists the named entries (restoring ones marked) before it asks, and with no IDs or with `--keep-restoring` it is refused before Cloud is asked; a computer with no device key is refused before anything is sent; an agent token is refused (`Only a person does this`)
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server
 - **Compat:** CLI→Cloud: 0.4 only
