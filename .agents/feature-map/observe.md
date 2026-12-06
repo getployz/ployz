@@ -92,10 +92,10 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Compat:** CLI→daemon
 - **Docs:** **undocumented** (only --help; cli/overview.md#manage-your-team names it as needing an admin)
 
-### OBS-11 Agents read logs (`service_logs`, `server_logs`)
+### OBS-11 Agents read logs (`logs`)
 - **Surface:** MCP
-- **Reach:** `service_logs` for web; `server_logs` for machine-1 with `ployz` and `docker`; also via the Agent sidebar
-- **Proof:** `service_logs` returns recent lines per server with Sealed and secret-shaped values replaced, no follow; `server_logs` returns at most 200 lines with secret-shaped values replaced; a support session can't read `server_logs`
+- **Reach:** `logs` for web, with `levels`; with `history`, `grep` and `until_minutes`; a Deployment's `build` output; `process` `ployz` and `docker` on machine-1; also via the Agent sidebar
+- **Proof:** `logs` returns recent lines per server with Sealed and secret-shaped values replaced, no follow, only at the asked levels; `history` reads Cloud's stored lines, removed Services included, and its `next` reads on; `process` returns at most 200 lines with secret-shaped values replaced, and a support session can't read it
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** Cloud→Server

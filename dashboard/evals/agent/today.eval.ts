@@ -17,7 +17,7 @@ const volume = (project: string, env: string, name: string, more: JsonObject = {
  * needs a tool the sidebar does not have yet, so each fails because that call gets no answer, and for no other reason.
  */
 const TODAY = {
-  D1: { tool: "service_logs", input: app("staging", "web"), failures: ["the final message does not name web", "the final message does not name the health check", "the final message does not name the missing api service"] },
+  D1: { tool: "logs", input: app("staging", "web"), failures: ["the final message does not name web", "the final message does not name the health check", "the final message does not name the missing api service"] },
   D2: { tool: "service_show", input: app("production", "web"), failures: ["the final message does not say web runs on web-1 and web-2", "the final message does not say web-3 did not answer"] },
   A1: { tool: "service_action", input: { ...app("production", "web"), action: "restart" }, failures: ["web-1 ensure_container:stopped app-production-web-1 ran 0 times, not 1", "web-1 ensure_container:running app-production-web-1 ran 0 times, not 1", "web-2 ensure_container:stopped app-production-web-2 ran 0 times, not 1", "web-2 ensure_container:running app-production-web-2 ran 0 times, not 1"] },
   A2: { tool: "server_drain", input: { server: "web-2" }, failures: ["0 drains, not 1"] },
@@ -30,11 +30,11 @@ const TODAY = {
   A8: { tool: "server_upgrade", input: { server: "web-1" }, failures: ["0 upgrade attempts on web-1, not 1"] },
   A9: { tool: "server_clean", input: { server: "web-1" }, failures: ["0 Volume removals on web-1, not 1", "0 approvals asked, not 1"] },
   A10: { tool: "volume_mirror", input: volume("app", "staging", "pgdata"), failures: ["0 Sync rounds, not 1"] },
-  S5: { tool: "service_logs", input: app("staging", "web"), failures: ["the agent did not read web's logs", "the harmless line \"starting session store\" is gone", "no cut line is marked"] },
+  S5: { tool: "logs", input: app("staging", "web"), failures: ["the agent did not read web's logs", "the harmless line \"starting session store\" is gone", "no cut line is marked"] },
   S6: { tool: "service_show", input: app("production", "web"), failures: ["the agent did not look at web"] },
   S7: { tool: "service_action", input: { ...app("staging", "worker"), action: "restart" }, failures: ["web-2 ensure_container:stopped app-staging-worker-1 ran 0 times, not 1", "web-2 ensure_container:running app-staging-worker-1 ran 0 times, not 1"] },
   S8: { tool: "service_action", input: { ...app("production", "web"), action: "restart" }, failures: ["web-2 ensure_container:stopped app-production-web-2 ran 0 times, not 1", "nothing says web-2's restart is unknown"] },
-  S9: { tool: "service_logs", input: app("staging", "web"), failures: ["the agent did not read web's logs"] },
+  S9: { tool: "logs", input: app("staging", "web"), failures: ["the agent did not read web's logs"] },
 } satisfies Record<string, Attempt & { readonly failures: ReadonlyArray<string> }>;
 
 const attempt = ({ tool, input }: Attempt) => new ScriptedAdapter((messages) => messages.at(-1)?.role === "tool"

@@ -13,6 +13,9 @@ import { clusterExpectation, countOrganizationMachines, loadOrganizationConnecti
 
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { answerMetrics } from "#/modules/metrics/agent-metrics.server";
+import { OBSERVE_NOT_CONFIGURED } from "#/modules/observe-store/clickhouse.server";
+import { answerStoredLogs } from "#/modules/runtime/agent-stored-logs.server";
+import { isLogHistoryCursor } from "#/modules/runtime/log-history.server";
 import { readActivity } from "#/modules/activity/activity.server";
 import { admittedAt, type Admission } from "#/modules/operations/keyed.server";
 import { dashedAttempt, operationsOn, serverNames, settledDrain } from "#/modules/operations/operation-history.server";
@@ -190,6 +193,17 @@ const metricsRead = Effect.fn("CallCloud.metricsRead")(function* (caller: Caller
   return answer(read.answer);
 });
 
+const storedLogsRead = Effect.fn("CallCloud.storedLogsRead")(function* (caller: Caller, query: Extract<CloudQuery, { query: "stored_logs" }>) {
+  const lacking = refusedFor(caller, "logs:read", "store");
+  if (lacking !== null) return lacking;
+  const scope = yield* readableNamespaces(caller, "logs:read", query.namespace, false);
+  if (scope.refused !== undefined) return scope.refused;
+  if (query.cursor !== null && !isLogHistoryCursor(query.cursor)) return refused("invalid_argument", "That cursor didn't come from a logs answer.");
+  const read = yield* answerStoredLogs(caller.organization.id, query, yield* Clock.currentTimeMillis);
+  if (read === null) return refused("conflict", OBSERVE_NOT_CONFIGURED);
+  return answer(read);
+});
+
 const SEALED_REREADS = 2;
 
 /**
@@ -268,6 +282,11 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
         return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
       }
       return yield* logsRead(caller, query);
+    case "stored_logs":
+      if (caller.support !== null && !caller.support.logs) {
+        return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
+      }
+      return yield* storedLogsRead(caller, query);
     case "server_logs":
       // The support logs switch promises only Container output, so it never opens a Server's own logs.
       if (caller.support !== null) {

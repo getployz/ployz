@@ -348,7 +348,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [ENV-36](environments.md#env-36-check-what-an-environment-still-needs-before-it-can-deploy) Check what an environment still needs before it can deploy
 - [SRV-76](servers.md#srv-76-an-agent-drains-a-server-and-asks-to-remove-or-forget-one) An agent drains a server, and asks to remove or forget one
 - [VOL-37](volumes.md#vol-37-the-agent-removes-every-read-only-copy-at-once) The agent removes every read-only copy at once
-- [OBS-11](observe.md#obs-11-agents-read-logs-service_logs-server_logs) Agents read logs (`service_logs`, `server_logs`)
+- [OBS-11](observe.md#obs-11-agents-read-logs-logs) Agents read logs (`logs`)
 - [OBS-18](observe.md#obs-18-agents-read-metrics-service_metrics-server_metrics) Agents read metrics (`service_metrics`, `server_metrics`)
 
 ## C4

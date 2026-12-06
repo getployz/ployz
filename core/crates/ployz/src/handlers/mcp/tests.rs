@@ -2617,7 +2617,6 @@ mod tool_facts {
     const SERVER: &[&str] = &[
         "server_show",
         "server_add",
-        "server_logs",
         "server_metrics",
         "server_drain",
         "server_set",
@@ -2642,7 +2641,7 @@ mod tool_facts {
         "service_update",
         "service_rename",
         "service_remove",
-        "service_logs",
+        "logs",
         "service_metrics",
         "service_action",
     ];

@@ -27,6 +27,9 @@ export type LogHistoryPage = { readonly rows: ReadonlyArray<LogHistoryRow>; read
 
 /** The place after a page's last line: its timestamp and tie-break hash, both decimal digits. */
 export const logHistoryCursor = Schema.String.check(Schema.isPattern(/^[0-9]{1,19}\.[0-9]{1,20}$/));
+export const isLogHistoryCursor = Schema.is(logHistoryCursor);
+export const cursorBefore = (nanos: bigint) => `${nanos}.0`;
+export const cursorOf = (row: LogHistoryRow) => `${row.timestamp}.${row.hash}`;
 
 const WINDOWS_SECONDS = [3_600, 86_400, 7 * 86_400, 30 * 86_400] as const;
 const NANOS = 1_000_000_000n;
@@ -127,7 +130,7 @@ export const readLogHistory = Effect.fn("Runtime.readLogHistory")(function* (
       stream: row.stream === "stderr" ? "stderr" : "stdout", message: row.body, hash: row.hash,
     }));
     const oldest = page.at(-1);
-    return { rows: page, cursor: oldest === undefined || page.length < options.limit ? null : `${oldest.timestamp}.${oldest.hash}` } satisfies LogHistoryPage;
+    return { rows: page, cursor: oldest === undefined || page.length < options.limit ? null : cursorOf(oldest) } satisfies LogHistoryPage;
   }
   return { rows: [], cursor: null } satisfies LogHistoryPage;
 });
