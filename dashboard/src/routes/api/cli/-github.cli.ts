@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { disconnectGithub } from "#/modules/config-store/store-github-repositories.server";
+import { disconnectGithub, githubBuilds } from "#/modules/config-store/store-github-repositories.server";
 import { githubBranches, githubCommit, githubCommits, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import type { CliRoutes } from "#/modules/commands/cli-call.server";
@@ -18,6 +18,7 @@ export const githubCliRoutes = {
       const repository = query.get("repository");
       const path = query.get("path");
       const optional = (key: string) => query.get(key) ?? undefined;
+      if (id === "builds") return yield* githubBuilds(caller);
       if (repository === null) return yield* new NotFound({ message: "Not found." });
       const github = yield* GithubRepositories;
       const read = Effect.gen(function* () {

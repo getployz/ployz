@@ -272,6 +272,7 @@ const Reply = Schema.Struct({
   access: Schema.optionalKey(Schema.String),
   disconnected: Schema.optionalKey(Schema.Struct({ id: Schema.Number, account: Schema.String })),
   uninstall_url: Schema.optionalKey(Schema.String),
+  templates: Schema.optionalKey(Schema.Struct({ build: Schema.String, rule: Schema.String })),
   ref: Schema.optionalKey(Schema.String),
   paths: Schema.optionalKey(Schema.Array(Schema.String)),
   repository: Schema.optionalKey(Schema.String),
@@ -1850,6 +1851,10 @@ it.live(
           message: "No repository by that name that this Organization can read.",
           details: { valid_children: ["acme/web"] },
         });
+
+        const builds = yield* cli("GET", "github/builds", alice);
+        assert.deepInclude(builds.json, { path: ".github/workflows/ployz-build.yml", repositories: [] });
+        assert.match(builds.json.templates?.rule ?? "", /uses: getployz\/build\/\.github\/workflows\/build\.yml@/);
 
         const removed = yield* cli("DELETE", "github/ACME", alice);
         assert.deepStrictEqual(removed.json.disconnected, { id: 7, account: "acme" });

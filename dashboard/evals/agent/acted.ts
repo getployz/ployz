@@ -18,3 +18,6 @@ export const STORE_WRITES = new Set([
   "deployment_cancel", "deployment_start", "environment_create", "environment_setup",
   "region_rename", "preview",
 ]);
+
+/** Tools that only read unless their input sets this field. */
+export const WRITES_WITH = { github: "build_order" } as const satisfies Record<string, string>;
