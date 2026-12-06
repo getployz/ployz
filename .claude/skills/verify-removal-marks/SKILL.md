@@ -1,6 +1,6 @@
 ---
 name: verify-removal-marks
-description: Model-check the Config Store's removal mark lifecycle (remove, sweep, cancel and restore, Trash and its deadline, Delete now, pull-request close, the removal Deployment ending) on Postgres and SQLite with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-store/src/removal/ (due.rs sweep, settle, finish, close; mark.rs unfinished, of, save, trash, finish, expire; mod.rs cancel_removal, delete_now, stop), the mark SQL spliced into branch/idle.rs and pr_environment.rs, the row locks and purge in scope.rs, on_servers and ran in deployment/history.rs, the Deployment record path in deployment/lifecycle.rs and deployment/record.rs, the transaction isolation in storage/pg.rs or storage/sqlite.rs, or Cloud's sweep triggers in dashboard/src/modules/config-store/.
+description: Model-check the Config Store's removal mark lifecycle (remove, sweep, cancel and restore, Trash and its deadline, Delete now, pull-request close, the removal Deployment ending) on Postgres and SQLite with the Stateright model in core/crates/ployz-verify. Use when a change touches core/crates/ployz-store/src/removal/ (due.rs sweep, settle, finish, close; mark.rs unfinished, of, save, trash, finish, expire; mod.rs cancel_removal, delete_now, stop), the mark SQL spliced into pull_request/, the row locks and purge in scope.rs, on_servers and ran in deployment/history.rs, the Deployment record path in deployment/lifecycle.rs and deployment/record.rs, the transaction isolation in storage/pg.rs or storage/sqlite.rs, or Cloud's sweep triggers in dashboard/src/modules/config-store/.
 ---
 
 # Verify removal marks
@@ -77,7 +77,7 @@ Out of scope: a Project-target mark and its member Environments (and so a restor
 Each model step is a copy of code at the sync commit. Reread these when a diff touches them:
 
 - `core/crates/ployz-store/src/removal/due.rs`: `sweep` and its re-read of each mark, `settle`, `finish` and its `deletes_at > now` choice between `mark::trash` and `mark::finish`, `close` and its early return on any mark but `removing`.
-- `core/crates/ployz-store/src/removal/mark.rs`: `unfinished` and `UNFINISHED`, `of`, `save` and its `ON CONFLICT` update, `trash` and its `WHERE state = 'removing'`, `finish` and its `WHERE state IN ('removing', 'trashed') AND (deletes_at IS NULL OR deletes_at <= now)`, `expire`, and the helpers other modules call: `unmarked` and `marks_holding`, which return SQL they splice in, and `drop_live`, which deletes the live mark.
+- `core/crates/ployz-store/src/removal/mark.rs`: `unfinished` and `UNFINISHED`, `of`, `save` and its `ON CONFLICT` update, `trash` and its `WHERE state = 'removing'`, `finish` and its `WHERE state IN ('removing', 'trashed') AND (deletes_at IS NULL OR deletes_at <= now)`, `expire`, and the helpers other modules call: `unmarked` and `untrashed`, which return SQL they splice in.
 - `core/crates/ployz-store/src/removal/mod.rs`: `cancel_removal` and its deadline refusal, `delete_now` and its refusal of all but `trashed`, `stop`, `trash_seconds`.
 - `core/crates/ployz-store/src/scope.rs`: `environment`, `lock`, `lock_all`, `lock_project`, `lock_id`, `owned`, `load_by_id`, `purge`.
 - `core/crates/ployz-store/src/deployment/lifecycle.rs`: `cancel`.
@@ -86,12 +86,10 @@ Each model step is a copy of code at the sync commit. Reread these when a diff t
 - `core/crates/ployz-store/src/deployment/status.rs`: `in_flight_sql` and `IN_FLIGHT`, which decide what `in_flight` finds.
 - `core/crates/ployz-store/src/storage/pg.rs`: `begin` and its READ COMMITTED level, `TIMEOUT`.
 - `core/crates/ployz-store/src/storage/sqlite.rs`: `transaction` and `BEGIN IMMEDIATE`.
-- `core/crates/ployz-store/src/pull_request/mod.rs`: the calls to `removal::close` and `removal::sweep`, `mark::unmarked`, and `mark::drop_live` at the merge undo.
-- `core/crates/ployz-store/src/branch/idle.rs`: `idle_facts`, which splices `mark::marks_holding`.
-- `core/crates/ployz-store/src/pr_environment.rs`: `live_previews`, which splices `mark::unmarked`.
+- `core/crates/ployz-store/src/pull_request/mod.rs`: the calls to `removal::close` and `removal::sweep`, and `mark::unmarked`.
+- `core/crates/ployz-store/src/pull_request/preview.rs`: `live`, which splices `mark::unmarked`.
 - `core/crates/ployz-store/src/branch/sync.rs`: its call to `removal::close` when a Sync closes the Branch it came from.
 - `core/crates/ployz-store/src/automation.rs`: its call to `mark::clear_tombstone` when a push brings back a Branch whose removal someone cancelled.
-- `core/crates/ployz-store/src/branch/follow.rs`: `mark::unmarked`.
 - `dashboard/src/modules/config-store/store-github.inngest.ts` and `store-deployment.inngest.ts`: when Cloud sweeps.
 
 Sync commit: `6612db03c51c3d5850efa1314d9d39adce0889de` (ploy185/trash), the tree each function above was reread against. Code in the list above that changed after it has not been rechecked.
