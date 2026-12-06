@@ -11,8 +11,9 @@ import { Spinner } from "#/components/ui/spinner";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { isCall, isDeploy, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
-import { signProposal } from "#/modules/proposals/proposal-statement";
+import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
+import { isCall, isDeploy, removedServer, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals } from "#/modules/proposals/proposals.queries";
 
@@ -130,7 +131,12 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   };
   const approve = async () => {
     if (!begin("approve")) return;
-    const signed = await askPasskey(() => signProposal(proposal));
+    const removes = removedServer(proposal.steps);
+    const signed = await askPasskey(async () => {
+      const removal = removes === null ? null
+        : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal)));
+      return removal === null ? signProposal(proposal) : { removal };
+    });
     if (signed.ok) return decide({ approve: signed.value });
     setSending(false);
     setRefused(signed.problem);

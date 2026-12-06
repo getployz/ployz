@@ -1,3 +1,4 @@
+import type { Signed } from "@ployz/sdk";
 import { useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
@@ -17,6 +18,7 @@ import { withMissingDataLossIdentities, type DataLossList } from "#/modules/runt
 import type { LostVolumeName } from "#/modules/machines/server-operations.server";
 import { removedToast } from "./removed-toast";
 import { waitForMachineRemoveAttempt } from "#/modules/machines/machine-removal.queries";
+import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import { RowWarning } from "#/components/settings/row-warning";
@@ -24,6 +26,8 @@ import { SettingsDanger, SettingsSection } from "#/components/settings/settings-
 import { listNames, plural } from "#/lib/plural";
 import type { RemoveHint } from "#/modules/machines/server-drain-view";
 import { useClusterReleased } from "#/providers/runtime-provider";
+
+const approvalText = (signed: Signed | null) => signed === null ? undefined : JSON.stringify(signed);
 
 /** Each lost Docker volume by Docker name, and the name Cloud found for it. */
 const lostVolumes = (rust: DataLossList["rust"], names: readonly LostVolumeName[]) =>
@@ -108,7 +112,8 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
             // Leaving the page stops the wait too, checked once the enqueue returns and after every poll. It's the location,
             // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
             const stillHere = markHere();
-            const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities } });
+            const approval = last ? undefined : approvalText(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
+            const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval } });
             const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
               () => abort.signal.aborted || !stillHere());
             if (result === "aborted") return;
@@ -168,7 +173,8 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
 
   const forget = async () => {
     const stillHere = markHere();
-    const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID() } });
+    const approval = approvalText(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
+    const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID(), approval } });
     const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, answer.id, () => !stillHere());
     if (result === "aborted") return;
     if ("missing" in result) throw new Error(`${machine.name} changed while it was being forgotten. Try again.`);

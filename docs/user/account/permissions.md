@@ -31,7 +31,7 @@ Your organization has three settings, under **Organization → Permissions → A
 | --- | --- | --- |
 | **Agent deploys** | An agent's deploy waits for a person to approve it. | An agent deploys like you do. |
 | **Destructive deploys** | Anything [destructive](#what-counts-as-destructive) an agent does waits for a person. | The agent confirms what it destroys, then it runs. |
-| **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs. |
+| **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs if its `ployz` is on an approved device, which signs the removal. Otherwise it still waits for a person. |
 
 Every environment follows the organization's **Agent deploys** and **Destructive deploys** until
 it sets its own, under **Approvals** when you click it in **Settings**. There each row shows what it

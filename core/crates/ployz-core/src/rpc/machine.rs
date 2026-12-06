@@ -13,6 +13,7 @@ use crate::{
     AdvertisedEndpoint, CapabilityName, Machine, MachineId, MachineName, MachineObservation,
     MachineRuntime, MachineUpdate, PinnedAddresses, SelectedEndpoint, StorageChoice,
     WireGuardPublicKey,
+    authority::{RemovalApproval, Signed},
 };
 
 /// The empty payload of the capability-description command.
@@ -122,6 +123,11 @@ pub enum Left {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct ForgetRequest {
     pub machine_id: MachineId,
+    /// A person's approval of removing `machine_id`, which an Operator's Forget needs and a
+    /// Full caller's doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approval: Option<Signed<RemovalApproval>>,
 }
 
 /// A missing row is success.

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import type { MachineId, MachineName } from "@ployz/sdk";
+import type { MachineId, MachineName, Signed } from "@ployz/sdk";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
@@ -51,6 +51,13 @@ export const hasActiveMachineRemoveAttempt = Effect.fn(
     ))
     .limit(1);
   return active !== undefined;
+});
+
+export const loadMachineRemoveApproval = Effect.fn("MachineRemovalRepository.loadApproval")(function* (attemptId: string) {
+  const { drizzle } = yield* Database;
+  const [attempt] = yield* drizzle.select({ approval: schemaMachineRemoveAttempt.approval }).from(schemaMachineRemoveAttempt)
+    .where(eq(schemaMachineRemoveAttempt.id, attemptId));
+  return attempt?.approval ?? null;
 });
 
 function toContext(attempt: Attempt): MachineRemoveAttemptContext {
@@ -153,6 +160,7 @@ export const requestMachineRemoveAttempt = Effect.fn(
   id?: string;
   /** The name the caller showed for the Server, which its run keeps; null when it showed none. */
   serverName: MachineName | null;
+  approval?: Signed | null;
 }) {
   const { drizzle } = yield* Database;
   const [attempt] = yield* drizzle
@@ -164,6 +172,7 @@ export const requestMachineRemoveAttempt = Effect.fn(
       machineId: input.machineId,
       serverName: input.serverName || null,
       confirmDataLoss: input.confirmDataLoss,
+      approval: input.approval ?? null,
       // Every removal is a Forget now; a Cloud rolled back to before that reads this, and so never resets the Server.
       noReset: true,
       state: "pending",

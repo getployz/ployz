@@ -51,6 +51,7 @@ pub enum Statement {
     PrivateAccess,
     Copy,
     Trash,
+    Removal,
 }
 
 impl Statement {
@@ -67,6 +68,7 @@ impl Statement {
             Self::PrivateAccess => &[PRIVATE_ACCESS_APPROVAL_CAPABILITY],
             Self::Copy => &[SEED_COPY_CAPABILITY],
             Self::Trash => &[TRASH_APPROVAL_CAPABILITY],
+            Self::Removal => &[],
         }
     }
 }
@@ -147,14 +149,8 @@ pub const AUTHORIZATION: &[(&str, Authorization)] = &[
         INSTALL_SEALING_KEY_CAPABILITY,
         Bound("Cloud holds no Machine's key to seal from"),
     ),
-    (
-        LEAVE_MACHINE_CAPABILITY,
-        Bound("residual: a drop; a removed Machine keeps its Volume data on disk"),
-    ),
-    (
-        FORGET_MACHINE_CAPABILITY,
-        Bound("residual: a drop; coming back is a join, which a person signs"),
-    ),
+    (LEAVE_MACHINE_CAPABILITY, Full),
+    (FORGET_MACHINE_CAPABILITY, Signed(&[Statement::Removal])),
     (LIST_CONTAINERS_CAPABILITY, Read),
     (INSPECT_CONTAINER_CAPABILITY, Read),
     (
@@ -498,15 +494,15 @@ pub const CASES: &[Case] = &[
     ),
     case(
         LEAVE_MACHINE_CAPABILITY,
-        "no statement",
+        "from the mesh",
         "a Leave from Cloud",
-        Expected::Served,
+        Expected::Refused(&[LEAVE_MACHINE_CAPABILITY]),
     ),
     case(
         FORGET_MACHINE_CAPABILITY,
-        "no statement",
-        "a Forget of another Machine, from Cloud",
-        Expected::Served,
+        "no approval",
+        "a Forget of another Machine with no person's approval, from Cloud",
+        Expected::Refused(&[FORGET_MACHINE_CAPABILITY]),
     ),
     case(
         ENSURE_CONTAINER_CAPABILITY,

@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Subject, VolumeRun } from "@ployz/sdk";
+import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Signed, Subject, VolumeRun } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -345,10 +345,10 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
-const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null) {
+const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, removal?: Signed) {
   const organizationId = caller.organization.id;
   const call: OperationCall = {
-    key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }),
+    key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), removal, ...(caller.via === "agent" && { act: { digest, action } }),
   };
   const admitted = (admission: Admission | null, subject: Subject, what: string, serverName: string | null = null) => Effect.gen(function* () {
     if (admission === null) return noSuch(what);
@@ -466,9 +466,9 @@ const refusalOf = (error: Failure, acting: boolean) => {
     : refused("unavailable", "Cloud couldn't answer this. Try again.");
 };
 
-export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null) =>
+export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, removal?: Signed) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
-    return "act" in call ? yield* act(caller, call.act, approved) : yield* ask(caller, call.ask);
+    return "act" in call ? yield* act(caller, call.act, approved, removal) : yield* ask(caller, call.ask);
   }).pipe(
     Effect.catch((error) => Effect.succeed(error instanceof BeforeWrite ? refusalOf(error.error, false) : refusalOf(error, "act" in call))),
     Effect.withSpan("CallCloud", { attributes: { call: "act" in call ? call.act.action.action : call.ask.query } }),

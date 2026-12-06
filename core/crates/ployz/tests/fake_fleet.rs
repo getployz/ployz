@@ -661,7 +661,12 @@ async fn a_machine_target_that_does_not_parse_is_an_invalid_argument_before_any_
     };
     refused(session.inspect_machine("").await.unwrap_err());
     refused(session.data_loss_if_machine_removed("").await.unwrap_err());
-    refused(session.remove_machine_membership("").await.unwrap_err());
+    refused(
+        session
+            .remove_machine_membership("", None)
+            .await
+            .unwrap_err(),
+    );
     refused(
         session
             .drain_machine("", &ployz::drain::DrainScope::EveryNamespace)

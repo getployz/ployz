@@ -61,7 +61,7 @@ export const serversCliRoutes = {
       if (machineId === null) return noSuchServer();
       const input = yield* decodeBody(RemoveServer, request, "Removing a Server takes the Data Loss it confirms.");
       return yield* keyedCall(request, (call) =>
-        Effect.map(removeServer(caller, machineId, input.confirm_data_loss.confirmed, call, input.server_name), (admission) =>
+        Effect.map(removeServer(caller, machineId, input.confirm_data_loss.confirmed, { ...call, removal: input.approval ?? undefined }, input.server_name), (admission) =>
           admitted(admission, (attemptId) => ({ id: attemptId }))),
       );
     }),
@@ -71,7 +71,7 @@ export const serversCliRoutes = {
       if (machineId === null) return noSuchServer();
       const input = yield* decodeBody(ForgetServer, request, "Forgetting a Server takes no options.");
       return yield* keyedCall(request, (call) =>
-        Effect.map(forgetServer(caller, machineId, call, input.server_name), (admission) =>
+        Effect.map(forgetServer(caller, machineId, { ...call, removal: input.approval ?? undefined }, input.server_name), (admission) =>
           admitted(admission, (attemptId) => ({ id: attemptId }))),
       );
     }),

@@ -8,6 +8,7 @@ import {
 } from "#/modules/machines/machine-removal";
 import {
   enqueueMachineRemove,
+  signedRemoval,
   getMachineRemoveAttempt,
   loadMachineDataLoss,
 } from "#/modules/machines/machine-removal.server";
@@ -52,5 +53,6 @@ export const forgetServerServerFn = createServerFn({
 })
   .middleware([callerMiddleware(ForgetServerInput)])
   .handler(({ context, data }) =>
-    runActor(context, forgetServerFromDashboard(context.caller, data.machineId, data.requestId)),
+    runActor(context, Effect.flatMap(signedRemoval(data.approval), (removal) =>
+      forgetServerFromDashboard(context.caller, data.machineId, data.requestId, removal ?? undefined))),
   );

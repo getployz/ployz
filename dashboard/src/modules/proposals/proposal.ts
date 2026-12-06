@@ -59,6 +59,15 @@ export const isDeploy = (step: ProposalStep): step is DeployStep => step.verb ==
 
 export const isCall = (step: ProposalStep): step is CallStep => step.verb === "call";
 
+export const removedServer = (steps: readonly ProposalStep[]) => {
+  for (const step of steps) {
+    if (!isCall(step) || !("act" in step.call)) continue;
+    const { action } = step.call.act;
+    if (action.action === "remove_server" || action.action === "forget_server") return action.server.machine;
+  }
+  return null;
+};
+
 /** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */
 export const DEPLOY_MOVED = "This deploy changed since it was asked for. Ask again.";
 

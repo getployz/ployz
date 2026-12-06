@@ -147,6 +147,7 @@ async fn upgrade_and_machine_mutations_refuse_each_other_at_the_rpc_boundary() {
         .forget(Request::new(
             op::Forget::into_request(ForgetRequest {
                 machine_id: MachineId::random(),
+                approval: None,
             })
             .encode()
             .unwrap(),

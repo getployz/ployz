@@ -35,7 +35,9 @@ import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
-import { approveSigned } from "#/test/passkey-approval";
+import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
+import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
+import { decideProposal } from "#/modules/proposals/proposals.server";
 import { withRows } from "#/test/organization-runtime";
 
 /**
@@ -415,7 +417,7 @@ describe("callCloud", () => {
 
   const dashboardRuns = [
     ["remove", (caller: Caller) => enqueueMachineRemove(caller, { organizationSlug: "shop", machineId: MACHINE, confirmDataLoss: [] })],
-    ["forget", (caller: Caller) => forgetServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, "forget-1")],
+    ["forget", (caller: Caller) => forgetServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, "forget-1", undefined)],
   ] as const;
   for (const [verb, start] of dashboardRuns) {
     // Catches a dashboard run stored under the name Cloud kept before a rename reached it, not the one the Server's page showed.
@@ -968,12 +970,23 @@ describe("callCloud", () => {
       ]));
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
 
-      const approved = yield* approveSigned({ userId, organization: agent.organization }, forgetting).pipe(cluster, Effect.provide(services));
+      const person = { userId, organization: agent.organization };
+      const passkey = yield* passkeyOf(userId).pipe(Effect.provide(services));
+      const decide = (decision: Parameters<typeof decideProposal>[2]) =>
+        decideProposal(person, forgetting, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)), cluster, Effect.provide(services));
+      expect(yield* decide({ approve: { passkey: answer(passkey, new Uint8Array(32), { id: "localhost", origin: "http://localhost:3000" }) } })).toMatchObject({ ok: false });
+      expect(yield* decide(yield* signedApproval(person, proposalOf(removal)).pipe(Effect.provide(services)))).toMatchObject({ ok: false });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
+
+      const approved = yield* approveSigned(person, forgetting, false).pipe(cluster, Effect.provide(services));
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
     }));
 
-  it.live("lets an agent forget a Server where Server removals allows it, once it confirms what goes", () =>
+  for (const [title, others] of [
+    ["lets an agent forget the last Server where Server removals allows it, once it confirms what goes", [] as MachineId[]],
+    ["asks a person to sign an agent's forget where Server removals allows it and another Server must forget it", [OTHER_MACHINE]],
+  ] as const) it.live(title, () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
@@ -982,13 +995,14 @@ describe("callCloud", () => {
       yield* enrollStoreServer(ORGANIZATION, { secret: "ppair_fixture_store", server: MACHINE }).pipe(Effect.provide(services));
       const { drizzle } = yield* Database.pipe(Effect.provide(services));
       yield* drizzle.insert(organizationAsks).values({ organizationId: ORGANIZATION, serverRemovals: "allow" });
-      const agent: Caller = { ...member, userId };
+      const [signedIn] = yield* drizzle.insert(session).values({ userId, token: "agent-forget-session", expiresAt: new Date(Date.now() + 86_400_000) }).returning();
+      const agent: Caller = { ...member, userId, credential: { kind: "session", id: signedIn?.id ?? expect.fail("no session") } };
       const cluster = runtime({
         status: "connected",
         connected: asTestDouble<PloyzSession>()({
           runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
             incomplete: [],
-            machines: [{ membership: "up", heard: "answered", machine: { id: MACHINE, name: "fra-1", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
+            machines: [MACHINE, ...others].map((id) => ({ membership: "up", heard: "answered", machine: { id, name: id === MACHINE ? "fra-1" : "fra-2", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } })),
             services: [],
             volumes: [],
           })),
@@ -1007,8 +1021,19 @@ describe("callCloud", () => {
       expect(yield* callCloud(agent, { act: forget("2", "e".repeat(64)) }).pipe(cluster, Effect.provide(services)))
         .toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
-      expect(yield* callCloud(agent, { act: forget("3", confirmed) }).pipe(cluster, Effect.provide(services))).toMatchObject({ ok: true });
-      expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
+      const waiting = yield* callCloud(agent, { act: forget("3", confirmed) }).pipe(cluster, Effect.provide(services));
+      if (others.length === 0) {
+        expect(waiting).toMatchObject({ ok: true });
+        expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
+        expect(send).toHaveBeenCalledTimes(1);
+        return;
+      }
+      expect(waiting).toMatchObject({ ok: false, refusal: { code: "conflict", message: expect.stringMatching(/^Waiting for approval at .+\. Nothing ran yet\.$/) } });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
+      const [proposal] = yield* drizzle.select({ id: operationProposals.id }).from(operationProposals);
+      const approved = yield* approveSigned({ userId, organization: agent.organization }, proposal?.id ?? expect.fail("nothing proposed")).pipe(cluster, Effect.provide(services));
+      expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId, approval: { body: expect.stringContaining(MACHINE) } }]);
       expect(send).toHaveBeenCalledTimes(1);
     }));
 

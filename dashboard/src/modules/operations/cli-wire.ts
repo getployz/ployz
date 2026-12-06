@@ -1,3 +1,4 @@
+import type { Signed } from "@ployz/sdk";
 import { Schema } from "effect";
 import { SetUpCloudflareInput } from "#/modules/ingress/doors";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
@@ -7,11 +8,14 @@ import type { VolumeRunRequestKind } from "#/modules/volume-run/volume-run-state
 /** The name the CLI resolved the Server by and showed, which its run keeps. An older CLI sends none. */
 const shownName = { server_name: Schema.optional(Schema.String) };
 
+const isSigned = Schema.is(Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(4)) }));
+const deviceApproval = { approval: Schema.optional(Schema.NullOr(Schema.declare<Signed>((value): value is Signed => isSigned(value)))) };
+
 /** `server rm`: the reset's DataLossConfirmation, the Volumes the user accepted losing. */
-export const RemoveServer = Schema.Struct({ confirm_data_loss: Schema.Struct({ confirmed: Schema.Array(dataLossIdentitySchema) }), ...shownName });
+export const RemoveServer = Schema.Struct({ confirm_data_loss: Schema.Struct({ confirmed: Schema.Array(dataLossIdentitySchema) }), ...shownName, ...deviceApproval });
 
 /** `server forget <server>`: nothing to confirm beyond the approval. */
-export const ForgetServer = Schema.Struct(shownName);
+export const ForgetServer = Schema.Struct({ ...shownName, ...deviceApproval });
 
 export const DrainServer = Schema.Struct(shownName);
 

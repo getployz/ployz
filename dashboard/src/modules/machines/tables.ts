@@ -1,4 +1,4 @@
-import type { DrainReport, EnrollmentAssignment, MachineId, MachineName, QualifiedService } from "@ployz/sdk";
+import type { DrainReport, EnrollmentAssignment, MachineId, MachineName, QualifiedService, Signed } from "@ployz/sdk";
 import { approvalIndex, attemptColumns, attemptConstraints, endCodeCheck, machineIdCheck } from "#/modules/inngest/attempt-table";
 import { createdAt, type EncryptedSecretValue, sqlStringLiterals, updatedAt } from "#/db/tables";
 
@@ -40,8 +40,7 @@ export const machineRemoveAttempt = pgTable(
     confirmDataLoss: jsonb("confirm_data_loss")
       .notNull()
       .$type<DataLossIdentity[]>(),
-    /** Unused: the signed teardown a departure once carried. */
-    teardown: jsonb("teardown"),
+    approval: jsonb("teardown").$type<Signed | null>(),
     state: text("state")
       .default("pending")
       .notNull()
