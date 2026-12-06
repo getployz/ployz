@@ -14,6 +14,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
 import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
+import { handoffName } from "./places";
 
 const verifying = Effect.gen(function* () {
   if (!import.meta.env.DEV || !(yield* AppConfig).verify.runtime) return null;
@@ -157,10 +158,11 @@ export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(functi
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
   const { volumes } = yield* managedVolumes(organization.id, input.environment);
+  const listings = (yield* storeVolumes(organization.id, input.environment)).volumes;
   const volume = volumes.find((candidate) => candidate.id === input.volumeId);
   if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
   const given = [...new Set([volume, ...volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))]
-    .map((other) => other.movedFrom ?? other.dockerVolume))];
+    .map((other) => handoffName(other, listings)))];
   const verify = yield* verifying;
   if (verify !== null) return verify.fixture.verifyStartAnywayTerms(input.server, given, yield* verify.cluster(organization.id));
   return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));
