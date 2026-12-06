@@ -1,6 +1,6 @@
 use ployz_core::{MachineId, SlotId, Snapshot, SnapshotGuid, baton::VolumeMirror};
 
-use super::state_at;
+use super::{hands_to, state_at};
 use crate::ui::Tone;
 
 fn pulled_at(created_unix_seconds: i64, failure: Option<&str>) -> VolumeMirror {
@@ -35,4 +35,35 @@ fn a_mirror_whose_newest_point_is_older_than_three_pulls_reads_lagging() {
         state_at(&pulled_at(now - 14 * 60, None), "b", now),
         ("Live · 14 min old".to_owned(), Tone::Good)
     );
+}
+
+#[test]
+fn a_root_this_server_handed_on_names_the_server_it_went_to() {
+    use ployz_core::{
+        DeploymentLogId, VolumeOrigin,
+        baton::{MachineIds, Mount, Number, Passed, Record},
+    };
+    let me = MachineId::parse("a".repeat(32)).unwrap();
+    let to = MachineId::parse("b".repeat(32)).unwrap();
+    let mine = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
+    let theirs = VolumeOrigin::parse(&"d".repeat(64)).unwrap();
+    let passed = |successor| {
+        Record::<MachineIds>::Passed(Passed {
+            number: Number(3),
+            branch: None,
+            run: DeploymentLogId::parse("r3").unwrap(),
+            successor,
+            volumes: vec![Mount {
+                volume: theirs,
+                point: Some(SnapshotGuid::new(9)),
+            }],
+            skipped: Vec::new(),
+            gave: vec![mine],
+            service: None,
+            signed: true,
+        })
+    };
+    assert_eq!(hands_to(&passed(Some(to)), mine, me), Some(to));
+    assert_eq!(hands_to(&passed(Some(to)), theirs, me), None);
+    assert_eq!(hands_to(&passed(None), mine, me), None);
 }
