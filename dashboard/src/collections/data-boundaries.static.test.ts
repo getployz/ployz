@@ -83,7 +83,7 @@ const SPINNER_FILES = {
   "routes/_protected/cloud/$organizationSlug/_org/~/billing.tsx": "checkout or portal opening",
   "modules/machines/add-server/install-command.tsx": "a code mint in flight, the step a joining server is on; Find zones and Check in flight",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/first-tunnel.tsx": "the tunnel setting up on the first server",
-  "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/sealing-alerts.tsx": "Start fresh making the Cluster's new key",
+  "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/sealing-alerts.tsx": "Start fresh making the Cluster's new key, and Recover handing the key to the awaiting Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-services-section.tsx": "the Drain running on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-web-traffic-section.tsx": "the web server starting or stopping on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-builds-section.tsx": "a builds-at-once change applying on the Server",
@@ -120,7 +120,9 @@ const NETWORK_FILES = {
 
 /** Remote Reads a loader cannot prefetch, and what warms them instead. */
 const ON_DEMAND_READS = {
-  recoveryBackupQueryOptions: "read only once a Server holds the key, by an owner or admin; the banner shows nothing until it lands",
+  recoveryAwaitedQueryOptions: "read only once a Server holds the key, by an owner or admin; the locked alert shows nothing until it lands",
+  passkeyRecoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
+  passkeyCopySetupQueryOptions: "read only once a Server holds a key, keyed by that key; nothing shows from it",
   logHistoryStatusQueryOptions: "the Logs view reads it once mounted and polls it, and a log line never waits on it",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
   machineRemoveAttemptQueryOptions: "named by the attempt the user's confirmed Remove or Forget just queued, known only once the Servers take it",

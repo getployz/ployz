@@ -364,6 +364,7 @@ fn recover_failure(error: ConnectError, again: &Rerun) -> Error {
             RpcErrorCode::InvalidArgument,
             "The Server refused the recovery code as malformed.",
         ),
+        RecoveryRefusal::Superseded | RecoveryRefusal::Unopenable => error.into(),
     }
 }
 

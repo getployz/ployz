@@ -33,6 +33,7 @@ mod machine_telemetry;
 pub mod memory_size;
 pub mod metrics;
 pub mod namespace;
+pub mod passkey_recovery;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod port_holder;
 mod ports;

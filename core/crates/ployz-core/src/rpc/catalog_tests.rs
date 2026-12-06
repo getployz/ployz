@@ -55,6 +55,22 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "Unary",
     ),
     (
+        "WrapSealingKeyForPasskey",
+        "wrap_sealing_key_for_passkey",
+        "ployz.sealing.passkey-wrap.v1",
+        "Always",
+        "Operator",
+        "Unary",
+    ),
+    (
+        "RecoverSealingKeyWithPasskey",
+        "recover_sealing_key_with_passkey",
+        "ployz.sealing.passkey-recover.v1",
+        "Always",
+        "Operator",
+        "Unary",
+    ),
+    (
         "Register",
         "register",
         "ployz.machine.register.v1",

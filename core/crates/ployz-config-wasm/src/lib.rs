@@ -5,9 +5,9 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, JoinApproval, KeyMember, KeyStep, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RemovalApproval, RemovalTerms,
-    RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
-    version_draft::VersionsAsked,
+    PasskeyRecover, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RecoveryDeclaration,
+    RemovalApproval, RemovalTerms, RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval,
+    TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -229,6 +229,25 @@ pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
     let terms: RemovalTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
+    canonical_body::<RecoveryDeclaration>(declaration)
+}
+
+#[wasm_bindgen]
+pub fn passkey_recover_body(recover: &str) -> Result<String, JsError> {
+    canonical_body::<PasskeyRecover>(recover)
+}
+
+fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
+    input: &str,
+) -> Result<String, JsError> {
+    let statement: T =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&statement)
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

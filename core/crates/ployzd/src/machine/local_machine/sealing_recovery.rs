@@ -7,8 +7,16 @@
 use std::io;
 
 use ployz_core::{
-    EnrollForRecoveryRequest, Enrolled, RecoverSealingKeyRequest, RecoveryCode, SealingKeyBackup,
-    SealingKeyRecovered, SealingKeyWrapped, SealingPublicKey, WrapSealingKeyRequest,
+    EnrollForRecoveryRequest, Enrolled, RECOVER_SEALING_KEY_WITH_PASSKEY_CAPABILITY,
+    RecoverSealingKeyRequest, RecoverSealingKeyWithPasskeyRequest, RecoveryCode, SealingKeyBackup,
+    SealingKeyRecovered, SealingKeyWrapped, SealingPublicKey,
+    WRAP_SEALING_KEY_FOR_PASSKEY_CAPABILITY, WrapSealingKeyForPasskeyRequest,
+    WrapSealingKeyForPasskeyResponse, WrapSealingKeyRequest,
+    authority::{
+        AuthorityRefusal, RecoveryFacts, Timestamp, trusted_key::Base64Url, verify_declaration,
+        verify_recover,
+    },
+    passkey_recovery,
     sealing_backup::{self, BackupError},
 };
 use thiserror::Error as ThisError;
@@ -45,6 +53,18 @@ pub enum Error {
         held: SealingPublicKey,
         recovered: SealingPublicKey,
     },
+    #[error("this Server copies or recovers its Sealing Key only for a passkey it trusts")]
+    Refused {
+        capability: &'static str,
+        #[source]
+        refusal: AuthorityRefusal,
+    },
+    #[error("this passkey declared a newer recovery key for this Sealing Key")]
+    Superseded,
+    #[error("the passkey's recovery key is not one a Sealing Key can be copied to")]
+    LowOrderRecipient,
+    #[error("the Sealing Key handed to this Machine does not open as {0}")]
+    HandOffUnopenable(SealingPublicKey),
 }
 
 /// The Sealing Key wrapped under a recovery code, so a Cluster that lost every holder can
@@ -118,6 +138,81 @@ impl LocalMachine {
         })
     }
 
+    pub(crate) async fn wrap_sealing_key_for_passkey(
+        &self,
+        WrapSealingKeyForPasskeyRequest { declaration }: WrapSealingKeyForPasskeyRequest,
+    ) -> Result<WrapSealingKeyForPasskeyResponse, super::Error> {
+        let record = self.record();
+        let key = SealingKey::load(self.owner.data_dir())
+            .map_err(Error::Unreadable)?
+            .ok_or(Error::NotHeld)?;
+        let sealing_key = key.public_key();
+        let now = self.approvals.observed_now(Timestamp::now).await?;
+        let facts = RecoveryFacts {
+            trusted: &record.trusted_keys(),
+            sealing_key,
+            now,
+        };
+        let body = verify_declaration(&declaration, &facts).map_err(|refusal| Error::Refused {
+            capability: WRAP_SEALING_KEY_FOR_PASSKEY_CAPABILITY,
+            refusal,
+        })?;
+        self.approvals
+            .keep_newest_declaration(&body.passkey, sealing_key, body.issued_at)
+            .await?;
+        let copy = passkey_recovery::copy(key.secret(), &sealing_key, &body.recipient)
+            .map_err(|_| Error::LowOrderRecipient)?;
+        tracing::info!(
+            machine = %record.id(),
+            passkey = %String::from(Base64Url::from(body.passkey)),
+            %sealing_key,
+            "copied the Cluster's Sealing Key to a passkey"
+        );
+        Ok(WrapSealingKeyForPasskeyResponse { copy })
+    }
+
+    pub(crate) async fn recover_sealing_key_with_passkey(
+        &self,
+        request: RecoverSealingKeyWithPasskeyRequest,
+    ) -> Result<SealingKeyRecovered, super::Error> {
+        self.finish_mutation(move |local| async move {
+            local.recover_with_passkey_admitted(request).await
+        })
+        .await
+    }
+
+    async fn recover_with_passkey_admitted(
+        &self,
+        RecoverSealingKeyWithPasskeyRequest { statement, sealed }: RecoverSealingKeyWithPasskeyRequest,
+    ) -> Result<SealingKeyRecovered, super::Error> {
+        let expected = self.awaited_key().await?;
+        let record = self.record();
+        let now = self.approvals.observed_now(Timestamp::now).await?;
+        let facts = RecoveryFacts {
+            trusted: &record.trusted_keys(),
+            sealing_key: expected,
+            now,
+        };
+        verify_recover(
+            &statement,
+            record.id(),
+            record.private_key().public_key(),
+            &facts,
+        )
+        .map_err(|refusal| Error::Refused {
+            capability: RECOVER_SEALING_KEY_WITH_PASSKEY_CAPABILITY,
+            refusal,
+        })?;
+        let key =
+            passkey_recovery::open_hand_off(&sealed, &expected, record.private_key().as_bytes())
+                .map(|secret| SealingKey::from_secret(*secret))
+                .map_err(|_| Error::HandOffUnopenable(expected))?;
+        if key.public_key() != expected {
+            return Err(Error::HandOffUnopenable(expected).into());
+        }
+        self.keep_recovered(key, expected).await
+    }
+
     /// Open a recovery backup with its code and keep the Sealing Key the Cluster
     /// names, then insert its public half as the Cluster's (a no-op when a key is
     /// already published there).
@@ -164,20 +259,41 @@ impl LocalMachine {
         &self,
         RecoverSealingKeyRequest { code, backup }: RecoverSealingKeyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
-        let record = self.record();
-        record.require_participating()?;
-        let replicated = self.replicated()?;
-        let expected = match replicated.cluster_sealing(record.recovery_seed()).await? {
-            ClusterSealing::Published { key: published, .. } => published,
-            // The marker names the awaited key, or, before the publisher
-            // replicates it, a founder's seed does.
-            ClusterSealing::AwaitsRecovery(awaited) => awaited,
-            ClusterSealing::Unsealed => return Err(Error::NothingAwaited.into()),
-        };
+        let expected = self.awaited_key().await?;
         let backup = backup
-            .or_else(|| record.recovery_seed().and_then(|seed| seed.backup.clone()))
+            .or_else(|| {
+                self.record()
+                    .recovery_seed()
+                    .and_then(|seed| seed.backup.clone())
+            })
             .ok_or(Error::NoBackup)?;
         let key = restore(&backup, &code, expected)?;
+        self.keep_recovered(key, expected).await
+    }
+
+    async fn awaited_key(&self) -> Result<SealingPublicKey, super::Error> {
+        let record = self.record();
+        record.require_participating()?;
+        match self
+            .replicated()?
+            .cluster_sealing(record.recovery_seed())
+            .await?
+        {
+            ClusterSealing::Published { key: published, .. } => Ok(published),
+            // The marker names the awaited key, or, before the publisher
+            // replicates it, a founder's seed does.
+            ClusterSealing::AwaitsRecovery(awaited) => Ok(awaited),
+            ClusterSealing::Unsealed => Err(Error::NothingAwaited.into()),
+        }
+    }
+
+    async fn keep_recovered(
+        &self,
+        key: SealingKey,
+        expected: SealingPublicKey,
+    ) -> Result<SealingKeyRecovered, super::Error> {
+        let record = self.record();
+        let replicated = self.replicated()?;
         let data_dir = self.owner.data_dir();
         match SealingKey::read(data_dir).map_err(Error::Unreadable)? {
             KeyFile::Held(held) if held.public_key() != expected => {

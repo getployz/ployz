@@ -176,13 +176,15 @@ impl LocalMachine {
     pub async fn key_step(&self, request: KeyStepRequest) -> Result<DeviceSet, Error> {
         self.finish_key_change(move |local, held| {
             Box::pin(async move {
-                let cluster = crate::sealing_key::SealingKey::load(local.owner.data_dir())
+                let held_key = crate::sealing_key::SealingKey::load(local.owner.data_dir())
                     .map_err(Error::JoinRecord)?
                     .map(|key| key.public_key());
                 let approvals = local.approvals.clone();
                 held.mutate(&local.owner, move |store, held| {
                     let record = store.record();
                     record.require_participating()?;
+                    let cluster = held_key
+                        .or_else(|| record.recovery_seed().map(|seed| seed.expected_public_key));
                     let now = approvals.observed_now_blocking(store, Timestamp::now)?;
                     let trusted = record.trusted_keys();
                     let facts = KeyFacts {

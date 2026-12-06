@@ -100,7 +100,7 @@ export function PasskeyList({ view, onAdd, adding = false }: { view: PasskeysVie
           label={<span className="font-mono">{passkey.checkCode}</span>}
           hint={<>{passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
           commit="none"
-          actions={<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />}
+          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)

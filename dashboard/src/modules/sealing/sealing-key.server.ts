@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
 import type { MachineId, SealingPublicKey } from "@ployz/sdk";
-import { and, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, isNull, ne, notExists, sql } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
 import { createClusterResealRequestedEvent } from "#/modules/sealing/sealing.events";
@@ -13,6 +13,7 @@ import type {
 } from "#/modules/sealing/sealing-key";
 import { clusterSealingKey, clusterSealingKeyGenerator, organizationSealingKey, sealingKeyOwner } from "#/modules/machines/tables";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
+import { organizationPasskeyCopy } from "#/modules/passkeys/tables";
 import { requireAccessById } from "#/modules/organization/access.server";
 import { Database } from "#/server/database.server";
 import { Conflict, NotFound } from "#/server/public-error";
@@ -151,6 +152,19 @@ export const forgetOrganizationSealingKey = Effect.fn("SealingKey.forgetOrganiza
     .where(and(organizationKeyOf(organizationId), eq(organizationSealingKey.publicKey, publicKey)));
 });
 
+export const hasPasskeyCopy = Effect.fn("SealingKey.hasPasskeyCopy")(function* (organizationId: string, sealingPublicKey: string) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.sealingPublicKey, sealingPublicKey),
+  )).limit(1);
+  return row !== undefined;
+});
+
+export const forgetPasskeyCopies = Effect.fn("SealingKey.forgetPasskeyCopies")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  yield* drizzle.delete(organizationPasskeyCopy).where(eq(organizationPasskeyCopy.organizationId, organizationId));
+});
+
 export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(function* (
   organizationId: string, clusterKey: string, publicKey: string,
 ) {
@@ -173,7 +187,13 @@ const recordOrganizationSealingKey = Effect.fn("SealingKey.recordOrganizationKey
   yield* drizzle.insert(organizationSealingKey).values({ organizationId, publicKey }).onConflictDoUpdate({
     target: organizationSealingKey.organizationId,
     set: { publicKey, updatedAt: sql`now()` },
-    setWhere: and(isNull(organizationSealingKey.recoveryBlob), ne(organizationSealingKey.publicKey, publicKey)),
+    setWhere: and(
+      isNull(organizationSealingKey.recoveryBlob), ne(organizationSealingKey.publicKey, publicKey),
+      notExists(drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+        eq(organizationPasskeyCopy.organizationId, organizationId),
+        eq(organizationPasskeyCopy.sealingPublicKey, organizationSealingKey.publicKey),
+      ))),
+    ),
   });
   const recorded = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
   if (recorded !== undefined && recorded !== publicKey) {
