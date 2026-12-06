@@ -62,10 +62,7 @@ pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
         staged: false,
     })?;
     let rules = view.listed();
-    let mut table = Table::new(
-        ["FROM", "SERVICES", "STATE"],
-        "No automatic deploy rules. A deploy that builds from GitHub turns one on.",
-    );
+    let mut table = Table::new(["FROM", "SERVICES", "STATE"], "No automatic deploy rules.");
     for rule in &rules {
         let tone = match rule.state {
             RuleState::On => Tone::Good,
