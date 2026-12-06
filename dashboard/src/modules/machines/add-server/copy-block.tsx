@@ -38,7 +38,7 @@ export function MissingKey({ organizationSlug, installKey }: { organizationSlug:
   return (
     <p role="status" className="text-sm">
       Add a passkey before your first server. Your new cluster trusts it from the start, so it never runs without a key.{" "}
-      <Link to="/cloud/$organizationSlug/~/account" params={{ organizationSlug }} className="underline">Add a passkey</Link>, then
+      <Link to="/cloud/$organizationSlug/~/security" params={{ organizationSlug }} hash="passkeys" className="underline">Add a passkey</Link>, then
       come back here.
     </p>
   );

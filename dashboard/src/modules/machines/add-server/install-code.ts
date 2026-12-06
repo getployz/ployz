@@ -44,9 +44,10 @@ export type InstallCodeLines = { readonly shell: string; readonly cloudInit: str
  * The line that installs the pinned release and adds the Server with `code`. It carries no key: the Server fetches the
  * key the code's fingerprint names and refuses any other, so the line can sit in shell history or user data.
  */
-export function installCodeLines({ code, cloudOrigin, ployzVersion }: Pick<InstallCode, "code" | "cloudOrigin" | "ployzVersion">): InstallCodeLines {
+export function installCodeLines({ code, cloudOrigin, ployzVersion, ingressClosed }: Pick<InstallCode, "code" | "cloudOrigin" | "ployzVersion" | "ingressClosed">): InstallCodeLines {
   const cloud = cloudOrigin === PLOYZ_ORIGIN ? "" : ` --cloud-url '${cloudOrigin}'`;
-  const shell = `curl -fsSL ${INSTALL_ORIGIN} | sh -s -- ${ployzVersion} join ${code}${cloud}`;
+  const closed = ingressClosed ? " --ingress-closed" : "";
+  const shell = `curl -fsSL ${INSTALL_ORIGIN} | sh -s -- ${ployzVersion} join ${code}${cloud}${closed}`;
   return { shell, cloudInit: `#cloud-config\nruncmd:\n  - ${shell}` };
 }
 

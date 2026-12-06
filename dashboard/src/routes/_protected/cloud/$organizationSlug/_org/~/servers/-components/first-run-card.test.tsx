@@ -170,6 +170,7 @@ it("founds closed once Cloudflare checks out in its dialog, with the token held 
   expect(check).toHaveBeenCalledWith({ data: { organizationSlug: "ada", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" } });
   expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" });
   await screen.findByText(/Keep this tab open until your server joins/u);
+  expect(screen.getByText(`${LINE} --ingress-closed`, { exact: false })).toBeTruthy();
   expect(create).toHaveBeenCalledTimes(2);
   expect(saved.order).toEqual(["mint", "plan", "mint"]);
   expect(rename).toHaveBeenCalledWith("acme");
