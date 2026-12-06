@@ -5,7 +5,7 @@ import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
 import { readStore } from "#/modules/config-store/config-store.server";
 import { environmentAsks, findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
-import { githubBranches, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
+import { githubBranches, githubCommits, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { clusterExpectation, countOrganizationMachines, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
@@ -224,6 +224,8 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       })));
     case "github_branches":
       return yield* githubBranches(caller, query.repository).pipe(Effect.map(answer));
+    case "github_commits":
+      return yield* githubCommits(caller, query.repository, query.branch).pipe(Effect.map(answer));
     case "github_tree": {
       const { query: _, ...tree } = query;
       return yield* Effect.flatMap(GithubRepositories, (github) => github.tree(caller, tree)).pipe(Effect.map(answer));

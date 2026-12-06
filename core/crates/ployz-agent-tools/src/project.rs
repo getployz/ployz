@@ -8,9 +8,12 @@ use super::ToolId;
 use super::act::new_environment_region;
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool};
-use super::refusal::Call;
+use super::refusal::{Call, Refusal};
 use ployz_store::catalog::NODE_NAME;
-use ployz_store::{CreateProject, EnvironmentId, ProjectId, ProjectName, RenameProject};
+use ployz_store::{
+    CreateProject, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectId, ProjectName,
+    RenameProject, SetDefaultEnvironment,
+};
 
 tool_input! {
     pub(crate) struct ProjectCreate {
@@ -61,13 +64,18 @@ pub(crate) struct ProjectRename {
     #[schemars(with = "String", pattern(NODE_NAME))]
     project: ProjectName,
     /// Its new name, unique in the Organization.
-    #[schemars(with = "String", pattern(NODE_NAME))]
-    to: ProjectName,
+    #[serde(default)]
+    #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+    to: Option<ProjectName>,
+    /// Make this its Default Environment instead.
+    #[serde(default)]
+    #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+    default_environment: Option<EnvironmentName>,
 }
 
 impl Tool for ProjectRename {
     const NAME: &'static str = "project_rename";
-    const TITLE: &'static str = "Rename a Project";
+    const TITLE: &'static str = "Rename a Project or set its Default";
     const DESCRIPTION: &'static str =
         "Rename a Project. Takes effect right away, and its Environments keep running.";
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -77,9 +85,28 @@ impl Tool for ProjectRename {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let to = match (self.to, self.default_environment) {
+            (Some(to), None) => to,
+            (None, Some(environment)) => {
+                let listed = cx.write(&SetDefaultEnvironment {
+                    environment: EnvironmentRef {
+                        project: Some(self.project),
+                        environment: Some(environment),
+                    },
+                })?;
+                return Ok(json!({
+                    "at": listed.project.name,
+                    "project": listed.project.name,
+                    "default_environment": listed.environments.iter().find(|listing| listing.default).map(|listing| &listing.name),
+                }));
+            }
+            _ => {
+                return Err(Refusal::invalid("Give one of to or default_environment", "to").into());
+            }
+        };
         let renamed = cx.write(&RenameProject {
             project: self.project.clone(),
-            name: self.to,
+            name: to,
         })?;
         Ok(json!({
             "at": renamed.name,

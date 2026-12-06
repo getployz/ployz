@@ -37,8 +37,13 @@ pub(super) fn connect_command(command: Command) -> Command {
 
 pub(super) fn list_command(command: Command) -> Command {
     command
-                .about("List this Organization's GitHub accounts and repositories, or one repository's branches")
+                .about("List this Organization's GitHub accounts and repositories, one repository's branches, or a branch's commits")
                 .arg(positional("repository", false).help("OWNER/REPO: list its branches"))
+                .arg(
+                    value("branch", None)
+                        .requires("repository")
+                        .help("List this branch's newest commits, to deploy one with ployz deploy SERVICE --at SHA"),
+                )
 }
 
 pub(super) fn tree_command(command: Command) -> Command {
@@ -100,6 +105,19 @@ struct Branches {
     access: String,
     default_branch: String,
     branches: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Commits {
+    commits: Vec<Commit>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Commit {
+    sha: String,
+    message: String,
+    author: Option<String>,
+    committed_at: Option<String>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -179,6 +197,9 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         return Ok(done);
     };
     let repository = repository_name(repository)?;
+    if let Some(branch) = leaf_matches(root).get_one::<String>("branch") {
+        return commits(root, &repository, branch, out);
+    }
     let branches: Branches =
         read_repository(root, "branches", &json!({ "repository": repository }))?;
     let mut table = Table::new(
@@ -200,6 +221,35 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         branches.repository, branches.access
     ));
     out.list(&branches, &table)
+}
+
+fn commits(
+    root: &ArgMatches,
+    repository: &RepositoryName,
+    branch: &str,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let commits: Commits = read_repository(
+        root,
+        "commits",
+        &json!({ "repository": repository, "branch": branch }),
+    )?;
+    let mut table = Table::new(
+        ["COMMIT", "COMMITTED", "AUTHOR", "MESSAGE"],
+        format!("No commits on {branch} in {repository}."),
+    );
+    let now = chrono::Utc::now();
+    for commit in &commits.commits {
+        table.row([
+            commit.sha.get(..7).unwrap_or(&commit.sha).to_owned(),
+            (commit.committed_at.as_deref())
+                .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
+                .map_or_else(|| "-".to_owned(), |at| crate::ui::ago(at.to_utc(), now)),
+            commit.author.clone().unwrap_or_else(|| "-".to_owned()),
+            crate::ui::escaped(&commit.message),
+        ]);
+    }
+    out.list(&commits, &table)
 }
 
 pub(super) fn tree(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
