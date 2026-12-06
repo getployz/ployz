@@ -360,7 +360,7 @@ fn a_local_store_cannot_answer_for_github() {
 
 fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
-        Cloud::Ask(CloudQuery::GithubConnection) => Err(rpc_error(
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Err(rpc_error(
             "claim_required",
             json!({ "claim_url": "https://ployz.app/claim/abc", "action": "github_connect" }),
         )),
@@ -428,7 +428,7 @@ fn environment_setup_lists_what_the_servers_answer_leaves_missing() {
             "call-1",
             &mut |cloud| match cloud {
                 Cloud::Ask(CloudQuery::Servers { .. }) => Ok(answer.clone()),
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({})),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -464,7 +464,7 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
             json!({}),
             "call-1",
             &mut |cloud| match cloud {
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(answer.clone()),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(answer.clone()),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -496,7 +496,7 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
 fn github_sets_the_build_order_and_shows_it() {
     let store = shop();
     let mut cloud = |cloud: Cloud| match cloud {
-        Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({})),
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
         Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
     };
     let set = drive(
@@ -4460,7 +4460,7 @@ fn empty_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     let seen = servers(&[])["seen"].clone();
     match cloud {
         Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-1", 'a')])),
-        Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({
             "connected": true, "repositories": ["acme/api"], "connect_at": null,
         })),
         Cloud::Ask(query @ (CloudQuery::GithubTree(_) | CloudQuery::GithubFile(_))) => {

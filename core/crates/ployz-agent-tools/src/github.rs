@@ -268,16 +268,18 @@ fn commits(
 }
 
 fn connection(cx: &mut Cx<'_>, set: Option<BuildOrderName>) -> Result<Value, Stop> {
+    let mut answers = cx
+        .read(vec![Ask::Cloud(CloudQuery::GithubConnection {
+            workflows: true,
+        })])?
+        .into_iter();
+    let github = cx.cloud::<GithubAnswer>(answers.next())?;
     let order = match set {
         Some(name) => cx.write(&SetBuildOrder {
             build_order: name.order(),
         })?,
         None => cx.one(&BuildOrderQuery {})?,
     };
-    let mut answers = cx
-        .read(vec![Ask::Cloud(CloudQuery::GithubConnection)])?
-        .into_iter();
-    let github = cx.cloud::<GithubAnswer>(answers.next())?;
     Ok(json!({
         "connected": github.connected,
         "repositories": github.repositories,

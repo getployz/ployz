@@ -708,7 +708,8 @@ pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     account::org_build_order_command,
     Run::Result(account::org_build_order),
 )
-.needs(Permission::OrgSettings);
+.needs(Permission::OrgSettings)
+.docs("builds/where-builds-run.md");
 pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
     "org leave",
     Always,

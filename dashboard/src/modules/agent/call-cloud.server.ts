@@ -220,10 +220,10 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       yield* requireClaimed(organizationId, "github_connect");
       return yield* Effect.all([
         githubConnection(caller),
-        githubBuilds(caller).pipe(
+        query.workflows ? githubBuilds(caller).pipe(
           Effect.map((builds) => builds.repositories.map(({ repository, workflow }) => ({ repository, workflow }))),
           Effect.orElseSucceed(() => null),
-        ),
+        ) : Effect.succeed(null),
       ], { concurrency: 2 }).pipe(Effect.map(([{ ready, repositories, connect_url }, workflows]) => answer({
         connected: ready,
         repositories: repositories.map(({ repository }) => repository),

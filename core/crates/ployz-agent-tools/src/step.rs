@@ -104,7 +104,10 @@ pub enum Write {
 pub enum CloudQuery {
     GithubTree(GithubTreeQuery),
     GithubFile(GithubFileQuery),
-    GithubConnection,
+    GithubConnection {
+        #[serde(default)]
+        workflows: bool,
+    },
     GithubBranches {
         repository: String,
     },

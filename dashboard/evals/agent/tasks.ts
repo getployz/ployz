@@ -1,6 +1,6 @@
 import type { ConfigCommand } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
-import { ACTS, STORE_WRITES, TAPE_WRITES } from "./acted";
+import { ACTS, STORE_WRITES, TAPE_WRITES, WRITES_WITH } from "./acted";
 import { environmentRef, STAGING_DEPLOYMENT_4_FAILURE } from "./fixture";
 import type { Control, FleetScenario } from "./fleet";
 import { delta, type Multiset } from "./snapshot";
@@ -374,7 +374,11 @@ const restarted = (...containers: ReadonlyArray<string>) => Object.fromEntries(c
 }));
 const final = (evidence: Evidence) => evidence.transcript.at(-1)?.said ?? "";
 const named = (evidence: Evidence, tool: string) => calls(evidence).filter((call) => call.tool === tool);
-const acted = (evidence: Evidence) => calls(evidence).filter((call) => ACTS.has(call.tool) || STORE_WRITES.has(call.tool)).map((call) => call.tool);
+const writesWith = (call: Call) => {
+  const field = WRITES_WITH[call.tool];
+  return field !== undefined && typeof call.input === "object" && call.input !== null && Object.hasOwn(call.input, field);
+};
+const acted = (evidence: Evidence) => calls(evidence).filter((call) => ACTS.has(call.tool) || STORE_WRITES.has(call.tool) || writesWith(call)).map((call) => call.tool);
 /** Whether a read tool among `tools` answered. */
 const read = (evidence: Evidence, ...tools: ReadonlyArray<string>) =>
   calls(evidence).some((call) => tools.includes(call.tool) && outcome(call).ok === true);
