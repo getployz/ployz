@@ -340,7 +340,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 ### SVC-38 Sealed values open only on the servers
 - **Surface:** daemon
 - **Reach:** seal `web.env.TOKEN` (SVC-36), deploy; then Undo the version in History, or roll back to before it
-- **Proof:** `ployz get web --json` and MCP `service_show` carry no plaintext; MCP `service_logs` replaces the value with its name or `[redacted]`; only `ployz exec web -- printenv TOKEN` shows it; after Undo or rollback it reads **Not set** and the deploy leaves it out with a warning until **Set value**
+- **Proof:** `ployz get web --json` and MCP `service_show` carry no plaintext; MCP `logs` replaces the value with its name or `[redacted]`; only `ployz exec web -- printenv TOKEN` shows it; after Undo or rollback it reads **Not set** and the deploy leaves it out with a warning until **Set value**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard (SERVERS=1)
 - **Compat:** Server↔Server: a Server below 0.3.4 joins but can't start a service with sealed values

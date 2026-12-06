@@ -81,6 +81,9 @@ pub async fn ask(
             readable.require(&query.namespace)?;
             encode(&logs(session, query, sealed).await?)
         }
+        CloudQuery::StoredLogs(_) => Err(RpcError::unsupported(
+            "Stored logs live in Ployz Cloud; the Servers keep only their newest lines",
+        )),
         CloudQuery::ServerLogs(query) => encode(&server_logs(session, query).await?),
         CloudQuery::Metrics(_) => Err(RpcError::unsupported(
             "Metric history lives in Ployz Cloud; the Servers do not keep it",
@@ -282,19 +285,10 @@ async fn logs(
                     (success.machine_id, containers)
                 })
                 .collect();
-            let service = query.service.to_string();
             let since = since_nanos(query.since);
             Ok(tail_each(machines, query.server.as_ref(), |machine| {
                 let containers = held.get(&machine).map_or(&[][..], Vec::as_slice);
-                super::service_tail(
-                    &client,
-                    machine,
-                    &service,
-                    containers,
-                    since,
-                    query.lines,
-                    sealed,
-                )
+                super::service_tail(&client, machine, &query, containers, since, sealed)
             })
             .await)
         })

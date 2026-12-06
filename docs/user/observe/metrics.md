@@ -123,7 +123,7 @@ The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read the same num
 server it happened on. Give `service_metrics` a deployment number and the range starts when that
 deployment did, so the agent can tell an OOM kill from an app that exited with an error. Both
 tools need Ployz Cloud. When a deployment failed, `deployment_show` names
-`service_logs` and `service_metrics` for the failed service and that deployment, so the agent
+`logs` and `service_metrics` for the failed service and that deployment, so the agent
 reads both without picking a range.
 
 ## When a chart is empty

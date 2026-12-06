@@ -98,9 +98,6 @@ fn progress(view: &DeploymentView) -> Value {
     })
 }
 
-/// `service_logs` and `service_metrics` for the first Service whose work
-/// failed, over this Deployment: an exit code shows in logs, an OOM kill only in
-/// metrics.
 fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
     let service = view.nodes.iter().find_map(|node| match &node.node {
         DeployedNode::Service { name, .. }
@@ -126,7 +123,7 @@ fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
     input.insert("deployment".into(), view.deployment.number.into());
     let input = Value::Object(input);
     Some([
-        Call::to(ToolId::ServiceLogs, input.clone()),
+        Call::to(ToolId::Logs, input.clone()),
         Call::to(ToolId::ServiceMetrics, input),
     ])
 }

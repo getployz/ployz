@@ -6,8 +6,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use ployz_core::{
-    BuildConcurrencyUpdate, MachineId, MachineLogService, MachineName, Namespace, RpcError,
-    ServiceName,
+    BuildConcurrencyUpdate, LogLevel, MachineId, MachineLogService, MachineName, Namespace,
+    RpcError, ServiceName,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -124,6 +124,7 @@ pub enum CloudQuery {
         service: Option<ServiceName>,
     },
     Logs(LogsQuery),
+    StoredLogs(StoredLogsQuery),
     ServerLogs(ServerLogsQuery),
     Metrics(MetricsQuery),
     Copies {
@@ -169,6 +170,34 @@ pub struct LogsQuery {
     pub lines: LineCap,
     #[ts(type = "{ secs: number, nanos: number } | null")]
     pub since: Option<Duration>,
+    /// Keep only lines at these levels; empty keeps every line.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<LogLevel>>")]
+    pub levels: Vec<LogLevel>,
+}
+
+/// The log lines Cloud stored for an Environment's Services, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct StoredLogsQuery {
+    pub namespace: Namespace,
+    pub service: Option<ServiceName>,
+    pub server: Option<ServerRef>,
+    /// Keep only lines holding this text, ignoring case.
+    pub search: Option<String>,
+    /// Keep only lines at these levels; empty keeps every line.
+    pub levels: Vec<LogLevel>,
+    pub since: Option<Moment>,
+    pub before: Option<Moment>,
+    pub cursor: Option<String>,
+    pub lines: LineCap,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Moment {
+    MinutesAgo { minutes: u32 },
+    At { at: Timestamp },
 }
 
 /// Log lines a Server's own process wrote: the Ployz daemon, Docker or Corrosion.

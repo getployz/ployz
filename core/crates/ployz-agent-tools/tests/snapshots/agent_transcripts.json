@@ -5670,115 +5670,6 @@
     ]
   },
   {
-    "tool": "server_logs",
-    "input": {
-      "lines": 50,
-      "process": "docker",
-      "server": "web-1"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-server_logs",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "servers",
-                "only": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "unavailable",
-              "message": "Can't check that name. no Ployz Cloud in this transcript",
-              "retry": {
-                "tool": "server_logs",
-                "input": {
-                  "lines": 50,
-                  "process": "docker",
-                  "server": "web-1"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "server_logs",
-    "input": {
-      "lines": 50,
-      "process": "docker",
-      "server": "web-1"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-server_logs",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "server_logs",
-                "input": {
-                  "lines": 50,
-                  "process": "docker",
-                  "server": "web-1"
-                }
-              },
-              "writes": "none",
-              "next": [],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
     "tool": "server_metrics",
     "input": {
       "server": "web-1",
@@ -5896,7 +5787,7 @@
     ]
   },
   {
-    "tool": "service_logs",
+    "tool": "logs",
     "input": {
       "deployment": 12,
       "lines": 50,
@@ -5910,7 +5801,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-service_logs",
+    "call_key": "call-logs",
     "turns": [
       {
         "step": {
@@ -5982,7 +5873,7 @@
               "code": "not_found",
               "message": "shop/production has no Deployment #12",
               "retry": {
-                "tool": "service_logs",
+                "tool": "logs",
                 "input": {
                   "deployment": 12,
                   "lines": 50,
@@ -6006,7 +5897,7 @@
     ]
   },
   {
-    "tool": "service_logs",
+    "tool": "logs",
     "input": {
       "deployment": 12,
       "lines": 50,
@@ -6019,7 +5910,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-service_logs",
+    "call_key": "call-logs",
     "turns": [
       {
         "step": {
@@ -6030,7 +5921,7 @@
               "code": "not_here",
               "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
               "retry": {
-                "tool": "service_logs",
+                "tool": "logs",
                 "input": {
                   "deployment": 12,
                   "lines": 50,

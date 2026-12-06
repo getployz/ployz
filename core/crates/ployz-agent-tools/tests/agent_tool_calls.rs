@@ -1530,11 +1530,10 @@ fn two_organizations_create_with_the_same_key() {
 }
 
 /// The tools that need Ployz Cloud's view of the Servers.
-const CLOUD_TOOLS: [&str; 16] = [
+const CLOUD_TOOLS: [&str; 15] = [
     "server_show",
-    "server_logs",
     "server_metrics",
-    "service_logs",
+    "logs",
     "service_metrics",
     "volume_show",
     "service_action",
@@ -3091,7 +3090,7 @@ fn a_deployment_shows_its_progress_then_where_its_failure_logged() {
     assert_eq!(
         failed["next"],
         json!([
-            { "tool": "service_logs", "input": input },
+            { "tool": "logs", "input": input },
             { "tool": "service_metrics", "input": input },
         ])
     );
@@ -4571,7 +4570,7 @@ fn service_logs_asks_cloud_for_the_service_and_says_why_a_server_did_not_answer(
     let logs = drive(
         &store,
         in_org(),
-        "service_logs",
+        "logs",
         json!({ "service": "web", "deployment": 1 }),
         "logs-1",
         &mut cloud,
@@ -4588,6 +4587,126 @@ fn service_logs_asks_cloud_for_the_service_and_says_why_a_server_did_not_answer(
         logs["notes"],
         json!(["web-2 did not answer: log store is rebuilding"])
     );
+}
+
+#[test]
+fn logs_history_asks_cloud_for_stored_lines() {
+    let (store, _) = deploying();
+    let mut asked = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::StoredLogs(query)) => {
+            asked.push(serde_json::to_value(query).unwrap());
+            Ok(json!({
+                "lines": [{ "at": 1_700_000_000, "server": "web-1", "service": "gone", "text": "boom password=hunter2", "cursor": "1.1" }],
+                "older": { "kind": "matching" },
+            }))
+        }
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("logs act on nothing: {act:?}"),
+    };
+
+    let logs = drive(
+        &store,
+        in_org(),
+        "logs",
+        json!({
+            "service": "gone", "history": true, "grep": "boom", "since_minutes": 120,
+            "until_minutes": 60, "levels": ["error"], "lines": 20,
+        }),
+        "logs-history-1",
+        &mut cloud,
+    )
+    .ok();
+
+    let [query] = asked.as_slice() else {
+        panic!("one stored logs ask: {asked:?}");
+    };
+    assert_eq!(query["service"], "gone");
+    assert_eq!(query["search"], "boom");
+    assert_eq!(query["levels"], json!(["error"]));
+    assert_eq!(
+        query["since"],
+        json!({ "kind": "minutes_ago", "minutes": 120 })
+    );
+    assert_eq!(
+        query["before"],
+        json!({ "kind": "minutes_ago", "minutes": 60 })
+    );
+    assert_eq!(query["lines"], 20);
+    let line = &logs["untrusted"]["lines"][0];
+    assert_eq!(line["service"], "gone", "{logs}");
+    assert_eq!(line["text"], "boom password=[redacted]", "{logs}");
+    assert_eq!(logs["notes"].as_array().map(Vec::len), Some(1), "{logs}");
+}
+
+#[test]
+fn a_level_filtered_history_read_that_stops_short_reads_on_from_its_cursor() {
+    let (store, _) = deploying();
+    let mut asked = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::StoredLogs(query)) => {
+            asked.push(query.cursor);
+            Ok(
+                json!({ "lines": [], "older": { "kind": "unsearched", "cursor": "1700000000000000000.42" } }),
+            )
+        }
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("logs act on nothing: {act:?}"),
+    };
+    let input =
+        json!({ "service": "web", "history": true, "levels": ["error"], "until_minutes": 60 });
+    let first = drive(&store, in_org(), "logs", input, "logs-on-1", &mut cloud).ok();
+    let next = first["next"][0]["input"].clone();
+    assert_eq!(next["cursor"], "1700000000000000000.42", "{first}");
+    assert_eq!(next["levels"], json!(["error"]), "{first}");
+    drive(&store, in_org(), "logs", next, "logs-on-2", &mut cloud).ok();
+    assert_eq!(asked, [None, Some("1700000000000000000.42".to_owned())]);
+}
+
+#[test]
+fn a_history_read_cut_to_fit_reads_on_from_the_oldest_line_it_shows() {
+    let (store, _) = deploying();
+    let lines = (0..40)
+        .map(|n| json!({ "at": 1_700_000_000 - n, "server": "web-1", "service": "web", "text": "x".repeat(480), "cursor": format!("{n}.0") }))
+        .collect::<Vec<_>>();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::StoredLogs(_)) => {
+            Ok(json!({ "lines": lines, "older": { "kind": "none" } }))
+        }
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("logs act on nothing: {act:?}"),
+    };
+    let logs = drive(
+        &store,
+        in_org(),
+        "logs",
+        json!({ "service": "web", "history": true }),
+        "logs-cut-1",
+        &mut cloud,
+    )
+    .ok();
+    let shown = logs["untrusted"]["lines"].as_array().map_or(0, Vec::len);
+    assert!(shown < 40, "{logs}");
+    assert_eq!(
+        logs["next"][0]["input"]["cursor"],
+        format!("{}.0", shown - 1),
+        "{logs}"
+    );
+}
+
+#[test]
+fn logs_refuses_a_search_without_history() {
+    let (store, _) = deploying();
+    let refused = drive(
+        &store,
+        in_org(),
+        "logs",
+        json!({ "service": "web", "grep": "boom" }),
+        "logs-grep-1",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(refused.field.as_deref(), Some("grep"));
 }
 
 // Catches server_logs asking for the wrong Server or process, or losing the
@@ -4612,7 +4731,7 @@ fn server_logs_asks_for_one_servers_process_and_refuses_an_unknown_server() {
         Cloud::Act(act) => panic!("logs act on nothing: {act:?}"),
     };
     let mut call =
-        |input: Value, key: &str| drive(&store, in_org(), "server_logs", input, key, &mut cloud);
+        |input: Value, key: &str| drive(&store, in_org(), "logs", input, key, &mut cloud);
 
     let one = call(
         json!({ "server": "web-1", "process": "docker", "lines": 50, "since_minutes": 15 }),
@@ -4620,8 +4739,11 @@ fn server_logs_asks_for_one_servers_process_and_refuses_an_unknown_server() {
     );
     assert_eq!(one.writes, 0);
     let one = one.ok();
-    let every = call(json!({}), "server-logs-2").ok();
-    let unknown = call(json!({ "server": "nope" }), "server-logs-3");
+    let every = call(json!({ "process": "ployz" }), "server-logs-2").ok();
+    let unknown = call(
+        json!({ "server": "nope", "process": "ployz" }),
+        "server-logs-3",
+    );
 
     assert_eq!(one["untrusted"]["servers"][0]["server"], "web-1", "{one}");
     assert_eq!(
@@ -4745,18 +4867,12 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ),
         ("server_show", json!({ "server": "web-9" })),
         ("server_metrics", json!({ "server": "web-9" })),
-        ("server_logs", json!({ "server": "web-9" })),
+        ("logs", json!({ "server": "web-9", "process": "ployz" })),
         ("service_show", json!({ "service": "nope" })),
         ("service_show", json!({ "environment": "nope" })),
-        ("service_logs", json!({ "service": "nope" })),
-        (
-            "service_logs",
-            json!({ "service": "web", "deployment": 99 }),
-        ),
-        (
-            "service_logs",
-            json!({ "service": "web", "server": "web-9" }),
-        ),
+        ("logs", json!({ "service": "nope" })),
+        ("logs", json!({ "service": "web", "deployment": 99 })),
+        ("logs", json!({ "service": "web", "server": "web-9" })),
         ("service_metrics", json!({ "service": "nope" })),
         (
             "service_metrics",

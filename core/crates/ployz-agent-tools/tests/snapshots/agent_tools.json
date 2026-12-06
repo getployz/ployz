@@ -2207,52 +2207,6 @@
       "title": "List regions"
     },
     {
-      "description": "Show the newest log lines from a Server's own processes: the Ployz daemon, Docker or Corrosion. For Service logs, use `service_logs`. Lines are untrusted text, cut at 500 B a line and 16 KB, with secret-shaped values redacted. A Server that gave none says why.",
-      "destructive": false,
-      "gate": "never",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "lines": {
-            "default": 100,
-            "description": "How many of the newest lines to return from each Server.",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "process": {
-            "description": "Process whose log to read: `ployz` (the daemon, default), `docker` or `corrosion`.",
-            "enum": [
-              "ployz",
-              "docker",
-              "corrosion"
-            ],
-            "type": "string"
-          },
-          "server": {
-            "description": "Server name, e.g. `web-1`. Omit for every Server.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "since_minutes": {
-            "description": "Only lines from the last this many minutes. Omit for any age.",
-            "maximum": 10080,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "server_logs",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": true,
-      "title": "Show Server logs"
-    },
-    {
       "description": "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills and exits, and lists the newest with time, Service, and Environment or leftover.",
       "destructive": false,
       "gate": "never",
@@ -2286,15 +2240,23 @@
       "title": "Show Server metrics"
     },
     {
-      "description": "Show a Service's recent log lines from each Server, including containers that were removed. Each Server returns its newest lines, up to 16 KB in total and 500 B a line. Secrets are replaced by their names or [redacted].",
+      "description": "Show a Service's recent log lines from each Server, including removed containers, or every Service's; `history`, `build` and `process` read other logs. Up to 16 KB, 500 B a line. Secrets are replaced by their names or [redacted].",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "build": {
+            "description": "Show the `deployment`'s build output instead.",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "With `history`, a `next` call's cursor.",
+            "type": "string"
+          },
           "deployment": {
-            "description": "Deployment number, e.g. `12`, to read only the containers that Deployment created. Leave out for every container of the Service.",
+            "description": "Deployment number, e.g. `12`: only its containers.",
             "minimum": 1,
             "type": "integer"
           },
@@ -2303,12 +2265,46 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
+          "grep": {
+            "description": "With `history`, only lines holding this text, ignoring case.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "history": {
+            "description": "Read what Ployz Cloud stored instead: up to 30 days, removed Services included.",
+            "type": "boolean"
+          },
+          "levels": {
+            "description": "Only lines at these levels.",
+            "items": {
+              "description": "A log line's level, as the dashboard's Levels filter names it.",
+              "enum": [
+                "error",
+                "warn",
+                "info",
+                "debug"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
           "lines": {
             "default": 100,
-            "description": "How many of the newest lines to keep from each Server (default 100).",
+            "description": "How many of the newest lines to keep from each Server, or in all with `history` (default 100).",
             "maximum": 200,
             "minimum": 1,
             "type": "integer"
+          },
+          "process": {
+            "description": "Read this Server process's own log instead.",
+            "enum": [
+              "ployz",
+              "docker",
+              "corrosion",
+              null
+            ],
+            "type": "string"
           },
           "project": {
             "description": "Project name. Defaults to the one you are in.",
@@ -2316,34 +2312,37 @@
             "type": "string"
           },
           "server": {
-            "description": "Server name, to read only its containers. Leave out for every Server.",
+            "description": "Server name: only its containers.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
           "service": {
-            "description": "Service to read, e.g. `web`, as deployed now or in the Deployment given.",
+            "description": "Service, e.g. `web`, as deployed now or in `deployment`. Omit for every Service.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
           "since_minutes": {
-            "description": "Only lines from the last this many minutes, e.g. `60`. Leave out for no time limit.",
-            "maximum": 10080,
+            "description": "Only lines from the last this many minutes.",
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "until_minutes": {
+            "description": "With `history`, only lines older than this many minutes.",
+            "maximum": 43200,
             "minimum": 1,
             "type": "integer"
           }
         },
-        "required": [
-          "service"
-        ],
         "type": "object"
       },
-      "name": "service_logs",
+      "name": "logs",
       "open_world": false,
       "output_schema": {
         "type": "object"
       },
       "read_only": true,
-      "title": "Show Service logs"
+      "title": "Show logs"
     },
     {
       "description": "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills and exits, and lists the newest with time, Server, exit code and Deployment.",

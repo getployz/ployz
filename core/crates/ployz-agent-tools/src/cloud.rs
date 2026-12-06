@@ -142,6 +142,33 @@ pub struct ServerLog {
     pub text: LogText,
 }
 
+/// The answer to `CloudQuery::StoredLogs`: stored lines, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct StoredLogsAnswer {
+    pub lines: Vec<StoredLine>,
+    pub older: OlderLines,
+}
+
+/// What Cloud holds past the oldest line it answered with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OlderLines {
+    None,
+    Matching,
+    Unsearched { cursor: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct StoredLine {
+    pub at: Timestamp,
+    /// The Server's name, or its ID when Cloud no longer knows the name.
+    pub server: String,
+    pub service: ServiceName,
+    pub text: String,
+    /// Where a read that goes on past this line starts.
+    pub cursor: String,
+}
+
 /// The answer to `CloudQuery::Metrics`: what `ployz metrics` prints.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct MetricsAnswer {

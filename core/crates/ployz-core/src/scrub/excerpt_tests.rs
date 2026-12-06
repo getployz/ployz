@@ -178,3 +178,33 @@ fn every_sealed_value_under_a_shared_name_is_scrubbed() {
     let out = scrub_text("a first-service-key\nb second-service-key\n", &set);
     assert_eq!(out.lines(), ["a [secret KEY]", "b [secret KEY]"]);
 }
+
+#[test]
+fn a_level_filter_keeps_a_private_key_redacted_when_its_marker_line_is_at_another_level() {
+    let frames = [
+        "ERROR -----BEGIN PRIVATE KEY-----\n".to_owned(),
+        "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n".to_owned(),
+        "-----END PRIVATE KEY-----\n".to_owned(),
+        "INFO started\n".to_owned(),
+    ];
+    let excerpt =
+        LogExcerpt::scrub_kept(frames, &SealedValues::none(), LineCap::default(), |line| {
+            crate::at_levels(&[crate::LogLevel::Info], line.as_bytes())
+        });
+    assert!(
+        !joined(&excerpt).contains("MIIEvQIBADANBgkqhkiG9w0BAQEFAASC"),
+        "{excerpt:?}"
+    );
+    assert!(joined(&excerpt).contains("INFO started"), "{excerpt:?}");
+}
+
+#[test]
+fn a_level_filter_keeps_an_error_that_newer_lines_at_another_level_would_push_past_the_byte_cap() {
+    let mut frames = vec!["ERROR boom\n".to_owned()];
+    frames.extend((0..100).map(|n| format!("INFO {n} {}\n", "x".repeat(400))));
+    let excerpt =
+        LogExcerpt::scrub_kept(frames, &SealedValues::none(), LineCap::default(), |line| {
+            crate::at_levels(&[crate::LogLevel::Error], line.as_bytes())
+        });
+    assert_eq!(excerpt.lines(), ["ERROR boom"]);
+}

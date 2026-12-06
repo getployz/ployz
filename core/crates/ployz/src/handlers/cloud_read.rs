@@ -15,7 +15,8 @@ use ployz_agent_tools::{
 };
 use ployz_core::metrics::MarkerKind;
 use ployz_core::{
-    MachineId, MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector,
+    LogLevel, MachineId, MachineName, QualifiedService, RpcErrorCode, ServiceName, ServiceSelector,
+    at_levels,
 };
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::json;
@@ -92,6 +93,7 @@ pub(super) struct LogsAsked<'a> {
     pub(super) deployment: Option<ployz_store::DeploymentId>,
     pub(super) tail: i32,
     pub(super) since_nanos: Option<i64>,
+    pub(super) levels: Vec<LogLevel>,
     /// `--follow`, `--until`, `--machine` or a container selector: Cloud serves none.
     pub(super) unservable: bool,
 }
@@ -164,6 +166,7 @@ pub(super) fn logs(
                 server: None,
                 lines: line_cap(asked.tail),
                 since,
+                levels: asked.levels.clone(),
             }),
         )?;
         read.push((name, answer));
@@ -239,6 +242,7 @@ pub(super) struct StoredAsked<'a> {
     pub(super) want: usize,
     pub(super) since: Option<i64>,
     pub(super) until: Option<i64>,
+    pub(super) levels: &'a [LogLevel],
 }
 
 /// The newest `want` stored lines `asked` selects, from `since` up to `until`, oldest
@@ -297,7 +301,8 @@ pub(super) fn stored_logs(
                 kept.extend(
                     page.lines
                         .into_iter()
-                        .filter(|line| asked.until.is_none_or(|until| line.timestamp < until)),
+                        .filter(|line| asked.until.is_none_or(|until| line.timestamp < until))
+                        .filter(|line| at_levels(asked.levels, line.message.as_bytes())),
                 );
                 held += kept.len() - before;
                 let reached = asked
