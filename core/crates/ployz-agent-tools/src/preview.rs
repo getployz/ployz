@@ -68,12 +68,16 @@ impl Tool for Preview {
             .into());
         };
         if let PreviewOutcome::NotDeployed {
-            why: Some(NotDeployed::Failed { .. }),
+            why: Some(why @ (NotDeployed::Failed { .. } | NotDeployed::NotCovered { .. })),
         } = &row.preview
         {
+            let start_from = view.settings.as_ref().map(|settings| &settings.start_from);
             return Err(Refusal::new(
                 RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
-                format!("Deploying #{number} again replaces its failed preview and deletes its data, so a person does it"),
+                format!(
+                    "#{number} needs a person: {}. Deploying it again would replace any failed preview and delete its data",
+                    why.reason(start_from)
+                ),
             )
             .into());
         }

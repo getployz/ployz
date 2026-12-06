@@ -16,7 +16,7 @@ use serde_json::json;
 use super::deploy::approve::{Probe, pin_tags, probe};
 use super::store::{self, Store, project, project_arg};
 use super::{Error, leaf_matches};
-use crate::cli::{Rerun, positional, switch, value, yes};
+use crate::cli::{Rerun, positional, value, yes};
 use crate::ui::{self, Cell, Table, Tone};
 
 pub(super) fn group(command: Command) -> Command {
@@ -55,7 +55,6 @@ pub(super) fn ls_command(command: Command) -> Command {
         .about("List a repository's pull requests and their previews")
         .arg(repo_arg())
         .arg(project_arg())
-        .arg(switch("closed", None).help("List closed pull requests instead of open ones"))
 }
 
 pub(super) fn deploy_command(command: Command) -> Command {
@@ -186,18 +185,9 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
     let matches = leaf_matches(root);
     let store = store::store(root)?;
     let view = previews(&store, matches, None)?;
-    let closed = matches.get_flag("closed");
     let start_from = view.settings.as_ref().map(|settings| &settings.start_from);
-    let rows: Vec<&PreviewRow> = (view.pull_requests.iter())
-        .filter(|row| row.open != closed)
-        .collect();
-    let empty = match closed {
-        true => format!(
-            "No closed pull request of {} has a preview.",
-            view.repository
-        ),
-        false => format!("{} has no open pull requests.", view.repository),
-    };
+    let rows: Vec<&PreviewRow> = view.pull_requests.iter().collect();
+    let empty = format!("{} has no open pull requests.", view.repository);
     let mut table = Table::new(
         ["PR", "TITLE", "PREVIEW", "ADDRESS", "COMMIT", "SERVER"],
         empty,
