@@ -19,6 +19,9 @@
 
 - Prove a change by using it (`verify-server`, `verify-dashboard`) and, for ordering and concurrency, by model-checking it (the `verify-*` Stateright models in `core/crates/ployz-verify`).
 - Write a test only when it goes red on a bug a user would hit and stays green through a refactor. A test that mirrors source text, copy, constants or call counts is tautological: delete it. The same goes for a label that restates its title and a component that only forwards props.
+- Worth a test: refusals and guards, destructive ops (remove, drain, overwrite, restore), retry, resume and run-twice idempotency, secrets and keys, parsing what another program wrote, and bytes another release or Machine reads (wire text, on-disk names, label keys).
+- Extend the existing case or table for that branch before adding a case; a new case covers a branch no other case reaches. Test each behavior at one layer, the lowest that goes red on the bug.
+- A bug fix lands with a regression test that goes red without the fix.
 - A change to a pinned image's source publishes the image from its branch, pins that digest, and is proven on the published image, never a local build.
 
 # Cloud security bar
