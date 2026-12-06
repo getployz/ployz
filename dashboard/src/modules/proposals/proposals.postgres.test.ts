@@ -12,6 +12,7 @@ import { findService } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
 import { session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
+import { refusalFor } from "#/modules/organization/permissions";
 import {
   advanceProposal,
   fillDeploy,
@@ -118,8 +119,8 @@ const shop = Effect.fn(function* () {
     cluster(runAsAgent(agent, { tool, input, key, page })).pipe(Effect.map((result) => result.outcome));
   const staged = Effect.gen(function* () {
     const id = idOf(yield* call("proposal_create", {}));
-    expect(yield* call("service_stop", { service: "web", proposal: id })).toMatchObject({ ok: true, value: { step: 1 } });
-    expect(yield* call("service_start", { service: "web", proposal: id })).toMatchObject({ ok: true, value: { step: 2 } });
+    expect(yield* call("service_action", { service: "web", action: "stop", proposal: id })).toMatchObject({ ok: true, value: { step: 1 } });
+    expect(yield* call("service_action", { service: "web", action: "start", proposal: id })).toMatchObject({ ok: true, value: { step: 2 } });
     return id;
   });
   /** Servers that don't enforce device approval: what a Deploy needs is only the agent gate's person. */
@@ -143,16 +144,15 @@ it.live("an agent stages steps without running any, presents them, and the perso
     const { call, staged, acts, provided, agent } = yield* shop();
     const id = yield* staged;
     expect(yield* acts).toEqual([]);
-    // Only the three Service tools stage, and a staged step takes no approval.
-    expect(yield* call("deploy", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "Only service_restart, service_stop and service_start can be staged into a proposal. Call deploy without proposal." } });
+    expect(yield* call("deploy", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "Only service_action can be staged into a proposal. Call deploy without proposal." } });
     expect(yield* provided(stageStep(agent, id, { environment: "00000000-0000-4000-8000-00000000b3ee", service: "web", verb: "stop", only: null })))
       .toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "This proposal runs in shop/production. Stage steps for that environment, or create a proposal for this one." } });
-    expect(yield* call("service_stop", { service: "api", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
-    expect(yield* call("service_stop", { service: "web", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
+    expect(yield* call("service_action", { service: "api", action: "stop", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
+    expect(yield* call("service_action", { service: "web", action: "stop", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
     expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: true, value: { steps: 2 } });
-    expect(yield* call("service_restart", { service: "web", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
+    expect(yield* call("service_action", { service: "web", action: "restart", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     const [pending] = yield* provided(pendingProposals(ORGANIZATION));
     expect(pending).toMatchObject({ id, status: "presented", project: "shop", environment: "production", requested_by: agent.userId, steps: [
@@ -726,4 +726,34 @@ it.live("the CLI follows a Deploy's proposal only through the credential that as
     const refused = yield* read(staging);
     if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });
+  }));
+
+it.live("an agent's role change or removal of a member waits for a person who manages members, and their approval makes it", () =>
+  Effect.gen(function* () {
+    const { call, cluster, provided, owner } = yield* deployable();
+    const plain: Caller = { ...owner, role: "member", userId: yield* provided(Effect.flatMap(Database, ({ drizzle }) => Effect.gen(function* () {
+      const [person] = yield* drizzle.insert(user).values({ email: "mo@example.test", name: "Mo" }).returning();
+      const id = person?.id ?? expect.fail("no person");
+      yield* drizzle.insert(member).values({ userId: id, organizationId: ORGANIZATION, role: "member" });
+      return id;
+    }))) };
+    const roleOf = (email: string) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(
+      sql`select m.role from member m join "user" u on u.id = m.user_id where u.email = ${email} and m.organization_id = ${ORGANIZATION}`, "objects",
+    ).pipe(Effect.map((rows) => (rows[0] as { role?: string } | undefined)?.role ?? null))));
+    yield* provided(Effect.flatMap(Database, ({ drizzle }) => Effect.gen(function* () {
+      const [person] = yield* drizzle.insert(user).values({ email: "bob@example.test", name: "Bob" }).returning();
+      yield* drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" });
+    })));
+    for (const [tool, input, after] of [
+      ["org_member_role", { member: "bob@example.test", role: "admin" }, "admin"],
+      ["org_member_remove", { member: "bob@example.test" }, null],
+    ] as const) {
+      const asked = yield* call(tool, input);
+      const id = idOf(asked);
+      expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
+      expect(yield* cluster(approveSigned(plain, id)), tool).toMatchObject({ ok: false, message: refusalFor("members:manage") });
+      expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
+      expect(yield* cluster(approveSigned(owner, id)), tool).toMatchObject({ ok: true, proposal: { status: "approved" } });
+      expect(yield* roleOf("bob@example.test"), tool).toBe(after);
+    }
   }));

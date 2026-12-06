@@ -8,9 +8,9 @@ Architecture and the current compatibility policy live in [DESIGN.md](DESIGN.md)
 
 A type cannot represent an illegal state. If two cases cannot both be true, they are not bools, string modes, or paired `Option`s. If two fields must stay consistent, they are one type, not two a caller can desync. Replace those shapes with a type that cannot hold the illegal combination.
 
-A `CONTEXT.md` term is a newtype, not `String` or a primitive. `MachineId` and `MachineName` are different types.
+A domain identifier or scalar value is a newtype, not `String` or a primitive. `MachineId` and `MachineName` are different types.
 
-A method that is only legal in some states lives on a type that only exists in that state. Observer-relative phases in `CONTEXT.md` stay enums: they are runtime facts.
+A method that is only legal in some states lives on a type that only exists in that state. Observer-relative phases stay enums: they are runtime facts.
 
 ## Errors
 
@@ -32,7 +32,7 @@ A failure's first line is our sentence about the domain thing, capitalized and e
 
 The command that fixes or follows a failure is a typed hint, `Failure::hint(Hint::Next | Inspect | Retry | Undo | Closest | Valid)`, never prose in the message. Human output prints each hint on its own line: `next:`, `inspect:`, `retry:`, `undo:` and `valid:` lead with their label, and the near-miss prints unlabelled as `did you mean NAME?`. Only `inspect:` can repeat, so `valid:` prints once. JSON carries the hints in `details`.
 
-JSON fields are only added, never renamed or repurposed; before 0.3.0 a field may be renamed or reshaped outright, with no compatibility alias. A short flag has one meaning across the whole tree.
+JSON fields are only added, never renamed or repurposed. A short flag has one meaning across the whole tree.
 
 ## Decisions
 

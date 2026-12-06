@@ -4,14 +4,11 @@ Ployz deploys containers across a Cluster of user-owned Docker Machines joined
 by a flat WireGuard mesh. There is no control plane. Every Machine is an equal
 Entry Machine, state replicates as CRDTs, and the CLI and the dashboard are
 equal surfaces over one Config Store that Cloud hosts per Organization.
-Capitalized terms mean what [CONTEXT.md](CONTEXT.md) says.
 
 ## How to use this document
 
-Read the bets before designing. In the PR body, name each bet your change
-touches and the choice it changed. If the change crosses a red flag, argue it
-there. A red flag is a demand for an argument, not an automatic no. Edit a bet
-only when the bet itself changes.
+Read the bets before designing. A red flag is a demand for an argument, not an
+automatic no. Edit a bet only when the bet itself changes.
 
 This file states positions. Mechanism lives in the doc comments of the code
 that owns it, and user-visible behavior in [docs/user/](../docs/user/).

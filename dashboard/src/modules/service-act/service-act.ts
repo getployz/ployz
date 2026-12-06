@@ -1,8 +1,22 @@
+import { Schema } from "effect";
 import type { ContainerState, Leg, Operation, Receipt, RunState, ServerRef, ServiceVerb } from "@ployz/sdk";
 
 export const SERVICE_ACT_STATES = ["accepted", "running", "done", "failed", "unknown"] as const satisfies readonly RunState[];
 export type ServiceActState = (typeof SERVICE_ACT_STATES)[number];
 export const SERVICE_ACT_VERBS = ["restart", "start", "stop"] as const satisfies readonly ServiceVerb[];
+
+export const ServiceSubject = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  environmentId: Schema.NonEmptyString,
+  service: Schema.NonEmptyString,
+});
+
+export const ActServiceInput = Schema.Struct({
+  ...ServiceSubject.fields,
+  verb: Schema.Literals(SERVICE_ACT_VERBS),
+  requestId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/)),
+});
+
 export type ActiveServiceActState = Extract<ServiceActState, "accepted" | "running">;
 
 export type LegStep = "sent" | "done" | "already_there" | "failed" | "unknown";

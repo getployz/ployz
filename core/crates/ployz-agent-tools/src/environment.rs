@@ -10,16 +10,16 @@ use super::ToolId;
 use super::act::new_environment_region;
 use super::cloud::{GithubAnswer, ServersAnswer};
 use super::input::tool_input;
-use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
-use super::refusal::{Call, Writes, from_store};
+use super::machine::{Cx, Effect, Stop, Tool, store};
+use super::refusal::{Call, Refusal, Writes, from_store};
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage};
 use ployz_core::Region;
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
-    DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ServicesQuery, SettingPath,
-    SourceKind, VolumesQuery,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectsQuery,
+    ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery, SyncRow, VolumesQuery,
 };
 
 tool_input! {
@@ -156,6 +156,9 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         project: Option<ployz_store::ProjectName>,
+        /// Stage from's changes into this existing Environment instead. Secrets stay out, listed in left_out.
+        #[serde(default)]
+        sync: bool,
         @key["A key you choose. Send it again and you get back the Environment it created, not a failure for a taken name."],
     }
 }
@@ -172,6 +175,17 @@ impl Tool for EnvironmentCreate {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.sync {
+            let Some(from) = self.from else {
+                return Err(Refusal::invalid(
+                    "sync brings changes from another Environment; name it in from",
+                    "from",
+                )
+                .into());
+            };
+            let into = cx.scope_in(self.project.as_ref(), Some(&self.name));
+            return sync(cx, from, into);
+        }
         let key = cx.request_key(self.request_key);
         let id: EnvironmentId = cx.mint_as(Self::NAME, &key)?;
         let region = match self.from {
@@ -207,15 +221,6 @@ impl Tool for EnvironmentCreate {
     }
 }
 
-tool_input! {
-    pub(crate) struct EnvironmentRegion {
-        /// The region to run its Services in, as the Servers' `region` label names it, e.g. `fsn` or `default`.
-        #[schemars(with = "String", example = &"fsn")]
-        region: Region,
-        @place(named),
-    }
-}
-
 pub(super) fn refuse_unknown_regions(
     cx: &mut Cx<'_>,
     named: &BTreeSet<Region>,
@@ -236,39 +241,12 @@ pub(super) fn refuse_unknown_regions(
     Ok(())
 }
 
-impl Tool for EnvironmentRegion {
-    const NAME: &'static str = "environment_region";
-    const TITLE: &'static str = "Set an Environment's region";
-    const DESCRIPTION: &'static str = "Set the region an Environment's Services run in. A region is the value of a Server's `region` label. Staged until the next deploy, which moves each Service to a Server in the region. A Service whose Volume is on a Server outside the region is not started until the Volume is moved.";
-    const EFFECT: Effect = Effect::Change { idempotent: true };
-
-    fn example() -> Value {
-        json!({ "environment": "production", "region": "fsn" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let environment = cx.scope(&self);
-        let path = SettingPath::REGION;
-        refuse_unknown_regions(cx, &BTreeSet::from([self.region.clone()]))?;
-        let change = Change::Set {
-            path,
-            value: json!(self.region),
-        };
-        let edited = cx.write(&Edit {
-            environment,
-            expect: None,
-            changes: vec![change],
-        })?;
-        Ok(json!({
-            "at": edited.environment.to_string(),
-            "region": self.region,
-            "staged": !edited.staged.is_empty(),
-        }))
-    }
-}
-
 tool_input! {
     pub(crate) struct EnvironmentSetup {
+        /// Set the region the Environment's Services run in, as the Servers' `region` label names it, e.g. `fsn` or `default`, instead of checking what it needs. Staged until the next deploy, which moves each Service to a Server in the region; a Service whose Volume is on a Server outside it is not started until the Volume is moved.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", example = &"fsn")]
+        region: Option<Region>,
         @place(named),
     }
 }
@@ -285,19 +263,26 @@ struct SetupServers {
 
 impl Tool for EnvironmentSetup {
     const NAME: &'static str = "environment_setup";
-    const TITLE: &'static str = "Check what an Environment needs";
-    const DESCRIPTION: &'static str = "Check what an Environment still needs before it can deploy: Servers, a Cluster Domain, and a GitHub connection if a Service builds from a repository. Returns whether it is ready and the dashboard page for each thing missing.";
-    const EFFECT: Effect = Effect::Read;
-    const REACH: Reach = Reach::CloudOnly {
-        local_next: Some(ToolId::EnvironmentShow),
-    };
+    const TITLE: &'static str = "Set up an Environment";
+    const DESCRIPTION: &'static str = "Check what an Environment still needs before it can deploy: Servers, a Cluster Domain, and a GitHub connection if a Service builds from a repository. Returns whether it is ready and the dashboard page for each thing missing. With region, set the region its Services run in instead.";
+    const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
-        json!({ "environment": "staging" })
+        json!({ "environment": "production", "region": "fsn" })
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let environment = cx.scope(&self);
+        if let Some(region) = self.region {
+            return set_region(cx, environment, region);
+        }
+        if cx.is_local() {
+            return Err(Refusal::not_here(Some(Call::to(
+                ToolId::EnvironmentShow,
+                Value::Object(cx.place_args()),
+            )))
+            .into());
+        }
         let mut answers = cx
             .read(vec![
                 Ask::Cloud(CloudQuery::Servers { only: None }),
@@ -336,4 +321,73 @@ impl Tool for EnvironmentSetup {
             "needs": needs,
         }))
     }
+}
+
+fn set_region(cx: &mut Cx<'_>, environment: EnvironmentRef, region: Region) -> Result<Value, Stop> {
+    let path = SettingPath::REGION;
+    refuse_unknown_regions(cx, &BTreeSet::from([region.clone()]))?;
+    let change = Change::Set {
+        path,
+        value: json!(region),
+    };
+    let edited = cx.write(&Edit {
+        environment,
+        expect: None,
+        changes: vec![change],
+    })?;
+    Ok(json!({
+        "at": edited.environment.to_string(),
+        "region": region,
+        "staged": !edited.staged.is_empty(),
+    }))
+}
+
+fn sync(cx: &mut Cx<'_>, from: EnvironmentName, into: EnvironmentRef) -> Result<Value, Stop> {
+    let from = EnvironmentRef {
+        project: into.project.clone(),
+        environment: Some(from),
+    };
+    let view = cx.one(&SyncQuery {
+        from: from.clone(),
+        into: into.clone(),
+    })?;
+    let (secrets, rows): (Vec<&SyncRow>, Vec<&SyncRow>) =
+        view.rows.iter().partition(|row| row.secret);
+    let left_out = secrets
+        .iter()
+        .map(|row| row.at.to_string())
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Ok(json!({
+            "at": view.into.to_string(),
+            "from": view.from.name,
+            "landed": [],
+            "left_out": left_out,
+            "staged": false,
+        }));
+    }
+    let synced = cx.write(&SyncChanges {
+        from,
+        into,
+        rows: rows.iter().map(|row| row.pick()).collect(),
+        values: Default::default(),
+    })?;
+    let clashed = synced
+        .clashed
+        .iter()
+        .map(|clash| {
+            clash
+                .now
+                .as_ref()
+                .map_or_else(|| clash.row.to_string(), |now| now.text.clone())
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "at": synced.into.to_string(),
+        "from": synced.from.name,
+        "landed": synced.landed.iter().map(|row| row.text.clone()).collect::<Vec<_>>(),
+        "clashed": clashed,
+        "left_out": left_out,
+        "staged": !synced.landed.is_empty(),
+    }))
 }

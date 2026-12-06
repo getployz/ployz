@@ -11,7 +11,7 @@ import { callStore, readStore, writeStoreAsMember } from "#/modules/config-store
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { Called } from "#/modules/commands/define";
-import { runCommand } from "#/modules/commands/commands.server";
+import { findCommand, runCommand } from "#/modules/commands/commands.server";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -26,7 +26,7 @@ import { bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
 import { actService, refusedFor } from "#/modules/operations/operations.server";
 import { type Access, requireAccessById } from "#/modules/organization/access.server";
-import { beyondEnvironment, landsIn } from "#/modules/policy/decide";
+import { beyondEnvironment, decide, denied, landsIn } from "#/modules/policy/decide";
 import { member } from "#/modules/organization/tables";
 import {
   DEPLOY_MOVED,
@@ -727,6 +727,12 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   // Only the decider's own passkey approves, over exactly the steps they saw: a session or token alone runs nothing.
   const signature = yield* approvalSigned(decider, row, decision.approve);
   if (!signature.ok) return { ok: false, ...signature.refusal } satisfies Decided;
+  const held = row.steps.flatMap((step) => isCall(step) && "command" in step.call ? findCommand(step.call.command)?.approverMustHold ?? [] : []);
+  if (held.length > 0) {
+    const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "approvals:answer");
+    const lacking = held.map((permission) => denied(decide({ role: access.kind === "member" ? access.role : null, support: null }, permission))).find((reason) => reason !== null);
+    if (lacking !== undefined) return { ok: false, message: lacking } satisfies Decided;
+  }
   const [first] = row.steps;
   let steps = row.steps;
   if (first !== undefined && isDeploy(first)) {

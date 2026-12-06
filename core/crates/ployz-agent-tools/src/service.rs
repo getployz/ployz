@@ -16,69 +16,33 @@ use ployz_store::catalog::{NODE_NAME, VARIABLE_KEY};
 use ployz_store::followup::FollowUp;
 use ployz_store::{
     BatchCommand, BranchName, Change, CreateGitService, CreateService, DestructiveKind,
-    DomainsQuery, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
-    ServiceQuery, ServicesQuery, SettingPath, SourceKind, Written,
+    DomainsView, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
+    ServiceView, ServicesQuery, SettingPath, SourceKind, Written,
 };
 
-tool_input! {
-    pub(crate) struct ServiceInspect {
-        /// The Service to show.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        service: ServiceName,
-        @place(named),
-    }
-}
-
-impl Tool for ServiceInspect {
-    const NAME: &'static str = "service_inspect";
-    const STATUS: ToolId = ToolId::ServiceState;
-    const TITLE: &'static str = "Show one Service";
-    const DESCRIPTION: &'static str = "Show one Service as saved: its source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged for the next deploy, and the Environment's revision. Secret values are never shown. To see if it is running, use `service_status`.";
-    const EFFECT: Effect = Effect::Read;
-
-    fn example() -> Value {
-        json!({ "service": "web" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let environment = cx.scope(&self);
-        let mut answers = cx
-            .read(vec![
-                super::machine::store(&ServiceQuery {
-                    environment: environment.clone(),
-                    service: self.service.clone(),
-                })?,
-                super::machine::store(&DomainsQuery {
-                    environment,
-                    service: Some(self.service),
-                })?,
-            ])?
-            .into_iter();
-        let view = cx.view::<ServiceQuery>(answers.next())?;
-        let domains = cx.view::<DomainsQuery>(answers.next())?;
-        let name = view.service.service.name.as_str();
-        let mut settings = view.values;
-        let mut take = |key: &str| settings.remove(key).unwrap_or_else(|| json!({}));
-        let (env, mounts, configs) = (take("env"), take("mounts"), take("configs"));
-        let staged = view
-            .changes
-            .iter()
-            .map(|change| own_path(name, &change.shown_path(&view.changes)))
-            .collect::<Vec<_>>();
-        Ok(json!({
-            "at": view.environment.to_string(),
-            "revision": view.environment.revision.0,
-            "service": name,
-            "source": source(view.service.source),
-            "private_dns": view.service.service.private_dns,
-            "settings": settings,
-            "env": env,
-            "mounts": mounts,
-            "configs": configs,
-            "domains": domains.domains.iter().map(row).collect::<Vec<_>>(),
-            "staged": staged,
-        }))
-    }
+pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
+    let name = view.service.service.name.as_str();
+    let mut settings = view.values;
+    let mut take = |key: &str| settings.remove(key).unwrap_or_else(|| json!({}));
+    let (env, mounts, configs) = (take("env"), take("mounts"), take("configs"));
+    let staged = view
+        .changes
+        .iter()
+        .map(|change| own_path(name, &change.shown_path(&view.changes)))
+        .collect::<Vec<_>>();
+    json!({
+        "at": view.environment.to_string(),
+        "revision": view.environment.revision.0,
+        "service": name,
+        "source": source(view.service.source),
+        "private_dns": view.service.service.private_dns,
+        "settings": settings,
+        "env": env,
+        "mounts": mounts,
+        "configs": configs,
+        "domains": domains.domains.iter().map(row).collect::<Vec<_>>(),
+        "staged": staged,
+    })
 }
 
 /// How a Service's source reads to an agent.
@@ -124,7 +88,7 @@ tool_input! {
 
 impl Tool for ServiceAdd {
     const NAME: &'static str = "service_add";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Create a Service";
     const DESCRIPTION: &'static str = "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
     // The same input again finds the name taken and is refused.
@@ -378,9 +342,9 @@ fn generate_secret_schema(_: &mut SchemaGenerator) -> Schema {
 
 impl Tool for ServiceUpdate {
     const NAME: &'static str = "service_update";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Change a Service's Settings";
-    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_add`.";
+    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_set`.";
     // Values set again change nothing, a generated secret is kept once sealed,
     // and a variable rename already done is left as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -405,20 +369,25 @@ impl Tool for ServiceUpdate {
         super::environment::refuse_unknown_regions(cx, &edit.regions())?;
         let mut sealed = None;
         let edited =
-            cx.write_expecting(
-                &edit,
-                self.expect_revision,
-                |error, call, writes| match self.sealed_key(&error) {
-                    Some(key) => {
-                        sealed = Some(key);
+            cx.write_expecting(&edit, self.expect_revision, |error, call, writes| {
+                match (self.sealed_key(&error), self.unsealed_key(&error)) {
+                    (Some(key), _) => {
+                        sealed = Some((key, false));
                         from_store(error, call, writes)
                     }
-                    None => refuse_referenced_rename(error, call, writes),
-                },
-            );
+                    (None, Some(key)) => {
+                        sealed = Some((key, true));
+                        from_store(error, call, writes)
+                    }
+                    (None, None) => refuse_referenced_rename(error, call, writes),
+                }
+            });
         let edited = match (edited, sealed) {
-            (Err(_), Some(key)) => {
+            (Err(_), Some((key, false))) => {
                 return Err(self.plaintext_secret(cx, scope, &format!("env.{key}")));
+            }
+            (Err(_), Some((key, true))) => {
+                return Err(self.seals_plain(cx, scope, &key));
             }
             (edited, _) => edited?,
         };
@@ -529,18 +498,58 @@ impl ServiceUpdate {
         (given.and_then(|env| env.get(key)).is_some() && !renamed_onto).then(|| key.to_owned())
     }
 
-    /// A secret's value sent by an agent: the member sets it, and this names how, in the
-    /// Environment the call resolved to even when it named none.
-    fn plaintext_secret(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, path: &str) -> Stop {
-        let view = match cx.one(&ServicesQuery { environment: scope }) {
-            Ok(view) => view,
+    fn unsealed_key(&self, error: &RpcError) -> Option<String> {
+        let key = match error.code == RpcErrorCode::InvalidArgument {
+            true => error.details.get("variable").and_then(Value::as_str)?,
+            false => return None,
+        };
+        let given = self.set.as_ref().and_then(|set| set.get("env"))?.get(key)?;
+        matches!(SecretInput::in_object(given), Some(SecretInput::Keep)).then(|| key.to_owned())
+    }
+
+    fn seals_plain(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, key: &str) -> Stop {
+        let command = match self.set_command(cx, scope, &format!("env.{key}")) {
+            Ok(command) => command,
             Err(stop) => return stop,
         };
         let service = self.service.as_str();
+        Refusal {
+            secret_sent: true,
+            ..Refusal::invalid(
+                format!(
+                    "{service}.env.{key} holds no secret to keep. Sealing a plain variable needs its value, which never passes through an agent. The member chooses Seal on it in the dashboard under Variables, or runs: {command}."
+                ),
+                &format!("set.env.{key}"),
+            )
+        }
+        .with_fix(&Fix::OpenDashboard {
+            page: DashboardPage::Variables,
+        })
+        .into()
+    }
+
+    fn set_command(
+        &self,
+        cx: &mut Cx<'_>,
+        scope: EnvironmentRef,
+        path: &str,
+    ) -> Result<String, Stop> {
+        let view = cx.one(&ServicesQuery { environment: scope })?;
+        let service = self.service.as_str();
         let (project, environment) = (&view.environment.project, &view.environment.name);
-        let command = format!(
+        Ok(format!(
             "printf %s \"$VALUE\" | ployz set {service}.{path} --secret --env {environment} --project {project}"
-        );
+        ))
+    }
+
+    /// A secret's value sent by an agent: the member sets it, and this names how, in the
+    /// Environment the call resolved to even when it named none.
+    fn plaintext_secret(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, path: &str) -> Stop {
+        let command = match self.set_command(cx, scope, path) {
+            Ok(command) => command,
+            Err(stop) => return stop,
+        };
+        let service = self.service.as_str();
         let random = match path.starts_with("env.") {
             true => format!(" For a random one, send generate_secret: [\"{path}\"] instead."),
             false => String::new(),
@@ -622,7 +631,7 @@ tool_input! {
 
 impl Tool for ServiceRename {
     const NAME: &'static str = "service_rename";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Rename a Service";
     const DESCRIPTION: &'static str = "Rename a Service, staged until the next deploy. References to it follow the new name, but its Private DNS name stays the same. Fails if the name is taken.";
     // Once renamed, the same call finds no Service by the old name and is refused.
@@ -661,7 +670,7 @@ tool_input! {
 
 impl Tool for ServiceRemove {
     const NAME: &'static str = "service_remove";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Remove a Service";
     const DESCRIPTION: &'static str = "Remove a Service, staged until the next deploy. That deploy asks a human to approve unless the Service has never deployed. Returns whether approval will be asked and the references this breaks; the deploy leaves out the variables that hold them.";
     // Once removed, the same call finds no Service by that name and is refused.

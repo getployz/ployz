@@ -132,12 +132,12 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
                 repository: "acme/api".into(),
             },
             json!("ployz github ls acme/api"),
-            call("github_ls", json!({ "repository": "acme/api" })),
+            call("github", json!({ "repository": "acme/api" })),
         ),
         (
             FollowUp::GithubConnect,
             json!("ployz github connect"),
-            call("github_connect", json!({})),
+            call("github", json!({})),
         ),
         (
             FollowUp::Deploy { no_prune: false },
@@ -164,7 +164,7 @@ fn every_store_follow_up_reads_as_main_wrote_it() {
                 service: "web".into(),
             },
             json!("ployz domain add web"),
-            call("domain_add", json!({ "service": "web" })),
+            call("domain_set", json!({ "service": "web" })),
         ),
         (
             FollowUp::DomainRemove {
@@ -325,7 +325,7 @@ fn another_refusal_keeps_the_same_call_as_its_retry() {
 #[test]
 fn a_claim_refusal_carries_the_claim_url() {
     let call = Call::new(
-        "domain_add",
+        "domain_set",
         json!({ "service": "web", "hostname": "app.example.com" }),
     );
     let error = store_error(
@@ -355,11 +355,11 @@ fn a_claim_refusal_carries_the_claim_url() {
 fn a_domain_key_is_no_setting() {
     assert_eq!(
         not_setting("managedHostnames").map(ToolId::name),
-        Some("domain_add")
+        Some("domain_set")
     );
     assert_eq!(not_setting("volumes").map(ToolId::name), Some("volume_add"));
     assert_eq!(not_setting("image"), None);
-    assert!(not_setting_sentence(ToolId::DomainAdd).contains("domain_update"));
+    assert!(not_setting_sentence(ToolId::DomainSet).contains("domain_set"));
 }
 
 #[test]

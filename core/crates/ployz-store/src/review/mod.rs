@@ -210,7 +210,8 @@ pub struct NodeChange {
 
 impl NodeChange {
     /// Its path as a whole node: the Service's name, `volumes.NAME` or `configs.@ID`.
-    pub(crate) fn path(&self) -> String {
+    #[must_use]
+    pub fn path(&self) -> String {
         match self.node.node_type {
             EnvironmentNodeType::Service => self.name.clone(),
             EnvironmentNodeType::Volume => format!("volumes.{}", self.name),

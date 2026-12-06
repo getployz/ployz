@@ -238,14 +238,15 @@ and running `off` again finishes the removal.
   fails later, and its service card shows an amber **⚠**. While no replica is ready, the name
   doesn't resolve. Check that service's **Logs**.
 - **A name that ran signed stays signed.** Once a service runs from a deploy an
-  [approved device signed](../deploy/deployments.md#deploy-from-an-approved-device), or from an
+  [approved device](../deploy/deployments.md#deploy-from-an-approved-device) or your
+  [passkey](../deploy/deployments.md#deploy-from-the-dashboard) signed, or from an
   automatic deploy rule, its name answers only with replicas deployed that way, even after
   you delete the service. A container started any other way under that name gets no answers,
   and your servers refuse to create one. Deploy it with your passkey or `ployz deploy`.
 - **A deploy run on a server without an approved device doesn't protect a name.** A deploy
   with `--connect ssh://` or on the server itself that no approved device signs counts like any
   other unsigned container: its name doesn't stay signed, and once the name has run signed, your
-  servers refuse it. Deploy from an
+  servers refuse it. Deploy with your passkey or from an
   [approved device](../servers/manage-servers.md#what-needs-an-approved-device) to protect the
   name.
 - **After upgrading from 0.4.0-beta.2 or earlier, deploy each environment once.** Upgrade every

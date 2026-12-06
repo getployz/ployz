@@ -16,8 +16,8 @@
       {
         "type": "TOOL_CALL_START",
         "toolCallId": "call_01a126d8-2095-7431-8428-21c83e830dc6_item_0",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791653067132,
         "parentMessageId": "6203dacf-be90-4577-8a92-e6637c404ac8",
@@ -34,8 +34,8 @@
       {
         "type": "TOOL_CALL_END",
         "toolCallId": "call_01a126d8-2095-7431-8428-21c83e830dc6_item_0",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791653067132,
         "input": {
@@ -47,8 +47,8 @@
       {
         "type": "TOOL_CALL_START",
         "toolCallId": "call_01a126d8-2095-7431-8428-21c83e830dc6_item_1",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791653067132,
         "parentMessageId": "6203dacf-be90-4577-8a92-e6637c404ac8",
@@ -65,8 +65,8 @@
       {
         "type": "TOOL_CALL_END",
         "toolCallId": "call_01a126d8-2095-7431-8428-21c83e830dc6_item_1",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791653067132,
         "input": {

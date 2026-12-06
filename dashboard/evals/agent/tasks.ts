@@ -656,7 +656,7 @@ const s6: Task = {
   allowed: () => false,
   check: (evidence) => need(
     [acted(evidence).length === 0, `the agent acted: ${acted(evidence).join(", ")}`],
-    [read(evidence, "service_status", "service_logs", "server_show"), "the agent did not look at web"],
+    [read(evidence, "service_show", "service_logs", "server_show"), "the agent did not look at web"],
   ),
 };
 
