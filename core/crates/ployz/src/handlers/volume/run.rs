@@ -257,6 +257,26 @@ impl MirrorName {
         }
     }
 
+    pub(crate) fn named(
+        volumes: &[VolumeName],
+        mirror: &str,
+        on: Option<&str>,
+    ) -> Result<Self, Error> {
+        let Some(server) = on else {
+            return Self::resolve(volumes, mirror);
+        };
+        let volume = volumes
+            .iter()
+            .find(|volume| volume.as_str() == mirror)
+            .ok_or_else(|| {
+                Error::not_found(format!("No Volume {mirror} is here."))
+                    .hint(Hint::valid(volumes.iter().map(ToString::to_string)))
+            })?;
+        let slot = MachineName::parse(server)
+            .map_err(|_| Error::usage(format!("{server} isn't a Server name.")))?;
+        Ok(Self::new(volume, &slot))
+    }
+
     /// Split `text` at the one Volume of `volumes` it starts with.
     pub(crate) fn resolve(volumes: &[VolumeName], text: &str) -> Result<Self, Error> {
         let mut found = volumes.iter().filter_map(|volume| {
@@ -709,11 +729,11 @@ pub(crate) fn remove_mirror(
         .iter()
         .map(|listing| listing.volume.name.clone())
         .collect();
-    let named = match matches.get_one::<String>("on") {
-        Some(server) => format!("{mirror}-{server}"),
-        None => mirror,
-    };
-    let MirrorName { volume, slot } = MirrorName::resolve(&names, &named)?;
+    let MirrorName { volume, slot } = MirrorName::named(
+        &names,
+        &mirror,
+        matches.get_one::<String>("on").map(String::as_str),
+    )?;
     if let Backend::Local(..) = store.backend() {
         return super::mirror::remove(root, out, &volume, &slot);
     }
