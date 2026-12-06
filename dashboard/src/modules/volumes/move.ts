@@ -1,5 +1,4 @@
 import type { ConfigCommand, EnvironmentRef, MachineId, StageMove, VolumeListing } from "@ployz/sdk";
-import { uniqueName } from "#/modules/config-store/store-services";
 
 /** The downtime a move may estimate before it stops its Service, unless the person sets another. */
 export const DEFAULT_MAX_DOWNTIME_SECS = 20;
@@ -25,7 +24,6 @@ export function stageMoveCommand(ask: MoveAsk): ConfigCommand {
     environment: ask.environment,
     service: ask.service,
     to: ask.to,
-    name: uniqueName(ask.volume.name, ask.volumes.map((other) => other.name), { tail: "-moved" }),
     max_downtime_secs: ask.maxDowntimeSecs,
     keep_mirror: ask.keepMirror,
   };
@@ -41,7 +39,6 @@ export function stageMoveCommand(ask: MoveAsk): ConfigCommand {
 export function restoreVolumeCommand(ask: {
   readonly environment: EnvironmentRef;
   readonly volume: VolumeListing;
-  readonly volumes: readonly VolumeListing[];
   readonly at: number;
   readonly keepAsNew: boolean;
 }): ConfigCommand {
@@ -51,7 +48,6 @@ export function restoreVolumeCommand(ask: {
     environment: ask.environment,
     volume: ask.volume.name,
     at: ask.at,
-    name: uniqueName(ask.volume.name, ask.volumes.map((other) => other.name), { tail: "-restored" }),
     keep_as_new: ask.keepAsNew,
   };
 }
