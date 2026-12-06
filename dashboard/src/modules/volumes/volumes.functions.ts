@@ -2,7 +2,10 @@ import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
-import { addMirror, readEnvironmentPlaces, readFailoverChoices, readSnapshots, removeMirror, retireOldCopy, runRestore, takeSnapshot } from "./volumes.server";
+import {
+  addMirror, confirmStart, readEnvironmentPlaces, readFailoverChoices, readFailoverTerms, readSnapshots, readStartAnywayTerms, removeMirror, retireOldCopy,
+  runRestore, takeSnapshot,
+} from "./volumes.server";
 
 const Environment = Schema.Struct({ project: Schema.NullOr(Schema.String), environment: Schema.NullOr(Schema.String) });
 const ServerName = Schema.NonEmptyString.check(Schema.isMaxLength(63));
@@ -59,3 +62,22 @@ export const retireOldCopyServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, approval: Schema.String.check(Schema.isMaxLength(64_000)) })))
   .handler(({ context, data }) => runActor(context, retireOldCopy(context.actor, data)));
+
+const Json = Schema.String.check(Schema.isMaxLength(64_000));
+
+/** The chosen failover and its staged restore travel as JSON text; the Store and the Servers check all of it. */
+export const readFailoverTermsServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...VolumeInput.fields, service: Schema.NonEmptyString.check(Schema.isMaxLength(63)), choice: Json, staged: Json })))
+  .handler(({ context, data }) => runActor(context, readFailoverTerms(context.actor, data)));
+
+export const readStartAnywayTermsServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...VolumeInput.fields, server: rustMachineIdSchema })))
+  .handler(({ context, data }) => runActor(context, readStartAnywayTerms(context.actor, data)));
+
+/** The passkey-answered confirmation travels as JSON text; its target parses and checks all of it before it starts anything. */
+export const confirmStartServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...EnvironmentInput.fields, approval: Json, failover: Schema.Boolean })))
+  .handler(({ context, data }) => runActor(context, confirmStart(context.actor, data)));

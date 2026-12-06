@@ -1,14 +1,16 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand, EnvironmentRef, MachineId, Signed } from "@ployz/sdk";
+import type { ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, RestoreStaged, Signed } from "@ployz/sdk";
 import { Effect, Option, Schedule } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
+import { cloudStore, deployDialOf, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
+import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
 import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
@@ -17,7 +19,9 @@ import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volu
 const verifying = Effect.gen(function* () {
   if (!import.meta.env.DEV || !(yield* AppConfig).verify.runtime) return null;
   const fixture = yield* Effect.promise(() => import("./volumes.verify-fixture"));
-  return { fixture, scenario: fixture.verifyScenario() };
+  const cluster = (organizationId: string) => readClusterSealing(organizationId).pipe(
+    Effect.flatMap((sealing) => sealing.state === "ready" ? Effect.succeed(sealing.publicKey) : Effect.fail(refuse("Couldn't read your cluster."))));
+  return { fixture, scenario: fixture.verifyScenario(), cluster };
 });
 
 const refuse = (message: string) => new Validation({ message, userFacing: true });
@@ -48,7 +52,8 @@ const managedVolumes = Effect.fn("Volumes.managed")(function* (organizationId: s
         // A moved Volume's places name the Server it was handed to from the old Volume's Baton.
         const from = volume.restore?.moved ? volumes.find((other) => other.name === volume.restore?.from) : undefined;
         return { id: volume.id, name: volume.name, dockerVolume: dockerVolumeName(owned.namespace, volume.id),
-          movedFrom: from === undefined ? null : dockerVolumeName(owned.namespace, from.id) };
+          movedFrom: from === undefined ? null : dockerVolumeName(owned.namespace, from.id),
+          services: volume.mounts.map((mount) => mount.service) };
       }),
   };
 });
@@ -122,6 +127,75 @@ export const readFailoverChoices = Effect.fn("Volumes.failoverChoices")(function
   );
 }, Effect.scoped);
 
+/** JSON text the browser sends; only the shape is assumed, and the Store, the SDK and the Server check all of it. */
+const parsed = <T>(text: string) => Effect.try({
+  // SAFETY: see above; nothing here acts on it before they do.
+  try: () => JSON.parse(text) as T,
+  catch: () => refuse("That request didn't read. Try again."),
+});
+
+/**
+ * The terms a person signs to start `service` on the Mirror they chose, landing in the Volume a restore `staged` for
+ * it. The Engine reads them from the Store and the Servers, origin and any move in flight included.
+ */
+export const readFailoverTerms = Effect.fn("Volumes.failoverTerms")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly service: string; readonly choice: string; readonly staged: string },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
+  yield* volumeNamed(organization.id, input.environment, input.volumeId);
+  const query: FailoverTermsQuery = {
+    environment: input.environment, service: input.service,
+    choice: yield* parsed<FailoverChoice>(input.choice), staged: yield* parsed<RestoreStaged>(input.staged),
+  };
+  const verify = yield* verifying;
+  if (verify !== null) return verify.fixture.verifyFailoverTerms(query, yield* verify.cluster(organization.id));
+  const { connections, expect } = yield* deployDialOf(organization.id);
+  if (connections.length === 0) return yield* refuse(SERVERS_UNANSWERED_MESSAGE);
+  const store = yield* cloudStore;
+  return yield* storeTry(() => store.failoverTerms(organization.id, query, connections, expect)).pipe(
+    Effect.catch((refusal) => Effect.fail(refuse(refusal.message))));
+});
+
+/**
+ * The terms a person signs to start `volumeId`'s Service again on `server`, the Server that handed it to one that went
+ * silent, read from that Server's own record. They name every Volume the Service gave: each Volume it mounts, by the
+ * name it has on `server`.
+ */
+export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly volumeId: string; readonly server: MachineId },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "volumes:read");
+  const { volumes } = yield* managedVolumes(organization.id, input.environment);
+  const volume = volumes.find((candidate) => candidate.id === input.volumeId);
+  if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
+  const given = volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))
+    .map((other) => other.movedFrom ?? other.dockerVolume);
+  const verify = yield* verifying;
+  if (verify !== null) return verify.fixture.verifyStartAnywayTerms(input.server, given, yield* verify.cluster(organization.id));
+  return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));
+});
+
+/**
+ * Hand a person's signed confirmation to the Server it names as its target, which takes the Service past the one that
+ * isn't answering. A failover's is then recorded so the next Deploy starts the Service on the Volumes it landed; Start
+ * anyway lands none.
+ */
+export const confirmStart = Effect.fn("Volumes.confirmStart")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly approval: string; readonly failover: boolean },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
+  const step = yield* parsed<Signed>(input.approval);
+  if ((yield* verifying) === null) yield* withSession(organization.id, (session) => session.confirmStart(step));
+  if (!input.failover) return { recorded: 0 };
+  const command: ConfigCommand = { command: "record_failover", environment: input.environment, step };
+  const written = yield* callStore(organization.id, null, { operation: "write", command });
+  if (!written.ok) return yield* refuse(written.refusal.message);
+  return { recorded: written.value.written === "failed_over" ? written.value.volumes.length : 0 };
+});
+
 /**
  * Retire an old copy on the Server a confirmation went past: what runs there on its Service's Volumes stops, and they
  * stay read-only. The Server acts only on the person's passkey `approval` of exactly that Baton. Cloud only carries it.
@@ -131,11 +205,7 @@ export const retireOldCopy = Effect.fn("Volumes.retire")(function* (
   input: { readonly organizationSlug: string; readonly approval: string },
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  const step = yield* Effect.try({
-    // SAFETY: only the shape is assumed; the SDK and the Server parse the step in full and refuse one that doesn't check out.
-    try: () => JSON.parse(input.approval) as Signed,
-    catch: () => refuse("That approval didn't read. Try again."),
-  });
+  const step = yield* parsed<Signed>(input.approval);
   if ((yield* verifying) !== null) return { number: 0 };
   return yield* withSession(organization.id, (session) => session.retire(step));
 });
