@@ -306,11 +306,12 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     );
     out.reply(&deployed, || {
         match deployed.admitted.is_empty() {
-            true => ui::stream(format_args!(
-                "#{}'s preview already runs {}.",
+            true if deployed.skipped.is_empty() => ui::stream(format_args!(
+                "#{}'s preview is already deploying or running {}.",
                 row.number,
                 short(&head)
             )),
+            true => {}
             false => ui::stream(format_args!(
                 "Deploying #{} at {} as a preview. {follow} shows it once it's live.",
                 row.number,

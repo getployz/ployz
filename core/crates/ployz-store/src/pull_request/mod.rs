@@ -865,6 +865,12 @@ pub(crate) fn deploy_preview(
     asked: &preview::DeployPullRequestPreview,
     trusted: &Trusted,
 ) -> Result<Automated, RpcError> {
+    if trusted.approval != crate::Approval::NotRequired {
+        return Err(error::forbidden(
+            "Deploying this preview needs a person. Deploy it in Ployz Cloud or with ployz.",
+            json!({}),
+        ));
+    }
     let (repository_id, number) = (asked.repository_id, asked.number);
     lock(tx, who, repository_id, number)?;
     let Some(record) = record(tx, who, repository_id, number)? else {

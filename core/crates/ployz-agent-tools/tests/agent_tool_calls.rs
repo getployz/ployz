@@ -279,6 +279,7 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
             ("environment_remove".to_owned(), Gate::Store),
+            ("preview".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
             ("server_drain".to_owned(), Gate::Cloud),
@@ -5284,6 +5285,22 @@ fn an_agent_deploys_a_members_pull_request_as_a_preview_and_a_forks_waits_for_a_
             (json!(5), json!("not_deployed"))
         ]
     );
+
+    let asking = Trusted {
+        approval: ployz_store::Approval::Required,
+        ..trusted.clone()
+    };
+    let held = drive_as(
+        &store,
+        (&who(), &asking),
+        in_org(),
+        "preview",
+        json!({ "deploy": 5 }),
+        "call-asked",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(held.code.as_str(), "forbidden", "{held:?}");
 
     let deployed = drive_preview(json!({ "deploy": 5 }), "call-2");
     assert_eq!(deployed.writes, 1);

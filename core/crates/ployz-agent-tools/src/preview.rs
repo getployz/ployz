@@ -1,5 +1,6 @@
+use ployz_core::RpcErrorCode;
 use ployz_store::{
-    DeployPullRequestPreview, PrPlansQuery, PreviewOutcome, PreviewRow, PreviewsQuery,
+    DeployPullRequestPreview, NotDeployed, PrPlansQuery, PreviewOutcome, PreviewRow, PreviewsQuery,
     PreviewsView, ProjectName, PullRequestNumber, RepositoryName,
 };
 use schemars::JsonSchema;
@@ -8,11 +9,12 @@ use serde_json::{Value, json};
 
 use super::machine::{Cx, Effect, Stop, Tool};
 use super::refusal::Refusal;
+use super::step::Gate;
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Preview {
-    /// Omit for the only repository.
+    /// Omit if only one.
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     repository: Option<RepositoryName>,
@@ -25,7 +27,8 @@ pub(crate) struct Preview {
 impl Tool for Preview {
     const NAME: &'static str = "preview";
     const TITLE: &'static str = "List or deploy pull request previews";
-    const DESCRIPTION: &'static str = "List pull requests' previews, or deploy one.";
+    const DESCRIPTION: &'static str = "List or deploy pull request previews.";
+    const GATE: Gate = Gate::Store;
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
@@ -64,6 +67,16 @@ impl Tool for Preview {
             ))
             .into());
         };
+        if let PreviewOutcome::NotDeployed {
+            why: Some(NotDeployed::Failed { .. }),
+        } = &row.preview
+        {
+            return Err(Refusal::new(
+                RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+                format!("Deploying #{number} again replaces its failed preview and deletes its data, so a person does it"),
+            )
+            .into());
+        }
         let deployed = cx.write(&DeployPullRequestPreview {
             repository_id: view.repository_id,
             number,

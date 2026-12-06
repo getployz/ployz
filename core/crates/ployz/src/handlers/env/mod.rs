@@ -215,6 +215,7 @@ pub(super) fn pr_command(command: Command) -> Command {
         )
         .arg(super::preview::servers_arg())
         .arg(super::preview::limit_arg())
+        .arg(crate::cli::yes("Sign without asking"))
 }
 
 pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

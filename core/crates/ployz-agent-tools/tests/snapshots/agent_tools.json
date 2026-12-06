@@ -1965,9 +1965,9 @@
       "title": "Cancel a Deployment"
     },
     {
-      "description": "List pull requests' previews, or deploy one.",
+      "description": "List or deploy pull request previews. May need a person.",
       "destructive": false,
-      "gate": "never",
+      "gate": "store",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
@@ -1978,7 +1978,7 @@
             "type": "integer"
           },
           "repository": {
-            "description": "Omit for the only repository.",
+            "description": "Omit if only one.",
             "type": "string"
           }
         },
