@@ -21,7 +21,7 @@ The rows it must reach: a retired Server takes over from a Mirror of the new lin
 cd core && cargo test --release -p ployz-verify baton_past -- --nocapture
 ```
 
-Green means about 132,000 states keep all three properties and reach every row. It also means each cut leaves its rows unreached: without `ClosedTargets` (the old ban on any listed target), no gone-past Server takes over; without `ClosedListings`, no new copy restarts while the old one is listed; without `HoldAtNumber`, no new copy restarts after the old one's hold. Each mutation test must break its property:
+Green means about 132,000 states keep all three properties and reach every row. It also means each cut leaves its rows unreached: with `RefuseAnyListedTarget` (the old ban on any listed target), no gone-past Server takes over; with `ListingIgnoresOwnRecord`, no new copy restarts while the old one is listed; with `HoldForBirth`, no new copy restarts after the old one's hold. Each mutation test must break its property:
 
 - `the_start_gate_alone_keeps_a_retired_copy_down`: with the gate off, a retired copy restarts once the peers' answer lets it through. With the ask finding no listing at all, the retired copy still never runs and the copies stay one live.
 - `a_listed_copy_stays_down_while_its_record_leaves_the_listing_open`: the ask that finds no listing restarts an old copy that an answering holder lists.
