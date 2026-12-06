@@ -23,6 +23,8 @@ import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
+import { orgAsks } from "#/modules/policy/asks.commands.server";
+import { trashLs, trashRestore } from "#/modules/config-store/trash.commands.server";
 import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
 import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
 import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
@@ -40,6 +42,9 @@ export const COMMANDS = [
   orgMemberRole,
   orgMemberRemove,
   orgInviteLs,
+  orgAsks,
+  trashLs,
+  trashRestore,
   orgRename,
   orgTokenLs,
   orgTokenRm,

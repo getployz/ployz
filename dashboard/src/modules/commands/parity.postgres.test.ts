@@ -23,7 +23,7 @@ import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
-import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { acmeWeb, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import { orgRename } from "#/modules/organization/organization.commands.server";
 import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
@@ -231,6 +231,19 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
+  }));
+
+it.live("lists an Environment in Trash and restores it through ployz", () =>
+  Effect.gen(function* () {
+    const { route, provided } = yield* parity();
+    const store = yield* provided(cloudStore);
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove", project: "shop", environment: "staging", version: null, accept_volume_loss: {}, every_copy: {} }, { ...acmeWeb(), trash: 3600 }));
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toMatchObject([{ name: "shop/staging", kind: "environment" }]);
+    const restored = yield* route("trash_restore", { name: "shop/staging" });
+    expect(restored.status).toBe(200);
+    expect(asRecord(restored.body)?.["output"]).toEqual({ name: "shop/staging" });
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toEqual([]);
   }));
 
 it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and holds the sidebar's for a person, so the agent never changes the team alone", () =>
