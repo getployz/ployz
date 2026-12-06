@@ -145,7 +145,7 @@ Most entries are Config Store behavior, so a verify-dashboard run without Server
 
 ### ENV-25 Set an environment's region
 - **Surface:** CLI
-- **Reach:** Machines labelled `region=fsn` and `region=syd`; `ployz env region fsn`, `ployz deploy --plan`, `ployz deploy`, `ployz env region --clear`, `ployz discard @environment.region`; also dashboard **Settings → Environment → Region → Runs in**; MCP `environment_region`
+- **Reach:** Machines labelled `region=fsn` and `region=syd`; `ployz env region fsn`, `ployz deploy --plan`, `ployz deploy`, `ployz env region --clear`, `ployz discard @environment.region`; also dashboard **Settings → Environment → Region → Runs in**; MCP `environment_setup` with `region`
 - **Proof:** `--plan` prints `web → fsn` per service; after deploy, `ployz ps --sort machine` shows replicas only on fsn Machines, and one already there keeps its container ID; `ployz env region lhr` is refused with `error: No Server is in lhr. Regions: fsn, syd.` and stages nothing; `ployz diff` shows `@environment.region`; **Runs in** lists `Falkenstein · …` and a serverless region disabled; a service with its own counts keeps them
 - **Needs:** 3 Machines · Volumes: none · Cloud: no (Standalone); local Cloud for the dashboard
 - **Drive:** verify-server; verify-region-placement

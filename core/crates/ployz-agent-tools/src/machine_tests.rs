@@ -70,7 +70,7 @@ fn a_stale_write_reads_again_at_the_place_the_call_named() {
         (
             json!({ "project": "shop", "service": "web", "expect_revision": 3 }),
             Call::new(
-                "service_inspect",
+                "service_show",
                 json!({ "project": "shop", "service": "web" }),
             ),
         ),

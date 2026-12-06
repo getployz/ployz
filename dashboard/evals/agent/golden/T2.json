@@ -17,8 +17,8 @@
       {
         "type": "TOOL_CALL_START",
         "toolCallId": "call_01a12a43-8d52-7940-984c-0356d171411c_item_0",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791710440646,
         "parentMessageId": "5f0cbe92-8fa9-48d1-b12d-4f544fe95caf",
@@ -35,8 +35,8 @@
       {
         "type": "TOOL_CALL_END",
         "toolCallId": "call_01a12a43-8d52-7940-984c-0356d171411c_item_0",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "gpt-6-luna",
         "timestamp": 1791710440646,
         "input": {
