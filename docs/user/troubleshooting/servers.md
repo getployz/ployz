@@ -687,7 +687,7 @@ server: it keeps its place among your servers until it reboots or you remove it.
 
    See [When a server goes down](../services/scaling.md#when-a-server-goes-down) for which
    services come back, and [When its server goes down](../services/volumes.md#when-its-server-goes-down)
-   to bring a volume back from its mirror with **Use mirror** before you deploy.
+   to bring a volume back from its mirror with `ployz volume failover` before you deploy.
 
 ## A command says a server is down
 

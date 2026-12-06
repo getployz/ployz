@@ -145,3 +145,84 @@ fn a_plan_reads_batons_only_for_an_environment_with_a_managed_volume() {
     );
     assert!(holds_batons(&intent(&[stateless, stateful])));
 }
+
+fn choice() -> FailoverChoice {
+    FailoverChoice {
+        server: machine('b'),
+        server_name: "b".to_owned(),
+        volume: DockerVolumeName::parse("app_data").unwrap(),
+        slot: SlotId::new(1),
+        point: SnapshotGuid::new(9),
+        taken_at: Timestamp::from_millis(1_000).unwrap(),
+        birth: birth(),
+        skipped: SkippedHolder {
+            machine: machine('a'),
+            number: 7,
+        },
+        before: Vec::new(),
+    }
+}
+
+#[test]
+fn a_failover_names_the_server_a_move_in_flight_hands_its_service_to() {
+    let db = ServiceName::parse("db").unwrap();
+    let moving = |service: &str, from: char, to: char| CopyMove {
+        service: ServiceName::parse(service).unwrap(),
+        from: machine(from),
+        to: machine(to),
+    };
+    assert_eq!(
+        handing_to(
+            &choice(),
+            &db,
+            &[moving("web", 'a', 'd'), moving("db", 'a', 'c')]
+        ),
+        Some(SkippedHolder {
+            machine: machine('c'),
+            number: 8,
+        })
+    );
+    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'a', 'b')]), None);
+    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'd', 'c')]), None);
+    assert_eq!(handing_to(&choice(), &db, &[moving("web", 'a', 'c')]), None);
+}
+
+#[test]
+fn start_anyway_names_each_volume_by_the_point_it_was_handed_at() {
+    let data = DockerVolumeName::parse("app_data").unwrap();
+    let logs = DockerVolumeName::parse("app_logs").unwrap();
+    let origin = VolumeOrigin::legacy(&data);
+    let Record::Passed(mut passed) = passed_to(7, Some('c')) else {
+        unreachable!()
+    };
+    passed.gave = vec![origin];
+    passed.volumes = vec![ployz_core::baton::Mount {
+        volume: origin,
+        point: Some(SnapshotGuid::new(9)),
+    }];
+    let listed = |guid: u64| ployz_core::baton::ListedSnapshot {
+        snapshot: "w-1-1".to_owned(),
+        guid: SnapshotGuid::new(guid),
+        kind: ployz_core::baton::SnapshotKind::BeforeDeploy,
+        created_unix_seconds: 100,
+        used_bytes: 0,
+    };
+    assert_eq!(
+        given_on(&passed, &[(&data, vec![listed(8), listed(9)])]),
+        Some(vec![ConfirmedVolume {
+            name: data.clone(),
+            origin,
+            point: SnapshotGuid::new(9),
+            taken_at: Timestamp::from_millis(100_000).unwrap(),
+            mirror: None,
+        }])
+    );
+    assert_eq!(given_on(&passed, &[(&data, vec![listed(8)])]), None);
+    assert_eq!(
+        given_on(
+            &passed,
+            &[(&data, vec![listed(9)]), (&logs, vec![listed(9)])]
+        ),
+        None
+    );
+}

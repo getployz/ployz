@@ -11,8 +11,8 @@ use ployz_core::{
     MachineTarget, Namespace, OperationId, RpcError, RpcErrorCode, SealingPublicKey, ServiceName,
     SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
     authority::{
-        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep, Signed,
-        SkippedHolder, Timestamp,
+        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
+        RetireTerms, Signed, SkippedHolder, Timestamp,
     },
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
@@ -177,17 +177,7 @@ pub async fn failover_terms(
     let cluster = cluster_key(client, choice.server, &choice.server_name).await?;
     let origin =
         VolumeOrigin::of(birth).map_err(|error| RpcError::invalid_argument(error.to_string()))?;
-    let handing_to = moves
-        .iter()
-        .find(|moving| {
-            moving.service == service
-                && moving.from == choice.skipped.machine
-                && moving.to != choice.server
-        })
-        .map(|moving| SkippedHolder {
-            machine: moving.to,
-            number: choice.skipped.number.saturating_add(1),
-        });
+    let handing_to = handing_to(choice, &service, moves);
     terms(
         cluster,
         TermsOf {
@@ -209,6 +199,27 @@ pub async fn failover_terms(
             }],
         },
     )
+}
+
+/// The Server a Deployment in flight in `moves` hands `service` to from the Server
+/// `choice` goes past, when that isn't `choice`'s own Server: it may take the next number
+/// there and run a copy.
+pub(crate) fn handing_to(
+    choice: &FailoverChoice,
+    service: &ServiceName,
+    moves: &[CopyMove],
+) -> Option<SkippedHolder> {
+    moves
+        .iter()
+        .find(|moving| {
+            moving.service == *service
+                && moving.from == choice.skipped.machine
+                && moving.to != choice.server
+        })
+        .map(|moving| SkippedHolder {
+            machine: moving.to,
+            number: choice.skipped.number.saturating_add(1),
+        })
 }
 
 /// The terms a person signs to start a Service again on `server`, the Server that handed
@@ -329,6 +340,32 @@ fn given_on(
         .collect()
 }
 
+/// The terms a person signs to retire the copy of `birth`'s Service on `server` that holds
+/// `number`, a copy a confirmation went past.
+///
+/// # Errors
+/// Returns when `server` can't be asked or holds no Cluster key.
+pub async fn retire_terms(
+    client: &Client,
+    server: MachineId,
+    birth: ServiceBirth,
+    number: u64,
+) -> Result<RetireTerms, RpcError> {
+    let cluster = cluster_key(client, server, "This Server").await?;
+    let issued_at = Timestamp::now();
+    Ok(RetireTerms {
+        cluster,
+        namespace: birth.namespace.clone(),
+        machine: server,
+        birth,
+        number,
+        operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(|error| RpcError::internal(error.to_string()))?,
+        issued_at,
+        expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
+    })
+}
+
 struct TermsOf {
     service: ServiceName,
     birth: ServiceBirth,
@@ -377,7 +414,7 @@ async fn cluster_key(
         .ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::Unavailable,
-                format!("{name} holds no Cluster key yet, so it can't start the service."),
+                format!("{name} holds no Cluster key yet, so it can't sign for the service."),
             )
         })
 }
@@ -431,6 +468,16 @@ pub(crate) async fn old_copies(
     if !holds_batons(intent) {
         return Vec::new();
     }
+    old_copies_on(client, machines, &intent.namespace).await
+}
+
+/// Each old copy of a stateful Service of `namespace` that may run beside the copy a
+/// confirmation started, read from every Server in `machines` at once.
+pub(crate) async fn old_copies_on(
+    client: &Client,
+    machines: &[MachineObservation],
+    namespace: &Namespace,
+) -> Vec<DeployWarning> {
     let asked: Vec<(MachineId, String)> = machines
         .iter()
         .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
@@ -451,7 +498,7 @@ pub(crate) async fn old_copies(
         .await
         .into_iter()
         .collect();
-    old_copies_in(&seen, &intent.namespace)
+    old_copies_in(&seen, namespace)
 }
 
 /// Each Server a branch holder in `seen` lists as skipped, or the Server it handed the

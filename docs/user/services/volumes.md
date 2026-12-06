@@ -172,15 +172,53 @@ lost", and that the mirror can take over once web-1 is forgotten. Under **Live**
 2. If it's gone for good, an owner or admin
    [forgets it](../servers/manage-servers.md#forget-a-server-that-is-gone) on its server page.
    Copies links there.
-3. Back under **Copies**, click **Use mirror**. It stages the mirror as the primary and says
-   which changes are lost: the writes since the mirror's last refresh. The button shows only
-   while the mirror is the volume's last copy. If an old copy from an earlier move also remains,
-   Copies says so instead of offering it: delete that copy first, with
-   `ployz volume mirror rm data-web-3 --if-old-copy --confirm data`, and **Use mirror** appears.
-   `--confirm` names the volume because, with no writer, the mirror and that old copy are all
-   that is left of it; without the flag the command refuses and prints this line.
-4. Deploy. The deploy asks you to confirm **Data loss**, makes the mirror the volume, and starts
-   the services that mount it on that server.
+3. Fail over to the mirror:
+
+   ```sh
+   ployz volume failover data
+   ```
+
+   It picks the mirror with the newest point, or the one you name with `--to web-3`, and asks
+   first: `db may still be running on web-1, and writes to data after Dec 5 10:30 UTC (52m ago)
+   may be lost. Start db on web-3 from its Mirror?` Your yes is signed with this computer's
+   device key, so log in with `ployz login` first. It lands the mirror's point in a new volume on
+   web-3, mounted in place of `data`, which stays, not in use.
+4. Deploy. The services that mount it start on web-3.
+
+### If the old server comes back
+
+A server that comes back after a failover may still start its old copy of the service. When it
+restarts, it waits for its first check of its routes, then asks your other servers. If one of
+them says a failover went past it, the old copy stays stopped. A deploy warns about it either way:
+`An old db on web-1 is kept stopped. Retire it there so it never starts again.`, or
+`In use by an old db on web-1. Retire it there to stop it for good.` Retire it:
+
+```sh
+ployz volume retire data-2 --on web-1
+```
+
+Retire is signed like a failover. It stops whatever runs on web-1 on the volume, keeps its data
+there read-only and not in use, and the old copy never starts again.
+
+### When a deploy handed it to a server that stopped answering
+
+If a deploy moved the service and the server it moved to stopped answering, start it again where
+it was, on its own data:
+
+```sh
+ployz volume start-anyway data --on web-1
+```
+
+It asks first, names the point it starts from, and says that anything the silent server wrote
+after it may be lost. Deploy next.
+
+### What Ployz can't cover
+
+A server that only lost its network and never restarted keeps its old copy running until you
+retire it once it answers. A server that restarts while every server that went past it is away
+starts its old copy as before, after 3 seconds of asking. And a server a deploy in flight was
+handing the service to may run a copy too: the failover question names it as a server where the
+service may still be running.
 
 To keep deploying your other services meanwhile, see
 [When a server goes down](scaling.md#when-a-server-goes-down).
@@ -259,8 +297,8 @@ offers no change to the volume's copies until that is settled. While any server'
 its way, Copies offers no way to forget a server.
 
 When the server that holds the volume answers but can't report its copy, Copies says so, like
-"web-1 can't report this copy" or "web-1 needs a newer Ployz", and offers neither a Forget nor
-**Use mirror**: web-1 is up, and still holds the volume.
+"web-1 can't report this copy" or "web-1 needs a newer Ployz", and offers no Forget: web-1 is
+up, and still holds the volume.
 
 Under **Live**, the primary reads **Live** only while its server reports it writable. During a
 move, while writes pause on the server it leaves, it reads **Read-only**. A server whose Ployz is
@@ -318,9 +356,8 @@ next: ployz deploy
 
 Run it again and it says `data's writer is already on web-2; nothing to restore.` and exits 0.
 
-In Ployz Cloud, when the surviving copy is a mirror, the volume's **Copies** lists it and
-**Use mirror** stages the same restore for your next deploy. An old copy gets no button there:
-run the `ployz volume restore` line. While one of your servers is offline, the deploy can't tell whether that
+When the surviving copy is a mirror of a service's volume, fail over to it with
+`ployz volume failover` instead, see [When its server goes down](#when-its-server-goes-down). While one of your servers is offline, the deploy can't tell whether that
 server holds the writer, so it names that server instead and suggests no restore. See
 [When its server goes down](#when-its-server-goes-down).
 If several servers hold copies, it names them. Keep the newest. In Ployz Cloud, the volume's
