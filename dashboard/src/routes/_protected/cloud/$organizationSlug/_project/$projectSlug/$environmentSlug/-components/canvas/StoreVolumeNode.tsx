@@ -14,10 +14,13 @@ import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
 
-/** Where an unmounted Volume's data is, and whether a Container still runs on it. */
-const placedLine = (places: Places) => {
+/** Where an unmounted Volume's data is, and whether a Container still runs on it; for a deployed one no Server reports, which Servers are silent. */
+const placedLine = (places: Places, deployed: boolean) => {
   const server = places.server ?? places.not_in_use[0]?.server;
-  if (server === undefined) return null;
+  if (server === undefined) {
+    const silent = places.silent.map((note) => note.server);
+    return silent.length === 0 || !deployed ? null : { word: `${silent.join(", ")} ${silent.length === 1 ? "isn't" : "aren't"} answering`, tone: "unreachable" as const, since: null };
+  }
   return {
     word: places.in_use === null ? `Not in use · ${server}` : `In use by ${places.in_use} · ${server}`,
     tone: places.in_use === null ? "idle" as const : "ok" as const,
@@ -36,7 +39,7 @@ export function StoreVolumeCard({ volume, selected, className }: { volume: Volum
   const pending = volume.restore?.state === "pending" && !volume.restore.moved ? volume.restore : null;
   const status = pending !== null
     ? { word: restoring ? `Restoring from ${restoreSource(pending)}` : `Not restored yet · from ${restoreSource(pending)}`, tone: "idle" as const, since: null }
-    : (places.status === "read" && places.places ? placedLine(places.places) : null) ?? NO_MOUNTS_CONFIGURED;
+    : (places.status === "read" && places.places ? placedLine(places.places, volume.deployed) : null) ?? NO_MOUNTS_CONFIGURED;
   return (
     <Link
       to={ENVIRONMENT_RESOURCE_ROUTE_TO}

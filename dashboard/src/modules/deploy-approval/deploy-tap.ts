@@ -75,7 +75,7 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     kind: "ask",
     ask: {
       namespace: plan.namespace, services: [], draft: null, passkeys: [], command: prepared.command, plan: plan.version,
-      prior: null, held: prepared.held, names: new Map(), picks: plan.picks ?? [],
+      prior: null, held: prepared.held, names: new Map(), picks: plan.picks ?? [], away: planned.tap.kind === "ready" ? planned.tap.away : [],
     },
   };
 }
@@ -169,6 +169,8 @@ export type Ask = {
   readonly held: Held | null;
   readonly names: ReadonlyMap<string, string>;
   readonly picks: readonly PlannedPick[];
+  /** The Servers that didn't answer, by name. */
+  readonly away: readonly string[];
 };
 
 /** Why a Deploy goes without the automatic deploy rule it needs, so pushes wait; `unchecked` when they may not. */
@@ -249,6 +251,7 @@ export async function prepareDeploy(
     ask: {
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
       command: bound, plan: plan.version, prior: rule === null || draft.source === undefined ? null : priorFor(rule.view, draft.source), held, picks,
+      away: gate.away,
       names: new Map((plan.target ?? []).flatMap((spec) => {
         const id = spec.container.labels?.["cloud.ployz.service.id"];
         return id === undefined ? [] : [[id, spec.name] as const];

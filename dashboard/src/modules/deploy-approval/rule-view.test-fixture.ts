@@ -59,6 +59,6 @@ export const ruleOf = (signed: Signed): string => (JSON.parse(signed.body) as { 
 
 /** A gate every enforcing Server answered, trusting no passkey of the person's in particular. */
 export const ready = asTestDouble<Extract<DeployTap, { kind: "ready" }>>()({
-  kind: "ready", cluster: CLUSTER, passkeys: [], pins: {}, members: ["1".repeat(32)],
+  kind: "ready", cluster: CLUSTER, passkeys: [], pins: {}, members: ["1".repeat(32)], away: [],
   against: { trusted: { devices: [], passkeys: [], grants: [] }, containers: [] },
 });
