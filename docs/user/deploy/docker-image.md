@@ -147,8 +147,9 @@ again.
 An environment keeps one rule for each repository and branch, so images from `ghcr.io/acme/web`
 and pushes to `main` can each deploy under their own rule. A service stands under one rule at a
 time: signing it under another rule takes it off the first, and the sheet says so. In
-**Settings**, click the environment: **Automatic deploys** lists each rule, with **Revoke** for each. Revoking
-one leaves the others deploying. Images from `localhost`, an IP address or a Ployz host can't
+**Settings**, click the environment: **Automatic deploys** lists each rule, with **Revoke** for each, and
+`ployz github rule ls` lists them from a terminal. `ployz github rule end --image ghcr.io/acme/web`
+revokes one with this device's key. Revoking one leaves the others deploying. Images from `localhost`, an IP address or a Ployz host can't
 auto-deploy under a rule. Servers older than this release refuse a deploy under the rule and
 say to upgrade them.
 
