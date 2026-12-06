@@ -331,6 +331,7 @@ fn deploy(
         number: backend::pr_number(number),
         head: backend::sha(HEAD),
         approval: None,
+        refuse_failed: false,
     };
     store.write_trusted(who, &asked, trusted)
 }
@@ -1751,6 +1752,17 @@ fn a_preview_whose_deploy_failed_deploys_again_as_a_new_one() {
         .record(id, &runner, RunEvidence::NotExecuted("no Servers".into()))
         .unwrap();
     let was = preview_of(&store, &who, 5).unwrap();
+    let agents = DeployPullRequestPreview {
+        repository_id: backend::repo_id(11),
+        number: backend::pr_number(5),
+        head: backend::sha(HEAD),
+        approval: None,
+        refuse_failed: true,
+    };
+
+    let kept = store.write_trusted(&who, &agents, &trusted).unwrap_err();
+    assert_eq!(kept.code.as_str(), "forbidden", "{kept:?}");
+    assert_eq!(preview_of(&store, &who, 5), Some(was.clone()));
 
     let again = deploy(&store, &who, 5, &trusted).unwrap();
 
@@ -1811,6 +1823,7 @@ fn deploy_approved(
         number: backend::pr_number(number),
         head: backend::sha(head),
         approval,
+        refuse_failed: false,
     };
     store.write_trusted(who, &asked, trusted)
 }
@@ -1986,4 +1999,29 @@ fn a_later_commit_of_an_approved_preview_waits_for_its_own_approval() {
         Some(named)
     );
     assert_eq!(web_build(&store, &deployment.id).0, Some(again));
+}
+
+#[test]
+fn turning_previews_off_closes_every_live_preview_at_the_next_sweep() {
+    let (store, who) = shop();
+    previews(&store, &who, 3);
+    let trusted = homes(&['a']);
+    opened(&store, &who, (5, "main"), &trusted);
+    assert!(previewing(&store, &who, 5));
+    let kept = rule(&store, &who, (3, "staging")).open().unwrap();
+    let ended = AutoDeployRule {
+        generation: kept.generation + 1,
+        ended: true,
+        ..kept
+    };
+    let set = SetPrPlan {
+        project: None,
+        repository: backend::repo_name("acme/web"),
+        start_from: None,
+        preview_rule: Some(Box::new(Signed::sign(&ended, &device()).unwrap())),
+        preview_cap: None,
+    };
+    save(&store, &who, &set).unwrap();
+    observe(&store, &who, SystemEvent::Sweep(Sweep { now: 0 }), &trusted);
+    assert!(!previewing(&store, &who, 5));
 }
