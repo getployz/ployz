@@ -19,7 +19,7 @@ use super::refusal::{Call, Refusal};
 use super::service::inspect;
 use super::status::{Container, ServiceFacts, Watch, service_status};
 use super::step::{
-    Action, Ask, CloudQuery, Fix, Gate, LogsQuery, RequestKey, ServerName, ServiceVerb, Subject,
+    Action, Ask, CloudQuery, Gate, LogsQuery, RequestKey, ServerName, ServiceVerb, Subject,
 };
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
@@ -176,7 +176,7 @@ impl Tool for ServiceShow {
         let seen = match (cx.cloud::<ContainersAnswer>(answers.next()), saved) {
             (Ok(seen), saved) => (seen, saved),
             (Err(Stop::Refuse(refusal)), Some(Value::Object(mut saved)))
-                if refusal.fix() == Some(Fix::ConnectServers) =>
+                if refusal.code == RpcErrorCode::Conflict =>
             {
                 saved.insert("note".into(), json!(refusal.message));
                 return Ok(Value::Object(saved));
