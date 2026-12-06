@@ -17,8 +17,8 @@ flowchart LR
 
 1. Open your service and go to **Settings → Scale**.
 2. Set **Replicas**, up to 50.
-3. Run `ployz deploy` on an approved device. Your servers refuse **Deploy** in the dashboard in
-   this version of Ployz, see [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard).
+3. Choose [**Deploy**](../deploy/deployments.md#deploy-from-the-dashboard), or run `ployz deploy`
+   on an approved device.
 
 ![Settings → Scale: Replicas with a region and a count on each row, and Resource limits](../images/service-settings-scale.png)
 
