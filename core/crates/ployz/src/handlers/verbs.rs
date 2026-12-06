@@ -1092,7 +1092,7 @@ pub(crate) const VOLUME_FAILOVER: Verb = Verb::cloud(
     volume::failover::failover_command,
     Run::Result(volume::failover::failover),
 )
-.docs("services/mirror-a-volume.md");
+.docs("services/volumes.md");
 pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     "volume inspect",
     Never,
@@ -1181,7 +1181,7 @@ pub(crate) const VOLUME_RETIRE: Verb = Verb::cloud(
     volume::failover::retire_command,
     Run::Result(volume::failover::retire),
 )
-.docs("services/mirror-a-volume.md");
+.docs("services/volumes.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Never,
@@ -1260,7 +1260,7 @@ pub(crate) const VOLUME_START_ANYWAY: Verb = Verb::cloud(
     volume::failover::start_anyway_command,
     Run::Result(volume::failover::start_anyway),
 )
-.docs("services/mirror-a-volume.md");
+.docs("services/volumes.md");
 pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
     "volume sync",
     Never,

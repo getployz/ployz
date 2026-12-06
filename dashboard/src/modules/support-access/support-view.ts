@@ -217,6 +217,7 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
     case "history_staged":
     case "restored":
     case "failed_over":
+    case "started_anyway":
     case "domain_added":
     case "domain":
     case "build_order":
