@@ -150,8 +150,7 @@ const answered = (output: Shown, clamped: boolean) => ({ ok: true, output, ...(c
 
 type ShowInput = EnvironmentScope & { readonly view?: Shown["view"]; readonly range?: string; readonly window?: string; readonly service?: string };
 
-/** The fields the view doesn't read, which a caller who named one would expect to change the answer. */
-const unread = (view: Shown["view"], input: ShowInput) => {
+const misplacedFlags = (view: Shown["view"], input: ShowInput) => {
   const requests = view === "api" || view === "errors";
   return requests
     ? (input.range === undefined ? [] : ["range"])
@@ -236,7 +235,7 @@ export const analyticsShow = defineCommand({
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
     const view = input.view ?? "web";
-    const misplaced = unread(view, input);
+    const misplaced = misplacedFlags(view, input);
     if (misplaced.length > 0) return refused("invalid_argument", `The ${view} view doesn't take ${misplaced.join(" or ")}.`);
     const place = yield* placeOf(caller, input);
     return view === "web" || view === "goals"
