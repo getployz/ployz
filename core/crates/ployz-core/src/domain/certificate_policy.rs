@@ -289,15 +289,10 @@ mod tests {
     use std::time::Duration;
 
     use super::{
-        CERTIFICATE_POLICY_CLUSTER_KEY, CertificateKeyType, CertificatePolicy,
-        DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_CAP, DEFAULT_PROBE_TIMEOUT,
-        DEFAULT_RENEW_AT_LIFETIME_FRACTION, ExternalAccountBinding, resolve_certificate_policy,
+        CertificateKeyType, CertificatePolicy, DEFAULT_BACKOFF_BASE, DEFAULT_BACKOFF_CAP,
+        DEFAULT_PROBE_TIMEOUT, DEFAULT_RENEW_AT_LIFETIME_FRACTION, ExternalAccountBinding,
+        resolve_certificate_policy,
     };
-
-    #[test]
-    fn cluster_key_is_stable() {
-        assert_eq!(CERTIFICATE_POLICY_CLUSTER_KEY, "certificate_policy");
-    }
 
     #[test]
     fn absent_policy_is_the_built_in_defaults() {

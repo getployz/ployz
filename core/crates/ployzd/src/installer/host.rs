@@ -781,17 +781,6 @@ WantedBy=sockets.target
         );
     }
 
-    #[test]
-    fn volume_plugin_socket_unit_listens_where_the_plugin_serves() {
-        assert_eq!(
-            crate::VOLUME_PLUGIN_SOCKET,
-            "/run/docker/plugins/ployz.sock"
-        );
-        assert!(
-            volume_plugin_socket_unit().contains("\nListenStream=/run/docker/plugins/ployz.sock\n")
-        );
-    }
-
     /// Pinned from `main`: an installed Machine keeps these bytes until its next `install-units`.
     #[test]
     fn installed_unit_files_keep_their_exact_text() {

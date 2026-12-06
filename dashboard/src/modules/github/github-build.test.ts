@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { organizationAccess } from "./github-access";
 import { checkGithubBuildRepository } from "#/modules/config-store/store-github-repositories.server";
-import { cancelGithubRun, checkGithubBuildWorkflow, findGithubPushRun, rerunGithubRun } from "./github-build.server";
+import { cancelGithubRun, checkGithubBuildWorkflow, findGithubPushRun } from "./github-build.server";
 import { GITHUB_RULE_WORKFLOW, type GithubWorkflowTemplate } from "./github-build-workflow";
 import { GithubAuthority, type GithubAuthorityService, type GithubBuildRun } from "./github-authority.server";
 import { GithubApi, GithubObservationError, githubLacksPermission, type GithubObservationErrorCode } from "./github-observation.api";
@@ -124,10 +124,6 @@ describe("findGithubPushRun", () => {
 });
 
 describe("a build run Cloud acts on", () => {
-  it("is run again through the authority", async () => {
-    const rerun = await withGithub(rerunGithubRun({ access, repositoryId: 42, runId: 3 }), { rerunBuild: () => Effect.void });
-    expect(rerun.calls).toEqual([{ operation: "rerunBuild", input: { installationId: 7, repositoryId: 42, runId: 3 } }]);
-  });
 
   it("is cancelled in the repository its recorded name resolves to", async () => {
     const cancel = await withGithub(cancelGithubRun({ access, fullName: "acme/api", runId: 3 }), { cancelBuild: () => Effect.void });

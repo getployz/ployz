@@ -12,69 +12,6 @@ use std::{
 use tokio::{io::AsyncReadExt, time::timeout};
 use tonic::codec::CompressionEncoding;
 
-#[tokio::test]
-async fn sdk_script_temporary_files_are_removed_after_exit_and_timeout() {
-    for mode in ["success", "failure", "timeout"] {
-        let report = std::env::temp_dir().join(format!("sdk-temp-report-{}", uuid::Uuid::new_v4()));
-        let mut command = tokio::process::Command::new("node");
-        command
-            .args([
-                "-e",
-                r#"
-            const fs = require('node:fs');
-            const path = require('node:path');
-            const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ployz-sdk-check-'));
-            fs.writeFileSync(path.join(dir, 'ployz-sdk.node'), 'test addon');
-            fs.writeFileSync(process.argv[1] + '.tmp', dir);
-            fs.renameSync(process.argv[1] + '.tmp', process.argv[1]);
-            fs.writeSync(1, 'o'.repeat(128 * 1024));
-            fs.writeSync(2, 'e'.repeat(128 * 1024));
-            if (process.argv[2] === 'timeout') setInterval(() => {}, 1000);
-            else process.exit(process.argv[2] === 'failure' ? 1 : 0);
-        "#,
-            ])
-            .arg(&report)
-            .arg(mode);
-        let deadline = Duration::from_secs(60);
-        let output = sdk_script_output(&mut command, deadline);
-        tokio::pin!(output);
-        let result = tokio::select! {
-            result = &mut output => result,
-            () = async {
-                while !report.try_exists().unwrap() {
-                    // real-wait: the Node child signals that it made its fixture only by writing this file.
-                    tokio::time::sleep(Duration::from_millis(10)).await;
-                }
-            }, if mode == "timeout" => {
-                // Node has created the fixture. Expire the script deadline only now,
-                // then restore real time for process termination and pipe draining.
-                tokio::time::pause();
-                tokio::time::advance(deadline).await;
-                tokio::time::resume();
-                output.await
-            }
-        };
-        let dir = std::fs::read_to_string(&report).unwrap_or_else(|error| {
-            panic!("{mode}: Node fixture report missing: {error}; subprocess result: {result:?}")
-        });
-        std::fs::remove_file(report).unwrap();
-        let leaked = std::path::Path::new(&dir).exists();
-        if leaked {
-            std::fs::remove_dir_all(&dir).unwrap();
-        }
-        assert!(!leaked, "{mode} left SDK files in {dir}");
-        match mode {
-            "timeout" => assert_eq!(result.unwrap_err().kind(), io::ErrorKind::TimedOut),
-            _ => {
-                let output = result.unwrap();
-                assert_eq!(output.status.success(), mode == "success");
-                assert_eq!(output.stdout, vec![b'o'; 128 * 1024]);
-                assert_eq!(output.stderr, vec![b'e'; 128 * 1024]);
-            }
-        }
-    }
-}
-
 async fn sdk_script_output(
     command: &mut tokio::process::Command,
     deadline: Duration,

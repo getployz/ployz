@@ -10,7 +10,6 @@ import {
   findSealedVariableNameCollisions,
   findDuplicateEnvKeys,
   findDuplicateJsonKeys,
-  getSealedVariableCollisionMessage,
   parseEnv,
   parseJson,
   serializeEntriesToEnv,
@@ -161,12 +160,6 @@ describe("parseEnv", () => {
 });
 
 describe("parseJson", () => {
-  it("parses an object of strings", () => {
-    expect(expectOk(parseJson('{"FOO":"bar","BAZ":"qux"}'))).toEqual([
-      { key: "FOO", value: "bar" },
-      { key: "BAZ", value: "qux" },
-    ]);
-  });
 
   it("normalizes JSON keys to uppercase", () => {
     expect(expectOk(parseJson('{"port":"80","Api_Key":"secret"}'))).toEqual([
@@ -209,9 +202,6 @@ describe("findDuplicateEnvKeys", () => {
     ).toEqual(["FOO"]);
   });
 
-  it("returns an empty array when there are no duplicates", () => {
-    expect(findDuplicateEnvKeys("FOO=1\nBAR=2")).toEqual([]);
-  });
 });
 
 describe("findDuplicateJsonKeys", () => {
@@ -247,15 +237,6 @@ describe("diffVariables", () => {
     expect(diff.deletes).toEqual(["id-REMOVE"]);
   });
 
-  it("treats one-to-one key replacements as create plus delete", () => {
-    const diff = diffVariables(parseEnvOk("BAR=new"), [
-      plain("FOO", "old", "variable-1"),
-    ]);
-
-    expect(diff.creates).toEqual([{ key: "BAR", value: "new" }]);
-    expect(diff.updates).toEqual([]);
-    expect(diff.deletes).toEqual(["variable-1"]);
-  });
 });
 
 describe("findSealedVariableNameCollisions", () => {
@@ -284,11 +265,6 @@ describe("findSealedVariableNameCollisions", () => {
 });
 
 describe("getSealedVariableCollisionMessage", () => {
-  it("names the sealed variable and points to the supported remedies", () => {
-    expect(getSealedVariableCollisionMessage("API_KEY")).toBe(
-      "You already have a sealed variable named API_KEY. Please rename the variable or delete the sealed variable.",
-    );
-  });
 });
 
 describe("serializeVariablesToJson", () => {

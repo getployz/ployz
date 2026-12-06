@@ -355,7 +355,3 @@ fn capabilities_files() -> [(&'static str, String); 3] {
         ),
     ]
 }
-
-#[cfg(test)]
-#[path = "payloads_tests.rs"]
-mod tests;

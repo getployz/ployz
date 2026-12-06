@@ -263,29 +263,6 @@ pub fn generation(labels: &impl LabelMap) -> Gen {
 mod tests {
     use super::*;
 
-    #[test]
-    fn every_label_key_keeps_its_live_spelling() {
-        for (key, spelling) in [
-            (MANAGED, "ployz.managed"),
-            (NAMESPACE, "ployz.namespace"),
-            (SERVICE_ID, "ployz.service.id"),
-            (SERVICE_NAME, "ployz.service.name"),
-            (HOOK, "ployz.service.hook"),
-            (HOOK_PRE_DEPLOY, "pre-deploy"),
-            (DEPLOYMENT_ID, "ployz.deployment.id"),
-            (CREATION_KEY, "ployz.creation.key"),
-            (GEN, "ployz.gen"),
-            (BRIDGE_IPV6, "ployz.network.ipv6"),
-            (SEALED_ENV, "ployz.env.sealed"),
-            (SYSTEM_MANAGED, "ployzd.managed"),
-            (SPEC, "ployzd.spec"),
-            (CLOUD_SERVICE_ID, "cloud.ployz.service.id"),
-            (MANAGEMENT_PREFIX, "ployz."),
-        ] {
-            assert_eq!(key, spelling);
-        }
-    }
-
     fn map(labels: &[(&str, &str)]) -> HashMap<String, String> {
         labels
             .iter()

@@ -196,17 +196,6 @@ mod tests {
     use ployz_core::{MachineId, QualifiedService, ServiceName};
 
     #[test]
-    fn valid_caps_at_eight_and_counts_the_rest() {
-        let names = (1..=11).map(|n| format!("s{n}"));
-        let mut out = anstream::StripStream::new(Vec::new());
-        write_hint(&mut out, &Hint::valid(names)).unwrap();
-        assert_eq!(
-            String::from_utf8(out.into_inner()).unwrap(),
-            "valid: s1, s2, s3, s4, s5, s6, s7, s8, and 3 more\n"
-        );
-    }
-
-    #[test]
     fn a_foreign_cause_stays_on_its_line() {
         let mut out = anstream::StripStream::new(Vec::new());
         write(

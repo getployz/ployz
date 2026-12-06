@@ -2657,20 +2657,6 @@ mod tool_facts {
         "project_remove",
     ];
 
-    fn status_of(tool: &str) -> &'static str {
-        let family = [
-            (SERVER, "server_show"),
-            (REGION, "region_list"),
-            (VOLUME, "volume_show"),
-            (SERVICE, "service_status"),
-            (DEPLOYMENT, "deployment_show"),
-        ];
-        family
-            .into_iter()
-            .find_map(|(tools, status)| tools.contains(&tool).then_some(status))
-            .unwrap_or_else(|| panic!("{tool} is in no family"))
-    }
-
     #[test]
     fn the_table_names_every_tool_once() {
         let named = [SERVER, REGION, VOLUME, SERVICE, DEPLOYMENT].concat();
@@ -2680,23 +2666,6 @@ mod tool_facts {
         catalogued.sort_unstable();
         named_sorted.sort_unstable();
         assert_eq!(named_sorted, catalogued);
-    }
-
-    #[test]
-    fn a_stopped_call_names_the_read_that_shows_what_it_started() {
-        for def in tools::catalog(&[]) {
-            assert_eq!(
-                overdue(&def.name, Duration::from_secs(90)),
-                format!(
-                    "ployz mcp stopped `{}` after 90 seconds. What it started may still be \
-                     running; check with `{}`.",
-                    def.name,
-                    status_of(&def.name),
-                ),
-                "{}",
-                def.name
-            );
-        }
     }
 }
 

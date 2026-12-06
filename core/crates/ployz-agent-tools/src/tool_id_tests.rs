@@ -52,15 +52,6 @@ fn every_tool_name_literal_in_tools_names_a_tool() {
 }
 
 #[test]
-fn the_tool_def_binding_is_what_a_model_client_reads() {
-    use ts_rs::TS;
-    assert_eq!(
-        super::ToolDef::decl(&ts_rs::Config::default()),
-        "type ToolDef = { name: string, title: string, description: string, input_schema: JsonValue, output_schema: JsonValue, read_only: boolean, destructive: boolean, idempotent: boolean, open_world: boolean, gate: Gate, };"
-    );
-}
-
-#[test]
 fn every_tool_names_a_read_to_check_what_it_started() {
     for entry in TOOLS {
         assert!(

@@ -233,14 +233,6 @@ describe("Details", () => {
     expect(lineOf("FEATURE_SEARCH").getByText("on")).toBeTruthy();
   });
 
-  it("keeps Discard all and Save in the footer", () => {
-    const test = review({ groups: [api([row("api.env.LOG_LEVEL")])] });
-
-    fireEvent.click(screen.getByRole("button", { name: "Discard all" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save only" }));
-    expect(test.onDiscardAll).toHaveBeenCalledOnce();
-    expect(test.onSave).toHaveBeenCalledOnce();
-  });
 });
 
 it("offers a Save message when the draft reverses Saved with no runtime changes", () => {

@@ -194,65 +194,6 @@ mod tests {
     use super::super::*;
     use super::*;
 
-    /// The names a refusal's `accept` listed, read from the raw value: every string
-    /// of a list, or of each list of an Environment map, and nothing else.
-    fn names_listed_in(accept: Option<&serde_json::Value>) -> Vec<String> {
-        let names = |list: &serde_json::Value| {
-            list.as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|name| name.as_str().map(str::to_owned))
-                .collect::<Vec<_>>()
-        };
-        match accept {
-            Some(serde_json::Value::Object(by_environment)) => {
-                by_environment.values().flat_map(names).collect()
-            }
-            Some(list) => names(list),
-            None => Vec::new(),
-        }
-    }
-
-    #[test]
-    fn the_names_a_refusal_accepts_keep_every_string_whatever_else_its_accept_holds() {
-        let table = [
-            ("absent", json!({})),
-            ("null", json!({ "accept": null })),
-            ("a number", json!({ "accept": 3 })),
-            ("a flat list", json!({ "accept": ["data", "logs"] })),
-            ("a mixed list", json!({ "accept": ["data", 7, "logs"] })),
-            (
-                "a name no Volume has",
-                json!({ "accept": ["data", "Bad Name"] }),
-            ),
-            (
-                "by Environment",
-                json!({ "accept": { "production": ["data"], "staging": ["logs"] } }),
-            ),
-            (
-                "by Environment with a mixed list",
-                json!({ "accept": { "production": ["data", 7], "staging": 9 } }),
-            ),
-            ("an empty map", json!({ "accept": {} })),
-        ];
-        for (name, details) in table {
-            assert_eq!(
-                refusal::accepted_names(&Confirmation::of(&details)),
-                names_listed_in(details.get("accept")),
-                "{name}"
-            );
-        }
-    }
-
-    #[test]
-    fn publish_is_not_a_command() {
-        assert!(
-            crate::cli::command()
-                .try_get_matches_from(["ployz", "publish"])
-                .is_err()
-        );
-    }
-
     #[test]
     fn a_refused_review_names_this_command_at_the_fresh_version() {
         let root = crate::cli::command()

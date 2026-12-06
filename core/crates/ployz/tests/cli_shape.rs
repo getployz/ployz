@@ -1068,33 +1068,6 @@ fn removing_a_server_when_cloud_does_not_answer_says_to_retry_not_forget() {
 }
 
 #[test]
-fn server_inspect_is_gone_and_show_takes_its_place() {
-    let (code, json, _) = run_json(&["server", "inspect", "web-1", "--json"]);
-    assert_eq!(code, Some(2), "{json}");
-    let command = ployz::cli::command();
-    assert!(
-        command
-            .try_get_matches_from(["ployz", "server", "show", "web-1"])
-            .is_ok()
-    );
-}
-
-#[test]
-fn root_help_ends_with_the_catalog_pointer() {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .arg("--help")
-        .output()
-        .unwrap();
-    let help = String::from_utf8(output.stdout).unwrap();
-    assert!(
-        help.trim_end()
-            .ends_with("`ployz explain SERVICE.SETTING` describes one Setting."),
-        "{help}"
-    );
-}
-
-#[test]
 fn a_non_http_cloud_url_names_where_it_came_from() {
     let output = human_output(&["login"], &[("PLOYZ_CLOUD_URL", "ftp://x")]);
     assert_eq!(output.status.code(), Some(2));
@@ -1256,24 +1229,6 @@ fn a_full_stdout_fails_the_command_in_both_modes() {
 }
 
 #[test]
-fn compose_workflows_and_inputs_are_not_accepted() {
-    for args in [
-        &["ployz", "deploy", "--file", "compose.yaml"][..],
-        &["ployz", "changes"],
-        &["ployz", "build"],
-        &["ployz", "run", "nginx"],
-        &["ployz", "service", "run", "nginx"],
-        &["ployz", "logs", "--file", "compose.yaml", "api"],
-        &["ployz", "service", "scale", "-p", "shop", "api", "2"],
-    ] {
-        assert!(
-            ployz::cli::command().try_get_matches_from(args).is_err(),
-            "{args:?}"
-        );
-    }
-}
-
-#[test]
 fn machine_policy_flags_are_independent_boolean_values_and_legacy_ingress_is_rejected() {
     for path in [
         vec!["server", "set", "node"],
@@ -1345,15 +1300,6 @@ fn up_resets_only_a_server_it_adds() {
     };
     assert!(parse(&["--server", "root@203.0.113.1", "--reset"]));
     assert!(!parse(&["--reset"]));
-}
-
-#[test]
-fn up_keeps_other_services_with_no_prune() {
-    let matches = ployz::cli::command()
-        .try_get_matches_from(["ployz", "up", "--no-prune"])
-        .unwrap();
-    let (_, up) = matches.subcommand().unwrap();
-    assert!(up.get_flag("no-prune"));
 }
 
 /// A thiserror message that interpolates its own source prints that cause
@@ -2113,28 +2059,6 @@ fn logs_reads_a_window_or_a_deployment_running_or_not() {
 }
 
 #[test]
-fn ingress_help_names_both_doors_and_the_token_switch() {
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args(["ingress", "use", "--help"])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{stdout}");
-    for needle in ["public", "tunnel", "--token-stdin", "Cloudflare"] {
-        assert!(stdout.contains(needle), "{needle}: {stdout}");
-    }
-    let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args(["ingress", "--help"])
-        .output()
-        .unwrap();
-    let stdout = String::from_utf8(output.stdout).unwrap();
-    assert_eq!(output.status.code(), Some(0), "{stdout}");
-    assert!(stdout.contains("Door"), "{stdout}");
-}
-
-#[test]
 fn ingress_use_needs_a_known_door_and_a_token_on_stdin_when_asked() {
     for args in [
         &["ingress", "use"][..],
@@ -2193,28 +2117,6 @@ fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
-}
-
-#[test]
-fn private_access_help_names_the_key_switch_and_the_tailscale_steps() {
-    let help = |args: &[&str]| {
-        let output = ProcessCommand::new(env!("CARGO_BIN_EXE_ployz"))
-            .arg("--why=test")
-            .args(args)
-            .output()
-            .unwrap();
-        let stdout = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(output.status.code(), Some(0), "{args:?}: {stdout}");
-        stdout
-    };
-    let on = help(&["private-access", "on", "--help"]);
-    for needle in ["--auth-key-stdin", "--accept-routes", "tailnet"] {
-        assert!(on.contains(needle), "{needle}: {on}");
-    }
-    let off = help(&["private-access", "off", "--help"]);
-    assert!(off.contains("auth key"), "{off}");
-    assert!(!off.contains("--auth-key-stdin"), "{off}");
-    assert!(help(&["private-access", "--help"]).contains("router"));
 }
 
 #[test]

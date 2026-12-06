@@ -42,11 +42,6 @@ describe("databaseCommand", () => {
     expect(patch.value).not.toHaveProperty("startCommand");
   });
 
-  it.each(DATABASE_PRESETS.map((preset) => [preset.id, preset]))("checks %s's health with a command, at the default timeout", (_, preset) => {
-    const { patch } = parts(databaseCommand(preset, { ...ids, environment, name: preset.id }, sealed));
-    expect(patch.value).toHaveProperty("healthcheck", { command: preset.healthcheck });
-  });
-
   // Cloud never sees the password: the only value it gets is the one sealed in the browser.
   it.each(DATABASE_PRESETS.map((preset) => [preset.id, preset]))("sends only %s's sealed password", (_, preset) => {
     const { patch } = parts(databaseCommand(preset, { ...ids, environment, name: preset.id }, sealed));

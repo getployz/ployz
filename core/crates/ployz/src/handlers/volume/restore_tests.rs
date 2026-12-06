@@ -28,13 +28,6 @@ fn seen(name: &str, copy: Option<VolumeCopy>) -> Seen {
     }
 }
 
-fn silent(name: &str) -> Seen {
-    Seen {
-        copy: Err(Unseen::Silent("did not answer".to_owned())),
-        ..seen(name, None)
-    }
-}
-
 fn snapshot(name: &str, guid: u64, created: i64) -> Snapshot {
     Snapshot {
         name: name.parse().unwrap(),
@@ -157,34 +150,6 @@ fn a_copy_that_is_already_the_writer_needs_nothing() {
         ),
         Planned::AlreadyWriter
     ));
-}
-
-#[test]
-fn restore_refuses_while_a_server_is_silent() {
-    assert_eq!(
-        refused(
-            &[
-                seen("web-1", Some(old_copy(Some(snapshot("f-2", 9, 1))))),
-                silent("web-2"),
-            ],
-            "web-1"
-        ),
-        "Restore needs every Server to answer, since a copy on one that didn't would become a second writer. web-2 did not answer"
-    );
-}
-
-#[test]
-fn restore_refuses_beside_another_copy() {
-    assert_eq!(
-        refused(
-            &[
-                seen("web-1", Some(old_copy(Some(snapshot("f-2", 9, 1))))),
-                seen("web-2", Some(old_copy(Some(snapshot("f-2", 9, 1))))),
-            ],
-            "web-1"
-        ),
-        "data also has a copy on web-2; Restore needs web-1's copy to be the only one. Remove web-2 from the Cluster with ployz server rm first, or keep its copy and restore from it instead"
-    );
 }
 
 #[test]

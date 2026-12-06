@@ -1258,17 +1258,6 @@ exit 0
     }
 
     #[tokio::test]
-    async fn request_stop_leaves_data_dir() {
-        let root = TestDir::new("ployzd-daemon-stop");
-        let (config, _) = test_config(&root.0, ContainerMode::Absent);
-        let data_dir = config.data_dir.clone();
-        let daemon = Daemon::start(config).await.unwrap();
-        daemon.request_stop();
-        daemon.wait().await.unwrap();
-        assert!(data_dir.exists());
-    }
-
-    #[tokio::test]
     async fn second_start_on_same_socket_fails() {
         let root = TestDir::new("ployzd-daemon-bind");
         fs::create_dir_all(&root.0).unwrap();

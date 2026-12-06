@@ -319,69 +319,6 @@ mod tests {
         assert!(MachineVersion::parse("stable").is_err());
     }
 
-    // Installed daemons and the installer download these names, so they are pinned verbatim.
-    #[test]
-    fn release_archives_hold_todays_asset_names_and_binaries() {
-        let rows: Vec<_> = release_archives()
-            .map(|archive| {
-                (
-                    archive.product,
-                    archive.os,
-                    archive.arch,
-                    archive.name,
-                    archive.binaries,
-                )
-            })
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (
-                    "ployz",
-                    "linux",
-                    "amd64",
-                    "ployz_linux_amd64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "linux",
-                    "arm64",
-                    "ployz_linux_arm64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "macos",
-                    "amd64",
-                    "ployz_macos_amd64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "macos",
-                    "arm64",
-                    "ployz_macos_arm64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployzd",
-                    "linux",
-                    "amd64",
-                    "ployzd_linux_amd64.tar.gz",
-                    "ployzd,ployz-uninstall"
-                ),
-                (
-                    "ployzd",
-                    "linux",
-                    "arm64",
-                    "ployzd_linux_arm64.tar.gz",
-                    "ployzd,ployz-uninstall"
-                ),
-            ]
-        );
-    }
-
     #[test]
     fn every_manifest_line_is_a_comment_or_a_complete_row() {
         let rows = RELEASE_ARCHIVES

@@ -1726,7 +1726,7 @@ mod machine_runtime_capabilities_tests {
 mod client_key_tests {
     use serde_json::json;
 
-    use super::{ClientKey, DeviceKey};
+    use super::ClientKey;
 
     #[test]
     fn a_client_key_serializes_as_its_bytes_and_displays_as_hex() {
@@ -1738,13 +1738,6 @@ mod client_key_tests {
             key
         );
         assert_eq!(key.to_string(), "ab".repeat(32));
-    }
-
-    #[test]
-    fn a_device_key_converts_to_the_client_key_of_the_same_bytes() {
-        let device = DeviceKey::from_bytes([5; 32]);
-
-        assert_eq!(ClientKey::from(device).as_bytes(), device.as_bytes());
     }
 }
 

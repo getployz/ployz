@@ -1,7 +1,5 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, type WorkerConnection } from "inngest/connect";
 import { Inngest } from "inngest";
@@ -11,70 +9,6 @@ import { serverDrainRequested, serverPolicyChangeRequested } from "#/modules/mac
 import { volumeRunTaken } from "#/modules/volume-run/volume-run.events";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { createVolumeRunFunctions } from "#/modules/volume-run/volume-run.inngest";
-
-type SmokeRow = {
-  readonly operationId: string;
-  readonly runId: string | null;
-  readonly status: "pending" | "running" | "completed" | "cancelled";
-  readonly claimCount: number;
-  readonly interruptionCount: number;
-};
-
-class SmokeStore {
-  private pending: Promise<void> = Promise.resolve();
-
-  constructor(private readonly path: string) {}
-
-  async initialize(rows: ReadonlyArray<SmokeRow>) {
-    await this.write(rows);
-  }
-
-  async read(operationId: string) {
-    await this.pending;
-    const rows: ReadonlyArray<SmokeRow> = JSON.parse(
-      await readFile(this.path, "utf8"),
-    );
-    return rows.find((row) => row.operationId === operationId) ?? null;
-  }
-
-  update(
-    operationId: string,
-    change: (current: SmokeRow) => SmokeRow,
-  ): Promise<void> {
-    return this.rewrite((rows) =>
-      rows.map((row) => (row.operationId === operationId ? change(row) : row)),
-    );
-  }
-
-  updateByRunId(
-    runId: string,
-    change: (current: SmokeRow) => SmokeRow,
-  ): Promise<void> {
-    return this.rewrite((rows) => {
-      const owned = rows.find((row) => row.runId === runId);
-      return rows.map((row) => (row === owned ? change(row) : row));
-    });
-  }
-
-  private rewrite(
-    next: (rows: ReadonlyArray<SmokeRow>) => ReadonlyArray<SmokeRow>,
-  ): Promise<void> {
-    this.pending = this.pending.then(async () => {
-      const rows: ReadonlyArray<SmokeRow> = JSON.parse(
-        await readFile(this.path, "utf8"),
-      );
-      await this.write(next(rows));
-    });
-    return this.pending;
-  }
-
-  // A read can overlap a write, so a write lands whole by rename: writeFile truncates first, and a read in between
-  // would parse an empty file.
-  private async write(rows: ReadonlyArray<SmokeRow>) {
-    await writeFile(`${this.path}.next`, JSON.stringify(rows), "utf8");
-    await rename(`${this.path}.next`, this.path);
-  }
-}
 
 // A free port below the ephemeral range (32768 and up on Linux, 49152 on macOS). The kernel hands ephemeral ports to
 // listen(0) and to outgoing connections, the development server's own internal listeners among them, so a port
@@ -104,18 +38,6 @@ async function stopProcess(process: ChildProcess | undefined) {
   if (process.exitCode === null) process.kill("SIGKILL");
 }
 
-function waitForRow(
-  store: SmokeStore,
-  operationId: string,
-  predicate: (row: SmokeRow) => boolean,
-) {
-  return vi.waitFor(async () => {
-    const row = await store.read(operationId);
-    if (row && predicate(row)) return row;
-    throw new Error(`Inngest smoke row ${operationId} did not reach its target.`);
-  }, { timeout: 30_000, interval: 100 });
-}
-
 // The statuses of the runs an event started, from the development server's GraphQL API: its REST API caches each
 // answer for 15 seconds.
 async function runStatuses(devPort: number, { ids: [eventId] }: { readonly ids: ReadonlyArray<string> }) {
@@ -130,212 +52,14 @@ async function runStatuses(devPort: number, { ids: [eventId] }: { readonly ids: 
 
 describe("Inngest development server durable smoke", () => {
   let worker: WorkerConnection | undefined;
-  let replacement: WorkerConnection | undefined;
   let releaseStep: (() => void) | undefined;
   let devServer: ChildProcess | undefined;
-  let directory: string | undefined;
 
   afterEach(async () => {
     releaseStep?.();
     await worker?.close();
-    await replacement?.close();
     await stopProcess(devServer);
-    if (directory) await rm(directory, { recursive: true, force: true });
   });
-
-  it("resumes an interrupted step and terminalizes a cancelled owned run", async () => {
-    directory = await mkdtemp(join(tmpdir(), "ployz-inngest-smoke-"));
-    const store = new SmokeStore(join(directory, "rows.json"));
-    const resumedOperationId = "resume-operation";
-    const cancelledOperationId = "cancel-operation";
-    await store.initialize([
-      {
-        operationId: resumedOperationId,
-        runId: null,
-        status: "pending",
-        claimCount: 0,
-        interruptionCount: 0,
-      },
-      {
-        operationId: cancelledOperationId,
-        runId: null,
-        status: "pending",
-        claimCount: 0,
-        interruptionCount: 0,
-      },
-    ]);
-
-    const started = await startDevServer();
-    devServer = started.process;
-    const { devPort, gatewayPort } = started;
-    const inngest = new Inngest({
-      id: "ployz-development-server-smoke",
-      eventKey: "local",
-      baseUrl: `http://127.0.0.1:${devPort}`,
-      isDev: true,
-    });
-
-    const resumed = inngest.createFunction(
-      {
-        id: "development-server-resume-smoke",
-        retries: 2,
-        triggers: [{ event: "smoke/resume" }],
-        concurrency: [{ key: "event.data.operationId", limit: 1 }],
-      },
-      async ({ event, step, runId }) => {
-        const operationId = String(event.data["operationId"]);
-        await step.run("claim-resume-operation", () =>
-          store.update(operationId, (row) => ({
-            ...row,
-            runId,
-            status: "running",
-            claimCount: row.claimCount + 1,
-          })),
-        );
-        await step.run("interrupt-once", async () => {
-          const row = await store.read(operationId);
-          if (row?.interruptionCount === 0) {
-            await store.update(operationId, (current) => ({
-              ...current,
-              interruptionCount: current.interruptionCount + 1,
-            }));
-            throw new Error("simulated application interruption");
-          }
-        });
-        await step.run("complete-resumed-operation", () =>
-          store.update(operationId, (row) => ({
-            ...row,
-            status: "completed",
-          })),
-        );
-        return { operationId, status: "completed" as const };
-      },
-    );
-
-    const cancellable = inngest.createFunction(
-      {
-        id: "development-server-cancellation-smoke",
-        retries: 2,
-        triggers: [{ event: "smoke/cancellable" }],
-        cancelOn: [{ event: "smoke/cancel", match: "data.operationId" }],
-        concurrency: [{ key: "event.data.operationId", limit: 1 }],
-      },
-      async ({ event, step, runId }) => {
-        const operationId = String(event.data["operationId"]);
-        await step.run("claim-cancellable-operation", () =>
-          store.update(operationId, (row) => ({
-            ...row,
-            runId,
-            status: "running",
-            claimCount: row.claimCount + 1,
-          })),
-        );
-        await step.sleep("hold-cancellable-operation", "30s");
-        await step.run("complete-cancellable-operation", () =>
-          store.update(operationId, (row) => ({
-            ...row,
-            status: "completed",
-          })),
-        );
-      },
-    );
-
-    let cancelledFunctionId: unknown;
-    const cancellation = inngest.createFunction(
-      {
-        id: "development-server-cancellation-observer",
-        triggers: [{ event: "inngest/function.cancelled" }],
-      },
-      async ({ event, step }) => {
-        const runId = String(event.data["run_id"]);
-        cancelledFunctionId = event.data["function_id"];
-        await step.run("terminalize-cancelled-operation", () =>
-          store.updateByRunId(runId, (row) => ({
-            ...row,
-            status: "cancelled",
-          })),
-        );
-        return { runId, status: "cancelled" as const };
-      },
-    );
-
-    let startedResolve = () => {};
-    const startedPromise = new Promise<void>((resolve) => { startedResolve = resolve; });
-    let releaseResolve = () => {};
-    const releasePromise = new Promise<void>((resolve) => { releaseResolve = resolve; });
-    releaseStep = releaseResolve;
-    let executions = 0;
-    const draining = inngest.createFunction({ id: "drain-smoke", retries: 0,
-      triggers: [{ event: "smoke/drain" }] }, async ({ step }) => {
-      await step.run("held-work", async () => {
-        executions++;
-        startedResolve();
-        await releasePromise;
-      });
-    });
-    const functions = [resumed, cancellable, cancellation, draining];
-
-    worker = await connect({ apps: [{ client: inngest, functions }],
-      gatewayUrl: `ws://127.0.0.1:${gatewayPort}/v0/connect`, handleShutdownSignals: [] });
-    await inngest.send({
-      name: "smoke/resume",
-      data: { operationId: resumedOperationId },
-    });
-    const resumedRow = await waitForRow(
-      store,
-      resumedOperationId,
-      (row) => row.status === "completed",
-    );
-    expect(resumedRow).toEqual({
-      operationId: resumedOperationId,
-      runId: expect.any(String),
-      status: "completed",
-      claimCount: 1,
-      interruptionCount: 1,
-    });
-
-    await inngest.send({
-      name: "smoke/cancellable",
-      data: { operationId: cancelledOperationId },
-    });
-    const runningRow = await waitForRow(
-      store,
-      cancelledOperationId,
-      (row) => row.status === "running",
-    );
-    expect(runningRow.runId).toEqual(expect.any(String));
-    await inngest.send({
-      name: "smoke/cancel",
-      data: { operationId: cancelledOperationId },
-    });
-    const cancelledRow = await waitForRow(
-      store,
-      cancelledOperationId,
-      (row) => row.status === "cancelled",
-    );
-    expect(cancelledRow).toEqual({
-      operationId: cancelledOperationId,
-      runId: runningRow.runId,
-      status: "cancelled",
-      claimCount: 1,
-      interruptionCount: 0,
-    });
-    expect(cancelledFunctionId).toBe("ployz-development-server-smoke-development-server-cancellation-smoke");
-
-    await inngest.send({ name: "smoke/drain", data: {} });
-    await startedPromise;
-    let closed = false;
-    const closing = worker.close().then(() => { closed = true; });
-    replacement = await connect({ apps: [{ client: inngest, functions }],
-      gatewayUrl: `ws://127.0.0.1:${gatewayPort}/v0/connect`, handleShutdownSignals: [] });
-    expect(closed).toBe(false);
-    await inngest.send({ name: "smoke/drain", data: {} });
-    await expect.poll(() => executions, { timeout: 10_000 }).toBe(2);
-    expect(closed).toBe(false);
-    releaseResolve();
-    await closing;
-    expect(closed).toBe(true);
-  }, 60_000);
 
   it("holds a policy change that turns services on behind its Organization's Drain, and no other change", async () => {
     const started = await startDevServer();

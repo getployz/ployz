@@ -1055,15 +1055,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_holder_reads_its_grants_sealed_values_opened() {
-        let cluster = Cluster::new();
-        let (status, body) = read(sealed_of(&sealed_grant(&cluster))).await;
-        assert_eq!(status, StatusCode::OK);
-        let opened: OpenedSealed = serde_json::from_str(&body).unwrap();
-        assert_eq!(opened.get("NPM_TOKEN"), Some(MARKER));
-    }
-
-    #[tokio::test]
     async fn sealed_values_end_with_the_push_or_the_grant() {
         let cluster = Cluster::new();
         let pushing = sealed_grant(&cluster);

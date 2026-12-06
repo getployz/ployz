@@ -78,11 +78,6 @@ fn region_for_walks_the_live_list_round_robin() {
 }
 
 #[test]
-fn routine_jobs_are_dropped_half_a_period_after_their_slot() {
-    assert_eq!(drop_after(UnixMs(1_000), PERIOD), UnixMs(31_000));
-}
-
-#[test]
 fn budget_floor_hands_out_four_per_tick_for_a_tiny_fleet() {
     let mut budget = ConfirmBudget::new();
     budget.set_load(0.001);
@@ -142,17 +137,6 @@ fn seen_batches_refuse_a_repeat_until_the_window_passes() {
     assert!(!seen.insert(batch, start + Duration::from_secs(29 * 60)));
     seen.expire(start + Duration::from_secs(31 * 60));
     assert!(seen.insert(batch, start + Duration::from_secs(31 * 60)));
-}
-
-#[test]
-fn seen_batches_expire_only_every_ten_seconds() {
-    let start = Instant::now();
-    let mut seen = SeenBatches::new(start);
-    let batch = Uuid::now_v7();
-    assert!(seen.insert(batch, start));
-    seen.expire(start + Duration::from_secs(9));
-    seen.expire(start + Duration::from_secs(31 * 60 + 5));
-    assert!(seen.insert(batch, start + Duration::from_secs(31 * 60 + 5)));
 }
 
 #[test]

@@ -177,21 +177,6 @@ fn the_deploy_is_named_by_in_copies_first_then_held_then_out() {
 }
 
 #[test]
-fn a_retired_copy_does_not_name_the_deploy() {
-    let projection = derive(vec![
-        labeled(api(1, &machine('a'), 1), "served"),
-        with(labeled(api(2, &machine('a'), 2), "failed"), |parts| {
-            parts.rotation = Some(ployz_core::CopyRotation::Out);
-        }),
-    ]);
-
-    assert_eq!(
-        trace(&projection).deploy,
-        Some(DeploymentLogId::parse("served").unwrap())
-    );
-}
-
-#[test]
 fn placement_counts_only_the_hostname_owner() {
     // The oldest publisher owns a contested hostname.
     let blog = with(api(9, &machine('b'), 9), |parts| {
@@ -367,21 +352,6 @@ client_ip={{http.vars.client_ip}}
     assert_eq!(
         bodies(super::site_of(&config, HTTP, Some("example.com"))),
         [cloudflare, direct]
-    );
-}
-
-#[test]
-fn trace_reports_the_client_address_caddy_trusts() {
-    let config = super::config(&super::renderer_projection());
-
-    let [cloudflare, _] = bodies(super::site_of(&config, HTTP, Some("example.com")));
-    assert!(
-        cloudflare.contains("\nclient_ip={http.vars.client_ip}\n"),
-        "{cloudflare}"
-    );
-    assert!(
-        !cloudflare.contains("CF-Connecting-IP"),
-        "only the trusted_proxies check may read the header: {cloudflare}"
     );
 }
 

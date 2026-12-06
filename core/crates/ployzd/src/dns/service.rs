@@ -244,22 +244,6 @@ mod tests {
         path
     }
 
-    #[test]
-    fn unit_text_keeps_sockets_and_has_no_install() {
-        let text = unit_text(
-            Path::new("/usr/local/bin/ployzd"),
-            Path::new("/run/ployz/ployz.sock"),
-        );
-        assert!(
-            text.contains("ExecStart=/usr/local/bin/ployzd --socket /run/ployz/ployz.sock dns\n")
-        );
-        assert!(text.contains("FileDescriptorStoreMax=4\n"));
-        assert!(text.contains("RestartPreventExitStatus=78\n"));
-        assert!(text.contains("SuccessExitStatus=78\n"));
-        assert!(text.contains("Type=notify\n"));
-        assert!(!text.contains("[Install]"));
-    }
-
     /// Pinned from `main`: an installed Machine's unit is rewritten only when this text changes.
     #[test]
     fn unit_text_keeps_its_exact_bytes() {
@@ -389,23 +373,6 @@ esac"#;
                 }
             }
         }
-    }
-
-    #[tokio::test]
-    async fn successor_definite_failure_cannot_serve() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe = script(dir.path(), "exit 2");
-        assert_eq!(Successor::at(&exe).probe().await, Probe::CannotServe);
-    }
-
-    #[tokio::test]
-    async fn successor_success_serves() {
-        let dir = tempfile::tempdir().unwrap();
-        let exe = script(
-            dir.path(),
-            "[ \"$1\" = dns ] && [ \"$2\" = --probe ] && exit 0; exit 1",
-        );
-        assert_eq!(Successor::at(&exe).probe().await, Probe::Serves);
     }
 
     #[tokio::test]

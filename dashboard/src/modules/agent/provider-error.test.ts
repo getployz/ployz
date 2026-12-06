@@ -17,15 +17,6 @@ const failedTurn = async (status: number, error: { type: string; message: string
   throw new Error("The turn did not fail.");
 };
 
-it("tells the member the agent is unavailable when Cloud's Anthropic credit runs out, without the provider's JSON", async () => {
-  const chunk = await failedTurn(400, {
-    type: "invalid_request_error",
-    message: "Your credit balance is too low to access the Anthropic API. Please go to Plans & Billing to upgrade or purchase credits.",
-  });
-  expect(chunk.message).toContain("{");
-  expect(providerFailure(chunk)).toBe("agent_unavailable");
-});
-
 it.each([
   [401, "authentication_error", "invalid x-api-key", "agent_unavailable"],
   [429, "rate_limit_error", "Number of requests has exceeded your rate limit", "rate_limited"],

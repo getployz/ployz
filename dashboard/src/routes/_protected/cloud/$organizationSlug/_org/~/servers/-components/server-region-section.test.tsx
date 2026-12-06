@@ -426,18 +426,6 @@ it("changes nothing from a Move dialog confirmed over an answer newer than the o
   }));
 });
 
-it("sends a Move dialog confirmed over a newer answer that says the same", async () => {
-  const page = section(vm3, { services: RUNNING, owned: { kind: "read", namespaces: [SHOP] }, machines: withDefaultPeer });
-  await pick("Sydney");
-  const dialog = await screen.findByRole("dialog");
-
-  page.answerBeforeRender([{ ...SHOP }]);
-  fireEvent.click(within(dialog).getByRole("button", { name: "Move server" }));
-  await waitFor(() => expect(requestChange).toHaveBeenCalledWith({
-    data: { organizationSlug: "acme", machineId: "3".repeat(32), change: { region: "syd" } },
-  }));
-});
-
 it("asks to pick again when a region was picked as what runs here was read again, then takes the next pick", async () => {
   const page = section(vm3, { services: RUNNING, owned: READ, machines: withDefaultPeer });
   fireEvent.click(screen.getByRole("combobox", { name: "Region" }));

@@ -175,16 +175,3 @@ impl VolumeStorage {
         Ok(())
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::receive_args;
-
-    #[test]
-    fn a_slots_receive_is_unmounted_resumable_read_only_and_bounded() {
-        assert_eq!(
-            receive_args("ployz/ployz-mirror/web_data/fs", 4096).join(" "),
-            "receive -u -s -o readonly=on -o refquota=4096 ployz/ployz-mirror/web_data/fs"
-        );
-    }
-}

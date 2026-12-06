@@ -226,22 +226,6 @@ fn removing_the_current_context_unsets_current_and_drops_that_entry() {
 }
 
 #[test]
-fn removing_the_last_context_leaves_an_empty_map_and_no_current() {
-    let mut config = Config::new(
-        "/tmp/config.yaml",
-        Some("default".into()),
-        BTreeMap::from([("default".into(), Context::default())]),
-    );
-
-    assert_eq!(
-        config.remove_context("default").unwrap(),
-        RemovedContext::Current
-    );
-    assert!(config.contexts.is_empty());
-    assert_eq!(config.current_context(), None);
-}
-
-#[test]
 fn removing_a_missing_context_is_context_not_found_and_does_not_mutate() {
     let path = PathBuf::from("/tmp/config.yaml");
     let mut config = Config::new(

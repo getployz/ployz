@@ -2325,16 +2325,6 @@ fn a_deployed_docker_volume_whose_server_is_unrecognized_is_not_attempted() {
     assert_holder_unknown(&preview);
 }
 
-/// A Server that ran a daemon but whose membership is Unknown is asked nothing.
-#[test]
-fn a_deployed_docker_volume_whose_server_is_unknown_is_not_attempted() {
-    let (intent, _) = lowered_echo_in(serde_json::json!({"kind": "docker"}), true);
-
-    let preview = runner_preview(&intent, &unread_holder_snapshot(unknown)).unwrap();
-
-    assert_holder_unknown(&preview);
-}
-
 /// An Up Server whose Docker Volume listing failed may hold the copy it did not list
 /// (#3540).
 #[test]

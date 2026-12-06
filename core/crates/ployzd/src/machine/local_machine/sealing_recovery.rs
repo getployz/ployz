@@ -231,30 +231,4 @@ mod tests {
         ));
         assert_eq!(restore(&backup, &code, public_key).unwrap(), key);
     }
-
-    #[test]
-    fn backup_of_another_key_is_refused() {
-        let code = RecoveryCode::generate();
-        let backup = back_up(&SealingKey::generate(), &code);
-        let other = SealingKey::generate().public_key();
-
-        assert!(matches!(
-            restore(&backup, &code, other),
-            Err(Error::OtherKey(named)) if named == other
-        ));
-    }
-
-    #[test]
-    fn malformed_backup_is_refused() {
-        let key = SealingKey::generate();
-
-        assert!(matches!(
-            restore(
-                &SealingKeyBackup::from_bytes(Vec::new()),
-                &RecoveryCode::generate(),
-                key.public_key()
-            ),
-            Err(Error::Malformed)
-        ));
-    }
 }

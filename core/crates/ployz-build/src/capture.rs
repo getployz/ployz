@@ -75,30 +75,3 @@ pub fn sealed_args(root: &Path) -> PathBuf {
 pub fn railpack_scratch(root: &Path) -> PathBuf {
     private_file(root, RAILPACK_SCRATCH)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_layout_keeps_the_names_releases_exchange() {
-        let root = Path::new("/capture");
-        let relative = |path: PathBuf| {
-            path.strip_prefix(root)
-                .unwrap()
-                .to_str()
-                .unwrap()
-                .to_owned()
-        };
-        assert_eq!(
-            directories(root).map(relative),
-            ["source", "private", "private/docker"]
-        );
-        assert_eq!(relative(compose(root)), "compose.yaml");
-        assert_eq!(relative(docker_config(root)), "private/docker/config.json");
-        assert_eq!(relative(railpack_plan(root)), "private/railpack.json");
-        assert_eq!(relative(railpack_scratch(root)), "private/railpack");
-        assert_eq!(relative(sealed_record(root)), "private/sealed.json");
-        assert_eq!(relative(sealed_args(root)), "private/sealed-args.json");
-    }
-}

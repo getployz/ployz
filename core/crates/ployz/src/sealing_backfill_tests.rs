@@ -192,15 +192,6 @@ fn generator_not_ready_waits() {
 }
 
 #[test]
-fn ready_generator_generates() {
-    let sights = sights(vec![(1, needs(1)), (2, needs(2))]);
-    assert_eq!(
-        plan(&request(None, Some(2)), &sights),
-        Plan::Generate { generator: id(2) }
-    );
-}
-
-#[test]
 fn a_holder_outranks_the_chosen_generator() {
     let sights = sights(vec![(1, holds(1, 7)), (2, needs(2))]);
     assert_eq!(

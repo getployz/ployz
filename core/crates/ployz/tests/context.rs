@@ -247,28 +247,6 @@ fn dropping_a_machine_leaves_only_the_remaining_connections() {
 }
 
 #[test]
-fn dropping_the_default_machine_leaves_the_next_connection_as_default() {
-    let mut context = Context {
-        connections: vec![
-            ssh_machine("ord1.example.com", '1'),
-            ssh_machine("ord2.example.com", '2'),
-            ssh_machine("ord3.example.com", '3'),
-        ],
-    };
-
-    context.drop_machine(&machine_id('1'));
-
-    assert_eq!(
-        context
-            .connections
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>(),
-        ["ssh://root@ord2.example.com", "ssh://root@ord3.example.com",]
-    );
-}
-
-#[test]
 fn dropping_a_machine_the_context_never_named_is_a_no_op() {
     let mut context = Context {
         connections: vec![

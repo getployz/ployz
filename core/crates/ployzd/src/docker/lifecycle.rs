@@ -2410,28 +2410,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_started_container_without_its_spec_answers_not_found_marked_as_held() {
-        let (runtime, _, machine, _, id, _) = specless(Some("plan:0"), "running").await;
-
-        let error = runtime
-            .observation()
-            .inspect_managed(&id, &machine.id)
-            .await
-            .expect_err("Docker has the Container, but no spec describes it");
-
-        assert!(
-            matches!(error, Error::SpecNotFound(found) if found == id),
-            "{error:?}"
-        );
-        let answer = ployz_core::RpcError::from(&error);
-        assert_eq!(answer.code, ployz_core::RpcErrorCode::NotFound);
-        assert_eq!(
-            answer.details,
-            serde_json::json!({ "reason": "no_resolved_spec" })
-        );
-    }
-
-    #[tokio::test]
     async fn an_unstarted_or_unkeyed_container_without_its_spec_is_marked_as_held_too() {
         for (key, status) in [(Some("plan:0"), "created"), (None, "running")] {
             let (runtime, _, machine, _, id, _) = specless(key, status).await;

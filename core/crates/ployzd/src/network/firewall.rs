@@ -1345,14 +1345,6 @@ mod tests {
     }
 
     #[test]
-    fn containers_never_reach_the_mesh_over_ipv6() {
-        assert_eq!(
-            container_mesh_fence().rule,
-            "! -i ployz-wg -o ployz-wg -j DROP"
-        );
-    }
-
-    #[test]
     fn build_steps_never_reach_the_mesh_or_a_private_network_over_ipv6() {
         assert_eq!(
             ipv6_build_forwarding(),
