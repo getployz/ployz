@@ -4,6 +4,7 @@ use crate::{
     SeedCopyRequest, SeedVolumeRequest, SetVolumeCopyReply, SetVolumeCopyRequest,
     SetVolumeSizeReply, SetVolumeSizeRequest, StorageCapacity, TrashEmptied, TrashList,
     TrashRestored, VolumeCopyView,
+    baton::{BatonStatus, BatonStatusRequest},
     metrics::{MetricsLiveReply, MetricsLiveRequest},
 };
 
@@ -475,6 +476,7 @@ define_responses! {
     TrashList(TrashList) => "trash_list";
     TrashRestored(TrashRestored) => "trash_restored";
     TrashEmptied(TrashEmptied) => "trash_emptied";
+    BatonStatus(BatonStatus) => "baton_status";
     PreviewClosed(PreviewClosed) => "preview_closed";
     PreviewsHeld(PreviewsHeld) => "previews_held";
     MachineDetails(MachineDetails) => "machine_details";
