@@ -1,0 +1,782 @@
+//! A Server an earlier Data Loss Confirmation went past, as a later Confirmation's target and
+//! as its own supervisor sees it, on Servers X, Y and Z.
+//!
+//! X holds the Baton and runs the Service. Servers go away and come back, reboot, and their
+//! copy crashes. While the newest holder is away, a person's Confirmation goes past it: a
+//! failover from a Mirror on another Server, which carries the holder's skipped list as the
+//! Mirror's stamp read it, or a Start anyway on the Server that handed the holder its number,
+//! which carries that Server's own skipped list. The target checks every listing of itself
+//! against its own record with `past_closed`, as the daemon's `target_past_closed` does, then
+//! takes and starts with the real decisions. Retire passes a listed Server's number to nobody
+//! and leaves its Container in place, as a failed remove would. A Deploy hands the newest line
+//! to another Server. A Server's supervisor restarts the Container it last ran after a reboot
+//! or a crash. Its first restart after a daemon start asks its peers first and holds back, at
+//! its own record's number, while an answering branch holder lists it and its own record leaves
+//! the listing open. Every restart goes through the start gate.
+
+use std::fmt::Write as _;
+
+use ployz_core::baton::{
+    Confirmation, Held, Ids, Kind, Number, Pass, Proof, Record, Skipped, Started, To, past_closed,
+};
+use ployz_decide::baton::{
+    Begin, Start, Starter, Steps, Take, admit_start, begin_pass, end_pass, take,
+};
+use serde::{Deserialize, Serialize};
+use stateright::{Model, Property};
+
+use crate::harness::{Coverage, Variant};
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+enum Server {
+    X,
+    Y,
+    Z,
+}
+
+const SERVERS: [Server; 3] = [Server::X, Server::Y, Server::Z];
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+enum Run {
+    R0,
+    Deploy(u8),
+    Confirm(u8),
+    Retire,
+}
+
+/// A Container by the Server and the number its run started it under.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+struct Container {
+    server: Server,
+    number: Number,
+    branch: Option<u8>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+struct Svc;
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+enum Past {}
+
+impl Ids for Past {
+    type Machine = Server;
+    type Volume = ();
+    type Point = ();
+    type Container = Container;
+    type Run = Run;
+    type Branch = u8;
+    type Service = Svc;
+}
+
+const MAX_PASSES: u8 = 4;
+const MAX_CONFIRMATIONS: u8 = 2;
+const MAX_AWAY: u8 = 2;
+const MAX_REBOOTS: u8 = 1;
+const MAX_CRASHES: u8 = 1;
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct Host {
+    record: Option<Record<Past>>,
+    running: Option<Container>,
+    /// The Container Docker keeps here, which the supervisor restarts.
+    kept: Option<Container>,
+    away: bool,
+    /// Its copy went down under a running daemon or with the daemon, and the supervisor
+    /// will restart it.
+    down: bool,
+    /// The supervisor asked its peers since the daemon started.
+    asked: bool,
+    /// The number of its own record the supervisor holds back at.
+    hold: Option<Number>,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Event {
+    RetiredTookOver,
+    RetakenTookOver,
+    RetakenStartedAnyway,
+    OpenRefused,
+    GateRefusedRetired,
+    NewCopyRestartedPastListing,
+    NewCopyRestartedPastHold,
+}
+
+#[derive(Clone, Debug, Hash, PartialEq, Eq)]
+struct State {
+    hosts: [Host; 3],
+    retired: Vec<Container>,
+    ran_listed: bool,
+    passes: u8,
+    confirmations: u8,
+    aways: u8,
+    reboots: u8,
+    crashes: u8,
+    event: Option<Event>,
+}
+
+impl State {
+    fn host(&self, server: Server) -> &Host {
+        self.hosts.get(server as usize).expect("a Server")
+    }
+
+    fn host_mut(&mut self, server: Server) -> &mut Host {
+        self.hosts.get_mut(server as usize).expect("a Server")
+    }
+
+    fn record(&self, server: Server) -> Option<&Record<Past>> {
+        self.host(server).record.as_ref()
+    }
+
+    /// The newest record still holding a number: the holder a Confirmation goes past.
+    fn newest_holder(&self) -> Option<(Server, Number)> {
+        SERVERS
+            .into_iter()
+            .filter_map(|server| match self.record(server)? {
+                Record::Held(held) => Some((server, held.branch, held.number)),
+                Record::Passing(passing) => {
+                    Some((server, passing.held.branch, passing.held.number))
+                }
+                Record::Passed(_) => None,
+            })
+            .max_by_key(|(_, branch, number)| (*branch, *number))
+            .map(|(server, _, number)| (server, number))
+    }
+
+    /// Some record on a newer branch than the Container's lists its Server at its number.
+    fn gone_past(&self, container: Container) -> bool {
+        SERVERS.into_iter().any(|server| {
+            self.record(server).is_some_and(|record| {
+                record.branch().copied() > container.branch
+                    && skipped(record).iter().any(|holder| {
+                        holder.machine == container.server && holder.number == container.number
+                    })
+            })
+        })
+    }
+
+    /// An answering Server holds the Baton on a branch and lists the Container's Server at
+    /// its number.
+    fn listed_by_answering(&self, container: Container) -> bool {
+        SERVERS.into_iter().any(|server| {
+            !self.host(server).away
+                && self
+                    .record(server)
+                    .and_then(Record::held)
+                    .is_some_and(|held| {
+                        held.branch.is_some()
+                            && held.skipped.iter().any(|holder| {
+                                holder.machine == container.server
+                                    && holder.number == container.number
+                            })
+                    })
+        })
+    }
+}
+
+fn skipped(record: &Record<Past>) -> &[Skipped<Past>] {
+    match record {
+        Record::Held(held) => &held.skipped,
+        Record::Passing(passing) => &passing.held.skipped,
+        Record::Passed(passed) => &passed.skipped,
+    }
+}
+
+/// A change to the shipped code, each breaking one property, or a step taken out that one
+/// row needs.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Change {
+    /// The supervisor starts its kept Container without the start gate.
+    GateOff,
+    /// The supervisor's ask never finds a listing.
+    IgnoreListings,
+    /// Without it, a listing holds the supervisor back whatever its own record says.
+    ClosedListings,
+    /// Without it, a hold lasts for the Service birth, not for the number it was made at.
+    HoldAtNumber,
+    /// Without it, a target any Confirmation went past is refused, closed or not.
+    ClosedTargets,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+enum Action {
+    Away(Server),
+    Back(Server),
+    Reboot(Server),
+    Crash(Server),
+    Restart(Server),
+    Failover(Server),
+    StartAnyway(Server),
+    Retire(Server),
+    HandOver(Server),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct BatonPast {
+    variant: Variant<Change>,
+}
+
+impl BatonPast {
+    fn has(self, change: Change) -> bool {
+        self.variant.proposal() == Some(change)
+    }
+
+    /// Whether `server`'s ask finds an answering branch holder listing it at a number its own
+    /// record leaves open.
+    fn peers_list(self, state: &State, server: Server) -> bool {
+        if self.has(Change::IgnoreListings) {
+            return false;
+        }
+        let own = state.record(server);
+        SERVERS.into_iter().any(|peer| {
+            peer != server
+                && !state.host(peer).away
+                && state
+                    .record(peer)
+                    .and_then(Record::held)
+                    .is_some_and(|held| {
+                        held.branch.is_some()
+                            && held.skipped.iter().any(|holder| {
+                                holder.machine == server
+                                    && (self.has(Change::ClosedListings)
+                                        || !past_closed(own, &server, holder.number))
+                            })
+                    })
+        })
+    }
+
+    fn held_back(self, host: &Host) -> bool {
+        match (host.hold, &host.record) {
+            (Some(_), _) if self.has(Change::HoldAtNumber) => true,
+            (Some(hold), Some(record)) => hold == record.number(),
+            _ => false,
+        }
+    }
+
+    /// Takes `confirmation` on its target and starts the Service there, or the refusal.
+    fn confirm(
+        self,
+        state: &mut State,
+        confirmation: Confirmation<Past>,
+        anyway: bool,
+    ) -> Option<()> {
+        let target = confirmation.target;
+        let own = state.record(target).cloned();
+        let listings: Vec<Number> = std::iter::once(&confirmation.skipped)
+            .chain(&confirmation.before)
+            .chain(&confirmation.handing_to)
+            .filter(|holder| holder.machine == target)
+            .map(|holder| holder.number)
+            .collect();
+        let closed = listings
+            .iter()
+            .all(|listed| past_closed(own.as_ref(), &target, *listed));
+        let refused = if self.has(Change::ClosedTargets) {
+            !listings.is_empty()
+        } else {
+            !closed
+        };
+        if refused {
+            state.event = Some(Event::OpenRefused);
+            return Some(());
+        }
+        let number = confirmation.skipped.number.next();
+        let run = Run::Confirm(confirmation.branch);
+        let held = take(
+            own.as_ref(),
+            &Take {
+                proof: Proof::Confirmation(confirmation),
+                run,
+                me: target,
+                service: Some(Svc),
+            },
+        )
+        .ok()?;
+        state.event = match own {
+            _ if listings.is_empty() => None,
+            Some(Record::Passed(passed)) if passed.successor.is_none() => {
+                Some(Event::RetiredTookOver)
+            }
+            _ if anyway => Some(Event::RetakenStartedAnyway),
+            _ => Some(Event::RetakenTookOver),
+        };
+        state.confirmations += 1;
+        first_start(
+            state,
+            target,
+            Record::Held(held),
+            Starter::Run { number, run },
+        );
+        Some(())
+    }
+}
+
+/// A run's first start of the Service on `server` under the record it just wrote.
+fn first_start(state: &mut State, server: Server, record: Record<Past>, by: Starter<Past>) {
+    let container = Container {
+        server,
+        number: record.number(),
+        branch: record.branch().copied(),
+    };
+    let admitted = admit_start(Some(&record), &start(by, container))
+        .expect("a run starts the number it just took");
+    let host = state.host_mut(server);
+    host.record = Some(Record::Held(admitted));
+    host.running = Some(container);
+    host.kept = Some(container);
+    host.down = false;
+}
+
+impl BatonPast {
+    fn restart(self, state: &mut State, server: Server) -> Option<()> {
+        let host = state.host(server).clone();
+        let container = host.kept?;
+        if self.held_back(&host) {
+            return None;
+        }
+        let asking = !host.asked;
+        if asking {
+            let listed = self.peers_list(state, server);
+            let host = state.host_mut(server);
+            host.asked = true;
+            if listed {
+                host.hold = host.record.as_ref().map(Record::number);
+                return Some(());
+            }
+        }
+        let admitted = admit_start(host.record.as_ref(), &start(Starter::Supervisor, container));
+        let record = match admitted {
+            Ok(held) => Record::Held(held),
+            Err(_) if self.has(Change::GateOff) => host.record.clone()?,
+            Err(_) => {
+                state.event = state
+                    .retired
+                    .contains(&container)
+                    .then_some(Event::GateRefusedRetired);
+                state.host_mut(server).down = false;
+                return Some(());
+            }
+        };
+        let old = SERVERS.into_iter().any(|peer| {
+            peer != server
+                && !state.host(peer).away
+                && state
+                    .record(peer)
+                    .and_then(Record::held)
+                    .is_some_and(|held| {
+                        held.branch.is_some()
+                            && held.skipped.iter().any(|holder| {
+                                holder.machine == server && holder.number < container.number
+                            })
+                    })
+        });
+        state.event = if asking && old {
+            Some(Event::NewCopyRestartedPastListing)
+        } else if !asking && host.hold.is_some() {
+            Some(Event::NewCopyRestartedPastHold)
+        } else {
+            None
+        };
+        state.ran_listed |= asking && state.listed_by_answering(container);
+        let host = state.host_mut(server);
+        host.record = Some(record);
+        host.running = Some(container);
+        host.down = false;
+        Some(())
+    }
+
+    fn pass(state: &State, server: Server, to: To<Past>, run: Run) -> Option<Record<Past>> {
+        let record = state.record(server)?;
+        let Ok(Begin::Passing(passing)) = begin_pass(
+            Some(record),
+            &Pass {
+                number: record.number(),
+                to,
+                run,
+                volumes: Vec::new(),
+                signed: true,
+            },
+        ) else {
+            return None;
+        };
+        Some(end_pass(&passing, &Steps::Done { newest: Vec::new() }))
+    }
+}
+
+fn start(by: Starter<Past>, container: Container) -> Start<Past> {
+    Start {
+        by,
+        service: Svc,
+        container,
+        kind: Kind::Service,
+        volumes: Vec::new(),
+        beside: None,
+    }
+}
+
+impl Model for BatonPast {
+    type State = State;
+    type Action = Action;
+
+    fn init_states(&self) -> Vec<State> {
+        let first = Container {
+            server: Server::X,
+            number: Number::FIRST,
+            branch: None,
+        };
+        let idle = Host {
+            record: None,
+            running: None,
+            kept: None,
+            away: false,
+            down: false,
+            asked: false,
+            hold: None,
+        };
+        let x = Host {
+            record: Some(Record::Held(Held {
+                number: Number::FIRST,
+                branch: None,
+                owner: Run::R0,
+                volumes: Vec::new(),
+                started: vec![Started {
+                    container: first,
+                    kind: Kind::Service,
+                }],
+                skipped: Vec::new(),
+                fault: None,
+                served: true,
+                service: Some(Svc),
+                moved: false,
+            })),
+            running: Some(first),
+            kept: Some(first),
+            ..idle
+        };
+        vec![State {
+            hosts: [x, idle.clone(), idle],
+            retired: Vec::new(),
+            ran_listed: false,
+            passes: 0,
+            confirmations: 0,
+            aways: 0,
+            reboots: 0,
+            crashes: 0,
+            event: None,
+        }]
+    }
+
+    fn actions(&self, state: &State, actions: &mut Vec<Action>) {
+        let holder = state.newest_holder();
+        for server in SERVERS {
+            let host = state.host(server);
+            if host.away {
+                actions.push(Action::Back(server));
+            } else if state.aways < MAX_AWAY {
+                actions.push(Action::Away(server));
+            }
+            if state.reboots < MAX_REBOOTS && host.kept.is_some() {
+                actions.push(Action::Reboot(server));
+            }
+            if host.away {
+                continue;
+            }
+            if state.crashes < MAX_CRASHES && host.running.is_some() {
+                actions.push(Action::Crash(server));
+            }
+            if host.down && host.running.is_none() {
+                actions.push(Action::Restart(server));
+            }
+            if let Some((past, _)) = holder
+                && state.host(past).away
+                && past != server
+                && state.confirmations < MAX_CONFIRMATIONS
+            {
+                actions.push(Action::Failover(server));
+                actions.push(Action::StartAnyway(server));
+            }
+            if state.passes < MAX_PASSES {
+                if let Some(Record::Held(held)) = state.record(server)
+                    && state.gone_past(Container {
+                        server,
+                        number: held.number,
+                        branch: held.branch,
+                    })
+                {
+                    actions.push(Action::Retire(server));
+                }
+                if holder.is_some_and(|(from, _)| from != server && !state.host(from).away) {
+                    actions.push(Action::HandOver(server));
+                }
+            }
+        }
+    }
+
+    fn next_state(&self, last: &State, action: Action) -> Option<State> {
+        let mut state = last.clone();
+        state.event = None;
+        match action {
+            Action::Away(server) => {
+                state.aways += 1;
+                state.host_mut(server).away = true;
+            }
+            Action::Back(server) => state.host_mut(server).away = false,
+            Action::Reboot(server) => {
+                state.reboots += 1;
+                let host = state.host_mut(server);
+                host.away = false;
+                host.running = None;
+                host.down = true;
+                host.asked = false;
+                host.hold = None;
+            }
+            Action::Crash(server) => {
+                state.crashes += 1;
+                let host = state.host_mut(server);
+                host.running = None;
+                host.down = true;
+            }
+            Action::Restart(server) => self.restart(&mut state, server)?,
+            Action::Failover(target) => {
+                let (past, number) = state.newest_holder()?;
+                let before = skipped(state.record(past)?).to_vec();
+                let confirmation = Confirmation {
+                    branch: state.confirmations + 1,
+                    target,
+                    skipped: Skipped {
+                        machine: past,
+                        number,
+                    },
+                    before,
+                    handing_to: None,
+                    volumes: Vec::new(),
+                };
+                self.confirm(&mut state, confirmation, false)?;
+            }
+            Action::StartAnyway(target) => {
+                let (past, number) = state.newest_holder()?;
+                let Some(Record::Passed(passed)) = state.record(target) else {
+                    return None;
+                };
+                if passed.successor != Some(past) || passed.number.next() != number {
+                    return None;
+                }
+                let confirmation = Confirmation {
+                    branch: state.confirmations + 1,
+                    target,
+                    skipped: Skipped {
+                        machine: past,
+                        number,
+                    },
+                    before: passed.skipped.clone(),
+                    handing_to: None,
+                    volumes: Vec::new(),
+                };
+                self.confirm(&mut state, confirmation, true)?;
+            }
+            Action::Retire(server) => {
+                let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire)?;
+                state.passes += 1;
+                let host = state.host_mut(server);
+                host.record = Some(record);
+                host.running = None;
+                if let Some(kept) = host.kept {
+                    state.retired.push(kept);
+                }
+            }
+            Action::HandOver(to) => {
+                let (from, _) = state.newest_holder()?;
+                let run = Run::Deploy(state.passes);
+                let passed = BatonPast::pass(&state, from, To::Machine(to), run)?;
+                let Record::Passed(receipt) = &passed else {
+                    return None;
+                };
+                let held = take(
+                    state.record(to),
+                    &Take {
+                        proof: Proof::Receipt(receipt.receipt()?),
+                        run,
+                        me: to,
+                        service: Some(Svc),
+                    },
+                )
+                .ok()?;
+                state.passes += 1;
+                let number = held.number;
+                let giver = state.host_mut(from);
+                giver.record = Some(passed);
+                giver.running = None;
+                first_start(
+                    &mut state,
+                    to,
+                    Record::Held(held),
+                    Starter::Run { number, run },
+                );
+            }
+        }
+        Some(state)
+    }
+
+    fn properties(&self) -> Vec<Property<Self>> {
+        let mut properties = vec![
+            Property::always(ONE_LIVE, |_, state: &State| one_live(state)),
+            Property::always(RETIRED_STAYS_DOWN, |_, state: &State| {
+                SERVERS.into_iter().all(|server| {
+                    state
+                        .host(server)
+                        .running
+                        .is_none_or(|running| !state.retired.contains(&running))
+                })
+            }),
+            Property::always(LISTED_STAYS_DOWN, |_, state: &State| !state.ran_listed),
+        ];
+        properties.extend(crate::harness::sometimes(COVERAGE, self));
+        properties
+    }
+}
+
+/// At most one running copy is one no newer branch went past.
+fn one_live(state: &State) -> bool {
+    SERVERS
+        .into_iter()
+        .filter_map(|server| state.host(server).running)
+        .filter(|running| !state.gone_past(*running))
+        .count()
+        <= 1
+}
+
+const ONE_LIVE: &str = "two copies run only where a newer branch went past one of them";
+const RETIRED_STAYS_DOWN: &str = "a copy Retire stopped never runs again";
+const LISTED_STAYS_DOWN: &str = "after a daemon start, the supervisor never restarts a copy an answering branch holder lists at its number";
+
+fn shipped_or(model: &BatonPast) -> bool {
+    model.variant.is_shipped()
+}
+
+const COVERAGE: &[Coverage<BatonPast, Change>] = &[
+    Coverage {
+        name: "a retired Server takes over from a Mirror of the new line",
+        on: shipped_or,
+        omit: Some(Change::ClosedTargets),
+        reached: |_, state| state.event == Some(Event::RetiredTookOver),
+    },
+    Coverage {
+        name: "a Server that took the line again takes over from a Mirror",
+        on: shipped_or,
+        omit: Some(Change::ClosedTargets),
+        reached: |_, state| state.event == Some(Event::RetakenTookOver),
+    },
+    Coverage {
+        name: "a Server that took the line again is started anyway",
+        on: shipped_or,
+        omit: Some(Change::ClosedTargets),
+        reached: |_, state| state.event == Some(Event::RetakenStartedAnyway),
+    },
+    Coverage {
+        name: "a target still holding the copy it was listed at is refused",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::OpenRefused),
+    },
+    Coverage {
+        name: "the start gate refuses a retired copy the peers' answer let through",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::GateRefusedRetired),
+    },
+    Coverage {
+        name: "a new copy restarts while a holder still lists the old one",
+        on: shipped_or,
+        omit: Some(Change::ClosedListings),
+        reached: |_, state| state.event == Some(Event::NewCopyRestartedPastListing),
+    },
+    Coverage {
+        name: "a new copy restarts though the old one was held back",
+        on: shipped_or,
+        omit: Some(Change::HoldAtNumber),
+        reached: |_, state| state.event == Some(Event::NewCopyRestartedPastHold),
+    },
+];
+
+fn story(path: &[(State, Option<Action>)]) -> String {
+    let mut story = String::new();
+    let mut led_by = None;
+    for (n, (state, action)) in path.iter().enumerate() {
+        let what = led_by.map_or_else(|| "start".to_owned(), |action| format!("{action:?}"));
+        led_by = *action;
+        let _ = writeln!(story, "{n:2}. {what} {:?}", state.event);
+        for server in SERVERS {
+            let host = state.host(server);
+            let record = match &host.record {
+                None => "-".to_owned(),
+                Some(Record::Held(held)) => format!(
+                    "Held {} {:?} skipped {:?}",
+                    held.number.0,
+                    held.branch,
+                    held.skipped
+                        .iter()
+                        .map(|s| (s.machine, s.number.0))
+                        .collect::<Vec<_>>()
+                ),
+                Some(Record::Passing(passing)) => format!("Passing {}", passing.held.number.0),
+                Some(Record::Passed(passed)) => format!(
+                    "Passed {} {:?} to {:?}",
+                    passed.number.0, passed.branch, passed.successor
+                ),
+            };
+            let _ = writeln!(
+                story,
+                "    {server:?}: {record}; running={:?} kept={:?}{}{}{}",
+                host.running.map(|c| (c.number.0, c.branch)),
+                host.kept.map(|c| (c.number.0, c.branch)),
+                if host.away { " away" } else { "" },
+                if host.down { " down" } else { "" },
+                host.hold
+                    .map_or_else(String::new, |hold| format!(" held back at {}", hold.0)),
+            );
+        }
+    }
+    story
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::{Narrated, assert_omissions, breaks, check};
+    use stateright::Checker;
+
+    impl Narrated for BatonPast {
+        fn story(&self, path: &[(State, Option<Action>)]) -> String {
+            story(path)
+        }
+    }
+
+    fn changed(change: Change) -> BatonPast {
+        BatonPast {
+            variant: Variant::Proposed(change),
+        }
+    }
+
+    #[test]
+    fn a_server_gone_past_takes_over_only_once_its_own_record_closed_that_copy() {
+        let model = BatonPast::default();
+        let checker = check(model);
+        println!("{} states", checker.unique_state_count());
+        checker.assert_properties();
+        for cut in assert_omissions(COVERAGE, &model, |_, change| changed(change)) {
+            println!("{cut}");
+        }
+    }
+
+    #[test]
+    fn the_start_gate_alone_keeps_a_retired_copy_down() {
+        breaks(changed(Change::GateOff), RETIRED_STAYS_DOWN);
+        let checker = check(changed(Change::IgnoreListings));
+        assert!(checker.discovery(RETIRED_STAYS_DOWN).is_none());
+        assert!(checker.discovery(ONE_LIVE).is_none());
+    }
+
+    #[test]
+    fn a_listed_copy_stays_down_while_its_record_leaves_the_listing_open() {
+        breaks(changed(Change::IgnoreListings), LISTED_STAYS_DOWN);
+    }
+}

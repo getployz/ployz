@@ -1,0 +1,31 @@
+---
+name: verify-baton-past
+description: Model-check a Server an earlier Data Loss Confirmation went past (listed in a holder's skipped list) as the target of a later failover from a Mirror or a Start anyway, and as its own supervisor sees it after a reboot or a crash (the peers' ask, the hold at its own record's number, the start gate), against Retire, hand-overs that bring the line back to it and Servers away, with the Stateright model in core/crates/ployz-verify/src/baton_past.rs. Use when a change touches past_closed in core/crates/ployz-core/src/domain/baton.rs, target_past_closed in core/crates/ployz-core/src/authority/confirmation.rs, the held-back ask and hold in ployzd's baton/held_back.rs, or which failover choices the CLI marks blocked.
+---
+
+# Verify a Server gone past
+
+The model in `core/crates/ployz-verify/src/baton_past.rs` starts with X holding the Baton and running the Service, with Y and Z empty. Servers go away and come back, reboot (the copy stops and the daemon forgets its ask and hold), and a copy crashes under a running daemon. While the newest holder is away, a person's Confirmation goes past it in one of two ways. A failover from a Mirror on another Server carries the holder's skipped list. A Start anyway on the Server that handed the holder its number carries that Server's own skipped list. The target checks each listing of itself against its own record with the real `past_closed`, then takes and starts with the real `take` and `admit_start`. Retire passes a listed Server's number to nobody and leaves its Container, as a failed remove would. A Deploy hands the newest line to another Server through the real `begin_pass`, `end_pass` and `take`. The supervisor's first restart after a daemon start asks the answering peers. It holds back at its own record's number while a branch holder lists it at a number that record leaves open. Every restart goes through the start gate.
+
+The properties:
+
+- `two copies run only where a newer branch went past one of them`.
+- `a copy Retire stopped never runs again`.
+- `after a daemon start, the supervisor never restarts a copy an answering branch holder lists at its number`.
+
+The rows it must reach: a retired Server takes over from a Mirror of the new line; a Server that took the line again takes over from a Mirror, or is started anyway; a target still holding the copy it was listed at is refused; the start gate refuses a retired copy that the peers' answer let through; a new copy restarts while a holder still lists the old one; a new copy restarts even though the old one was held back.
+
+## Run it
+
+```
+cd core && cargo test --release -p ployz-verify baton_past -- --nocapture
+```
+
+Green means about 132,000 states keep all three properties and reach every row. It also means each cut leaves its rows unreached: without `ClosedTargets` (the old ban on any listed target), no gone-past Server takes over; without `ClosedListings`, no new copy restarts while the old one is listed; without `HoldAtNumber`, no new copy restarts after the old one's hold. Each mutation test must break its property:
+
+- `the_start_gate_alone_keeps_a_retired_copy_down`: with the gate off, a retired copy restarts once the peers' answer lets it through. With the ask finding no listing at all, the retired copy still never runs and the copies stay one live.
+- `a_listed_copy_stays_down_while_its_record_leaves_the_listing_open`: the ask that finds no listing restarts an old copy that an answering holder lists.
+
+## Bounds and blind spots
+
+4 passes, 2 Confirmations, 2 aways, 1 reboot, 1 crash, no Volumes and no data. `verify-baton-mesh` checks the Mirror stamp's number, `handing_to` and data. With the target check taken out, every property still holds: `take` refuses a target still holding or passing its old copy (OtherBranch, Holds). The daemon's check refuses that target up front with a reason, before anything lands. A restart after a crash doesn't ask again, so a gone-past copy that was already running comes back after a crash. The model leaves that case out of the third property.
