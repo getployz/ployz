@@ -103,11 +103,11 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### CLI-12 Commands published by Ployz Cloud
 - **Surface:** CLI
-- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime show web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster name`, `cluster private-access`, `cluster web-traffic`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role`, `server upgrade-policy show/set` and `uptime show/check` (`dashboard/src/modules/*/*.commands.server.ts`)
+- **Reach:** signed in: `ployz --help`, `ployz --json schema | jq '.. | objects | select(.origin? == "cloud")'`, `ployz uptime web`; then with Cloud unreachable `ployz --help`; then a command Cloud dropped. Cloud publishes `cluster name`, `cluster private-access`, `cluster web-traffic`, `org invite ls/revoke`, `org leave`, `org member invite/ls/rm/role`, `server upgrade-policy show/set` and `uptime` (`dashboard/src/modules/*/*.commands.server.ts`)
 - **Proof:** `--help` lists `server upgrade-policy`, `org member`, `org invite`, `uptime`, `cluster rename`; schema marks them `"origin": "cloud"`; offline `--help` still lists them from the cache; a dropped one fails `unknown_command`; signed out (Standalone) none exist
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
-- **Compat:** CLI→Cloud: 0.3.19 has the manifest route too; check a 0.3.19 CLI lists main Cloud's commands and runs `uptime show`
+- **Compat:** CLI→Cloud: 0.3.19 has the manifest route too; check a 0.3.19 CLI lists main Cloud's commands and runs `uptime`
 - **Docs:** cli/overview.md#commands-from-ployz-cloud
 
 ### CLI-13 Output contract: stdout, stderr, piped lists, `--json`
@@ -167,7 +167,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-01 Give a coding agent Ployz tools with `ployz mcp`
 - **Surface:** MCP
 - **Reach:** `claude mcp add -s user ployz -- ployz mcp` (or an MCP Inspector over stdio), then `tools/list` and a call like `environment_show` before and after `ployz login --agent`
-- **Proof:** stderr's first line says it never reads this computer's device key; `tools/list` holds the agent tools (`deploy`, `service_status`, `docs`, `volume_move`…) and the published ones meant for agents (`uptime_show`, `org_member_ls`…), but no `login`, `exec`, `server_add` or token tools; before an agent login every call fails naming `ployz login --agent`; each call acts where the directory is linked when it starts
+- **Proof:** stderr's first line says it never reads this computer's device key; `tools/list` holds the agent tools (`deploy`, `service_show`, `docs`, `volume_move`…) and the published ones meant for agents (`uptime`, `org_members`…), but no `login`, `exec`, `server_add` or token tools; before an agent login every call fails naming `ployz login --agent`; each call acts where the directory is linked when it starts
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** CLI→Cloud: published tools follow Cloud's manifest without a restart (AGT-15)
@@ -255,8 +255,8 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-11 Stops, restarts and multi-step proposals
 - **Surface:** MCP
-- **Reach:** `service_stop` and `service_restart` on web, `server_drain` and `server_upgrade`; a plan of `service_stop web`, `service_restart db`, `service_start web` presented as one proposal; open it under **Waiting on you** in the Agent panel → **Approve all** or **Deny**
-- **Proof:** a single stop, restart, drain or upgrade runs without asking; the plan shows one card `3 steps in shop/production` listing `1. Stop web`… with server-side names and what it takes away; after approval it moves to **Recent** with each step **Done**, **Failed** or **Not run**, and a failed step stops the rest; `service_start` alone never asks
+- **Reach:** `service_action` stop and restart on web, `server_drain` and `server_upgrade`; a plan of `service_action` stop web, restart db, start web presented as one proposal; open it under **Waiting on you** in the Agent panel → **Approve all** or **Deny**
+- **Proof:** a single stop, restart, drain or upgrade runs without asking; the plan shows one card `3 steps in shop/production` listing `1. Stop web`… with server-side names and what it takes away; after approval it moves to **Recent** with each step **Done**, **Failed** or **Not run**, and a failed step stops the rest; a `service_action` start alone never asks
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1; verify-approval-binding
 - **Compat:** Cloud→Server
@@ -264,7 +264,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 
 ### AGT-12 Destructive calls from an agent ask a person
 - **Surface:** MCP
-- **Reach:** with **Destructive deploys** on **Ask first**: `volume_restore`, a `deploy` that removes a service; then on **Allow**, the same calls, and each again with the `approve` its refusal returned; `org_member_rm` and `github_connect`
+- **Reach:** with **Destructive deploys** on **Ask first**: `volume_restore`, a `deploy` that removes a service; then on **Allow**, the same calls, and each again with the `approve` its refusal returned; `org_member_remove` and `github`
 - **Proof:** on **Ask first** each returns a link or **Proposal** card listing what it destroys and nothing changes; on **Allow** the first call returns `approval_required` naming what it destroys and changes nothing, the repeat with `approve` runs it, and a repeat after the plan moved is refused; the person-only calls are refused naming where a person does it; in an unclaimed sandbox they run
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
@@ -280,10 +280,10 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 - **Compat:** none
 - **Docs:** cli/overview.md#give-the-agent-ployz-tools
 
-### AGT-14 Ask an agent for status (`service_status`, `docs`)
+### AGT-14 Ask an agent for status (`service_show`, `docs`)
 - **Surface:** MCP
-- **Reach:** `service_status` for web; `docs` with `add a custom domain`
-- **Proof:** `service_status` lists web's containers per server with state, matching `ployz ps web`; `docs` returns the same sections as `ployz docs add a custom domain`
+- **Reach:** `service_show` for web; `docs` with `add a custom domain`
+- **Proof:** `service_show` lists web's containers per server with state, matching `ployz ps web`; `docs` returns the same sections as `ployz docs add a custom domain`
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** Cloud→Server
@@ -292,7 +292,7 @@ CLI covers what every `ployz` command shares: where commands act (`ctx`, context
 ### AGT-15 The agent tool list follows Ployz Cloud
 - **Surface:** MCP
 - **Reach:** with `ployz mcp` running, `tools/list`; change the Cloud's published command set (or point at a Cloud with a different manifest); `tools/list` again
-- **Proof:** published tools with `agents: true` appear (`uptime_show`, `org_approval_ls`), those with `agents: false` don't (`org_approval_approve`, `org_member_invite`, `org_leave`); the list changes without restarting `ployz mcp`
+- **Proof:** published tools with `agents: true` appear (`uptime`, `org_approval_ls`), those with `agents: false` don't (`org_approval_approve`, `org_member_invite`, `org_leave`); the list changes without restarting `ployz mcp`
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard
 - **Compat:** CLI→Cloud

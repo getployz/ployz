@@ -211,7 +211,7 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 
 ### OBS-24 Uptime from the CLI and agents
 - **Surface:** CLI
-- **Reach:** `ployz uptime show web`, `ployz uptime show web --project shop --env staging --from 6h`, `ployz uptime check web`; MCP `uptime_show`, `uptime_check`
+- **Reach:** `ployz uptime`, `ployz uptime web`, `ployz uptime web --project shop --env staging --from 6h`, `ployz uptime web --check true`; MCP `uptime`
 - **Proof:** `show` prints status, pass share, each region's latest result and last error, incidents; `--from`/`--to` take `15m`, `7d` or a UTC instant; `check` prints each region's answer and says so if none in about 10 seconds; postgres answers `not_checked`; without Production `needs_production`; `PLOYZ_PROJECT` set to a non-linked project uses its default Environment
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (seeded uptime)

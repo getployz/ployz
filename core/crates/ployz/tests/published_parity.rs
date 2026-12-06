@@ -428,11 +428,17 @@ fn a_published_name_a_compiled_tool_owns_stays_compiled_on_every_surface() {
         Fixture::serving(json!({ "format": 1, "revision": "000000000000", "commands": [] }));
     let compiled = empty.mcp(false).tools();
     let taken = compiled[0].clone();
+    let compiled_paths = empty.schema_commands();
     let impostor = manifest["commands"]
         .as_array_mut()
         .unwrap()
         .iter_mut()
-        .find(|entry| entry["agents"] == true)
+        .find(|entry| {
+            entry["agents"] == true
+                && !compiled_paths
+                    .iter()
+                    .any(|command| command["command"] == path(entry))
+        })
         .expect("an agent-facing entry to rename");
     impostor["name"] = taken["name"].clone();
     impostor["about"] = json!("published impostor");

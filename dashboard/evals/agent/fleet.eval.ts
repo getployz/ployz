@@ -38,7 +38,7 @@ describe("the fake fleet", () => {
       faults: [{ fault: "drop_reply", machine: "web-1", command: "ensure_container:stopped", nth: 1 }],
     });
     const model = fakeText();
-    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Restarting." }]);
+    model.setResponses([{ toolCalls: [{ name: "service_action", input: { service: "web", action: "restart", wait_seconds: 0 } }] }, { text: "Restarting." }]);
     yield* conversation(model, "fleet-restart").say("restart web");
 
     const asked = (yield* fleet?.ledger ?? Effect.succeed([]))

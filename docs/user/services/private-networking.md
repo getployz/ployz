@@ -192,8 +192,8 @@ your services at their private addresses, on any port and protocol.
 console, and the Linux command is there to copy. If Tailscale refuses the key, try another key,
 or turn Private Access off, in **Integrations**.
 
-`ployz cluster private-access off` and agents can turn Private Access off once an owner or admin
-approves it. Neither can turn it on, since that takes the auth key: use **Integrations** or
+`ployz cluster private-access off` turns Private Access off once you say
+[yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Integrations** or
 `ployz private-access on`. `ployz cluster show`, which agents can run too, says whether Private
 Access is on and lists each server's router.
 

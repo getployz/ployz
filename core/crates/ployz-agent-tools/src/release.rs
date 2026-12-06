@@ -7,7 +7,7 @@ use ployz_core::config::{ChangeKind, EnvironmentNodeType, ReviewLifecycleKind};
 use ployz_core::{ConfigName, ServiceName};
 use serde_json::{Value, json};
 
-use super::deployment::follow_call;
+use super::deployment::{follow_call, redeploy};
 use super::input::tool_input;
 use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store, written};
 use super::refusal::Refusal;
@@ -319,6 +319,10 @@ tool_input! {
         /// Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.
         #[serde(default)]
         latest: bool,
+        /// Redeploy the ended Deployment with this number, e.g. `12`, instead: a new Deployment ships its Saved revision and pinned commits again, whatever was saved since. Redeploying an older one rolls back the newer ones, and fails until you accept the loss of any Volume data it would delete. Takes only version, accept_volume_loss and request_key beside it.
+        #[serde(default)]
+        #[schemars(range(min = 1))]
+        retry: Option<u64>,
         @place(named),
     }
 }
@@ -326,7 +330,7 @@ tool_input! {
 impl Tool for DeployInput {
     const NAME: &'static str = "deploy";
     const TITLE: &'static str = "Deploy an Environment";
-    const DESCRIPTION: &'static str = "Deploy an Environment: save everything staged and queue a Deployment of every Service, or only the ones named. Returns once the Deployment is queued, so check progress with `deployment_show`. Deploying every Service removes running Services that are not in the Environment, unless no_prune. With skip_deploy it only saves. Where approval is asked, every deploy waits for it; a save alone waits only if deploying it would destroy something.";
+    const DESCRIPTION: &'static str = "Deploy an Environment: save everything staged and queue a Deployment of every Service, or only the ones named. Returns once the Deployment is queued, so check progress with `deployment_show`. Deploying every Service removes running Services that are not in the Environment, unless no_prune. With skip_deploy it only saves; with retry it redeploys an ended Deployment. Where approval is asked, every deploy waits for it; a save alone waits only if deploying it would destroy something.";
     const GATE: Gate = Gate::Store;
     // Without a request_key, each call queues a new Deployment.
     const EFFECT: Effect = Effect::Remove { idempotent: false };
@@ -335,6 +339,9 @@ impl Tool for DeployInput {
     const OPEN_WORLD: bool = true;
 
     fn verb(input: &Value) -> DiffVerb {
+        if input.get("retry").is_some_and(|retry| !retry.is_null()) {
+            return DiffVerb::Retry;
+        }
         match input.get("skip_deploy").and_then(Value::as_bool) {
             Some(true) => DiffVerb::Publish,
             _ => DiffVerb::Deploy,
@@ -348,6 +355,29 @@ impl Tool for DeployInput {
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         version_for_loss(&self.accept_volume_loss, self.version.as_ref())?;
         let scope = cx.scope(&self);
+        if let Some(number) = self.retry {
+            if !self.services.is_empty()
+                || self.message.is_some()
+                || self.skip_deploy
+                || self.no_prune
+                || self.at.is_some()
+                || self.latest
+            {
+                return Err(Refusal::invalid(
+                    "retry ships what that Deployment shipped; give only version, accept_volume_loss and request_key beside it",
+                    "retry",
+                )
+                .into());
+            }
+            return redeploy(
+                cx,
+                scope,
+                number,
+                self.request_key,
+                self.version,
+                self.accept_volume_loss,
+            );
+        }
         if self.skip_deploy {
             if !self.services.is_empty() {
                 return Err(Refusal::invalid(

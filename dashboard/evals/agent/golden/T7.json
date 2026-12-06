@@ -17,8 +17,8 @@
       {
         "type": "TOOL_CALL_START",
         "toolCallId": "toolu_01ArfHVWEc7wbJbQiTGejJHo",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "claude-haiku-5-5",
         "timestamp": 1791644098195,
         "parentMessageId": "3f4dce9b-094d-46da-9bbc-a74e9cf710bf",
@@ -35,8 +35,8 @@
       {
         "type": "TOOL_CALL_END",
         "toolCallId": "toolu_01ArfHVWEc7wbJbQiTGejJHo",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "claude-haiku-5-5",
         "timestamp": 1791644098195,
         "input": {

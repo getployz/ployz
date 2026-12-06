@@ -1,19 +1,13 @@
 import { createServerFn } from "@tanstack/react-start";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { findService } from "#/modules/config-store/store-lookup.server";
 import { bodyDigest } from "#/modules/operations/keyed.server";
 import { actService } from "#/modules/operations/operations.server";
 import { requireAccess } from "#/modules/organization/access.server";
-import { SERVICE_ACT_VERBS } from "#/modules/service-act/service-act";
+import { ActServiceInput, ServiceSubject } from "#/modules/service-act/service-act";
 import { latestServiceAct } from "#/modules/service-act/service-act.server";
 import { Conflict, NotFound } from "#/server/public-error";
 import { authenticated, callerMiddleware, runActor, strictValidator } from "#/server/tanstack";
-
-const ServiceSubject = Schema.Struct({
-  organizationSlug: Schema.NonEmptyString,
-  environmentId: Schema.NonEmptyString,
-  service: Schema.NonEmptyString,
-});
 
 export const latestServiceActServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
@@ -22,12 +16,6 @@ export const latestServiceActServerFn = createServerFn({ method: "GET" })
     const { organization } = yield* requireAccess(context.actor, data.organizationSlug, "project:read");
     return yield* latestServiceAct(organization.id, { environment: data.environmentId, service: data.service });
   })));
-
-const ActServiceInput = Schema.Struct({
-  ...ServiceSubject.fields,
-  verb: Schema.Literals(SERVICE_ACT_VERBS),
-  requestId: Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{8,64}$/)),
-});
 
 export const actServiceServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(ActServiceInput)])
