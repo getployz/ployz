@@ -158,14 +158,13 @@ describe("invite links", () => {
     expect(await pendingIds()).not.toContain(revoked.id);
   });
 
-  // Catches a person asked to approve revoking an invite named only by an id they can't place, or an agent revoking one.
-  it("refuses an agent's revoke of a link invite, and asks a person's ployz naming it by its role, not its id", async () => {
+  // Catches a person asked to approve revoking an invite named only by an id they can't place, or an agent revoking one alone.
+  it("holds an agent's revoke of a link invite for a person, and asks a person's ployz naming it by its role, not its id", async () => {
     const { id } = await invite("ada", { role: "admin" });
-    expect(await as("carol", "org_member_remove", { invite: id }, "agent")).toMatchObject({
-      ok: false,
-      refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL },
-    });
-    expect(await harness.db.select().from(operationProposals).where(eq(operationProposals.organizationId, ACME))).toEqual([]);
+    expect(await as("carol", "org_member_remove", { invite: id }, "agent")).toMatchObject({ ok: false, refusal: { code: "conflict", details: { status: "presented" } } });
+    expect(await harness.db.select({ status: operationProposals.status, steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.organizationId, ACME)))
+      .toMatchObject([{ status: "presented", steps: [{ verb: "call", title: expect.stringContaining("admin link"), call: { command: "org_member_remove", input: { invite: id } } }] }]);
+    expect(await as("carol", "org_member_invite", { role: "member" }, "agent")).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
     const asked = await as("carol", "org_member_remove", { invite: id }, "cli");
     expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you", effects: [{ kind: "revokes_invite", name: "admin link" }] } } });

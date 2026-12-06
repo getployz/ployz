@@ -9,7 +9,7 @@ import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
 import type { Caller } from "#/modules/identity/actor";
-import { decide, denied } from "#/modules/policy/decide";
+import { decide, denied, kindOf } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
@@ -35,7 +35,11 @@ type Effectful<A, E, R> = Effect.Effect<A, E | Refusable, R>;
 
 type Gate<F extends Fields, E, R> =
   | "never"
-  | { readonly gate: "ask"; readonly asked: (caller: Caller, input: InputOf<F>) => Effectful<OperationAsked, E, R> };
+  | {
+    readonly gate: "ask";
+    readonly asked: (caller: Caller, input: InputOf<F>) => Effectful<OperationAsked, E, R>;
+    readonly agentsPropose?: true;
+  };
 
 type Kind<F extends Fields, E, R> =
   | { readonly kind: "read"; readonly gate?: never; readonly removes?: never; readonly idempotent?: never }
@@ -144,21 +148,25 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       const decoded = yield* decode(fields).pipe(Effect.result);
       if (decoded._tag === "Failure") return invalidInput(inputSchema(input), issues(decoded.failure.issue).issues);
       // Every published write lands in the Organization (none names an Environment), so a token limited to Environments can't make one.
-      const lacking = denied(decide(caller, def.requires, { lands: kind === "read" ? "reads" : "organization" }));
-      if (lacking !== null) return refused("forbidden", lacking);
+      const place = { lands: kind === "read" ? "reads" as const : "organization" as const };
+      const decision = decide(caller, def.requires, place);
+      const lacking = denied(decision);
+      const personOnly = gate !== "never" && gate.agentsPropose === true && decision.rule.id === "person:only" && kindOf(caller) === "agent"
+        && denied(decide({ role: caller.role, support: caller.support }, def.requires, place)) === null;
+      if (lacking !== null && !personOnly) return refused("forbidden", lacking);
       if (gate !== "never") {
         const asked = yield* gate.asked(caller, decoded.success);
+        const propose = () => proposeCall(caller, null, {
+          verb: "call",
+          call: { command: def.name, input: fields },
+          title: operationTitle(asked.verb, asked.name),
+          effects: asked.effects,
+          digest: operationDigest(asked),
+        }).pipe(Effect.map((refusal) => ({ ok: false, refusal }) as const));
+        if (personOnly) return yield* propose();
         const gated = yield* gateOperation(caller, call.approved, { ployz: `ployz ${def.path.join(" ")}`, ...asked });
         // An agent's call that needs a person waits in a proposal holding it, in no Environment, as every published write lands.
-        if (!gated.ok && gated.asksPerson !== undefined) {
-          return { ok: false, refusal: yield* proposeCall(caller, null, {
-            verb: "call",
-            call: { command: def.name, input: fields },
-            title: operationTitle(asked.verb, asked.name),
-            effects: asked.effects,
-            digest: operationDigest(asked),
-          }) } as const;
-        }
+        if (!gated.ok && gated.asksPerson !== undefined) return yield* propose();
         if (!gated.ok) return gated;
       }
       started = true;
