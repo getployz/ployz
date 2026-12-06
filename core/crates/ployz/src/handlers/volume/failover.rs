@@ -386,6 +386,19 @@ pub(in crate::handlers) fn failover(
     )?;
     let signer = device_signer(root)?;
     let seconds = choice.taken_at.as_millis() / 1000;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: at.environment.clone(),
+    })?;
+    if let Some(earlier) =
+        crate::failover::staged_elsewhere(&listed.volumes, &at.volume, &at.service, seconds)
+    {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "{service} already mounts {earlier}, a failover of {volume} staged at another point that may still land. Finish it from the computer that started it, or discard it with ployz discard volumes.{earlier} and ployz discard {service}, then fail over again. Nothing was signed."
+            ),
+        ));
+    }
     let (into, birth, restored) =
         match pending_restore(&store, &at.environment, &at.volume, seconds)? {
             Some(pending) => (pending.into, pending.birth, pending.name),

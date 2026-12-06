@@ -185,6 +185,25 @@ pub(crate) fn mounting<'a>(
         .map(|mount| &mount.service)
 }
 
+pub(crate) fn staged_elsewhere<'a>(
+    listed: &'a [ployz_store::VolumeListing],
+    volume: &ployz_store::VolumeName,
+    service: &ServiceName,
+    at: u64,
+) -> Option<&'a ployz_store::VolumeName> {
+    listed
+        .iter()
+        .find(|listing| {
+            listing.restore.as_ref().is_some_and(|restore| {
+                restore.state == ployz_store::RestoreState::Pending
+                    && !restore.moved
+                    && restore.from.as_ref() == Some(volume)
+                    && restore.at != at
+            }) && listing.mounts.iter().any(|mount| mount.service == *service)
+        })
+        .map(|listing| &listing.volume.name)
+}
+
 const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
 
 pub async fn failover_terms(

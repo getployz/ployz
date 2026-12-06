@@ -342,53 +342,9 @@ pub(crate) fn stage_restore(
         }
     };
     let summary = environment.summary.clone();
-    let born = birth::born(tx, &summary.id)?;
-    let applied = crate::deployment::deployed_volumes(tx, &summary.id, &environment.working)?;
-    let superseded: Vec<_> = environment
-        .working
-        .volumes
-        .iter()
-        .filter(|volume| {
-            !restore.keep_as_new
-                && volume
-                    .restored_from
-                    .as_ref()
-                    .is_some_and(|from| from.volume == old.resource_id && from.moved.is_none())
-                && !born.contains_key(&volume.resource_id)
-                && !applied.contains(&volume.resource_id)
-        })
-        .map(|volume| {
-            let mounts: Vec<_> = environment
-                .working
-                .services
-                .iter()
-                .flat_map(|service| {
-                    service
-                        .volume_attachments
-                        .iter()
-                        .filter(|mount| mount.volume_resource_id == volume.resource_id)
-                        .map(|mount| (service.slug.clone(), mount.mount_path.clone()))
-                })
-                .collect();
-            (volume.name.clone(), mounts)
-        })
-        .collect();
     drop(environment);
-    let mut moved_on = Vec::new();
-    for (name, mounts) in superseded {
-        remove_volume(
-            tx,
-            who,
-            &RemoveVolume {
-                environment: restore.environment.clone(),
-                volume: VolumeName::parse(name)?,
-            },
-            trusted,
-        )?;
-        moved_on.extend(mounts);
-    }
     let namespace = crate::deployment::reserve_namespace(tx, who, &summary)?;
-    let source_birth = born.get(&old.resource_id).cloned();
+    let source_birth = birth::born(tx, &summary.id)?.remove(&old.resource_id);
     let restore_birth = birth::mint(&namespace, &name)?;
     let created = create_volume(
         tx,
@@ -412,7 +368,7 @@ pub(crate) fn stage_restore(
     )?;
     let mut staged = created.staged;
     let mut environment = created.environment;
-    if !restore.keep_as_new && !(mounted.is_empty() && moved_on.is_empty()) {
+    if !restore.keep_as_new && !mounted.is_empty() {
         let old_name = VolumeName::parse(old.name.clone())?;
         let mut changes = Vec::new();
         for (service, path) in &mounted {
@@ -423,12 +379,6 @@ pub(crate) fn stage_restore(
             });
             changes.push(crate::settings::edit::Change::Set {
                 path: mount(&name)?,
-                value: json!(path),
-            });
-        }
-        for (service, path) in &moved_on {
-            changes.push(crate::settings::edit::Change::Set {
-                path: SettingPath::parse(&format!("{service}.mounts.{name}"))?,
                 value: json!(path),
             });
         }
