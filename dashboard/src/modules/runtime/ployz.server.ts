@@ -1,5 +1,9 @@
 import "@tanstack/react-start/server-only";
 import type {
+  RecoverSealingKeyWithPasskeyRequest,
+  SealingKeyRecovered,
+  WrapSealingKeyForPasskeyRequest,
+  WrapSealingKeyForPasskeyResponse,
   AccessChanged,
   PrivateAccessOn,
   BackfillSealingKeyReport,
@@ -50,13 +54,6 @@ import { requirementFor, requirements, ServerLacks } from "#/modules/runtime/dae
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
-import {
-  type RecoverSealingKeyWithPasskeyRequest,
-  type SealingKeyRecovered,
-  servesPasskeyRecovery,
-  type WrapSealingKeyForPasskeyRequest,
-  type WrapSealingKeyForPasskeyResponse,
-} from "#/modules/sealing/passkey-recovery-sdk";
 
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
@@ -453,14 +450,10 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     copyContainerImage: (source, container, dest) =>
       sdkPromise("copy container image", () => client.copyContainerImage(source, container, dest)),
     backfillSealingKey: (request) => sdkPromise("backfill sealing key", () => client.backfillSealingKey(request)),
-    wrapSealingKeyForPasskey: (machine, request) => sdkPromise("wrap sealing key for passkey", async () => {
-      if (!servesPasskeyRecovery(client)) throw new Error("This SDK can't wrap a Sealing Key for a passkey.");
-      return client.wrapSealingKeyForPasskey(machine, request);
-    }),
-    recoverSealingKeyWithPasskey: (machine, request) => sdkPromise("recover sealing key with passkey", async () => {
-      if (!servesPasskeyRecovery(client)) throw new Error("This SDK can't recover a Sealing Key with a passkey.");
-      return client.recoverSealingKeyWithPasskey(machine, request);
-    }),
+    wrapSealingKeyForPasskey: (machine, request) =>
+      sdkPromise("wrap sealing key for passkey", () => client.wrapSealingKeyForPasskey(machine, request)),
+    recoverSealingKeyWithPasskey: (machine, request) =>
+      sdkPromise("recover sealing key with passkey", () => client.recoverSealingKeyWithPasskey(machine, request)),
     requestMachineUpgrade: (machine, attemptId, release) =>
       sdkPromise("request machine upgrade", () => client.requestMachineUpgrade(machine, { attempt_id: attemptId, release })),
     publishCertificateMaterial: (request) =>

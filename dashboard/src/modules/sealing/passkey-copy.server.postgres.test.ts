@@ -6,7 +6,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { OrganizationRuntime, type RuntimeEntry } from "#/modules/runtime/organization-runtime.server";
 import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { recoverWithPasskey, wrapPasskeyCopy } from "#/modules/sealing/passkey-copy.server";
-import type { RecoverSealingKeyWithPasskeyRequest, WrapSealingKeyForPasskeyRequest } from "#/modules/sealing/passkey-recovery-sdk";
+import type { RecoverSealingKeyWithPasskeyRequest, WrapSealingKeyForPasskeyRequest } from "@ployz/sdk";
 import { AppConfig } from "#/server/config.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { withRows } from "#/test/organization-runtime";

@@ -1,10 +1,9 @@
 import { Chacha20Poly1305 } from "@hpke/chacha20poly1305";
 import { CipherSuite } from "@hpke/core";
 import { DhkemX25519HkdfSha256, HkdfSha256, X25519 } from "@hpke/dhkem-x25519";
-import type { MachineId } from "@ployz/sdk";
+import type { CredentialId, MachineId, SealingPublicKey, WireGuardPublicKey } from "@ployz/sdk";
+import { passkeyRecoverBody, recoveryDeclarationBody } from "@ployz/sdk/authority";
 import { fromBase64, toBase64 } from "#/lib/bytes";
-import { canonicalJson } from "#/lib/json";
-import type { PasskeyRecover, RecoveryDeclaration } from "#/modules/sealing/passkey-recovery-sdk";
 
 const encoder = new TextEncoder();
 const COPY_INFO = encoder.encode("ployz-passkey-copy/v1");
@@ -31,11 +30,11 @@ const statementWindow = (now: number) => {
   return { issued_at, expires_at: issued_at + STATEMENT_SECONDS };
 };
 
-export const declarationBody = (passkey: string, recipient: string, sealingKey: string, now = Date.now()) =>
-  canonicalJson({ passkey, recipient, sealing_key: sealingKey, ...statementWindow(now) } satisfies RecoveryDeclaration);
+export const declarationBody = (passkey: CredentialId, recipient: string, sealingKey: SealingPublicKey, now = Date.now()) =>
+  recoveryDeclarationBody({ passkey, recipient, sealing_key: sealingKey, ...statementWindow(now) });
 
-export const recoverBody = (machine: MachineId, wireguardKey: readonly number[], sealingKey: string, now = Date.now()) =>
-  canonicalJson({ machine, wireguard_key: [...wireguardKey], sealing_key: sealingKey, ...statementWindow(now) } satisfies PasskeyRecover);
+export const recoverBody = (machine: MachineId, wireguardKey: WireGuardPublicKey, sealingKey: SealingPublicKey, now = Date.now()) =>
+  passkeyRecoverBody({ machine, wireguard_key: wireguardKey, sealing_key: sealingKey, ...statementWindow(now) });
 
 export async function publicKeyOf(privateKey: Uint8Array<ArrayBuffer>) {
   const key = await x25519.derivePublicKey(await x25519.deserializePrivateKey(privateKey));
