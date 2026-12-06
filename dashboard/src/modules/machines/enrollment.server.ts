@@ -22,7 +22,8 @@ import { PostHog } from "#/modules/analytics/posthog.server";
 import { ENROLLMENT_TOKEN_TTL_MS, JoinApprovalRequired, MANAGEMENT_CAPABILITY_LENGTH, registerRequestFromEnrollmentIdentity, setupReportAccepted, setupReportProperties, type SetupReport, waitForFounder, type EnrollmentIdentity, type EnrollmentCallback, type EnrollmentCallbackSealing, type CliMintMachineEnrollmentInput, type MintMachineEnrollmentInput, type CliResetPendingEnrollmentInput, type EnrollResponse, type ReadMachineEnrollmentInput, type ResetPendingEnrollmentInput } from "#/modules/machines/enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
-import { readOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { forgetOrganizationSealingKey, lockOrganizationSealingKey, recordFirstRecoveryBackup, recordReportedSealingPublicKey } from "#/modules/sealing/sealing-key.server";
+import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
@@ -460,12 +461,25 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
+/**
+ * Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key. A backup whose
+ * key seals nothing is forgotten, so the founder makes a new key rather than wait for a code. The key stays locked
+ * from its read to its deletion, so a backup rotated meanwhile is seen.
+ */
 const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
-  const organizationKey = yield* readOrganizationSealingKey(organizationId);
-  // Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key.
-  return organizationKey?.recoveryBlob == null
-    ? { kind: "back_up" as const }
-    : { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
+  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
+  if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
+  const seed = { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
+  const sealed = yield* readSealedValues(organizationId).pipe(
+    Effect.tapError((cause) => Effect.logWarning("Cloud couldn't list the Organization's Sealed values, so it keeps its Sealing Key.")
+      .pipe(Effect.annotateLogs({ organizationId, cause }))),
+    Effect.orElseSucceed(() => null),
+  );
+  if (sealed === null || sealed.length > 0) return seed;
+  yield* forgetOrganizationSealingKey(organizationId, null);
+  yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
+    .pipe(Effect.annotateLogs({ organizationId, forgotten: organizationKey.publicKey }));
+  return { kind: "back_up" as const };
 });
 
 const enrolledInPairing = Effect.fn("MachineEnrollment.enrolledInPairing")(function* (
