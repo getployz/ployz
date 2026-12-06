@@ -35,8 +35,8 @@ const unfinishedReplacement = Effect.fn("StartFresh.unfinished")(function* (
   if (held.size !== 1 || key === undefined) return null;
   const pairing = yield* currentFounder(organizationId);
   if (pairing === null) return null;
-  const recorded = (yield* readSealingPublicKey(organizationId, pairing.generation)) ?? (yield* readOrganizationSealingKey(organizationId))?.publicKey;
-  return recorded !== undefined && recorded !== key ? recorded : null;
+  const recorded = [yield* readSealingPublicKey(organizationId, pairing.generation), (yield* readOrganizationSealingKey(organizationId))?.publicKey];
+  return recorded.find((other) => other !== undefined && other !== key) ?? null;
 });
 
 const organizationName = Effect.fn("StartFresh.organizationName")(function* (organizationId: string) {

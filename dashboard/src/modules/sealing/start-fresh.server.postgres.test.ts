@@ -140,8 +140,11 @@ describe("Start fresh", () => {
     expect(requests).toEqual([{ expected: null, generator: machine("1"), replaces: sealingKey("A") }]);
   });
 
-  it("finishes a Start fresh whose answer was lost, once every Server holds the new key", async () => {
-    await harness.pool.query("delete from cluster_sealing_key where organization_id = $1", [organizationId]);
+  it.each([
+    ["no key", "delete from cluster_sealing_key where organization_id = $1"],
+    ["the new key", `update cluster_sealing_key set public_key = '${sealingKey("B")}' where organization_id = $1`],
+  ])("finishes a Start fresh whose answer was lost, with %s recorded for the Cluster", async (_, recordCluster) => {
+    await harness.pool.query(recordCluster, [organizationId]);
     sealings = [{ kind: "held", public_key: sealingKey("B") }];
     reports = [{ result: "distributed", public_key: sealingKey("B"), machines: [] }];
 
