@@ -208,7 +208,10 @@ const listed = (caller: Caller, input: EnvironmentScope, range: TimeRange) => Ef
       incident: open === null ? null : { opened_at: open.openedAt, cause: causeText(open) },
     }];
   }), { concurrency: 4 });
-  return { ok: true, output: { ...NOTHING, services: rows.flat().sort((a, b) => a.service.localeCompare(b.service)) } } as const;
+  const services = rows.flat().sort((a, b) => a.service.localeCompare(b.service));
+  const output = { ...NOTHING, services };
+  if (services.length > 0) return { ok: true, output } as const;
+  return { ok: true, output, message: "No Service in this Environment has an uptime check yet. Add a domain to a Service to check it." } as const;
 });
 
 const probeOf = (read: ServiceUptime | null | NeedsProduction) => read === null || isNeedsProduction(read) ? null : read.probe;

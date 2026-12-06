@@ -175,7 +175,15 @@ fn print(
 ) -> Result<ui::Done, Failure> {
     match command.render {
         Render::Message => out.done(&output, message.unwrap_or_default()),
-        Render::Record => out.fields(&output, &record(&command.output, &output)),
+        Render::Record => {
+            let fields = record(&command.output, &output);
+            out.reply(&output, || {
+                ui::record(&fields);
+                if let Some(message) = message {
+                    ui::stream(message);
+                }
+            })
+        }
         Render::Table => {
             let columns = properties(items_of(&command.output));
             let mut table = ui::Table::new(

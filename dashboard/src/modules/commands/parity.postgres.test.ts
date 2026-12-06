@@ -32,6 +32,7 @@ const ENVIRONMENT = "00000000-0000-4000-8000-00000000c303";
 const SERVICE = "00000000-0000-4000-8000-00000000c304";
 const STAGING = "00000000-0000-4000-8000-00000000c305";
 const STAGING_SERVICE = "00000000-0000-4000-8000-00000000c306";
+const PREVIEW = "00000000-0000-4000-8000-00000000c307";
 const SERVES_500 = JSON.stringify({
   quorum: { oneRegion: { probes: 2, spacingMs: 30000 } },
   observations: [{ region: "eu-west", kind: "routine", verdict: "fail", status: 500, failedPhase: null, error: null, remoteIp: null, at: "2026-10-12T00:00:00.000Z" }],
@@ -413,6 +414,11 @@ it.live("shows a token held to staging the uptime of staging and refuses it prod
       grant: { ...READ_GRANT, environment: STAGING },
     }));
     const held = { token: secret };
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: PREVIEW, project: "shop", name: "preview" }));
+    expect(yield* route("uptime", { environment: "preview" })).toMatchObject({
+      status: 200,
+      body: { output: { services: [] }, message: "No Service in this Environment has an uptime check yet. Add a domain to a Service to check it." },
+    });
     expect(yield* route("uptime", { environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { services: [{ service: "api", url: "https://api.shop.test/" }] } } });
     expect(yield* route("uptime", { service: "api", environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { service: "api" } } });
     const inputs: JsonValue[] = [{}, { service: "web" }, { service: "web", check: true }];
