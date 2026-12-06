@@ -195,12 +195,13 @@ pub(super) fn shutdown_command(command: Command) -> Command {
 
 pub(super) fn pr_command(command: Command) -> Command {
     command
-        .about("Show or change the Environment a repository's previews copy")
+        .about("Show or change what a repository's previews copy, where they run and how many")
         .long_about(
             "Show the Project's PR plans, or change one. A pull request's preview is a copy \
                      of the start-from Environment with empty data, running the pull \
-                     request's commit. Turn previews on and deploy them from Pull requests in \
-                     Ployz Cloud.",
+                     request's commit. While previews are on, changing what they copy or \
+                     where they run signs their rule again with this device's key. Turn \
+                     previews on with ployz preview on.",
         )
         .arg(
             positional("repository", false)
@@ -212,6 +213,8 @@ pub(super) fn pr_command(command: Command) -> Command {
                 .value_name("ENV")
                 .help("The Environment its previews copy"),
         )
+        .arg(super::preview::servers_arg())
+        .arg(super::preview::limit_arg())
 }
 
 pub(super) fn new(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

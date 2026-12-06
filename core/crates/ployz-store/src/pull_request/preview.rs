@@ -822,6 +822,13 @@ fn unfit(
     if !matches!(record.phase, Phase::Open { .. }) {
         return Ok(Some(Closed::PullRequest));
     }
+    let on = load(tx, &open.project, open.repository_id)?
+        .and_then(|plan| plan.preview)
+        .and_then(|preview| preview.rule.open().ok())
+        .is_some_and(|rule| !rule.ended);
+    if !on {
+        return Ok(Some(Closed::Person));
+    }
     let parent = crate::pr_environment::start_from(tx, &open.environment)?;
     let target = &record.facts.target_branch;
     let destinations = destinations_of(tx, &open.project, open.repository_id, target)?;

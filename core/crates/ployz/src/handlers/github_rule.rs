@@ -166,7 +166,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
 }
 
 /// This CLI's Device signer. Only a Device signs a rule: it stands for every future push.
-fn signer(root: &ArgMatches) -> Result<Signer, Error> {
+pub(super) fn signer(root: &ArgMatches) -> Result<Signer, Error> {
     let key = crate::device::key::path(&super::config_path(root)?);
     match crate::device::key::load(&key)? {
         Some(secret) => Ok(Signer::from_seed(&secret)),

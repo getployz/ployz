@@ -133,6 +133,32 @@ To close one sooner, open it from **Pull requests** and click **Close preview**.
 databases are deleted. The pull request stays open, so you can deploy it again later, and it
 starts with empty databases.
 
+## From the CLI
+
+Everything above works from `ployz` too. Turning previews on or off signs with this computer's
+device key instead of a passkey, so [approve the device](../servers/manage-servers.md#approve-a-device)
+first.
+
+```sh
+ployz preview on --repo acme/web --from staging --servers web-1,web-2 --limit 5
+ployz preview ls --repo acme/web
+ployz preview deploy 42 --repo acme/web
+ployz preview close 42 --repo acme/web
+ployz preview off --repo acme/web
+```
+
+`--repo` can be left out when one repository's services deploy through the GitHub App.
+`ployz preview on` lists what you're approving, like the sheet, and asks before it signs.
+`ployz preview close` and `ployz preview off` ask before they delete anything; `--yes` skips the
+question. `ployz preview ls --closed` lists closed pull requests whose preview is still closing.
+
+To change one setting later, use `ployz env pr`: `--limit 8` saves at once, while `--from` or
+`--servers` signs the settings again.
+
+The [agent](../account/agent-sidebar.md) can list pull requests and deploy one as a preview. It
+can't turn previews on or off or close a preview, and a pull request from a fork still waits for
+your approval.
+
 ## What previews don't cover
 
 When you turn previews on, you approve your services as they're set up in the environment

@@ -1,7 +1,9 @@
 //! A repository's PR plan, and shutting an Environment down.
 
 use clap::ArgMatches;
-use ployz_store::{DeploymentStatus, EnvironmentName, PrPlansQuery};
+use std::num::NonZeroU8;
+
+use ployz_store::{DeploymentStatus, EnvironmentName, PrPlansQuery, PreviewsQuery};
 use serde_json::json;
 
 use super::super::deploy;
@@ -41,37 +43,49 @@ pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
         .get_one::<String>("repository")
         .map(|name| ployz_store::RepositoryName::parse(name.as_str()))
         .transpose()?;
+    let servers = matches.get_many::<String>("servers").is_some();
+    let limit = matches
+        .get_one::<u8>("limit")
+        .map(|limit| NonZeroU8::new(*limit).expect("--limit is at least 2"));
     let project = project(matches)?;
     let store = store(root)?;
     let query = PrPlansQuery {
         project: project.clone(),
     };
-    let changing = start_from.is_some();
-    let view = match start_from {
-        None => store.read(&query)?,
-        Some(start_from) => {
-            let repository = match repository {
-                Some(repository) => repository,
-                None => {
-                    let plans = store.read(&query)?;
-                    match plans.plans.as_slice() {
-                        [only] => only.repository.clone(),
-                        _ => {
-                            return Err(Error::usage(
-                                "Name the repository: `ployz env pr` lists the Project's",
-                            ));
-                        }
-                    }
-                }
-            };
+    let changing = start_from.is_some() || servers || limit.is_some();
+    let view = if changing {
+        let repository = match repository {
+            Some(repository) => repository,
+            None => super::super::preview::only(&store.read(&query)?)?,
+        };
+        let on = (servers || start_from.is_some())
+            && store
+                .read(&PreviewsQuery {
+                    project: project.clone(),
+                    repository: repository.clone(),
+                    number: None,
+                })?
+                .settings
+                .is_some();
+        if servers && !on {
+            return Err(Error::usage(format!(
+                "Previews are off for {repository}: turn them on with {}",
+                store::next(matches, &["preview", "on", "--repo", repository.as_str()])
+            )));
+        }
+        if on {
+            super::super::preview::sign(root, &store, (project, repository))?
+        } else {
             store.write(&ployz_store::SetPrPlan {
                 project,
                 repository,
-                start_from: Some(start_from),
+                start_from,
                 preview_rule: None,
-                preview_cap: None,
+                preview_cap: limit,
             })?
         }
+    } else {
+        store.read(&query)?
     };
     let mut json = serde_json::to_value(&view).expect("PR plans are JSON");
     if let (true, Some(fields)) = (changing, json.as_object_mut()) {

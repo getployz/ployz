@@ -1987,3 +1987,28 @@ fn a_later_commit_of_an_approved_preview_waits_for_its_own_approval() {
     );
     assert_eq!(web_build(&store, &deployment.id).0, Some(again));
 }
+
+#[test]
+fn turning_previews_off_closes_every_live_preview_at_the_next_sweep() {
+    let (store, who) = shop();
+    previews(&store, &who, 3);
+    let trusted = homes(&['a']);
+    opened(&store, &who, (5, "main"), &trusted);
+    assert!(previewing(&store, &who, 5));
+    let kept = rule(&store, &who, (3, "staging")).open().unwrap();
+    let ended = AutoDeployRule {
+        generation: kept.generation + 1,
+        ended: true,
+        ..kept
+    };
+    let set = SetPrPlan {
+        project: None,
+        repository: backend::repo_name("acme/web"),
+        start_from: None,
+        preview_rule: Some(Box::new(Signed::sign(&ended, &device()).unwrap())),
+        preview_cap: None,
+    };
+    save(&store, &who, &set).unwrap();
+    observe(&store, &who, SystemEvent::Sweep(Sweep { now: 0 }), &trusted);
+    assert!(!previewing(&store, &who, 5));
+}
