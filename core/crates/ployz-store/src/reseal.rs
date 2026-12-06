@@ -339,7 +339,7 @@ const fn is_legacy(value: &SecretCiphertext) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use ployz_core::config::{PlainText, SavedVariableIntent, SecretCiphertext, ValueFingerprint};
     use ployz_core::{SealedIdentity, ServiceName};
     use serde_json::json;
@@ -357,12 +357,12 @@ mod tests {
         format!("00000000-0000-4000-8000-0000000000{n:02}")
     }
 
-    fn environment() -> EnvironmentId {
+    pub(crate) fn environment() -> EnvironmentId {
         EnvironmentId::parse(uuid(2)).unwrap()
     }
 
     /// `org_reseal` with Service `web` in its one Environment.
-    fn shop() -> (ConfigStore, Actor) {
+    pub(crate) fn shop() -> (ConfigStore, Actor) {
         shop_at("sqlite::memory:")
     }
 
@@ -395,7 +395,7 @@ mod tests {
         (store, who)
     }
 
-    fn secret(key: &str, value: SecretCiphertext) -> SavedVariableIntent {
+    pub(crate) fn secret(key: &str, value: SecretCiphertext) -> SavedVariableIntent {
         SavedVariableIntent {
             id: Uuid::new_v4().to_string(),
             key: key.into(),
@@ -419,12 +419,16 @@ mod tests {
         }
     }
 
-    fn legacy(sealing: &SealingKey, plaintext: &str) -> SecretCiphertext {
+    pub(crate) fn legacy(sealing: &SealingKey, plaintext: &str) -> SecretCiphertext {
         SecretCiphertext::Legacy(sealing.seal(plaintext))
     }
 
     /// Plant `variables` on `web` in Working State.
-    fn plant_working(store: &ConfigStore, who: &Actor, variables: Vec<SavedVariableIntent>) {
+    pub(crate) fn plant_working(
+        store: &ConfigStore,
+        who: &Actor,
+        variables: Vec<SavedVariableIntent>,
+    ) {
         crate::rules::tests::seed(store, who, |working| {
             working
                 .services
@@ -465,7 +469,7 @@ mod tests {
     }
 
     /// Plant Working State's `web`, changed by `change`, as Applied State.
-    fn plant_applied(store: &ConfigStore, change: impl FnOnce(&mut SavedServiceIntent)) {
+    pub(crate) fn plant_applied(store: &ConfigStore, change: impl FnOnce(&mut SavedServiceIntent)) {
         let mut web = web(&working(store)).clone();
         change(&mut web);
         store

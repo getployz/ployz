@@ -195,6 +195,29 @@ pub(crate) async fn forget_servers(
     cli_answer(credential, Method::POST, "forget-servers", &body, approval).await
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct BehindServer {
+    pub(crate) id: MachineId,
+    pub(crate) name: MachineName,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct Rollout {
+    pub(crate) channel: String,
+    pub(crate) servers: Vec<BehindServer>,
+}
+
+pub(crate) async fn upgrade_behind(
+    credential: &Credential,
+    channel: Option<&str>,
+) -> Result<Rollout, StoreCallError> {
+    let body = match channel {
+        Some(channel) => serde_json::json!({ "channel": channel }),
+        None => serde_json::json!({}),
+    };
+    cli_answer(credential, Method::POST, "upgrade-servers", &body, None).await
+}
+
 #[derive(Deserialize)]
 struct Departed {
     dropped: bool,

@@ -8,15 +8,16 @@ use ployz_core::authority::SourceSummary;
 use ployz_core::authority::rule::Builder;
 use ployz_core::authority::shown::Shown;
 use ployz_core::authority::{
-    AutoDeployRule, Births, RuleId, RuleSummary, Signed, Signer, SignerKey, Timestamp,
+    AutoDeployRule, Births, RuleId, RuleSource, RuleSummary, Signed, Signer, SignerKey, Timestamp,
 };
 use ployz_core::{RpcErrorCode, ServiceName};
-use ployz_store::{ApproveRule, RuleQuery};
+use ployz_store::{ApproveRule, RuleQuery, RuleState};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::store;
 use super::{Error, leaf_matches};
+use crate::ui::{Cell, Table, Tone};
 
 pub(super) fn group(command: Command) -> Command {
     command
@@ -43,20 +44,71 @@ pub(super) fn approve(_: &ArgMatches, _: crate::ui::Answer) -> Result<crate::ui:
     ))
 }
 
+pub(super) fn ls_command(command: Command) -> Command {
+    store::scoped(command)
+        .about("List the Environment's automatic deploy rules")
+        .long_about(
+            "List each automatic deploy rule: the branch or image repository it deploys from, \
+             its services, and whether it is on, on hold until you deploy a changed service \
+             again, or revoked.",
+        )
+}
+
+pub(super) fn ls(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let store = store::store(root)?;
+    let view = store.read(&RuleQuery {
+        environment: store::environment(matches)?,
+        staged: false,
+    })?;
+    let rules = view.listed();
+    let mut table = Table::new(["FROM", "SERVICES", "STATE"], "No automatic deploy rules.");
+    for rule in &rules {
+        let tone = match rule.state {
+            RuleState::On => Tone::Good,
+            RuleState::OnHold => Tone::Change,
+            RuleState::Revoked => Tone::Muted,
+        };
+        table.row([
+            Cell::from(rule.from.clone()),
+            Cell::from(
+                rule.services
+                    .iter()
+                    .map(ServiceName::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            Cell::status(rule.state.as_str(), tone),
+        ]);
+    }
+    out.list(&json!({ "rules": rules }), &table)
+}
+
 pub(super) fn end_command(command: Command) -> Command {
     store::scoped(command)
         .about("Revoke automatic deploys")
         .long_about(
-            "Sign the last generation of a branch's automatic deploy rule with this device's \
-             key. Your servers refuse every build and deploy under the rule from then on.",
+            "Sign the last generation of an automatic deploy rule with this device's key: a \
+             branch's, or an image repository's. Your servers refuse every build and deploy \
+             under the rule from then on.",
         )
         .arg(
             clap::Arg::new("branch")
                 .long("branch")
                 .value_name("BRANCH")
+                .conflicts_with("image")
                 .help(
                     "The branch whose pushes stop deploying, when several have a rule, as main \
                      or acme/web:main",
+                ),
+        )
+        .arg(
+            clap::Arg::new("image")
+                .long("image")
+                .value_name("REPOSITORY")
+                .help(
+                    "The image repository whose pushed images stop deploying, as \
+                     ghcr.io/acme/web",
                 ),
         )
 }
@@ -67,9 +119,11 @@ struct Ended<'a> {
     rule: RuleId,
     generation: u64,
     ended: bool,
-    repository: &'a str,
-    branch: &'a str,
-    builder: &'a Builder,
+    repository: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    branch: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    builder: Option<&'a Builder>,
     services: Vec<&'a ServiceName>,
 }
 
@@ -83,20 +137,29 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         staged: false,
     })?;
     let basis = view.basis();
-    let named = matches.get_one::<String>("branch");
-    let branches: Vec<AutoDeployRule> = (basis.kept().into_iter())
-        .filter(|kept| kept.preview.is_none())
-        .filter(|kept| {
-            kept.source.github().is_some_and(|github| {
-                named.is_none_or(|named| {
-                    github.branch == *named
-                        || format!("{}:{}", github.repository, github.branch) == *named
-                })
-            })
+    let branch = matches.get_one::<String>("branch");
+    let image = matches.get_one::<String>("image");
+    let matching: Vec<AutoDeployRule> = (view.own().into_iter())
+        .filter(|kept| match &kept.source {
+            RuleSource::Github(github) => {
+                image.is_none()
+                    && branch.is_none_or(|named| {
+                        github.branch == *named
+                            || format!("{}:{}", github.repository, github.branch) == *named
+                    })
+            }
+            RuleSource::Registry(registry) => {
+                branch.is_none()
+                    && image.is_none_or(|named| {
+                        ployz_core::registry_image(named).is_ok_and(|named| {
+                            named.host == registry.host && named.repository == registry.repository
+                        })
+                    })
+            }
         })
         .collect();
-    let live: Vec<&AutoDeployRule> = branches.iter().filter(|kept| !kept.ended).collect();
-    let kept = match (live.as_slice(), branches.is_empty()) {
+    let live: Vec<&AutoDeployRule> = matching.iter().filter(|kept| !kept.ended).collect();
+    let kept = match (live.as_slice(), matching.is_empty()) {
         ([], false) => {
             return out.done(
                 &serde_json::json!({ "ended": true }),
@@ -115,13 +178,17 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         }
         (several, _) => {
             let names: Vec<String> = (several.iter())
-                .filter_map(|kept| kept.source.github())
-                .map(|github| format!("{}:{}", github.repository, github.branch))
+                .map(|kept| match &kept.source {
+                    RuleSource::Github(github) => {
+                        format!("--branch {}:{}", github.repository, github.branch)
+                    }
+                    RuleSource::Registry(registry) => format!("--image {}", registry.name()),
+                })
                 .collect();
             return Err(Error::coded(
                 RpcErrorCode::InvalidArgument,
                 format!(
-                    "Pushes to {} each deploy under their own rule. Name one with --branch.",
+                    "Several automatic deploy rules are on. Name one: {}.",
                     names.join(", ")
                 ),
             ));
@@ -142,25 +209,38 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             ),
         )
     })?;
-    let ployz_core::authority::RuleSource::Github(github) = &rule.source else {
-        unreachable!("only a branch's rule was picked above");
-    };
     store.write(&ApproveRule {
         environment,
         rule: Box::new(Signed::sign(&rule, &signer).map_err(Error::command)?),
         births: Births::new(),
     })?;
-    crate::ui::stream(format_args!(
-        "Automatic deploys are revoked. Pushes to {} deploy again after your next deploy.",
-        github.branch
-    ));
+    let (repository, branch, builder) = match &rule.source {
+        RuleSource::Github(github) => {
+            crate::ui::stream(format_args!(
+                "Automatic deploys are revoked. Pushes to {} deploy again after your next deploy.",
+                github.branch
+            ));
+            (
+                github.repository.clone(),
+                Some(github.branch.as_str()),
+                Some(&github.builder),
+            )
+        }
+        RuleSource::Registry(registry) => {
+            crate::ui::stream(format_args!(
+                "Automatic deploys are revoked. Images pushed to {} no longer deploy.",
+                registry.name()
+            ));
+            (registry.name(), None, None)
+        }
+    };
     out.json_only(&Ended {
         rule: rule.rule,
         generation: rule.generation,
         ended: true,
-        repository: &github.repository,
-        branch: &github.branch,
-        builder: &github.builder,
+        repository,
+        branch,
+        builder,
         services: rule.services.iter().map(|service| &service.name).collect(),
     })
 }

@@ -51,21 +51,6 @@ fn a_pin_is_kept_per_organization_and_a_new_one_replaces_the_old() {
 }
 
 #[test]
-fn a_forgotten_clusters_pin_goes_and_other_organizations_keep_theirs() {
-    let dir = tempfile::tempdir().unwrap();
-    let pins = Pins::beside(&dir.path().join("config.toml"));
-    pins.set("org-a", pinned(1)).unwrap();
-    pins.set("org-b", pinned(2)).unwrap();
-
-    assert_eq!(pins.remove("org-a").unwrap(), Some(pinned(1)));
-    assert_eq!(pins.remove("org-a").unwrap(), None);
-
-    let reopened = Pins::beside(&dir.path().join("config.toml"));
-    assert_eq!(reopened.get("org-a").unwrap(), None);
-    assert_eq!(reopened.get("org-b").unwrap(), Some(pinned(2)));
-}
-
-#[test]
 fn an_unreadable_pin_file_refuses_rather_than_reading_as_no_pin() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.toml");

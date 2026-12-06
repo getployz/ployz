@@ -339,6 +339,32 @@ fn forgetting_every_server_with_yes_runs_without_a_terminal() {
 }
 
 #[test]
+fn forgetting_every_server_keeps_this_computers_pin() {
+    let cloud = fake_cloud(Arc::default(), true);
+    let dir = tempfile::tempdir().unwrap();
+    let pins = dir.path().join("sealing-keys.json");
+    let key = ployz_core::SealingPublicKey::from_bytes([7; 32]).to_string();
+    let pinned = json!({ "organizations": { "o1": { "public_key": key, "server": "web-1" } } });
+    std::fs::write(&pins, pinned.to_string()).unwrap();
+
+    let forgot = run(
+        &dir.path().join("config.yaml"),
+        &["server", "forget", "--yes"],
+    )
+    .env(
+        "PLOYZ_KEY",
+        "5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e",
+    )
+    .env("PLOYZ_CLOUD_URL", &cloud)
+    .output()
+    .unwrap();
+
+    assert!(forgot.status.success(), "{forgot:?}");
+    let kept: Value = serde_json::from_slice(&std::fs::read(&pins).unwrap()).unwrap();
+    assert_eq!(kept, pinned);
+}
+
+#[test]
 fn a_partial_org_rm_names_the_command_that_finishes_it() {
     let seen = Arc::default();
     let cloud = fake_cloud(Arc::clone(&seen), false);

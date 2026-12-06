@@ -283,6 +283,8 @@ pub enum Action {
     Upgrade {
         server: ServerRef,
     },
+    /// Every Server behind the Release Channel, one at a time, as the dashboard's Upgrade.
+    UpgradeBehind,
     SetServer {
         server: ServerRef,
         accepts_builds: Option<bool>,

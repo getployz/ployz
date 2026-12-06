@@ -468,6 +468,7 @@ mod coverage {
             "ployz.sealing.generate.v1",
             &[
                 "the Cluster publishes no key",
+                "the Cluster awaits recovery of the key it replaces",
                 "the Cluster already publishes one",
             ],
         ),

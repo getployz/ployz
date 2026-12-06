@@ -1873,13 +1873,13 @@ fn sealing_key_backfill_rpcs_have_one_typed_wire_contract() {
     let sealed = ployz_core::SealedSealingKey::from_bytes(vec![1, 2, 3]);
 
     assert_eq!(
-        op::GenerateSealingKey::into_request(ployz_core::GenerateSealingKeyRequest {})
+        op::GenerateSealingKey::into_request(ployz_core::GenerateSealingKeyRequest::default())
             .encode()
             .unwrap()
             .decode_request()
             .unwrap()
             .body,
-        RpcRequestBody::GenerateSealingKey(ployz_core::GenerateSealingKeyRequest {})
+        RpcRequestBody::GenerateSealingKey(ployz_core::GenerateSealingKeyRequest::default())
     );
     let share = ployz_core::ShareSealingKeyRequest {
         join_approval: None,
@@ -1899,6 +1899,7 @@ fn sealing_key_backfill_rpcs_have_one_typed_wire_contract() {
         from: machine,
         sealed: sealed.clone(),
         public_key,
+        replaces: None,
     };
     assert_eq!(
         op::InstallSealingKey::into_request(install.clone())

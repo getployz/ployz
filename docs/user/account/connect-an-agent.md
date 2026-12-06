@@ -111,7 +111,8 @@ the browser never reaches it.
 
 ## Disconnect
 
-To disconnect one agent, click **Disconnect** on its row under **Account → Connected agents**. Each
+To disconnect one agent, click **Disconnect** on its row under **Account → Connected agents**, or
+run `ployz account agent rm ID` with its ID from `ployz account agent ls`. Each
 agent you connected that can still use Ployz is listed there with its name, the organization and when
 you allowed it. It stops at once. The next time it needs Ployz, it asks you to connect again.
 
