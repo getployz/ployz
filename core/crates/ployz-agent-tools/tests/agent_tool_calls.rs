@@ -2236,6 +2236,14 @@ fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees(
     )
     .refused();
     assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "volumes", "template": "postgres" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("name"), "{refusal:?}");
 
     let added = drive_as(
         &store,

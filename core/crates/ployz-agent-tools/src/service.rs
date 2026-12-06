@@ -224,6 +224,8 @@ impl ServiceAdd {
             name: self.name,
             volume_name: volume_name.clone(),
         });
+        let commands =
+            commands.map_err(|error| Stop::from(Refusal::invalid(error.message, "name")))?;
         let results = cx.batch(&scope, self.expect_revision, commands)?;
         let staged = created(results).ok_or_else(|| {
             Stop::from(Refusal::internal(

@@ -34,7 +34,8 @@ fn each_template_writes_the_batch_the_dashboard_does() {
         .map(|template| {
             let commands = template
                 .preset()
-                .commands(new_database("db-2", "db-2-data"));
+                .commands(new_database("db-2", "db-2-data"))
+                .unwrap();
             let batch = json!({ "command": "batch", "environment": EnvironmentRef::default(), "commands": commands });
             (template.to_string(), batch)
         })
@@ -74,7 +75,8 @@ fn batch(template: DatabaseTemplate) -> Batch {
         environment: EnvironmentRef::default(),
         commands: template
             .preset()
-            .commands(new_database("postgres", "postgres-data")),
+            .commands(new_database("postgres", "postgres-data"))
+            .unwrap(),
         expect: None,
     }
 }
@@ -186,4 +188,13 @@ fn a_data_volume_takes_the_first_free_name_that_fits_a_label() {
     let fitted = data_volume_name(&long, std::iter::empty());
     assert_eq!(fitted.as_str().len(), 63);
     assert!(fitted.as_str().ends_with("a-data"));
+}
+
+#[test]
+fn a_reserved_service_name_is_refused_not_a_crash() {
+    let error = DatabaseTemplate::Postgres
+        .preset()
+        .commands(new_database("volumes", "volumes-data"))
+        .unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
 }

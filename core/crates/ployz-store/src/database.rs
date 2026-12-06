@@ -220,8 +220,9 @@ impl FromStr for DatabaseTemplate {
 }
 
 impl DatabasePreset {
-    #[must_use]
-    pub fn commands(&self, new: NewDatabase) -> Vec<BatchCommand> {
+    /// # Errors
+    /// `invalid_argument` for a Service name the Store reserves, such as `volumes`.
+    pub fn commands(&self, new: NewDatabase) -> Result<Vec<BatchCommand>, RpcError> {
         let NewDatabase {
             service,
             volume,
@@ -248,8 +249,8 @@ impl DatabasePreset {
         settings.insert("env".into(), Value::Object(env));
         let template =
             ServiceTemplateId::parse(self.id.as_str()).expect("a template ID is one DNS label");
-        let path = SettingPath::parse(name.as_str()).expect("a Service name is a Setting path");
-        vec![
+        let path = SettingPath::parse(name.as_str())?;
+        Ok(vec![
             BatchCommand::CreateService(CreateService {
                 id: service,
                 environment: environment.clone(),
@@ -281,7 +282,7 @@ impl DatabasePreset {
                     value: Value::Object(settings),
                 }],
             }),
-        ]
+        ])
     }
 }
 

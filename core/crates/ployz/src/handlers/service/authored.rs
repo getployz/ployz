@@ -88,7 +88,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             environment: environment.clone(),
             name,
             volume_name,
-        });
+        })?;
         let batched = store.write(&Batch {
             environment,
             commands,
