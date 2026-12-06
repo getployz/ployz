@@ -179,7 +179,15 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             let ask = ask.clone();
             Box::pin(async move {
                 if let Some((region, owned)) = &moving {
-                    moving::confirm(client, &recovery, &selector, region, owned).await?;
+                    moving::confirm(
+                        client,
+                        &recovery,
+                        &selector,
+                        region,
+                        update.accepts_services,
+                        owned,
+                    )
+                    .await?;
                 }
                 if let Some(yes) = ask {
                     let machines = client.machines().await?;
@@ -196,7 +204,15 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
         if moving.is_some() || ask.is_some() {
             let mut client = route::connect(matches, context).await?;
             if let Some((region, owned)) = &moving {
-                moving::confirm(&mut client, &recovery, &selector, region, owned).await?;
+                moving::confirm(
+                    &mut client,
+                    &recovery,
+                    &selector,
+                    region,
+                    update.accepts_services,
+                    owned,
+                )
+                .await?;
             }
             if let Some(yes) = ask {
                 let machines = client.machines().await?;

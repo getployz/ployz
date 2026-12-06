@@ -470,7 +470,7 @@ impl Tool for ServerSet {
                 LabelChange::Set(key) => ployz_core::Region::labelled(Some(key.as_str())),
                 LabelChange::Clear => ployz_core::Region::default(),
             };
-            refuse_moves(cx, &self.server, &to)?;
+            refuse_moves(cx, &self.server, &to, self.accepts_services)?;
         }
         let set = |server| Action::SetServer {
             server,
@@ -485,7 +485,12 @@ impl Tool for ServerSet {
     }
 }
 
-fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> Result<(), Stop> {
+fn refuse_moves(
+    cx: &mut Cx<'_>,
+    name: &ServerName,
+    to: &ployz_core::Region,
+    accepts_services: Option<bool>,
+) -> Result<(), Stop> {
     let mut answers = cx
         .read(vec![store(&NamespacesQuery {})?, servers()])?
         .into_iter();
@@ -516,8 +521,10 @@ fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> 
         false => cx.read(asks)?,
     };
     let mut services = Vec::new();
+    let mut unlisted = false;
     for (namespace, answer) in namespaces.into_iter().zip(answers) {
         let containers = cx.cloud::<ContainersAnswer>(Some(answer))?;
+        unlisted |= containers.seen.unanswered.contains(&server.name);
         services.extend(
             containers
                 .containers
@@ -535,7 +542,11 @@ fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> 
             id: each.machine,
             name: each.name.as_str(),
             region: ployz_core::Region::labelled(each.region.as_deref()),
-            takes_services: !each.draining && each.state == ServerState::Online,
+            takes_services: each.state == ServerState::Online
+                && match accepts_services {
+                    Some(accepts) if each.machine == server.machine => accepts,
+                    _ => !each.draining,
+                },
         })
         .collect::<Vec<_>>();
     let planned = RegionMove::plan(
@@ -547,7 +558,7 @@ fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> 
         &owned.namespaces,
         &seats,
     );
-    if planned.is_empty() {
+    if planned.is_empty() && !unlisted {
         return Ok(());
     }
     let mut retry = cx.call().input.clone();
@@ -562,6 +573,7 @@ fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> 
     )
     .with_detail("leaving", json!(planned.leaving))
     .with_detail("unread", json!(planned.unread))
+    .with_detail("unlisted", json!(unlisted))
     .with_retry(Call::new(&cx.call().tool, retry))
     .into())
 }
@@ -605,6 +617,11 @@ impl Tool for ServerUpgrade {
                 let upgrade = |server| Action::Upgrade { server };
                 on_server(cx, &server, upgrade, key, self.wait_seconds)
             }
+            (None, true) if self.wait_seconds > 0 => Err(Refusal::invalid(
+                "With all, the upgrade runs on after this returns; leave out wait_seconds",
+                "wait_seconds",
+            )
+            .into()),
             (None, true) => {
                 let read = server_show(None);
                 let rollout = cx.act(Action::UpgradeBehind, key.0, key.1, read.clone())?;

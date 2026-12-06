@@ -215,7 +215,7 @@ const haltedReleases = Effect.fn("ServerUpgrade.halted")(function* (organization
  * Every Server observed online and idle on a release older than the newest on `channel` for its line, in name order:
  * a Server ahead of it (on a beta, after switching to Stable) isn't behind. An automatic rollout also skips a release
  * the Organization is halted on, one published less than `automaticUpgradeReleaseAgeMs` ago (72 hours unless
- * configured), and one that crosses from 0.3 to 0.4, which only a person starts. A Cluster Cloud can't reach, or a release whose date can't be read, has none.
+ * configured), and one that crosses from 0.3 to 0.4, which only a person starts.
  */
 export const serversBehind = Effect.fn("ServerUpgrade.behind")(function* (
   organizationId: string,
@@ -235,15 +235,18 @@ export const serversBehind = Effect.fn("ServerUpgrade.behind")(function* (
     behind.push({ ...server, status: "online" });
   }
   return sortServers(behind).map(({ id, name }) => ({ id, name }));
-}, Effect.catchIf(
-  (error) => error instanceof ServerUpgradeUnreachable || error instanceof ReleasePointerUnreadable
-    || error instanceof ReleaseDateUnreadable,
-  (error) => Effect.logInfo("The Cluster, a Release Channel pointer or a release's date can't be read; no Server is upgraded.", error)
-    .pipe(Effect.as<Array<{ readonly id: MachineId; readonly name: string }>>([])),
-));
+});
+
+const unreadable = (error: Effect.Error<ReturnType<typeof serversBehind>>) =>
+  error instanceof ServerUpgradeUnreachable || error instanceof ReleasePointerUnreadable || error instanceof ReleaseDateUnreadable;
 
 export const listServersBehind = (organizationId: string, trigger: UpgradeTrigger, channel: ReleaseChannel) =>
-  Effect.map(serversBehind(organizationId, trigger, channel), (behind) => behind.map(({ id }) => id));
+  serversBehind(organizationId, trigger, channel).pipe(
+    Effect.map((behind) => behind.map(({ id }) => id)),
+    Effect.catchIf(unreadable, (error) =>
+      Effect.logInfo("The Cluster, a Release Channel pointer or a release's date can't be read; no Server is upgraded.", error)
+        .pipe(Effect.as<MachineId[]>([]))),
+  );
 
 /**
  * Write the attempt's row before its request. Its target starts as the release `channel` names for the Server's line,
@@ -598,7 +601,9 @@ export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function
 ) {
   const channel = yield* organizationReleaseChannel(caller.organization.id);
   if (asked !== undefined && asked !== channel) return channelMismatch(channel, asked);
-  const servers = yield* serversBehind(caller.organization.id, "manual", channel);
+  const read = yield* serversBehind(caller.organization.id, "manual", channel).pipe(Effect.catchIf(unreadable, () => Effect.succeed(null)));
+  if (read === null) return { ok: false, refusal: { code: "unavailable", message: "Couldn't read your servers or the Release Channel, so nothing was upgraded. Try again.", details: null } } as const satisfies { ok: false; refusal: StoreRefusal };
+  const servers = read;
   if (servers.length > 0) yield* requestServerUpgrade(caller, { organizationSlug: caller.organization.slug, machineId: null });
   return { ok: true, value: { channel, servers } } as const;
 });
