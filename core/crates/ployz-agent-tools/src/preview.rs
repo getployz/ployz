@@ -1,5 +1,3 @@
-//! The tool for a repository's pull request previews: list them, or deploy one.
-
 use ployz_store::{
     DeployPullRequestPreview, PrPlansQuery, PreviewOutcome, PreviewRow, PreviewsQuery,
     PreviewsView, ProjectName, PullRequestNumber, RepositoryName,
@@ -28,7 +26,6 @@ impl Tool for Preview {
     const NAME: &'static str = "preview";
     const TITLE: &'static str = "List or deploy pull request previews";
     const DESCRIPTION: &'static str = "List pull requests' previews, or deploy one.";
-    // Deployed again at the same commit, the live preview stays as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
@@ -91,7 +88,6 @@ impl Tool for Preview {
     }
 }
 
-/// The one repository the Project's Services deploy from through the GitHub App.
 fn only_repository(cx: &mut Cx<'_>, project: Option<ProjectName>) -> Result<RepositoryName, Stop> {
     let plans = cx.one(&PrPlansQuery { project })?;
     match plans.plans.as_slice() {

@@ -200,13 +200,11 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
   if (ADMITS.has(command.command)) {
     yield* dispatchAdmitted(organizationId, written, command.command === "start");
   }
-  // A removal that applied at admission (nothing on a Server) is deleted by the next sweep, and admits what is due
-  // after it, as does an automated close or previews turned off: no worker will ask for that sweep, so ask now.
-  const removed = written.written === "deployment" ? written.remove && written.status === "applied"
+  const sweepOwed = written.written === "deployment" ? written.remove && written.status === "applied"
     : written.written === "removal" ? written.removal === "removing" && written.left.some((left) => left.deployment?.status === "applied")
     : written.written === "automated" ? written.closing.length > 0
     : command.command === "set_pr_plan" && command.preview_rule != null;
-  if (removed) yield* sendInngestEvent(configSweepRequested.create({ organizationId }));
+  if (sweepOwed) yield* sendInngestEvent(configSweepRequested.create({ organizationId }));
   yield* requestChecks(organizationId, written.checks);
 });
 

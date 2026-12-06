@@ -5107,9 +5107,6 @@ fn domain_set_puts_a_domain_back_on_the_containers_port() {
     }
 }
 
-/// Shop with `staging` and `web` building `acme/web` in it, previews of `staging` on
-/// under a rule a Device signed, and pull request 5 by a member, from the repository,
-/// and 6 from a fork. Cloud's evidence for a deploy: Server `a` holds previews.
 fn previewing() -> (ConfigStore, Trusted) {
     use ployz_core::authority::rule_draft::RuleTerms;
     use ployz_core::authority::{

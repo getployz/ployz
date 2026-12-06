@@ -1,7 +1,3 @@
-//! `ployz preview`: a repository's pull requests and their previews. Each command sends
-//! the Store command the dashboard sends. Turning previews on or off signs the preview
-//! rule with this device's key, which the Servers check as they check a passkey's.
-
 use std::collections::BTreeMap;
 use std::num::NonZeroU8;
 
@@ -121,7 +117,6 @@ pub(super) fn off_command(command: Command) -> Command {
         .arg(yes("Turn previews off without asking"))
 }
 
-/// The repository `--repo` names, else the only one the Project's Services deploy from.
 fn repository(
     store: &Store<'_>,
     matches: &ArgMatches,
@@ -153,7 +148,6 @@ pub(super) fn only(plans: &PrPlansView) -> Result<RepositoryName, Error> {
     }
 }
 
-/// The previews of the repository the command names.
 fn previews(
     store: &Store<'_>,
     matches: &ArgMatches,
@@ -168,8 +162,7 @@ fn previews(
     })
 }
 
-/// The previews view and the row of the pull request the command names.
-fn asked(store: &Store<'_>, matches: &ArgMatches) -> Result<(PreviewsView, PreviewRow), Error> {
+fn asked_row(store: &Store<'_>, matches: &ArgMatches) -> Result<(PreviewsView, PreviewRow), Error> {
     let number = PullRequestNumber::parse(
         *matches
             .get_one::<u64>("number")
@@ -244,7 +237,6 @@ pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
     })
 }
 
-/// A row's preview, address, commit and Server, as `ls` shows them.
 fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, String, String, String) {
     let head = row.head.as_ref().map(short).unwrap_or_default();
     match &row.preview {
@@ -295,7 +287,7 @@ fn cells(row: &PreviewRow, start_from: Option<&EnvironmentName>) -> (Cell, Strin
 pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store::store(root)?;
-    let (view, row) = asked(&store, matches)?;
+    let (view, row) = asked_row(&store, matches)?;
     let Some(head) = row.head.clone() else {
         return Err(Error::conflict(format!(
             "Pull request #{} has no commit to deploy yet.",
@@ -334,7 +326,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
 pub(super) fn close(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
     let store = store::store(root)?;
-    let (view, row) = asked(&store, matches)?;
+    let (view, row) = asked_row(&store, matches)?;
     let environment = match &row.preview {
         PreviewOutcome::Live { environment, .. }
         | PreviewOutcome::Deploying { environment, .. } => environment.clone(),
@@ -432,7 +424,7 @@ pub(super) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
     let store = store::store(root)?;
     let project = project(matches)?;
     let repository = repository(&store, matches, project.as_ref())?;
-    let plans = sign(root, &store, (project, repository.clone()))?;
+    let plans = sign_and_keep(root, &store, (project, repository.clone()))?;
     out.reply(&plans, || {
         ui::stream(format_args!(
             "Previews are on for {repository}. Deploy one with {}.",
@@ -444,10 +436,7 @@ pub(super) fn on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> 
     })
 }
 
-/// Sign `repository`'s preview rule with this device's key, after showing what it
-/// approves, and keep it: previews copy `--from` (else what they copy now) on `--servers`
-/// (else where they run now, else every Server that can hold one), up to `--limit` live.
-pub(super) fn sign(
+pub(super) fn sign_and_keep(
     root: &ArgMatches,
     store: &Store<'_>,
     (project, repository): (Option<ProjectName>, RepositoryName),
@@ -565,8 +554,6 @@ pub(super) fn sign(
     })
 }
 
-/// The Servers `--servers` names, else those the kept rule names that can still hold a
-/// preview, else every Server that can hold one.
 fn servers(
     matches: &ArgMatches,
     view: &PreviewRuleView,
@@ -615,7 +602,6 @@ fn servers(
         .collect()
 }
 
-/// What signing the preview rule approves, line by line, as the dashboard's sheet lists it.
 fn approves(
     view: &PreviewRuleView,
     (repository, start_from): (&RepositoryName, &EnvironmentName),

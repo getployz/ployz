@@ -74,7 +74,7 @@ pub(crate) fn pr(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
             )));
         }
         if on {
-            super::super::preview::sign(root, &store, (project, repository))?
+            super::super::preview::sign_and_keep(root, &store, (project, repository))?
         } else {
             store.write(&ployz_store::SetPrPlan {
                 project,

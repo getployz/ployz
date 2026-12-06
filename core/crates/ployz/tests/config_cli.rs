@@ -8963,8 +8963,6 @@ fn set_names_a_preferred_builder_to_the_servers_that_cloud_keeps() {
     }
 }
 
-/// Catches a preview command that writes before it found what it acts on, or that
-/// can't find the Project's one repository on its own.
 #[test]
 fn a_persons_preview_commands_find_the_repository_and_write_nothing_they_cannot_act_on() {
     let (target, seen) = serving(Seen::default());
