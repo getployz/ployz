@@ -422,10 +422,17 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
         .cloned()
         .collect();
     let labels = ployz_store::NodeChange::labels(&updated);
+    let nodes: Vec<String> = revision
+        .changes
+        .iter()
+        .map(ployz_store::NodeChange::path)
+        .collect();
+    let node_labels = ployz_store::NodeChange::shown_paths(&revision.changes, &nodes);
     let changed: Vec<String> = revision
         .changes
         .iter()
-        .flat_map(|change| {
+        .zip(&node_labels)
+        .flat_map(|(change, node)| {
             if listed(change) {
                 change
                     .settings
@@ -433,11 +440,9 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
                     .map(|row| crate::ui::escaped(labels.get(&row.path).unwrap_or(&row.path)))
                     .collect()
             } else {
-                let path =
-                    ployz_store::NodeChange::shown_paths(&revision.changes, &[change.path()]);
                 vec![format!(
                     "{} ({})",
-                    crate::ui::escaped(path.first().map_or(&change.name, |path| path)),
+                    crate::ui::escaped(node),
                     super::store::word(&change.lifecycle)
                 )]
             }
