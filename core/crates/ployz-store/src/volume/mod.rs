@@ -78,7 +78,7 @@ pub struct StageMove {
     pub volume: Option<VolumeName>,
     #[ts(type = "string")]
     pub to: ployz_core::MachineId,
-    /// The new Volume's name; the old name with `-moved` when none.
+    /// The new Volume's name; [`next_name`] of the old one when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<VolumeName>,
@@ -97,6 +97,40 @@ const fn keeps_mirror() -> bool {
 }
 
 pub const DEFAULT_MOVE_DOWNTIME_SECS: u32 = 20;
+
+fn next_name(
+    old: &str,
+    made_by_ployz: bool,
+    taken: impl Fn(&str) -> bool,
+) -> Result<VolumeName, RpcError> {
+    let numbered = |name: &str| {
+        name.rsplit_once('-')
+            .filter(|(head, n)| {
+                !head.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())
+            })
+            .map(|(head, _)| head.to_owned())
+    };
+    let mut base = old.to_owned();
+    if made_by_ployz && let Some(head) = numbered(&base) {
+        base = head;
+    }
+    loop {
+        let stripped = ["-moved", "-restored"].iter().find_map(|suffix| {
+            base.strip_suffix(suffix).map(str::to_owned).or_else(|| {
+                numbered(&base).and_then(|head| head.strip_suffix(suffix).map(str::to_owned))
+            })
+        });
+        match stripped {
+            Some(head) if !head.is_empty() => base = head,
+            _ => break,
+        }
+    }
+    let free = std::iter::once(base.clone())
+        .chain((2..).map(|n| format!("{base}-{n}")))
+        .find(|name| !taken(name))
+        .expect("some name is free");
+    VolumeName::parse(free)
+}
 
 pub(crate) fn stage_move(
     tx: &mut dyn Tx,
@@ -158,16 +192,7 @@ pub(crate) fn stage_move(
     };
     let name = match &stage.name {
         Some(name) => name.clone(),
-        None => {
-            let free = (1..)
-                .map(|n| match n {
-                    1 => format!("{}-moved", old.name),
-                    n => format!("{}-moved-{n}", old.name),
-                })
-                .find(|name| !taken(name))
-                .expect("some name is free");
-            VolumeName::parse(free)?
-        }
+        None => next_name(&old.name, old.restored_from.is_some(), taken)?,
     };
     let old_name = VolumeName::parse(old.name.clone())?;
     let at = u64::try_from(crate::storage::now()).unwrap_or(0);
@@ -242,7 +267,7 @@ pub struct RestoreVolume {
     /// When the point was taken, in Unix seconds, as the snapshot list shows it.
     #[ts(type = "number")]
     pub at: u64,
-    /// The new Volume's name; the old name with `-restored` when none.
+    /// The new Volume's name; [`next_name`] of the old one when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub name: Option<VolumeName>,
@@ -309,14 +334,7 @@ pub(crate) fn stage_restore(
                     .iter()
                     .any(|volume| volume.name == name)
             };
-            let free = (1..)
-                .map(|n| match n {
-                    1 => format!("{}-restored", old.name),
-                    n => format!("{}-restored-{n}", old.name),
-                })
-                .find(|name| !taken(name))
-                .expect("some name is free");
-            VolumeName::parse(free)?
+            next_name(&old.name, old.restored_from.is_some(), taken)?
         }
     };
     let summary = environment.summary.clone();
@@ -1215,5 +1233,36 @@ mod tests {
                 &Trusted::default(),
             )
             .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod next_name_tests {
+    use super::next_name;
+
+    fn named(old: &str, made_by_ployz: bool, taken: &[&str]) -> String {
+        next_name(old, made_by_ployz, |name| taken.contains(&name))
+            .unwrap()
+            .to_string()
+    }
+
+    #[test]
+    fn a_volume_made_from_another_takes_its_base_name_and_the_next_free_number() {
+        assert_eq!(named("pg-data", false, &["pg-data"]), "pg-data-2");
+        assert_eq!(
+            named("pg-data-2", true, &["pg-data", "pg-data-2"]),
+            "pg-data-3"
+        );
+        assert_eq!(
+            named(
+                "pg-data-restored-moved-moved-restored-2",
+                true,
+                &["pg-data", "pg-data-restored-moved-moved-restored-2"]
+            ),
+            "pg-data-2"
+        );
+        assert_eq!(named("pg-data-2", true, &["pg-data-2"]), "pg-data");
+        assert_eq!(named("pg-16", false, &["pg-16"]), "pg-16-2");
+        assert_eq!(named("pg-16-2", true, &["pg-16", "pg-16-2"]), "pg-16-3");
     }
 }

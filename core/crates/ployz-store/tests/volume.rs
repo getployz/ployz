@@ -2682,7 +2682,7 @@ fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
             },
         )
         .unwrap();
-    assert_eq!(staged.volume.name.as_str(), "data-moved");
+    assert_eq!(staged.volume.name.as_str(), "data-2");
     let mounts = |name: &str| {
         store
             .read(
@@ -2697,7 +2697,7 @@ fn a_staged_move_mounts_its_new_volume_where_the_old_one_was() {
             .mounts
     };
     assert_eq!(
-        mounts("data-moved"),
+        mounts("data-2"),
         [Mount {
             service: ServiceName::parse("web").unwrap(),
             path: "/data".into(),
@@ -2780,7 +2780,7 @@ fn a_move_of_a_service_with_two_volumes_names_the_one_it_takes() {
         RpcErrorCode::InvalidArgument
     );
     let staged = store.write(&who, &stage(Some("logs"))).unwrap();
-    assert_eq!(staged.volume.name.as_str(), "logs-moved");
+    assert_eq!(staged.volume.name.as_str(), "logs-2");
 }
 
 fn restore(store: &ConfigStore, who: &Actor, keep_as_new: bool) -> ployz_store::RestoreStaged {
@@ -2817,9 +2817,9 @@ fn mounts_of(store: &ConfigStore, who: &Actor, name: &str) -> Vec<Mount> {
 fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
     let (store, who) = shop();
     let staged = restore(&store, &who, false);
-    assert_eq!(staged.volume.name.as_str(), "data-restored");
+    assert_eq!(staged.volume.name.as_str(), "data-2");
     assert_eq!(
-        mounts_of(&store, &who, "data-restored"),
+        mounts_of(&store, &who, "data-2"),
         [Mount {
             service: ServiceName::parse("web").unwrap(),
             path: "/data".into(),
@@ -2831,7 +2831,7 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
             &who,
             &VolumeQuery {
                 environment: EnvironmentRef::default(),
-                volume: VolumeName::parse("data-restored").unwrap(),
+                volume: VolumeName::parse("data-2").unwrap(),
             },
         )
         .unwrap()
@@ -2868,7 +2868,7 @@ fn a_deploy_of_a_restore_that_never_landed_ends_before_anything_stops() {
         .unwrap_err();
     assert_eq!(
         refused.message,
-        "data-restored hasn't been restored yet. Restore it again, or discard it."
+        "data-2 hasn't been restored yet. Restore it again, or discard it."
     );
 }
 
@@ -2878,14 +2878,14 @@ fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
     let staged = restore(&store, &who, false);
     assert_eq!(
         (staged.birth.namespace.clone(), staged.birth.name.as_str()),
-        (staged.namespace.clone(), "data-restored")
+        (staged.namespace.clone(), "data-2")
     );
     let listed = store
         .read(
             &who,
             &VolumeQuery {
                 environment: EnvironmentRef::default(),
-                volume: VolumeName::parse("data-restored").unwrap(),
+                volume: VolumeName::parse("data-2").unwrap(),
             },
         )
         .unwrap()
@@ -2900,7 +2900,7 @@ fn every_retry_of_a_staged_restore_reads_the_birth_it_was_staged_with() {
 fn a_restore_kept_as_new_leaves_the_service_on_its_volume() {
     let (store, who) = shop();
     restore(&store, &who, true);
-    assert!(mounts_of(&store, &who, "data-restored").is_empty());
+    assert!(mounts_of(&store, &who, "data-2").is_empty());
     assert_eq!(mounts_of(&store, &who, "data").len(), 1);
 
     admit(&store, &who, 1, &[], None).unwrap();

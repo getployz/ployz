@@ -234,7 +234,7 @@ ployz volume rollback data --to manual-0193f0c2…
 ployz deploy
 ```
 
-The new volume is named like `data-restored`. The old volume stays, not in use, with all its data
+The new volume is named like `data-2`. The old volume stays, not in use, with all its data
 and snapshots, until you delete it. A name the volume has no snapshot of is refused; see them with
 `ployz volume snapshots data`. A deploy started before the restore finished is refused. A volume
 more than one container writes can't be rolled back.

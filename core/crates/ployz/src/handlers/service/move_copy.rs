@@ -80,32 +80,19 @@ fn stage_move(
         None => ployz_store::DEFAULT_MOVE_DOWNTIME_SECS,
     };
     let keep_mirror = leaf.get_one::<bool>("no-keep-mirror") != Some(&true);
-    let taken = store
-        .read(&VolumesQuery {
-            environment: environment.clone(),
+    let new = store
+        .write(&ployz_store::StageMove {
+            id: VolumeId::parse(store::mint())?,
+            environment,
+            service: service.name.clone(),
+            volume: Some(old.clone()),
+            to,
+            name: None,
+            max_downtime_secs: Some(max_downtime_secs),
+            keep_mirror,
         })?
-        .volumes
-        .into_iter()
-        .map(|listing| listing.volume.name.to_string())
-        .collect::<Vec<_>>();
-    let new = (1..)
-        .map(|n| match n {
-            1 => format!("{old}-{to_name}"),
-            n => format!("{old}-{to_name}-{n}"),
-        })
-        .find(|name| !taken.contains(name))
-        .expect("some name is free");
-    let new = VolumeName::parse(new)?;
-    store.write(&ployz_store::StageMove {
-        id: VolumeId::parse(store::mint())?,
-        environment,
-        service: service.name.clone(),
-        volume: Some(old.clone()),
-        to,
-        name: Some(new.clone()),
-        max_downtime_secs: Some(max_downtime_secs),
-        keep_mirror,
-    })?;
+        .volume
+        .name;
     let service = &service.name;
     out.reply(&serde_json::json!({ "service": service, "to": to_name, "volume": new }), || {
         crate::ui::stream(format!(
