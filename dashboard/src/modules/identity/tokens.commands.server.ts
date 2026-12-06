@@ -51,7 +51,6 @@ export const orgTokenRm = defineCommand({
   examples: ["ployz org token rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"],
   kind: "write",
   removes: true,
-  // Once revoked, the same call finds no token and is refused.
   idempotent: true,
   gate: "never",
   agents: false,

@@ -1,4 +1,3 @@
-/** "Chrome on macOS", or "Ployz CLI 0.2.4". */
 export function deviceLabel(row: { readonly userAgent: string | null; readonly cli: boolean }) {
   const agent = row.userAgent ?? "";
   if (row.cli) return `Ployz CLI ${agent.split(/[/\s]/)[1] ?? ""}`.trim();

@@ -100,7 +100,6 @@ export const accountSessionRm = defineCommand({
   examples: ["ployz account session rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"],
   kind: "write",
   removes: true,
-  // Once signed out, the same call finds no session and is refused.
   idempotent: true,
   gate: "never",
   agents: false,
@@ -148,7 +147,6 @@ export const accountAgentRm = defineCommand({
   examples: ["ployz account agent rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"],
   kind: "write",
   removes: true,
-  // Once disconnected, the same call finds no agent and is refused.
   idempotent: true,
   gate: "never",
   agents: false,

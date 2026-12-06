@@ -52,7 +52,6 @@ type Shown = {
   readonly title: string;
   readonly examples: readonly string[];
   readonly requires: Permission;
-  /** False: only a person signed in as themselves runs it, never an agent or a token. */
   readonly agents: boolean;
   /** Its `run` reaches past Ployz, such as an address on the internet. */
   readonly openWorld: boolean;
