@@ -4,12 +4,12 @@
 
 use ployz_core::{
     Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget, RestoreTrashRequest,
-    RpcError, TRASH_APPROVAL_CAPABILITY, TrashEmptied, TrashFailure, TrashList, TrashRestore,
-    TrashRestored,
+    RpcError, RpcErrorCode, TRASH_APPROVAL_CAPABILITY, TrashEmptied, TrashId, TrashList,
+    TrashRestore, TrashRestored,
     authority::{Signed, TrashAction, TrashApproval},
     op,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{Session, resolve_target, visible_machine_id};
@@ -19,10 +19,20 @@ use crate::handlers::volume::{restore::copies, trash::proven};
 
 /// What a restore of each entry an approval names came to: the entries restored, and why
 /// each other one wasn't.
-#[derive(Clone, Debug, Default, Serialize, TS)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, TS)]
 pub struct TrashRestores {
     pub restored: Vec<TrashRestored>,
-    pub failed: Vec<TrashFailure>,
+    pub failed: Vec<RestoreFailure>,
+}
+
+/// An entry that wasn't restored, with the code and words its Server, or the check
+/// between pin and promote, refused it with. An `unavailable`, `internal` or unknown code
+/// may follow a restore that happened, so the same approval sent again finishes it.
+#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+pub struct RestoreFailure {
+    pub id: TrashId,
+    pub code: RpcErrorCode,
+    pub reason: String,
 }
 
 impl Session {
@@ -84,8 +94,9 @@ impl Session {
             for id in body.ids {
                 match restore_one(&client, &target, here, id, &approval).await {
                     Ok(restored) => outcome.restored.push(restored),
-                    Err(error) => outcome.failed.push(TrashFailure {
+                    Err(error) => outcome.failed.push(RestoreFailure {
                         id,
+                        code: error.code,
                         reason: error.message,
                     }),
                 }
@@ -136,7 +147,7 @@ async fn restore_one(
     client: &Client,
     target: &MachineTarget,
     here: MachineId,
-    id: ployz_core::TrashId,
+    id: TrashId,
     approval: &Signed<TrashApproval>,
 ) -> Result<TrashRestored, RpcError> {
     let first = restore_call(client, target, id, false, approval).await?;

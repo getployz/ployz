@@ -35,6 +35,7 @@ pub(super) mod enroll;
 pub(super) mod forget;
 mod helpers;
 pub(crate) mod init;
+pub(super) mod joins;
 mod moving;
 pub(crate) mod provision;
 mod remove;

@@ -23,6 +23,8 @@ import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
+import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
+import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
 import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
@@ -56,4 +58,6 @@ export const COMMANDS = [
   analyticsGoalRm,
 ] as const;
 
-export const RUNNABLE = [...COMMANDS, orgLeave, approvalApprove] as const;
+const COMPILED_IN = [orgLeave, approvalApprove, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
+
+export const RUNNABLE = [...COMMANDS, ...COMPILED_IN] as const;

@@ -150,6 +150,7 @@ const CALLS: &[Call] = &[
     call("server clean", &["server", "clean"]),
     call("server drain", &["server", "drain", "web-1"]),
     call("server forget", &["server", "forget", "web-1", "--yes"]),
+    call("server joins", &["server", "joins"]),
     call("server ls", &["server", "ls"]),
     call("server rm", &["server", "rm", "web-1", "--yes"]),
     call(
