@@ -230,7 +230,8 @@ class Cache(Scratch):
             artifacts.store(found, self.build(f"build-{index}", b"x" * 1000))
             os.utime(self.root / "cache" / "sdk" / found.value, (time.time() - 100 + index, time.time() - 100 + index))
         artifacts.fetch(used, self.root / "out")
-        with mock.patch.object(artifacts, "CACHE_BYTES", 27000):  # two entries of about 11.3 kB fit, three don't
+        entry = 1000 * len(artifacts.SDK_FILES)
+        with mock.patch.object(artifacts, "CACHE_BYTES", entry * 5 // 2):
             artifacts.prune()
         self.assertEqual(sorted(entry.name for entry in (self.root / "cache" / "sdk").iterdir()),
                          sorted([used.value, new.value]))
