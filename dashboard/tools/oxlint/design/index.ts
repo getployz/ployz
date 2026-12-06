@@ -1,6 +1,8 @@
 import { defineRule, eslintCompatPlugin } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
+import { noLinkPreloadRule } from "./no-link-preload.ts";
+
 const OFF_SCALE_CLASS = /(?:^|[\s:"'`])text-(?:lg|xl|[3-9]xl|\[\d[^\]]*\])(?=$|[\s"'`])/;
 const ON_SCALE_VALUE = /^var\(--text-(?:xs|sm|base|2xl)\)$/;
 
@@ -47,4 +49,4 @@ const typeScaleRule = defineRule({
   },
 });
 
-export default eslintCompatPlugin({ meta: { name: "design" }, rules: { "type-scale": typeScaleRule } });
+export default eslintCompatPlugin({ meta: { name: "design" }, rules: { "type-scale": typeScaleRule, "no-link-preload": noLinkPreloadRule } });

@@ -39,13 +39,12 @@ File names say where a source lives, not its kind: a Query file that projects or
 11. ✓ **One shell.** Only the organization layout renders `DashboardShell`, so navigation within an organization never remounts or hides it. The one exception is the full-screen project creation flow.
 12. ✓ **Views are queries, not collections.** Collections are sources. Derive a view with `useLiveQuery` over its source, and reshape rows in the source's `queryFn`. Never build a live-query collection: one that reads another collection must be cleaned up before its source, and TanStack DB does not guarantee that order.
 13. **Look up the session and access once per request.** Read them through `RequestScope` (`src/server/request-scope.server.ts`), which remembers them for one Request and nothing longer, so a page's many server functions cost one read each and a revoked session is still refused on the next request. A response that outlives its request (SSE, log streams) re-checks with `runAppEffect`, never `runActor`.
-14. **Don't set `preload` on a Link.** The router preloads a page on intent, when the pointer rests on its link or the link takes focus; preloading on viewport read every page a list showed.
 
 ### Keep
 
-- Chrome above the gate (rail, top bar) uses `useLiveQuery` or `useOrgStoreStatus` and handles pending state. Project creation (`_project/new`) renders outside the shell and its gate, so it must not use `useLiveSuspenseQuery`.
+- Chrome above the gate (rail, top bar) must not suspend, and handles pending reads. Project creation (`_project/new`) renders outside the shell and its gate, so it must not use `useLiveSuspenseQuery`.
 - Preserve failures. Loading and failed reads are not empty collections: the Org Store gate shows a retryable error; Remote Reads expose Query's error state.
-- Match an environment with `findEnvironment` (project slug and namespace) or by id; a namespace alone is ambiguous across projects.
+- Match an environment by its project and name, or by id; a name alone is ambiguous across projects.
 
 ## Session replay
 
