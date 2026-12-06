@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "01d129d3dba4",
+  "revision": "f91d4ad97254",
   "permissions": [
     "org:read",
     "org:settings",
@@ -807,7 +807,10 @@
         "type": "object",
         "properties": {
           "name": {
-            "type": "string"
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 64,
+            "description": "The new display name, up to 64 characters"
           }
         },
         "required": [

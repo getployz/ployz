@@ -2,7 +2,6 @@ import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
 import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
-import { OrganizationName } from "#/modules/organization/organization-state";
 import { renameOrganization } from "#/modules/organization/organization-state.server";
 
 export const orgRename = defineCommand({
@@ -20,10 +19,12 @@ export const orgRename = defineCommand({
   agents: false,
   openWorld: false,
   positional: ["name"],
-  input: Schema.Struct({ name: OrganizationName.annotate({ description: "The new display name, up to 64 characters" }) }),
+  input: Schema.Struct({
+    name: Schema.String.check(Schema.isPattern(/\S/u), Schema.isMaxLength(64)).annotate({ description: "The new display name, up to 64 characters" }),
+  }),
   output: Schema.Struct({ name: Schema.String }),
   render: "message",
-  run: (caller, input) => renameOrganization(caller, { organizationSlug: caller.organization.slug, name: input.name }).pipe(
+  run: (caller, input) => renameOrganization(caller, { organizationSlug: caller.organization.slug, name: input.name.trim() }).pipe(
     Effect.map(({ name }) => ({ ok: true, output: { name }, message: `Renamed the Organization to ${name}.` }) as const),
     Effect.catchTag("Forbidden", (forbidden) => Effect.succeed(refused("forbidden", forbidden.message))),
   ),
