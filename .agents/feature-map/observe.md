@@ -155,10 +155,10 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Compat:** Cloud→Server
 - **Docs:** observe/metrics.md#see-a-servers-metrics
 
-### OBS-18 Agents read metrics (`service_metrics`, `server_metrics`)
+### OBS-18 Agents read metrics (`metrics`)
 - **Surface:** MCP
-- **Reach:** `service_metrics` for postgres with a range; with a deployment number; `server_metrics` for machine-1; `deployment_show` on a failed deploy
-- **Proof:** returns readings with each OOM kill and exit and its server; a deployment number starts the range at that deployment and keeps only its events; `deployment_show` names `service_logs` and `service_metrics` for the failed service; without Cloud history both say so
+- **Reach:** `metrics` for postgres with a range, `until_minutes` and `by_server`; with a deployment number; for machine-1; `server_show` for machine-1; `deployment_show` on a failed deploy
+- **Proof:** returns readings with each OOM kill and exit and its server; a deployment number starts the range at that deployment and keeps only its events; `deployment_show` names `logs` and `metrics` for the failed service; `server_show` shows its settings, what runs there and its disk; without Cloud history both say so
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none

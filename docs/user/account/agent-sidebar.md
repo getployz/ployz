@@ -44,8 +44,8 @@ replied. It can:
   organization shows its logs to support, and never a server's own log. It reads and doesn't
   follow new lines.
 - Read a service's or a server's [metrics](../observe/metrics.md), with the OOM kills and exits
-  in the range (**service metrics**, **server metrics**). Name a deployment and it reads
-  from that deployment's start and keeps only its events.
+  in the range, up to 30 days back and split by server (**metrics**). Name a deployment and it
+  reads from that deployment's start and keeps only its events.
 - Restart, start or stop a service (**service restart**, **service start**, **service stop**).
 - Drain, upgrade, clean up after, remove or forget a server (**server drain**, **server upgrade**,
   **server clean**, **server remove**, **server forget**). It can also upgrade every server

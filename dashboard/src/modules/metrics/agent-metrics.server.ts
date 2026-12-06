@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { MachineId, MetricEvent, MetricsAnswer, MetricsQuery, NamespaceOwner } from "@ployz/sdk";
+import type { MachineId, MetricEvent, MetricsAnswer, MetricsQuery, Moment, NamespaceOwner } from "@ployz/sdk";
 import { Effect } from "effect";
 import { owners } from "#/modules/config-store/store-lookup.server";
 import { observeConfigured } from "#/modules/observe-store/clickhouse.server";
@@ -10,8 +10,10 @@ import { silentSince, stepFor } from "./metrics-series";
 import { FRESH_STEPS, gapNotes, serverRows, serviceRows, serviceUses } from "./metrics-summary";
 import { countCrashEvents, readCrashEvents, readHostReadings, readMachineServiceRows, readServiceReadings } from "./metrics-store.server";
 
-/** What the agent hears: the answer, or that Cloud keeps no metrics. */
-export type AgentMetrics = { readonly type: "not_configured" } | { readonly type: "answered"; readonly answer: MetricsAnswer };
+export type AgentMetrics =
+  | { readonly type: "not_configured" }
+  | { readonly type: "empty_range" }
+  | { readonly type: "answered"; readonly answer: MetricsAnswer };
 
 const EVENT_LIMIT = 50;
 
@@ -36,8 +38,11 @@ const eventOf = (crash: CrashEvent, names: ReadonlyMap<string, string>): MetricE
 export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
   organizationId: string, query: MetricsQuery, now: number, readable: ReadonlyArray<string> | null,
 ) {
-  const until = Math.floor(now / 1000);
-  const since = query.since.kind === "at" ? query.since.at : until - query.since.minutes * 60;
+  const read = Math.floor(now / 1000);
+  const at = (moment: Moment) => moment.kind === "at" ? moment.at : read - moment.minutes * 60;
+  const since = at(query.since);
+  const until = Math.min(read, query.until === undefined ? read : at(query.until));
+  if (until <= since) return { type: "empty_range" } satisfies AgentMetrics;
   const window = { from: since * 1000, to: until * 1000 };
   if (!(yield* observeConfigured)) return { type: "not_configured" } satisfies AgentMetrics;
   const range = { window, stepMs: stepFor(window) };
@@ -52,12 +57,21 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
   const notes: string[] = [];
   let metrics: MetricsAnswer["metrics"] = [];
   let services: MetricsAnswer["services"];
+  let byServer: MetricsAnswer["by_server"];
   if (subject.kind === "service") {
     const { rows, latest } = yield* readServiceReadings(organizationId, range, subject.namespace, subject.service);
     const history = serviceHistory(rows, crashes, reading);
-    const charts = serviceMetrics({ type: "history", window, at: now, history }, new Map());
+    // SAFETY: readings carry the Machine ids Cloud's Collector stamped, which are the ids `serverNames` keys by.
+    const machines = query.by_server === true ? history.servers.map((entry) => entry.machine) as MachineId[] : [];
+    const charts = serviceMetrics({ type: "history", window, at: now, history }, yield* serverNames(organizationId, machines));
     const silent = latest === null ? undefined : silentSince(latest, window, now);
     metrics = serviceRows(charts, window.to, silent !== undefined);
+    if (query.by_server === true) {
+      byServer = charts.byServer.map(({ server, series }) => ({
+        server: server.name ?? server.id,
+        metrics: serviceRows({ ...charts, all: series }, window.to, silent !== undefined),
+      }));
+    }
     if (silent !== undefined) notes.push(silenceNote(subject.service, silent, now));
     notes.push(...gapNotes(charts.allGaps));
   } else {
@@ -94,8 +108,9 @@ export const answerMetrics = Effect.fn("Metrics.answerForAgent")(function* (
     exits: counted.exits,
     events: newest.slice(0, listed).map((crash) => eventOf(crash, names)),
     notes,
-    seen: { seen_by: null, observed_at: until, read_at: until, age_seconds: 0, from: "cloud_cache", unanswered: [] },
+    seen: { seen_by: null, observed_at: read, read_at: read, age_seconds: 0, from: "cloud_cache", unanswered: [] },
     ...(services !== undefined && { services }),
+    ...(byServer !== undefined && { by_server: byServer }),
   };
   // `ployz` up to 0.4.0-beta.3 refuses a metrics answer without `restarts`, so it still gets the field. Cloud records no
   // restarts; newer CLIs ignore it and the answer type no longer has it.

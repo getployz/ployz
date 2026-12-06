@@ -119,12 +119,13 @@ carries them in `services`, and the live reply lists each container with its ser
 ## Ask an agent
 
 The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read the same numbers through the
-`service_metrics` and `server_metrics` tools, with each OOM kill and exit in the range and the
-server it happened on. Give `service_metrics` a deployment number and the range starts when that
-deployment did, so the agent can tell an OOM kill from an app that exited with an error. Both
-tools need Ployz Cloud. When a deployment failed, `deployment_show` names
-`logs` and `service_metrics` for the failed service and that deployment, so the agent
-reads both without picking a range.
+`metrics` tool: give it a `service` or a `server`. It lists each OOM kill and exit in the range and
+the server it happened on. `since_minutes` and `until_minutes` pick the range, up to 30 days back,
+and `by_server` splits a service's rows by server. Give it a deployment number with a service and
+the range starts when that deployment did, so the agent can tell an OOM kill from an app that
+exited with an error. It needs Ployz Cloud. When a deployment failed, `deployment_show` names
+`logs` and `metrics` for the failed service and that deployment, so the agent reads both without
+picking a range.
 
 ## When a chart is empty
 

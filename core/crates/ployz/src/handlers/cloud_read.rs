@@ -6,8 +6,8 @@ use std::{collections::BTreeSet, time::Duration};
 
 use chrono::Utc;
 use ployz_agent_tools::{
-    CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Timestamp,
-    Withheld,
+    CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Moment,
+    Timestamp, Withheld,
     cloud::{
         ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
         MetricRow, MetricsAnswer, ServersAnswer,
@@ -377,14 +377,59 @@ fn metrics_answer(
     }
 }
 
-fn metrics_query(subject: MetricsSubject, since_seconds: i64) -> CloudQuery {
+#[derive(Clone, Copy)]
+pub(super) struct MetricsRange {
+    pub(super) since: i64,
+    pub(super) until: Option<i64>,
+    pub(super) by_server: bool,
+}
+
+impl MetricsRange {
+    fn latest(self) -> &'static str {
+        if self.until.is_some() {
+            "AT END"
+        } else {
+            "NOW"
+        }
+    }
+}
+
+fn metrics_query(subject: MetricsSubject, range: MetricsRange) -> CloudQuery {
     CloudQuery::Metrics(MetricsQuery {
         subject,
         since: MetricsSince::At {
-            at: Timestamp(since_seconds),
+            at: Timestamp(range.since),
         },
         deployment: None,
+        until: range.until.map(|at| Moment::At { at: Timestamp(at) }),
+        by_server: range.by_server,
     })
+}
+
+fn by_server_table<'a>(
+    read: impl Iterator<Item = (&'a ServiceName, &'a MetricsAnswer)>,
+    range: MetricsRange,
+) -> Table {
+    let mut table = Table::new(
+        ["SERVICE", "SERVER", "METRIC", range.latest(), "AVG", "PEAK"],
+        "",
+    );
+    for (service, answer) in read {
+        for server in answer.by_server.iter().flatten() {
+            for row in &server.metrics {
+                let [metric, now, avg, peak] = metric_cells(row);
+                table.row([
+                    service.to_string(),
+                    server.server.to_string(),
+                    metric,
+                    now,
+                    avg,
+                    peak,
+                ]);
+            }
+        }
+    }
+    table
 }
 
 /// The METRIC, NOW, AVG and PEAK of each row, `-` for a value Cloud has no reading of.
@@ -401,12 +446,12 @@ fn metric_cells(row: &MetricRow) -> [String; 4] {
 pub(super) fn metrics(
     credential: &Credential,
     asked: MetricsAsked,
-    since_seconds: i64,
+    range: MetricsRange,
     out: ui::Answer,
 ) -> Result<CloudMetrics, Error> {
     let named = match asked {
         MetricsAsked::Services(asked) => {
-            return services_metrics(credential, asked, since_seconds, out);
+            return services_metrics(credential, asked, range, out);
         }
         MetricsAsked::Server(named) => named,
     };
@@ -436,15 +481,12 @@ pub(super) fn metrics(
     let subject = MetricsSubject::Server {
         server: server.reference(),
     };
-    let answer = match metrics_answer(refusable(
-        credential,
-        metrics_query(subject, since_seconds),
-    )?)? {
+    let answer = match metrics_answer(refusable(credential, metrics_query(subject, range))?)? {
         Ok(answer) => answer,
         Err(refusal) => return Ok(CloudMetrics::NotEnabled(refusal, out)),
     };
     let mut table = Table::new(
-        ["METRIC", "NOW", "AVG", "PEAK"],
+        ["METRIC", range.latest(), "AVG", "PEAK"],
         "No Server reported a reading in this range.",
     );
     for row in &answer.metrics {
@@ -499,7 +541,7 @@ struct ServiceHistory<'a> {
 fn services_metrics(
     credential: &Credential,
     asked: Vec<AskedService>,
-    since_seconds: i64,
+    range: MetricsRange,
     out: ui::Answer,
 ) -> Result<CloudMetrics, Error> {
     let queries: Vec<cloud::account::CloudCall> = asked
@@ -510,7 +552,7 @@ fn services_metrics(
                     namespace: asked.service.namespace.clone(),
                     service: asked.service.name.clone(),
                 },
-                since_seconds,
+                range,
             ))
         })
         .collect();
@@ -547,15 +589,19 @@ fn services_metrics(
         .collect();
     if let [(asked, answer)] = read.as_slice() {
         let mut table = Table::new(
-            ["METRIC", "NOW", "AVG", "PEAK"],
+            ["METRIC", range.latest(), "AVG", "PEAK"],
             "No Server reported a reading in this range.",
         );
         for row in &answer.metrics {
             table.row(metric_cells(row));
         }
+        let by_server = by_server_table(std::iter::once((&asked.service.name, answer)), range);
         let done = out.reply(&json!({ "metrics": answer }), || {
             ui::stream(&asked.service.name);
             ui::rows(&table);
+            if range.by_server {
+                ui::rows(&by_server);
+            }
             ui::note(format_args!(
                 "{} OOM kills, {} exits",
                 answer.oom_kills, answer.exits
@@ -569,7 +615,7 @@ fn services_metrics(
         })?;
         return ui::unanswered(unanswered).map(|()| CloudMetrics::Shown(done));
     }
-    let mut table = Table::new(["SERVICE", "METRIC", "NOW", "AVG", "PEAK"], "");
+    let mut table = Table::new(["SERVICE", "METRIC", range.latest(), "AVG", "PEAK"], "");
     for (asked, answer) in &read {
         let service = asked.service.name.to_string();
         if answer.metrics.is_empty() {
@@ -593,8 +639,16 @@ fn services_metrics(
             metrics: answer,
         })
         .collect();
+    let by_server = by_server_table(
+        read.iter()
+            .map(|(asked, answer)| (&asked.service.name, answer)),
+        range,
+    );
     let done = out.reply(&json!({ "metrics": shown }), || {
         ui::rows(&table);
+        if range.by_server {
+            ui::rows(&by_server);
+        }
         let mut notes = Vec::new();
         for (asked, answer) in &read {
             ui::note(format_args!(

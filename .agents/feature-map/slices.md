@@ -349,7 +349,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [SRV-76](servers.md#srv-76-an-agent-drains-a-server-and-asks-to-remove-or-forget-one) An agent drains a server, and asks to remove or forget one
 - [VOL-37](volumes.md#vol-37-the-agent-removes-every-read-only-copy-at-once) The agent removes every read-only copy at once
 - [OBS-11](observe.md#obs-11-agents-read-logs-logs) Agents read logs (`logs`)
-- [OBS-18](observe.md#obs-18-agents-read-metrics-service_metrics-server_metrics) Agents read metrics (`service_metrics`, `server_metrics`)
+- [OBS-18](observe.md#obs-18-agents-read-metrics-metrics) Agents read metrics (`metrics`)
 
 ## C4
 

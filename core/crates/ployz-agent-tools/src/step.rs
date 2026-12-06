@@ -220,6 +220,14 @@ pub struct MetricsQuery {
     pub since: MetricsSince,
     /// Keep only this Deployment's OOM kills and exits.
     pub deployment: Option<DeploymentId>,
+    /// Where the range ends; None ends it when Cloud reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub until: Option<Moment>,
+    /// For a Service, also each Server's own readings.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub by_server: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

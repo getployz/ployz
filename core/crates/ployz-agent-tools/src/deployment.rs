@@ -129,7 +129,7 @@ fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
     let input = Value::Object(input);
     Some([
         Call::to(ToolId::Logs, input.clone()),
-        Call::to(ToolId::ServiceMetrics, input),
+        Call::to(ToolId::Metrics, input),
     ])
 }
 
