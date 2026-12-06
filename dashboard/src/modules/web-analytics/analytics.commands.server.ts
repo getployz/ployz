@@ -139,7 +139,7 @@ const route = (row: RouteRow) => ({
 type GoalCount = { readonly name: string; readonly pathPattern: string; readonly visitors: number; readonly conversions: number };
 
 const goals = (rows: ReadonlyArray<GoalCount>, visitors: number) =>
-  [...rows].sort((a, b) => b.visitors - a.visitors || a.name.localeCompare(b.name)).map((goal) => {
+  [...rows].sort((a, b) => b.visitors - a.visitors || a.name.localeCompare(b.name)).slice(0, ROUTES).map((goal) => {
     const rate = goalRate(goal.visitors, visitors);
     return { name: goal.name, path: goal.pathPattern, visitors: goal.visitors, views: goal.conversions, rate: rate === null ? null : tenths(rate) };
   });
@@ -192,7 +192,7 @@ const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: 
     return answered({
       ...where,
       ...span(read.range),
-      services: read.services,
+      services: read.services.slice(0, ROUTES),
       routes: sortRoutes(read.routes, DEFAULT_ROUTE_SORT).slice(0, ROUTES).map(route),
       slowest: read.slowest.slice(0, ROWS).map(sample),
     }, read.clamped);
@@ -202,7 +202,7 @@ const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: 
   return answered({
     ...where,
     ...span(read.range),
-    services: read.services,
+    services: read.services.slice(0, ROUTES),
     client_errors: read.hourly.reduce((sum, hour) => sum + hour.clientErrors, 0),
     server_errors: read.hourly.reduce((sum, hour) => sum + hour.serverErrors, 0),
     failing_routes: [...read.byRoute].sort((a, b) => b.requests - a.requests || a.route.localeCompare(b.route)).slice(0, ROUTES),
