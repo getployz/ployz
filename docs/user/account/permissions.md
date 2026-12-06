@@ -15,8 +15,8 @@ One rule decides who says yes in Ployz:
   inviting members, billing, GitHub connections, emptying Trash and permanent deletes. An agent
   or a key that asks for one is refused.
 - **An agent's team changes always ask.** Changing a member's role, removing a member and
-  revoking an invite wait for a person to approve them on a link, whatever the settings say. A
-  key that asks is refused.
+  revoking an invite wait on a link for an owner or admin to approve them, whatever the settings
+  say. A key that asks is refused.
 - **Interruptions just run.** Draining or upgrading a server, and stopping or restarting a
   service, never ask.
 

@@ -75,6 +75,8 @@ export type Command<N extends string = string, O extends Schema.Top = Schema.Top
   readonly name: N;
   readonly kind: "read" | "write";
   readonly gate: "never" | "ask";
+  /** What a person must hold to approve an agent's proposal of this command, or null when any approver may. */
+  readonly approverNeeds: Permission | null;
   readonly removes: boolean;
   readonly idempotent: boolean;
   readonly positional: readonly string[];
@@ -179,5 +181,6 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };
   const { run: _run, ...shown } = def;
-  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
+  const approverNeeds = gate !== "never" && gate.agentsPropose === true ? def.requires : null;
+  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", approverNeeds, removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
 }

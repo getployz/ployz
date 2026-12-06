@@ -11,7 +11,7 @@ import { callStore, readStore, writeStoreAsMember } from "#/modules/config-store
 import type { StoreResult } from "#/modules/config-store/store.contract";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import type { Called } from "#/modules/commands/define";
-import { runCommand } from "#/modules/commands/commands.server";
+import { findCommand, runCommand } from "#/modules/commands/commands.server";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
 import { withoutSealedBefore } from "#/modules/config-store/store-diff";
 import { findService } from "#/modules/config-store/store-lookup.server";
@@ -722,6 +722,10 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   if ("reject" in decision) {
     const [denied] = yield* deny(decision.reject.reason?.trim() || null, withdraws);
     return denied === undefined ? settled((yield* readRow(decider.organization.id, id)) ?? row) : { ok: true, proposal: proposalView(denied) } satisfies Decided;
+  }
+  for (const step of row.steps) {
+    const needs = isCall(step) && "command" in step.call ? findCommand(step.call.command)?.approverNeeds ?? null : null;
+    if (needs !== null) yield* requireAccessById({ userId: decider.userId }, row.organizationId, needs);
   }
   // Only the decider's own passkey approves, over exactly the steps they saw: a session or token alone runs nothing.
   const signature = yield* approvalSigned(decider, row, decision.approve);
