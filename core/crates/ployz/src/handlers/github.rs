@@ -129,7 +129,7 @@ impl Workflow {
 struct Listed<'a> {
     #[serde(flatten)]
     connection: &'a Connection,
-    workflows: &'a [BuildRepository],
+    workflows: Option<&'a [BuildRepository]>,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -265,7 +265,7 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         };
         let shown = Listed {
             connection: &listed,
-            workflows: &workflows,
+            workflows: checked.then_some(workflows.as_slice()),
         };
         let followed = Next::new(&shown, next);
         let done = repositories(&followed, &listed, &workflows, out)?;
