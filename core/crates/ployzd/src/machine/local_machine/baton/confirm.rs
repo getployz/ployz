@@ -1,8 +1,8 @@
 use ployz_core::{
     DeploymentLogId, QualifiedService, VolumeOrigin,
     authority::{
-        ConfirmationFacts, ConfirmationStep, RetireFacts, RetireStep, Signed, Timestamp,
-        confirmation, retire,
+        ConfirmationFacts, ConfirmationStep, ConfirmedVolume, RetireFacts, RetireStep, Signed,
+        Timestamp, confirmation, retire,
     },
     baton::{
         BatonHanded, BatonStatus, BatonStatusRequest, KeptBaton, Landing, MirroredBaton, Number,
@@ -15,7 +15,7 @@ use ployz_decide::baton::{Begin, Steps, Take, TakeRefused, begin_pass, end_pass,
 use super::{RECORDS, refused};
 use crate::{
     docker::baton_gate::named_volumes,
-    machine::local_machine::{Error, LocalMachine, consumption::ConfirmationTake},
+    machine::local_machine::{Error, LocalMachine},
     sealing_key::SealingKey,
     volume_copy::{MIRROR_BATON_ROUTE, MIRROR_LAND_ROUTE, MirrorBatonRequest},
 };
@@ -29,10 +29,17 @@ impl LocalMachine {
         let key = self.held_sealing_key(self.record().phase());
         let mut mirrors = Vec::new();
         for name in request.mirrors {
-            if let (Some(key), Some(mirrored)) = (&key, self.mirrored(&name).await?)
+            if let (Some(key), Some(mut mirrored)) = (&key, self.mirrored(&name).await?)
                 && key.made_stamp(&mirrored.stamped)
                 && mirrored.stamped.baton.volume == name
             {
+                if mirrored
+                    .fence
+                    .as_ref()
+                    .is_some_and(|fence| !key.made_stamp(fence))
+                {
+                    mirrored.fence = None;
+                }
                 mirrors.push(mirrored);
             }
         }
@@ -112,9 +119,15 @@ impl LocalMachine {
                 .iter()
                 .find(|kept| kept.birth == body.birth)
                 .map(|kept| kept.record.clone());
+            let taken = taken_by(kept.as_ref(), &verified.digest);
             if lands.is_empty() {
                 start_anyway_past(kept.as_ref(), body, &verified.digest, answers)?;
-            } else if !taken_by(kept.as_ref(), &verified.digest) {
+                if !taken {
+                    for volume in &body.volumes {
+                        self.still_at(volume).await?;
+                    }
+                }
+            } else if !taken {
                 for landing in &lands {
                     self.stamped_past(key, body, landing).await?;
                 }
@@ -146,26 +159,13 @@ impl LocalMachine {
                     )));
                 }
             };
-            let take = self
-                .approvals
+            for landing in &lands {
+                self.plugin.call::<()>(MIRROR_LAND_ROUTE, landing).await?;
+            }
+            self.approvals
                 .take_confirmation(verified.digest, verified.window)
                 .await?;
-            if take == ConfirmationTake::Resend
-                && kept.as_ref().and_then(Record::held) != Some(&held)
-            {
-                return Err(refused(
-                    "that confirmation was already used on this Server".to_owned(),
-                ));
-            }
             if lands.is_empty() {
-                for volume in &body.volumes {
-                    if self.root_origin(&volume.name).await != Some(volume.origin) {
-                        return Err(refused(format!(
-                            "{} here holds other data than the confirmation names",
-                            volume.name
-                        )));
-                    }
-                }
                 for volume in &body.volumes {
                     self.set_readonly(&volume.name, false).await?;
                 }
@@ -176,9 +176,6 @@ impl LocalMachine {
                 .await?;
             number
         };
-        for landing in &lands {
-            self.plugin.call::<()>(MIRROR_LAND_ROUTE, landing).await?;
-        }
         tracing::info!(birth = ?body.birth, number = number.0, by = %verified.by, skipped = %body.skipped.machine, "took the Baton past a Server that isn't answering");
         Ok(BatonHanded::Taken { number })
     }
@@ -189,13 +186,64 @@ impl LocalMachine {
         body: &ConfirmationStep,
         landing: &Landing,
     ) -> Result<(), Error> {
-        let Some(mirrored) = self.mirrored(&landing.source).await? else {
+        let mirrored = match self.mirrored(&landing.source).await? {
+            Some(mirrored) => Some(mirrored),
+            None => self.mirrored(&landing.into).await?,
+        };
+        let Some(mirrored) = mirrored else {
             return Err(refused(format!(
                 "the mirror of {} here has no record of who held it",
                 landing.source
             )));
         };
         stamp_names(key, body, landing, &mirrored)
+    }
+
+    async fn still_at(&self, volume: &ConfirmedVolume) -> Result<(), Error> {
+        let view: ployz_core::VolumeCopyView = self
+            .plugin
+            .call(
+                crate::volume_copy::VOLUME_INSPECT_ROUTE,
+                &ployz_core::InspectVolumeCopyRequest {
+                    name: volume.name.clone(),
+                    prove: false,
+                },
+            )
+            .await?;
+        let Some(ployz_core::VolumeCopy::Root { origin, newest, .. }) = view.copy else {
+            return Err(refused(format!(
+                "{} here holds no data the confirmation can start from",
+                volume.name
+            )));
+        };
+        if origin != Some(volume.origin) {
+            return Err(refused(format!(
+                "{} here holds other data than the confirmation names",
+                volume.name
+            )));
+        }
+        let listed = self
+            .list_snapshots(ployz_core::baton::ListSnapshotsRequest {
+                name: volume.name.clone(),
+            })
+            .await?;
+        let points: Vec<_> = listed
+            .snapshots
+            .iter()
+            .map(|listed| (listed.guid, listed.created_unix_seconds))
+            .chain(
+                newest
+                    .iter()
+                    .map(|newest| (newest.guid, newest.created_unix_seconds)),
+            )
+            .collect();
+        if !taken_when(&points, volume) {
+            return Err(refused(format!(
+                "{} here isn't at the point the confirmation names; confirm again",
+                volume.name
+            )));
+        }
+        Ok(())
     }
 
     pub(super) async fn hand_retire(
@@ -360,10 +408,20 @@ fn stamp_names(
                 .and_then(|seconds| seconds.checked_mul(1000))
                 == taken_at
     });
-    if !at_point {
+    if !at_point || stamp.point != landing.point || mirrored.origin != Some(stamp.origin) {
         return Err(refused(format!(
             "the mirror of {} here isn't at the point the confirmation names; confirm again",
             landing.source
+        )));
+    }
+    if let Some(fence) = &mirrored.fence
+        && key.made_stamp(fence)
+        && fence.baton.birth == stamp.birth
+        && fence.baton.passed.is_some()
+    {
+        return Err(refused(format!(
+            "{} let this Service go after its mirror's last full pull; confirm again",
+            stamp.home
         )));
     }
     if let Some(passed) = &stamp.passed {
@@ -379,6 +437,16 @@ fn stamp_names(
         }));
     }
     Ok(())
+}
+
+fn taken_when(points: &[(ployz_core::SnapshotGuid, i64)], volume: &ConfirmedVolume) -> bool {
+    points.iter().any(|(guid, created)| {
+        *guid == volume.point
+            && u64::try_from(*created)
+                .ok()
+                .and_then(|seconds| seconds.checked_mul(1000))
+                == Some(volume.taken_at.as_millis())
+    })
 }
 
 fn retired(

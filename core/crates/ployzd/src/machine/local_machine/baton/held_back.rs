@@ -22,7 +22,6 @@ pub(super) enum PeersSay {
 
 pub(crate) struct BootGate {
     boot: BootPassWait,
-    gave_up: std::sync::atomic::AtomicBool,
     asked: tokio::sync::Mutex<HashSet<ServiceBirth>>,
 }
 
@@ -30,7 +29,6 @@ impl BootGate {
     pub(crate) fn new(boot: BootPassWait) -> Self {
         Self {
             boot,
-            gave_up: std::sync::atomic::AtomicBool::new(false),
             asked: tokio::sync::Mutex::new(HashSet::new()),
         }
     }
@@ -39,14 +37,8 @@ impl BootGate {
         &self,
         birth: &ServiceBirth,
         ask: impl FnOnce() -> F,
-        bound: Duration,
     ) -> bool {
-        if !self.gave_up.load(std::sync::atomic::Ordering::Relaxed)
-            && !self.boot.until_passed(bound).await
-        {
-            self.gave_up
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-        }
+        self.boot.passed().await;
         let mut asked = self.asked.lock().await;
         if LocalMachine::held_back(birth) {
             return false;
@@ -87,14 +79,12 @@ impl LocalMachine {
             return false;
         };
         let asked = async {
-            let peer = replicated.peer(&machine).await.ok()??;
-            crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
+            let Ok(Some(peer)) = replicated.peer(&machine).await else {
+                return false;
+            };
+            crate::mesh_peer::answers(peer.management_address(), PEER_ASK).await
         };
-        tokio::time::timeout(PEER_ASK, asked)
-            .await
-            .ok()
-            .flatten()
-            .is_some()
+        tokio::time::timeout(PEER_ASK, asked).await.unwrap_or(false)
     }
 
     pub(super) fn hold_back(birth: &ServiceBirth) {

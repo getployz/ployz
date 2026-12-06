@@ -6,7 +6,7 @@ use ployz_core::{
 };
 use ployz_store::VolumeName;
 
-use super::{OldCopy, old_copy, only_service, pick};
+use super::{OldCopy, Pending, may_have_landed, old_copy, only_service, pick};
 use crate::failover::FailoverChoice;
 
 fn machine(fill: char) -> MachineId {
@@ -93,4 +93,26 @@ fn only_a_volume_one_service_mounts_starts_somewhere_else() {
     assert_eq!(only_service(&volume, [&db, &db].into_iter()).unwrap(), db);
     assert!(only_service(&volume, [&db, &web].into_iter()).is_err());
     assert!(only_service(&volume, std::iter::empty()).is_err());
+}
+
+#[test]
+fn a_step_sent_without_an_answer_is_sent_again_by_the_next_run_until_a_server_refuses_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let steps = dir.path().join("pending-steps");
+    let volume = DockerVolumeName::parse("app_vol-data").unwrap();
+    let step: ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> =
+        serde_json::from_value(serde_json::json!({ "body": "{}", "signatures": [] })).unwrap();
+    let pending = Pending::at(&steps, "failover", &volume);
+    assert_eq!(pending.step(), None);
+    pending.keep(&step).unwrap();
+    assert_eq!(Pending::at(&steps, "failover", &volume).step(), Some(step));
+    assert_eq!(Pending::at(&steps, "start-anyway", &volume).step(), None);
+    pending.done().unwrap();
+    assert_eq!(pending.step(), None);
+    let lost = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Unavailable, "lost");
+    let failed = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Internal, "zfs");
+    let refused = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Conflict, "refused");
+    assert!(may_have_landed(&lost));
+    assert!(may_have_landed(&failed));
+    assert!(!may_have_landed(&refused));
 }

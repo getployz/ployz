@@ -123,22 +123,37 @@ fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
 
 const LAGGING_AFTER_SECONDS: i64 = 3 * ployz_core::baton::MIRROR_PULL_EVERY.as_secs() as i64;
 
-fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(rename = "MirrorKind")]
+pub enum Kind {
+    NotAnswering,
+    Lagging,
+    Copying,
+    Live,
+    Unprotected,
+}
+
+fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone, Kind) {
     state_at(mirror, server, Utc::now().timestamp())
 }
 
-fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (String, Tone) {
+fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (String, Tone, Kind) {
     if mirror.silent.is_some() {
-        return ("Not answering".to_owned(), Tone::Bad);
+        return ("Not answering".to_owned(), Tone::Bad, Kind::NotAnswering);
     }
     if let Some(failure) = &mirror.failure {
         let no_room = ["space", "quota", "room"]
             .iter()
             .any(|word| failure.contains(word));
         return if no_room {
-            (format!("Lagging: no room on {server}"), Tone::Bad)
+            (
+                format!("Lagging: no room on {server}"),
+                Tone::Bad,
+                Kind::Lagging,
+            )
         } else {
-            (format!("Lagging: {failure}"), Tone::Bad)
+            (format!("Lagging: {failure}"), Tone::Bad, Kind::Lagging)
         };
     }
     let age = mirror
@@ -146,17 +161,33 @@ fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (Stri
         .as_ref()
         .map(|newest| (now_unix_seconds - newest.created_unix_seconds).max(0));
     if let Some(age) = age.filter(|age| *age > LAGGING_AFTER_SECONDS) {
-        return (format!("Lagging · {} min old", age / 60), Tone::Bad);
+        return (
+            format!("Lagging · {} min old", age / 60),
+            Tone::Bad,
+            Kind::Lagging,
+        );
     }
     if let Some(copying) = &mirror.copying {
         let of = copying
             .total
             .map_or_else(String::new, |total| format!(" of {}", size(total)));
-        return (format!("Copying {}{of}", size(copying.sent)), Tone::Change);
+        return (
+            format!("Copying {}{of}", size(copying.sent)),
+            Tone::Change,
+            Kind::Copying,
+        );
     }
     match age {
-        Some(age) => (format!("Live · {} min old", age / 60), Tone::Good),
-        None => ("Not protected yet".to_owned(), Tone::Change),
+        Some(age) => (
+            format!("Live · {} min old", age / 60),
+            Tone::Good,
+            Kind::Live,
+        ),
+        None => (
+            "Not protected yet".to_owned(),
+            Tone::Change,
+            Kind::Unprotected,
+        ),
     }
 }
 
@@ -399,6 +430,7 @@ pub struct Placed {
     #[ts(type = "\"good\" | \"change\" | \"bad\"")]
     #[serde(serialize_with = "tone_word")]
     pub(in crate::handlers) tone: Tone,
+    pub(in crate::handlers) kind: Kind,
     pub(in crate::handlers) size_bytes: Option<u64>,
 }
 
@@ -438,7 +470,7 @@ impl Places {
         if self
             .mirrors
             .iter()
-            .all(|mirror| mirror.state.starts_with("Not protected"))
+            .all(|mirror| mirror.kind == Kind::Unprotected)
         {
             return ("Not protected yet".to_owned(), Tone::Change);
         }
@@ -483,14 +515,20 @@ pub(crate) async fn places(
         )
     });
     let mut listed = Vec::new();
+    let mut left = Vec::new();
     if let Some(home) = home {
         places.server = Some(home.name.clone());
         places.machine = Some(home.id);
         match asked(client, &home.id, docker, MirrorAsk::List, None).await {
-            Ok(VolumeMirrors::Mirrors { mirrors, usage }) => {
+            Ok(VolumeMirrors::Mirrors {
+                mirrors,
+                usage,
+                left: older,
+            }) => {
                 places.in_use = usage.as_ref().and_then(|usage| usage.running.clone());
                 places.usage = usage;
                 listed = mirrors;
+                left = older;
             }
             Ok(_) => {}
             Err(error) => places.silent.push(Kept {
@@ -533,9 +571,16 @@ pub(crate) async fn places(
                 server: name,
                 why: "an old copy a move left".to_owned(),
             }),
+            Ok(Some(VolumeCopy::Slot { slot, .. })) if left.contains(&(seen.id, *slot)) => {
+                places.not_in_use.push(Kept {
+                    server: name,
+                    why: "an old copy from before the Service started without this Server"
+                        .to_owned(),
+                });
+            }
             Ok(Some(VolumeCopy::Slot { slot, newest, .. })) => {
                 let tracked = listed.iter().find(|mirror| mirror.to == seen.id);
-                let (state, tone) = match tracked {
+                let (state, tone, kind) = match tracked {
                     Some(mirror) => state(mirror, &name),
                     None => state(
                         &VolumeMirror {
@@ -562,6 +607,7 @@ pub(crate) async fn places(
                         .map(|point| point.created_unix_seconds),
                     state,
                     tone,
+                    kind,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
                 });
             }
@@ -579,10 +625,10 @@ pub(crate) async fn places(
             .iter()
             .find(|seen| seen.id == mirror.to)
             .map_or_else(|| mirror.to.to_string(), |seen| seen.name.clone());
-        let (state, tone) = match places.silent.iter().position(|kept| kept.server == name) {
+        let (state, tone, kind) = match places.silent.iter().position(|kept| kept.server == name) {
             Some(at) => {
                 places.silent.remove(at);
-                ("Not answering".to_owned(), Tone::Bad)
+                ("Not answering".to_owned(), Tone::Bad, Kind::NotAnswering)
             }
             None => state(mirror, &name),
         };
@@ -597,6 +643,7 @@ pub(crate) async fn places(
                 .map(|point| point.created_unix_seconds),
             state,
             tone,
+            kind,
             size_bytes: mirror.size_bytes,
         });
     }

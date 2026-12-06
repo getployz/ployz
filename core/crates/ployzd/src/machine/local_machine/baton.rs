@@ -916,11 +916,7 @@ impl LocalMachine {
             return Ok(Restart::Skipped);
         };
         if !gate
-            .clear_to_restart(
-                &birth,
-                || self.peers_on(&birth),
-                crate::boot_pass::BOOT_PASS_WAIT,
-            )
+            .clear_to_restart(&birth, || self.peers_on(&birth))
             .await
         {
             tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");

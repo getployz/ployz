@@ -339,6 +339,8 @@ pub enum MirrorSeen {
         failure: Option<String>,
         #[serde(default)]
         size_bytes: Option<u64>,
+        #[serde(default)]
+        stamp: Option<Box<ployz_core::baton::StampedBaton>>,
     },
 }
 

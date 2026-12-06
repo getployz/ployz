@@ -78,8 +78,11 @@ pub async fn choices(
                 .ok()?;
             let mirrored = status.mirrors.into_iter().next()?;
             let newest = mirrored.newest?;
+            let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
+                fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
+            });
             let baton = mirrored.stamped.baton;
-            if baton.passed.is_some() {
+            if baton.passed.is_some() || fenced {
                 return None;
             }
             let holder = |machine, number: Number| SkippedHolder {
