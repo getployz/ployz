@@ -177,23 +177,31 @@ export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(functi
   return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));
 });
 
-/**
- * Hand a person's signed confirmation to the Server it names as its target, which takes the Service past the one that
- * isn't answering. A failover's is then recorded so the next Deploy starts the Service on the Volumes it landed; Start
- * anyway lands none.
- */
+/** Hand a person's signed confirmation to the Server it names as its target, which takes the Service past the one that isn't answering. */
 export const confirmStart = Effect.fn("Volumes.confirmStart")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly approval: string },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
+  const step = yield* parsed<Signed>(input.approval);
+  if ((yield* verifying) !== null) return { number: 0 };
+  return yield* withSession(organization.id, (session) => session.confirmStart(step));
+});
+
+/**
+ * Record a confirmation its target took, so the next Deploy starts the Service there: a failover on the Volumes it
+ * landed, Start anyway back on the Volumes the move left, pinned to that Server. Recording Start anyway again is a no-op.
+ */
+export const recordStart = Effect.fn("Volumes.recordStart")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly environment: EnvironmentRef; readonly approval: string; readonly failover: boolean },
 ) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
   const step = yield* parsed<Signed>(input.approval);
-  if ((yield* verifying) === null) yield* withSession(organization.id, (session) => session.confirmStart(step));
-  if (!input.failover) return { recorded: 0 };
-  const command: ConfigCommand = { command: "record_failover", environment: input.environment, step };
+  const command: ConfigCommand = { command: input.failover ? "record_failover" : "record_start_anyway", environment: input.environment, step };
   const written = yield* callStore(organization.id, null, { operation: "write", command });
   if (!written.ok) return yield* refuse(written.refusal.message);
-  return { recorded: written.value.written === "failed_over" ? written.value.volumes.length : 0 };
+  return { written: written.value.written };
 });
 
 /**

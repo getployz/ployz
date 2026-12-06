@@ -3,9 +3,9 @@ import { useQuery } from "@tanstack/react-query";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import type { EnvironmentRef, FailoverChoice, Places, RestoreStaged } from "@ployz/sdk";
+import type { EnvironmentRef, FailoverChoice, MachineId, Places, RestoreStaged } from "@ployz/sdk";
 import { lossSeconds } from "#/modules/volumes/confirmation";
-import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart } from "#/modules/volumes/volumes.queries";
+import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart, type StartProgress } from "#/modules/volumes/volumes.queries";
 import { lossTime } from "#/utils/relative-time";
 import type { VolumeServer } from "./VolumeMirrors";
 
@@ -39,12 +39,20 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
   const live = down !== null && service !== null;
   const { data: read } = useQuery({ ...failoverChoicesQuery(organizationSlug, environment, volumeId), enabled: live && handedTo === null });
   const terms = useQuery({ ...startAnywayTermsQuery(organizationSlug, environment, volumeId, leftId), enabled: live });
-  // A retry after a declined passkey signs the restore the first try staged, rather than staging another.
+  // A retry signs the restore the first try staged rather than staging another, and records what the target already took.
   const failoverRun = (choice: FailoverChoice, shownService: string) => {
+    const progress: StartProgress = { approval: null, taken: false };
     let staged: RestoreStaged | null = null;
     return async () => {
       staged ??= await stage(choice);
-      await confirm.failover.mutateAsync({ choice, service: shownService, staged });
+      await confirm.failover.mutateAsync({ progress, choice, service: shownService, staged });
+    };
+  };
+  const startAnywayRun = (server: MachineId) => {
+    const progress: StartProgress = { approval: null, taken: false };
+    return async () => {
+      if (!terms.data) throw terms.error ?? new Error("Waiting for your servers.");
+      await confirm.startAnyway.mutateAsync({ progress, server, lossSeconds: lossSeconds(terms.data) });
     };
   };
   const choice = handedTo === null && read?.kind === "read" ? read.choices[0] : undefined;
@@ -54,10 +62,7 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
       sentence: `${service} may already be running on ${down}, and ${terms.data
         ? since(lossSeconds(terms.data))
         : `writes to ${volumeName} since the move handed it over may be lost.`}`,
-      run: async () => {
-        if (!terms.data) throw terms.error ?? new Error("Waiting for your servers.");
-        await confirm.startAnyway.mutateAsync({ server: leftId, lossSeconds: lossSeconds(terms.data) });
-      } }
+      run: startAnywayRun(leftId) }
     : choice !== undefined
       ? { label: `Restore from ${choice.server_name}`, title: "Deploy with data loss", confirm: "Deploy",
         sentence: `${service} may still be running on ${down}, and ${since(Math.floor(choice.taken_at / 1000))}`,

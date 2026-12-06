@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 import {
-  addMirror, confirmStart, readEnvironmentPlaces, readFailoverChoices, readFailoverTerms, readSnapshots, readStartAnywayTerms, removeMirror, retireOldCopy,
+  addMirror, confirmStart, readEnvironmentPlaces, recordStart, readFailoverChoices, readFailoverTerms, readSnapshots, readStartAnywayTerms, removeMirror, retireOldCopy,
   runRestore, takeSnapshot,
 } from "./volumes.server";
 
@@ -79,5 +79,11 @@ export const readStartAnywayTermsServerFn = createServerFn({ method: "GET" })
 /** The passkey-answered confirmation travels as JSON text; its target parses and checks all of it before it starts anything. */
 export const confirmStartServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
-  .validator(strictValidator(Schema.Struct({ ...EnvironmentInput.fields, approval: Json, failover: Schema.Boolean })))
+  .validator(strictValidator(Schema.Struct({ ...OrganizationSlugInput.fields, approval: Json })))
   .handler(({ context, data }) => runActor(context, confirmStart(context.actor, data)));
+
+/** The same confirmation, which the Store opens in full before it records anything. */
+export const recordStartServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ ...EnvironmentInput.fields, approval: Json, failover: Schema.Boolean })))
+  .handler(({ context, data }) => runActor(context, recordStart(context.actor, data)));
