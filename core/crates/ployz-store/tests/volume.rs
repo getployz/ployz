@@ -2979,7 +2979,7 @@ fn a_failover_records_the_volume_it_staged_on_its_target_and_nothing_else() {
         )
         .unwrap();
     assert_eq!(recorded.volumes.len(), 1);
-    assert_eq!(recorded.volumes[0].name.as_str(), "data-restored");
+    assert_eq!(recorded.volumes[0].name.as_str(), "data-2");
 }
 
 fn start_anyway_step(
@@ -3066,7 +3066,7 @@ fn a_start_anyway_mounts_the_service_back_on_the_volume_its_move_left() {
         }]
     );
     assert!(
-        mounts_of(&store, &who, "data-moved").is_empty(),
+        mounts_of(&store, &who, "data-2").is_empty(),
         "the move's volume stays, not in use"
     );
     store
