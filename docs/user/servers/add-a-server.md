@@ -332,7 +332,7 @@ Ployz remembers it, and your first server starts with it.
 
 - **Cluster name** is the name your services' private addresses end in, like
   `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
-  **Organization → Network**.
+  **Organization → Networking**.
 - **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
   organization's free domain. **Get install command** picks it when you chose nothing.
 - **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
@@ -352,7 +352,7 @@ record, opens the tunnel on the server, drops the token, and the Servers page sa
 Tunnel is set up on example.com**. With no open ports to keep your apps answering meanwhile,
 Ployz then switches your web traffic to the tunnel by itself, and a deployment that is already
 running when it looks moves with it. Your apps get addresses like `web-production.example.com`. If that
-switch stops, **Organization → Network** says why, and **Review and switch** finishes it.
+switch stops, **Organization → Networking** says why, and **Review and switch** finishes it.
 
 If setup stops, the Servers page says why. **Try again** runs it with the same token. **Use
 public ports instead** opens ports 80 and 443. A setup that fails once it has reached your server
@@ -371,7 +371,7 @@ older `ployz`, when no server of the Cluster can record doors. When one can, `pl
 through the older server records the doors on that one and goes on.
 
 Once a server has joined, the card is gone. Rename the Cluster and switch between public ports
-and Cloudflare Tunnel in **Organization → Network**; see [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
+and Cloudflare Tunnel in **Organization → Networking**; see [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
 
 ## Use an empty spare disk for volumes
 

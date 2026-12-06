@@ -82,12 +82,12 @@ function SetupPage() {
     <DashboardPage width="content" title="Set up your organization" className="max-w-2xl">
       <ol className="flex flex-col gap-3">
         <Step n={1} title="Choose how visitors reach your apps" {...stepProps("traffic")}
-          summary={hasServer ? "Your servers chose already. Change it under Settings, Network."
+          summary={hasServer ? "Your servers chose already. Change it under Settings, Networking."
             : traffic.plan === null ? null
             : traffic.plan.kind === "public" ? "Public ports 80 and 443"
             : <>Cloudflare Tunnel on <span className="font-mono">{traffic.plan.zone}</span></>}>
           {hasServer ? (
-            <p className="text-sm text-muted-foreground">Your servers chose already. Change it under Settings, Network after setup.</p>
+            <p className="text-sm text-muted-foreground">Your servers chose already. Change it under Settings, Networking after setup.</p>
           ) : (
             <TrafficPlanPicker organizationSlug={organizationSlug} traffic={traffic} onChosen={() => go({ step: undefined })} />
           )}
