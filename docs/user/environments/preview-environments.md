@@ -18,9 +18,9 @@ Previews work for services that [deploy from GitHub](../deploy/github.md) throug
 GitHub App, and they need a [passkey](../servers/manage-servers.md#add-a-passkey) your servers
 trust.
 
-1. Open any environment of the project, open the environment switcher at the top, click
-   **All pull requests**, then **Preview settings**. The switcher also lists each open pull
-   request with its preview.
+1. Open **Settings** from any environment of the project, and click **Pull requests** under
+   **Environments**. Preview settings open beside the page. If the project's services deploy from
+   more than one repository, pick the repository at the top.
 2. Under **Each preview is a copy of**, pick the environment previews copy, like `staging`.
    Production is never offered: a pull request's code that nobody has reviewed yet runs with
    this environment's secrets. A copy of production is offered: its secrets start **Not set**,
@@ -141,7 +141,7 @@ preview itself don't deploy.
 
 If you later change the copied environment, like a variable, a secret, an image or a new
 service, new deploys read **Not deployed: changes web's settings, which the policy doesn't
-cover**. Live previews keep running. Open **Preview settings**, click **Edit**, and save with
+cover**. Live previews keep running. Open **Settings**, click **Pull requests**, click **Edit**, and save with
 your passkey to cover the new settings.
 
 **Next:** [get ready for production](../production-checklist.md).

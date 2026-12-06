@@ -6,6 +6,7 @@ import { DashboardPage } from "#/components/dashboard-page";
 import { RelativeTime } from "#/components/relative-time";
 import { Button } from "#/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "#/components/ui/empty";
+import { Spinner } from "#/components/ui/spinner";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "#/components/ui/table";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
 import { PREVIEW_CLOSE_ROUTE_TO, PREVIEW_ROUTE_TO, PREVIEW_SETTINGS_ROUTE_TO, type PreviewRouteParams } from "#/lib/environment-routes";
@@ -19,7 +20,7 @@ export function PullRequestsPage({ params, repository }: { params: PreviewRouteP
   const [filter, setFilter] = useState<"open" | "closed">("open");
   return (
     <DashboardPage width="content" title="Pull requests" actions={
-      <Button variant="outline" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} />}>Preview settings</Button>
+      <Button variant="outline" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId) }} />}>Preview settings</Button>
     }>
       {!result.ok ? <PreviewsRefused message={result.refusal.message} />
         : <Rows view={result.value} params={params} filter={filter} onFilter={setFilter} />}
@@ -41,7 +42,7 @@ function Rows({ view, params, filter, onFilter }: {
           <EmptyDescription>Deploy any pull request to {view.repository} as a copy of an environment, at its own address.</EmptyDescription>
         </EmptyHeader>
         <EmptyContent>
-          <Button render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ edit: true }} />}>Set up previews</Button>
+          <Button render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId), edit: true }} />}>Set up previews</Button>
         </EmptyContent>
       </Empty>
     );
@@ -110,6 +111,7 @@ function Rows({ view, params, filter, onFilter }: {
 function RowAction({ row, view, params }: { row: PreviewRow; view: PreviewsView; params: PreviewRouteParams }) {
   const writes = usePreviewWrites(params.organizationSlug);
   const [deploying, setDeploying] = useState(false);
+  const [refused, setRefused] = useState<string | null>(null);
   const outcome = row.preview;
   if (outcome.state === "live" && outcome.newer === undefined) {
     return outcome.address
@@ -120,12 +122,12 @@ function RowAction({ row, view, params }: { row: PreviewRow; view: PreviewsView;
     return (
       <>
         <Button variant="link" size="sm" render={<Link to={PREVIEW_CLOSE_ROUTE_TO} params={params} search={{ for: row.number }} />}>Close one</Button>
-        <Button variant="link" size="sm" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ edit: true }} />}>Raise the limit</Button>
+        <Button variant="link" size="sm" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId), edit: true }} />}>Raise the limit</Button>
       </>
     );
   }
   if (outcome.state === "not_deployed" && outcome.why?.kind === "no_server") {
-    return <Button variant="link" size="sm" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ edit: true }} />}>Change servers</Button>;
+    return <Button variant="link" size="sm" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId), edit: true }} />}>Change servers</Button>;
   }
   const head = row.head;
   if (!deployable(row, view) || head === null) return null;
@@ -136,18 +138,23 @@ function RowAction({ row, view, params }: { row: PreviewRow; view: PreviewsView;
   }
   const deploy = async () => {
     setDeploying(true);
+    setRefused(null);
     try {
       await writes.deploy({ repository_id: view.repository_id, number: row.number, head });
       toast.success(`Deploying #${row.number}`);
     } catch (error) {
-      toast.error(writeFailure(error));
+      setRefused(writeFailure(error));
     } finally {
       setDeploying(false);
     }
   };
   return (
-    <Button variant="link" size="sm" disabled={deploying} onClick={() => void deploy()}>
-      {label}
-    </Button>
+    <>
+      <Button variant="link" size="sm" disabled={deploying} onClick={() => void deploy()}>
+        {deploying ? <Spinner data-icon="inline-start" /> : null}
+        {label}
+      </Button>
+      {refused ? <span role="alert" className="text-destructive">{refused}</span> : null}
+    </>
   );
 }

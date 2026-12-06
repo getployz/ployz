@@ -348,9 +348,9 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | --- | --- |
 | **New environment**, copying staging | `ployz env new qa --from staging` |
 | **New environment**, **Empty** | `ployz env new qa` |
-| **Default environment** in **Settings → Project** | `ployz env default staging` |
+| **Default environment** in **Settings → General** | `ployz env default staging` |
 | **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
-| **Approvals** in **Settings → Environment** | `ployz env asks production --agent-deploys allow` |
+| **Approvals** in an environment's row in **Settings** | `ployz env asks production --agent-deploys allow` |
 
 A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
 start empty. `ployz env --help` lists the rest.

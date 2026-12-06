@@ -179,7 +179,7 @@ it, says why, and your servers refuse the builds only the rule covers. If the ru
 the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`
 
-The environment's **Settings → Automatic deploys** lists each rule, such as **Pushes to main**.
+In **Settings**, click the environment: **Automatic deploys** lists each rule, such as **Pushes to main**.
 **Approve again** signs its next generation in one prompt, for the services, settings and servers as
 they are now. Use it when pushes to the branch are on hold, after you add a server, or when a push
 is refused. Save or discard any staged changes first. Approving again pins Ployz's own builder.
@@ -240,7 +240,7 @@ prompt, force pushes included, and **Deploy** builds the others with no prompt. 
 build the branch's current head from GitHub under these settings. With Ployz's rule workflow as
 `.github/workflows/ployz-build.yml` on the rule's branch, GitHub Actions builds it instead, with
 Ployz's pinned builder, and each server checks that the image is the one built for the branch's
-current head, under these settings. **Organization → Builds**
+current head, under these settings. **Servers → Builds**
 offers it for each repository a rule builds from: **Add workflow** and **Update workflow** show
 the file and open GitHub to commit it. It builds on every push to a branch.
 Until a rule for the pushed branch is on and approved, that push's run ends without building,

@@ -69,7 +69,7 @@ ployz server set q1 --label-add region=default
    ployz deploy
    ```
 
-In Ployz Cloud, open the environment's **Settings → Environment** and pick a region under
+In Ployz Cloud, open **Settings**, click the environment and pick a region under
 **Region → Runs in**. The list holds each of your regions with its servers, as in
 `Falkenstein · web-1, web-2`. A region no server is in reads `Sydney · no Servers`, and you can't
 pick it.

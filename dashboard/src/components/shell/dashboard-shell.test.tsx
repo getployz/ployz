@@ -101,13 +101,15 @@ async function show({ orgStore = "ready", scope = "environment", billingEnabled 
   const environment = createRoute({ getParentRoute: () => project, path: "$environmentSlug" });
   const logs = createRoute({ getParentRoute: () => environment, path: "logs", staticData: { section: "logs" }, component: () => <div>Log entries</div> });
   const settings = createRoute({ getParentRoute: () => environment, path: "settings", staticData: { section: "settings" }, component: () => <div>Environment preferences</div> });
+  const deployments = createRoute({ getParentRoute: () => environment, path: "deployments", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
+  const versions = createRoute({ getParentRoute: () => environment, path: "deployments/versions", staticData: { section: "deployments" }, component: () => <div>Deployment runs</div> });
   const canvasLayout = createRoute({ getParentRoute: () => environment, id: "_canvas", component: Outlet });
   const canvas = createRoute({ getParentRoute: () => canvasLayout, path: "/", component: () => <div>Canvas nodes</div> });
   const orgLayout = createRoute({ getParentRoute: () => organization, id: "_org" });
   const account = createRoute({ getParentRoute: () => orgLayout, path: "~/account", staticData: { section: "account" }, component: () => <div>Account sections</div> });
   const router = createRouter({
     context: { queryClient: client, dbClient: getDbClient(client) },
-    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, settings, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account])])])])]),
+    routeTree: root.addChildren([protectedRoute.addChildren([cloud.addChildren([organization.addChildren([projectLayout.addChildren([project.addChildren([environment.addChildren([logs, settings, deployments, versions, canvasLayout.addChildren([canvas])])])]), orgLayout.addChildren([account])])])])]),
     history: createMemoryHistory({ initialEntries: [path] }),
     scrollRestoration: true, scrollToTopSelectors: [scrollSelector],
   });
@@ -206,19 +208,26 @@ it("keeps four tabs on phones, with the rest and the organization under More, wh
   expect(within(tabs).getByRole("link", { name: "Logs" }).getAttribute("aria-current")).toBeNull();
 });
 
-it("lists Settings' sections under it in the rail, and on phones under the top bar", async () => {
-  const { rail, router } = await show({ path: "/cloud/acme/store/production/settings" });
-  await screen.findByText("Environment preferences");
-  expect(within(rail).queryByRole("link", { name: "Settings" })).toBeNull();
-  const strip = screen.getByRole("navigation", { name: "Settings sections" });
+it("lists Deployments' sections under it in the rail, and on phones under the top bar", async () => {
+  const { rail, router } = await show({ path: "/cloud/acme/store/production/deployments" });
+  await screen.findByText("Deployment runs");
+  expect(within(rail).queryByRole("link", { name: "Deployments" })).toBeNull();
+  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
   for (const nav of [rail, strip]) {
-    expect(within(nav).getByRole("link", { name: "Environment" }).getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByRole("link", { name: "Project" }).getAttribute("aria-current")).toBeNull();
+    expect(within(nav).getByRole("link", { name: "Runs" }).getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByRole("link", { name: "Versions" }).getAttribute("aria-current")).toBeNull();
   }
-  fireEvent.click(within(rail).getByRole("link", { name: "Project" }));
-  await waitFor(() => expect(router.state.location.search).toEqual({ scope: "project" }));
-  await waitFor(() => expect(within(strip).getByRole("link", { name: "Project" }).getAttribute("aria-current")).toBe("page"));
-  expect(within(rail).getByRole("link", { name: "Environment" }).getAttribute("aria-current")).toBeNull();
+  fireEvent.click(within(rail).getByRole("link", { name: "Versions" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/store/production/deployments/versions"));
+  await waitFor(() => expect(within(strip).getByRole("link", { name: "Versions" }).getAttribute("aria-current")).toBe("page"));
+  expect(within(rail).getByRole("link", { name: "Runs" }).getAttribute("aria-current")).toBeNull();
+});
+
+it("gives Settings no sections", async () => {
+  const { rail } = await show({ path: "/cloud/acme/store/production/settings" });
+  await screen.findByText("Environment preferences");
+  expect(within(rail).getByRole("link", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
+  expect(screen.queryByRole("navigation", { name: "Settings sections" })).toBeNull();
 });
 
 /** A phone strip 100px wide holding 300px of sections, the last one starting at 250px. */
@@ -227,7 +236,7 @@ function stubPhoneStrip() {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return scroller(this) ? 100 : 0; });
   vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return scroller(this) ? 300 : 0; });
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-    const offset = scroller(this) ? 0 : this.textContent === "Project" ? 250 - (this.parentElement?.scrollLeft ?? 0) : 0 - (this.parentElement?.scrollLeft ?? 0);
+    const offset = scroller(this) ? 0 : this.textContent === "Versions" ? 250 - (this.parentElement?.scrollLeft ?? 0) : 0 - (this.parentElement?.scrollLeft ?? 0);
     const width = scroller(this) ? 100 : 50;
     return { left: offset, right: offset + width, width, top: 0, bottom: 0, height: 0, x: offset, y: 0, toJSON() {} };
   });
@@ -235,18 +244,18 @@ function stubPhoneStrip() {
 
 it("signals on a phone that the sections run past the strip's end", async () => {
   stubPhoneStrip();
-  await show({ path: "/cloud/acme/store/production/settings" });
-  await screen.findByText("Environment preferences");
-  const scroller = screen.getByRole("navigation", { name: "Settings sections" }).firstElementChild;
+  await show({ path: "/cloud/acme/store/production/deployments" });
+  await screen.findByText("Deployment runs");
+  const scroller = screen.getByRole("navigation", { name: "Deployments sections" }).firstElementChild;
   expect(scroller?.getAttribute("data-overflow")).toBe("end");
 });
 
 it("scrolls a phone's current section into view and signals the sections before it", async () => {
   stubPhoneStrip();
-  await show({ path: "/cloud/acme/store/production/settings?scope=project" });
-  await screen.findByText("Environment preferences");
-  const strip = screen.getByRole("navigation", { name: "Settings sections" });
-  const current = within(strip).getByRole("link", { name: "Project" });
+  await show({ path: "/cloud/acme/store/production/deployments/versions" });
+  await screen.findByText("Deployment runs");
+  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
+  const current = within(strip).getByRole("link", { name: "Versions" });
   expect(current.getAttribute("aria-current")).toBe("page");
   const { left, right } = current.getBoundingClientRect();
   expect(left).toBeGreaterThanOrEqual(0);
@@ -262,15 +271,15 @@ it("reveals a phone's current section again after the strip resizes", async () =
     observe() {}
     disconnect() {}
   });
-  await show({ path: "/cloud/acme/store/production/settings?scope=project" });
-  await screen.findByText("Environment preferences");
-  const strip = screen.getByRole("navigation", { name: "Settings sections" });
+  await show({ path: "/cloud/acme/store/production/deployments/versions" });
+  await screen.findByText("Deployment runs");
+  const strip = screen.getByRole("navigation", { name: "Deployments sections" });
   const scroller = strip.firstElementChild as HTMLElement;
   // The browser clamps the scroll position to zero while the sections fit, as when a phone rotates to landscape and back.
   scroller.scrollLeft = 0;
-  expect(within(strip).getByRole("link", { name: "Project" }).getBoundingClientRect().right).toBeGreaterThan(100);
+  expect(within(strip).getByRole("link", { name: "Versions" }).getBoundingClientRect().right).toBeGreaterThan(100);
   await act(async () => { for (const callback of resized) callback(); });
-  const { left, right } = within(strip).getByRole("link", { name: "Project" }).getBoundingClientRect();
+  const { left, right } = within(strip).getByRole("link", { name: "Versions" }).getBoundingClientRect();
   expect(left).toBeGreaterThanOrEqual(0);
   expect(right).toBeLessThanOrEqual(100);
 });
@@ -292,10 +301,10 @@ it("leaves the avatar row unmarked away from Account", async () => {
   expect(within(rail).getByRole("button", { name: "Open account menu" }).getAttribute("aria-current")).toBeNull();
 });
 
-it("holds only Account, organization switching, Theme, Home and Log out in the account menu, and applies a theme choice", async () => {
+it("holds only Account, Security, organization switching, Theme, Home and Log out in the account menu, and applies a theme choice", async () => {
   const { rail } = await show();
   const menu = await openAccountMenu(rail);
-  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Account", "Switch organization", "Home", "Log out"]);
+  expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Account", "Security", "Switch organization", "Home", "Log out"]);
   expect(within(menu).getByRole("menuitem", { name: "Account" }).getAttribute("href")).toBe("/cloud/acme/~/account");
   expect(within(menu).getByRole("menuitem", { name: "Home" }).getAttribute("href")).toBe("/home");
   expect(within(menu).getAllByRole("menuitemradio").map((item) => item.textContent)).toEqual(["System", "Light", "Dark"]);

@@ -4,7 +4,6 @@ import type { PreviewRuleView, PreviewSettings, PreviewsView, Signed } from "@pl
 import { KeyRoundIcon, ServerIcon, UsersIcon } from "lucide-react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
-import { DashboardPage } from "#/components/dashboard-page";
 import { RelativeTime } from "#/components/relative-time";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -16,12 +15,16 @@ import { Item, ItemContent, ItemDescription, ItemTitle } from "#/components/ui/i
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
-import { PREVIEWS_ROUTE_TO, type PreviewRouteParams } from "#/lib/environment-routes";
+import { PREVIEW_SETTINGS_ROUTE_TO, PREVIEWS_ROUTE_TO, type PreviewRouteParams } from "#/lib/environment-routes";
 import { listNames, plural } from "#/lib/plural";
+import { prPlansQuery } from "#/modules/config-store/store-pull-requests";
 import { environmentsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { invalidatePreviews, usePreviewRule, usePreviewRuleDraft, usePreviews } from "#/modules/previews/previews.queries";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { problemOf } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { PreviewSignRefused, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
 import { writeFailure } from "#/modules/previews/preview-writes";
 import { PreviewsRefused, useServerName } from "./preview-parts";
@@ -37,20 +40,43 @@ const LIMITS = [2, 3, 5, 8, 12];
  * at once. Turning them on, or an edit that changes what a preview copies or where it runs, is signed with a passkey;
  * an edit shows what changes first. Turning them off signs the rule's ending generation and closes live previews.
  */
-export function PreviewSettingsPage({ params, repository, repositoryId, edit }: {
+export function RepositoryPreviewSettings({ params, repository, repositoryId, edit }: {
   params: PreviewRouteParams;
   repository: string;
   repositoryId: number;
   edit: boolean;
 }) {
   const result = usePreviews(params.organizationSlug, { project: params.projectSlug, repository, number: null });
+  return !result.ok ? <PreviewsRefused message={result.refusal.message} />
+    : <Settings key={result.value.settings?.generation ?? 0} view={result.value} params={params} repositoryId={repositoryId} edit={edit} />;
+}
+
+/** The repository picker and the way to its pull requests, for the top of Preview settings. */
+export function PreviewSettingsActions({ params, repository }: { params: PreviewRouteParams; repository: string }) {
   return (
-    <DashboardPage width="content" title="Preview settings" actions={
-      <Button variant="outline" render={<Link to={PREVIEWS_ROUTE_TO} params={params} />}>Pull requests</Button>
-    }>
-      {!result.ok ? <PreviewsRefused message={result.refusal.message} />
-        : <Settings key={result.value.settings?.generation ?? 0} view={result.value} params={params} repositoryId={repositoryId} edit={edit} />}
-    </DashboardPage>
+    <div className="flex flex-wrap gap-2">
+      <RepositoryPicker params={params} repository={repository} />
+      <Button variant="outline" nativeButton={false} render={<Link to={PREVIEWS_ROUTE_TO} params={params} />}>Pull requests</Button>
+    </div>
+  );
+}
+
+function RepositoryPicker({ params, repository }: { params: PreviewRouteParams; repository: string }) {
+  const navigate = useNavigate();
+  const plans = useStoreView(params.organizationSlug, prPlansQuery(params.projectSlug));
+  if (!plans.ok || plans.value.plans.length < 2) return null;
+  return (
+    <Select value={params.repositoryId}
+      onValueChange={(next) => { if (next) void navigate({ to: PREVIEW_SETTINGS_ROUTE_TO, params, search: { previews: Number(next) } }); }}>
+      <SelectTrigger aria-label="Repository"><SelectValue>{repository}</SelectValue></SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {plans.value.plans.map((plan) => (
+            <SelectItem key={plan.repository_id} value={String(plan.repository_id)} label={plan.repository}>{plan.repository}</SelectItem>
+          ))}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }
 
@@ -74,12 +100,12 @@ function Settings({ view, params, repositoryId, edit }: { view: PreviewsView; pa
   const servers = shown?.servers ?? ruleView?.servers.filter((server) => server.holds).map((server) => server.machine_id) ?? [];
   const stopEditing = () => {
     setDraft(null);
-    if (edit) void navigate({ to: ".", search: {}, replace: true });
+    if (edit) void navigate({ to: PREVIEW_SETTINGS_ROUTE_TO, params, search: { previews: repositoryId }, replace: true });
   };
 
   if (settings === null && draft === null) {
     return (
-      <SettingsSection id="previews" title="Previews are off">
+      <SettingsSection id="previews" title={`Previews are off for ${view.repository}`}>
         <SettingsEmpty title="Deploy pull requests as previews" actions={<Button onClick={() => setDraft(opening())}>Set up previews</Button>}>
           Each one is a copy of an environment, at its own address.
         </SettingsEmpty>
@@ -246,6 +272,8 @@ function SaveButton({ view, params, draft, servers, ruleView, resigns, settings,
 }) {
   const writer = useStoreWriter(params.organizationSlug);
   const { queryClient } = useCollectionScope();
+  const [saving, setSaving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
   const unchanged = settings !== null && !resigns && draft.limit === settings.limit;
   const ready = draft.startFrom !== null && servers.length > 0 && ruleView !== null;
   if (resigns) {
@@ -255,15 +283,32 @@ function SaveButton({ view, params, draft, servers, ruleView, resigns, settings,
       </Button>
     );
   }
-  return (
-    <Button disabled={unchanged} onClick={() => {
-      void writer.commit({
+  const save = async () => {
+    setSaving(true);
+    setFailed(null);
+    try {
+      const write = writer.commit({
         command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_cap: draft.limit,
-      }).then(() => { void invalidatePreviews(queryClient, params.organizationSlug); toast.success("Saved"); }, () => undefined);
+      });
+      showRefusalInline(write);
+      await write;
+      void invalidatePreviews(queryClient, params.organizationSlug);
+      toast.success("Saved");
       onSaved();
-    }}>
-      Save
-    </Button>
+    } catch (error) {
+      setFailed(writeFailure(error));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <>
+      {failed !== null ? <p role="alert" className="order-first mr-auto text-sm text-destructive">{failed}</p> : null}
+      <Button disabled={unchanged || saving} onClick={() => void save()}>
+        {saving ? <Spinner data-icon="inline-start" /> : null}
+        Save
+      </Button>
+    </>
   );
 }
 
@@ -287,7 +332,7 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
   const writer = useStoreWriter(params.organizationSlug);
   const { queryClient } = useCollectionScope();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Problem | null>(null);
   const name = useServerName(params.organizationSlug);
   const names = servers.map(name);
   const built = ruleView.sources.map((source) => source.service);
@@ -296,7 +341,7 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
     organizationSlug: params.organizationSlug, queryClient, view: ruleView, repositoryId, servers,
     query: { project: params.projectSlug, repository: view.repository, start_from: startFrom },
   });
-  const refused = draft.error === null ? null : draft.error instanceof PreviewSignRefused ? draft.error.message : writeFailure(draft.error);
+  const refused = draft.error === null ? null : problemOf(draft.error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure));
   const shownFailure = failed ?? refused;
 
   const sign = async () => {
@@ -309,7 +354,7 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
       toast.success(turningOn ? "Previews are on" : "Saved", { description: turningOn ? "Each pull request now has a Deploy as a preview link." : "Live previews pick it up at their next deploy." });
       onSigned();
     } catch (error) {
-      setFailed(error instanceof PreviewSignRefused ? error.message : writeFailure(error));
+      setFailed(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
     } finally {
       setBusy(false);
     }
@@ -344,7 +389,7 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
           <Term label="Databases">Start empty</Term>
           <Term label="Not covered">Anyone else's pull request</Term>
         </div>
-        {shownFailure !== null ? <p role="alert" className="text-sm text-destructive">{shownFailure}</p> : null}
+        {shownFailure !== null ? <ProblemAlert problem={shownFailure} organizationSlug={params.organizationSlug} from="preview" /> : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy || draft.data === undefined} onClick={() => void sign()}>
@@ -364,7 +409,7 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
   const writer = useStoreWriter(params.organizationSlug);
   const { queryClient } = useCollectionScope();
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Problem | null>(null);
   const off = async () => {
     if (busy || ruleView === null) return;
     setBusy(true);
@@ -380,7 +425,7 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
       toast.success("Previews are off", view.live > 0 ? { description: `${plural(view.live, "preview")} closing.` } : undefined);
       onClose();
     } catch (error) {
-      setFailed(error instanceof PreviewSignRefused ? error.message : writeFailure(error));
+      setFailed(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
     } finally {
       setBusy(false);
     }
@@ -397,7 +442,7 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
           <Term label="Pull requests">Stay open, and their Deploy as a preview link goes away</Term>
         </div>
         {ruleView === null ? <p className="text-sm text-muted-foreground">Reading your servers…</p> : null}
-        {failed !== null ? <p role="alert" className="text-sm text-destructive">{failed}</p> : null}
+        {failed !== null ? <ProblemAlert problem={failed} organizationSlug={params.organizationSlug} from="preview" /> : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button variant="destructive" disabled={busy || ruleView === null} onClick={() => void off()}>

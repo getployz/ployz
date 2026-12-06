@@ -206,7 +206,7 @@ export function CloseOneList({ view, params, project, organizationSlug }: {
 /** Raise the limit: Preview settings, open for editing. */
 export function RaiseLimit({ params }: { params: PreviewRouteParams }) {
   return (
-    <Button variant="outline" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ edit: true }} />}>
+    <Button variant="outline" render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId), edit: true }} />}>
       Raise the limit
     </Button>
   );
