@@ -172,6 +172,12 @@ struct SetUp {
 
 fn set_up_cloudflare(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
+    if super::route::names_cluster(leaf) {
+        return Err(Error::usage(
+            "Ployz Cloud sets Cloudflare Tunnel up, so --cloudflare-token-stdin takes no \
+             --connect or --context. No changes made.",
+        ));
+    }
     let token = read_api_token(std::io::stdin())?;
     let runtime = super::runtime()?;
     let credential = super::route::signed_in(&runtime, leaf)?.ok_or_else(|| {

@@ -53,10 +53,12 @@ export const clusterShow = defineCommand({
     ], { concurrency: "unbounded" });
     const { setup, change, foundedClosed, hasFirstServer } = ingress;
     const doors = new Map(observed?.servers.map((server) => [server.id, server.doors]));
-    const publicInUse = !foundedClosed || (observed !== null && holdingCount(observed.servers, "public") > 0);
+    const seen = observed !== null && observed.servers.length > 0 ? observed.servers : null;
+    const held = seen === null ? (foundedClosed ? "closed" : "public")
+      : holdingCount(seen, "public") > 0 ? "public" : holdingCount(seen, "tunnel") > 0 ? "cloudflare" : "closed";
     const output: typeof Shown.Type = {
       name: clusterNameView(row, caller.organization.slug, hasFirstServer).name,
-      web_traffic: setup?.state === "active" ? "cloudflare" : publicInUse ? "public" : "closed",
+      web_traffic: setup?.state === "active" ? "cloudflare" : held,
       cloudflare: setup === null ? null : { state: setup.state, zone: setup.zone, tunnel: setup.tunnelName },
       switch: change === null ? null : {
         to: change.want === "tunnel" ? "cloudflare" : "public",
