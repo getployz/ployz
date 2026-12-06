@@ -941,6 +941,7 @@ impl<'a> WithApproved<'a> {
                 | ployz_core::DeployWarning::SnapshotMissed { .. }
                 | ployz_core::DeployWarning::Moved { .. }
                 | ployz_core::DeployWarning::WentBack { .. }
+                | ployz_core::DeployWarning::OldCopy { .. }
                 | ployz_core::DeployWarning::Unrecognized => None,
             })
             .collect();

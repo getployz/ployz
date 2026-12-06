@@ -1086,6 +1086,13 @@ pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
     Run::Result(volume::add),
 )
 .docs("services/volumes.md");
+pub(crate) const VOLUME_FAILOVER: Verb = Verb::cloud(
+    "volume failover",
+    Always,
+    volume::failover::failover_command,
+    Run::Result(volume::failover::failover),
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     "volume inspect",
     Never,
@@ -1168,6 +1175,13 @@ pub(crate) const VOLUME_RESTORE: Verb = Verb::cloud(
 )
 .keeps_running(KeepsRunning::With("--wait"))
 .docs("services/restore-a-volume.md");
+pub(crate) const VOLUME_RETIRE: Verb = Verb::cloud(
+    "volume retire",
+    Always,
+    volume::failover::retire_command,
+    Run::Result(volume::failover::retire),
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     "volume rm",
     Never,
@@ -1239,6 +1253,13 @@ pub(crate) const VOLUME_SET: Verb = Verb::cloud(
     Run::Result(volume::set),
 )
 .keeps_running(KeepsRunning::With("--wait"))
+.docs("services/volumes.md");
+pub(crate) const VOLUME_START_ANYWAY: Verb = Verb::cloud(
+    "volume start-anyway",
+    Always,
+    volume::failover::start_anyway_command,
+    Run::Result(volume::failover::start_anyway),
+)
 .docs("services/volumes.md");
 pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
     "volume sync",
@@ -1390,6 +1411,7 @@ pub(crate) const VERBS: &[Verb] = &[
     UNSET,
     UP,
     VOLUME_ADD,
+    VOLUME_FAILOVER,
     VOLUME_INSPECT,
     VOLUME_LEFTOVERS,
     VOLUME_LEFTOVERS_RM,
@@ -1401,12 +1423,14 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_RELEASE,
     VOLUME_RENAME,
     VOLUME_RESTORE,
+    VOLUME_RETIRE,
     VOLUME_RM,
     VOLUME_ROLLBACK,
     VOLUME_RUNS,
     VOLUME_SET,
     VOLUME_SNAPSHOT,
     VOLUME_SNAPSHOTS,
+    VOLUME_START_ANYWAY,
     VOLUME_SYNC,
     VOLUME_TRASH_EMPTY,
     VOLUME_TRASH_LS,

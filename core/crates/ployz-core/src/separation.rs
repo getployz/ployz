@@ -53,10 +53,11 @@ pub const SOURCE_BUILD_KEY: &[u8] = b"ployz-source-build-key-v1";
 /// What the MAC input of a Server's answer for a source it built starts with.
 pub const SOURCE_BUILD: &[u8] = b"ployz-source-build/v1\n";
 
-/// HKDF label of the key a Baton receipt is a MAC under.
-pub const BATON_RECEIPT_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
+/// HKDF label of the key Baton receipts and stamps are MACs under.
+pub const BATON_MAC_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
 /// What a Baton receipt's MAC input starts with.
 pub const BATON_RECEIPT: &[u8] = b"ployz-baton-receipt/v1\n";
+pub const BATON_STAMP: &[u8] = b"ployz-baton-stamp/v1\n";
 
 /// Digest prefix of the code that names a joining Machine.
 pub const JOIN_CODE: &[u8] = b"ployz-join-v1\n";
@@ -103,7 +104,7 @@ pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 28] = [
+    const ALL: [(&str, &[u8]); 29] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
@@ -130,8 +131,9 @@ mod tests {
         ("AUTHORITY_SIGNING", AUTHORITY_SIGNING),
         ("PREVIEW_HOME", PREVIEW_HOME),
         ("PREVIEW_BIRTH", PREVIEW_BIRTH),
-        ("BATON_RECEIPT_KEY", BATON_RECEIPT_KEY),
+        ("BATON_MAC_KEY", BATON_MAC_KEY),
         ("BATON_RECEIPT", BATON_RECEIPT),
+        ("BATON_STAMP", BATON_STAMP),
     ];
 
     #[test]

@@ -518,8 +518,14 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                 confirmation.skipped.number.next(),
                 Some(confirmation.branch.clone()),
                 confirmation.volumes.clone(),
-                vec![confirmation.skipped.clone()],
-                (take.service.clone(), false),
+                confirmation
+                    .before
+                    .iter()
+                    .chain([&confirmation.skipped])
+                    .chain(&confirmation.handing_to)
+                    .cloned()
+                    .collect(),
+                (take.service.clone(), take.service.is_some()),
             );
             if record.is_some_and(|record| record.branch() == Some(&confirmation.branch))
                 && record.and_then(Record::held) != Some(&wanted)

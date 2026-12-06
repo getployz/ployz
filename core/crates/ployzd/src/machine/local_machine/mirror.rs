@@ -7,7 +7,8 @@ use ployz_core::{
         mirror_stop,
     },
     baton::{
-        MirrorAsk, MirrorCopying, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage,
+        KeptBaton, MirrorAsk, MirrorBaton, MirrorCopying, MirrorVolumeRequest, Record,
+        StampedBaton, To, VolumeMirror, VolumeMirrors, VolumeUsage,
     },
     error_chain::inline,
 };
@@ -15,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine, Scope, baton::refused};
 use crate::{
+    docker::baton_gate::naming,
     volume_copy::{
         MIRROR_HOLD_PREFIX as HOLD_PREFIX, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE,
         MIRROR_POINT_ROUTE, MIRROR_START_ROUTE, MIRROR_STOP_ROUTE, MirrorHold, MirrorHoldRequest,
@@ -23,8 +25,6 @@ use crate::{
     },
     volume_send::protocol::{MirrorAsk as Ask, mirror_url},
 };
-
-const PULL_EVERY: Duration = Duration::from_secs(15 * 60);
 
 const ASK_TIMEOUT: Duration = Duration::from_secs(6);
 
@@ -47,6 +47,18 @@ fn parse_tag(tag: &str) -> Option<(SlotId, MachineId)> {
         SlotId::try_from(slot.to_owned()).ok()?,
         MachineId::parse(to).ok()?,
     ))
+}
+
+fn of_an_older_line(line: Option<&KeptBaton>, to: MachineId, stamp: Option<&MirrorBaton>) -> bool {
+    let (Some(line), Some(stamp)) = (line, stamp) else {
+        return false;
+    };
+    stamp.birth == line.birth
+        && line.record.held().is_some_and(|held| {
+            held.skipped
+                .iter()
+                .any(|past| past.machine == to && stamp.number <= past.number)
+        })
 }
 
 enum Answer {
@@ -143,11 +155,12 @@ impl LocalMachine {
                 Ok(VolumeMirrors::Mirrors {
                     mirrors: vec![mirror],
                     usage: None,
+                    left: Vec::new(),
                 })
             }
             MirrorAsk::Forget { to, slot } => {
                 let _one = MIRRORING.lock().await;
-                match self.ask_mirror(&to, &name, slot, None).await {
+                match self.ask_mirror(&to, &name, slot, None, None).await {
                     Answer::Seen(MirrorSeen::Gone) => {
                         self.hold_mirror(&name, slot, &to, Vec::new()).await?;
                     }
@@ -162,20 +175,37 @@ impl LocalMachine {
                         )));
                     }
                 }
+                let (mirrors, left) = self.mirrors(&name).await?;
                 Ok(VolumeMirrors::Mirrors {
-                    mirrors: self.mirrors(&name).await?,
+                    mirrors,
                     usage: None,
+                    left,
                 })
             }
             MirrorAsk::List => {
-                let mirrors = self.mirrors(&name).await?;
+                let (mirrors, left) = self.mirrors(&name).await?;
                 let running = match self.docker() {
-                    Ok(containers) => containers
-                        .lifecycle()
-                        .active_on(std::slice::from_ref(&name), None)
-                        .await?
-                        .first()
-                        .map(|(_, running)| running.to_string()),
+                    Ok(containers) => {
+                        let lifecycle = containers.lifecycle();
+                        let active = lifecycle
+                            .active_on(std::slice::from_ref(&name), None)
+                            .await?
+                            .into_iter()
+                            .next();
+                        match active {
+                            Some((id, container)) => Some(
+                                lifecycle
+                                    .governed(&id)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .map_or(container, |governed| {
+                                        governed.service.name.to_string()
+                                    }),
+                            ),
+                            None => None,
+                        }
+                    }
                     Err(_) => None,
                 };
                 let usage: Option<VolumeUsage> = self
@@ -186,6 +216,7 @@ impl LocalMachine {
                 Ok(VolumeMirrors::Mirrors {
                     mirrors,
                     usage: usage.map(|usage| VolumeUsage { running, ..usage }),
+                    left,
                 })
             }
         }
@@ -194,7 +225,7 @@ impl LocalMachine {
     /// Every 15 minutes until `shutdown`, a pull for each Mirror this Server holds points
     /// for, starting at once so a pull a restart cut short goes on.
     pub(crate) async fn mirror_pulls(self, shutdown: CancellationToken) {
-        let mut ticks = tokio::time::interval(PULL_EVERY);
+        let mut ticks = tokio::time::interval(ployz_core::baton::MIRROR_PULL_EVERY);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -239,7 +270,7 @@ impl LocalMachine {
         to: &MachineId,
         slot: SlotId,
     ) -> Result<Pulled, Error> {
-        let landed = match self.ask_mirror(to, name, slot, None).await {
+        let landed = match self.ask_mirror(to, name, slot, None, None).await {
             Answer::Silent(why) => return Ok(Pulled::Mirror(silent(to, slot, why))),
             Answer::Seen(MirrorSeen::Gone) => {
                 self.hold_mirror(name, slot, to, Vec::new()).await?;
@@ -276,13 +307,14 @@ impl LocalMachine {
                     .await?
             }
         };
+        let stamp = self.baton_stamp(name, slot, upto.guid).await;
         let seen = if landed
             .as_ref()
             .is_some_and(|landed| landed.guid == upto.guid)
         {
-            self.ask_mirror(to, name, slot, None).await
+            self.ask_mirror(to, name, slot, None, stamp).await
         } else {
-            self.ask_mirror(to, name, slot, Some(upto.name.clone()))
+            self.ask_mirror(to, name, slot, Some(upto.name.clone()), stamp)
                 .await
         };
         let (newest, pulling, failure, size_bytes) = match seen {
@@ -296,6 +328,7 @@ impl LocalMachine {
                 pulling,
                 failure,
                 size_bytes,
+                ..
             }) => (newest, pulling, failure, size_bytes),
         };
         let mut keep = vec![upto.name.clone()];
@@ -321,18 +354,37 @@ impl LocalMachine {
         }))
     }
 
-    async fn mirrors(&self, name: &DockerVolumeName) -> Result<Vec<VolumeMirror>, Error> {
-        let asks = self
+    async fn mirrors(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Result<(Vec<VolumeMirror>, Vec<(MachineId, SlotId)>), Error> {
+        let holds: Vec<(SlotId, MachineId)> = self
             .mirror_holds(Some(name))
             .await?
             .into_iter()
             .filter_map(|hold| parse_tag(&hold.tag))
-            .map(|(slot, to)| self.mirror_seen(name, slot, to));
-        Ok(futures_util::future::join_all(asks)
-            .await
+            .collect();
+        let line = self.line_of(name).await;
+        let key = self.held_sealing_key(self.record().phase());
+        let asks = holds
             .into_iter()
-            .flatten()
-            .collect())
+            .map(|(slot, to)| self.mirror_seen(name, slot, to, line.as_ref(), key.as_ref()));
+        let mut mirrors = Vec::new();
+        let mut left = Vec::new();
+        for seen in futures_util::future::join_all(asks).await {
+            match seen {
+                Some(Ok(mirror)) => mirrors.push(mirror),
+                Some(Err(older)) => left.push(older),
+                None => {}
+            }
+        }
+        Ok((mirrors, left))
+    }
+
+    async fn line_of(&self, name: &DockerVolumeName) -> Option<KeptBaton> {
+        let origin = self.root_origin(name).await?;
+        let batons = self.docker().ok()?.lifecycle().batons().await.ok()?;
+        naming(&batons, &[origin]).cloned()
     }
 
     async fn mirror_seen(
@@ -340,29 +392,17 @@ impl LocalMachine {
         name: &DockerVolumeName,
         slot: SlotId,
         to: MachineId,
-    ) -> Option<VolumeMirror> {
-        Some(match self.ask_mirror(&to, name, slot, None).await {
-            Answer::Silent(why) => silent(&to, slot, why),
-            Answer::Seen(MirrorSeen::Gone) => return None,
-            Answer::Seen(MirrorSeen::Here {
-                newest,
-                pulling,
-                failure,
-                size_bytes,
-            }) => VolumeMirror {
-                to,
-                slot,
-                newest,
-                copying: match pulling {
-                    Some(_) => self.copying(name, &to).await,
-                    None => None,
-                },
-                pulling,
-                failure,
-                silent: None,
-                size_bytes,
-            },
-        })
+        line: Option<&KeptBaton>,
+        key: Option<&crate::sealing_key::SealingKey>,
+    ) -> Option<Result<VolumeMirror, (MachineId, SlotId)>> {
+        let answer = self.ask_mirror(&to, name, slot, None, None).await;
+        let mut seen = listed(answer, to, slot, line, key)?;
+        if let Ok(mirror) = &mut seen
+            && mirror.pulling.is_some()
+        {
+            mirror.copying = self.copying(name, &to).await;
+        }
+        Some(seen)
     }
 
     async fn copying(&self, name: &DockerVolumeName, to: &MachineId) -> Option<MirrorCopying> {
@@ -414,6 +454,7 @@ impl LocalMachine {
         name: &DockerVolumeName,
         slot: SlotId,
         upto: Option<ployz_core::SnapshotName>,
+        stamp: Option<StampedBaton>,
     ) -> Answer {
         let address = match self.machine_address(to).await {
             Ok(address) => address,
@@ -429,6 +470,7 @@ impl LocalMachine {
                     name: name.clone(),
                     slot,
                     upto,
+                    stamp,
                 })
                 .send()
                 .await?
@@ -443,6 +485,42 @@ impl LocalMachine {
         }
     }
 
+    async fn baton_stamp(
+        &self,
+        name: &DockerVolumeName,
+        slot: SlotId,
+        point: ployz_core::SnapshotGuid,
+    ) -> Option<StampedBaton> {
+        let record = self.record();
+        let key = self.held_sealing_key(record.phase())?;
+        let origin = self.root_origin(name).await?;
+        let batons = self.docker().ok()?.lifecycle().batons().await.ok()?;
+        let KeptBaton {
+            birth,
+            record: kept,
+        } = naming(&batons, &[origin])?;
+        let (number, skipped, passed) = match kept {
+            Record::Held(held) => (held.number, held.skipped.clone(), None),
+            Record::Passing(passing) => (passing.held.number, passing.held.skipped.clone(), None),
+            Record::Passed(passed) => (
+                passed.number,
+                passed.skipped.clone(),
+                Some(passed.successor.map_or(To::Nobody, To::Machine)),
+            ),
+        };
+        key.stamp(MirrorBaton {
+            home: record.id(),
+            volume: name.clone(),
+            slot,
+            birth: birth.clone(),
+            number,
+            skipped,
+            passed,
+            point,
+            origin,
+        })
+    }
+
     pub(super) async fn machine_address(&self, id: &MachineId) -> Result<ManagementAddress, Error> {
         self.replicated()?
             .machines()
@@ -452,6 +530,44 @@ impl LocalMachine {
             .find(|machine| machine.id == *id)
             .map(|machine| machine.management_address())
             .ok_or_else(|| refused(format!("no Server {id} is in this Cluster")))
+    }
+}
+
+fn listed(
+    answer: Answer,
+    to: MachineId,
+    slot: SlotId,
+    line: Option<&KeptBaton>,
+    key: Option<&crate::sealing_key::SealingKey>,
+) -> Option<Result<VolumeMirror, (MachineId, SlotId)>> {
+    match answer {
+        Answer::Silent(why) => Some(Ok(silent(&to, slot, why))),
+        Answer::Seen(MirrorSeen::Gone) => None,
+        Answer::Seen(MirrorSeen::Here {
+            newest,
+            pulling,
+            failure,
+            size_bytes,
+            stamp,
+        }) => {
+            let stamp = stamp
+                .as_deref()
+                .filter(|stamp| key.is_some_and(|key| key.made_stamp(stamp)))
+                .map(|stamp| &stamp.baton);
+            if of_an_older_line(line, to, stamp) {
+                return Some(Err((to, slot)));
+            }
+            Some(Ok(VolumeMirror {
+                to,
+                slot,
+                newest,
+                copying: None,
+                pulling,
+                failure,
+                silent: None,
+                size_bytes,
+            }))
+        }
     }
 }
 
@@ -478,5 +594,121 @@ mod tests {
         let slot = SlotId::new(42);
         assert_eq!(parse_tag(&tag(slot, &to)), Some((slot, to)));
         assert_eq!(parse_tag("ployz-backup:42:x"), None);
+    }
+
+    fn birth(nonce: u8) -> ployz_core::baton::ServiceBirth {
+        ployz_core::baton::ServiceBirth {
+            namespace: ployz_core::Namespace::parse("app").unwrap(),
+            made_at: Timestamp::from_millis(1).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([nonce; 16]),
+        }
+    }
+
+    fn stamped(nonce: u8, number: u64) -> MirrorBaton {
+        MirrorBaton {
+            home: MachineId::parse("b".repeat(32)).unwrap(),
+            volume: DockerVolumeName::parse("app_vol-data").unwrap(),
+            slot: SlotId::new(1),
+            birth: birth(nonce),
+            number: ployz_core::baton::Number(number),
+            skipped: Vec::new(),
+            passed: None,
+            point: ployz_core::SnapshotGuid::new(1),
+            origin: ployz_core::VolumeOrigin::parse(&"c".repeat(64)).unwrap(),
+        }
+    }
+
+    #[test]
+    fn only_a_slot_holding_data_from_before_a_start_past_its_server_is_left_out() {
+        let skipped = MachineId::parse("b".repeat(32)).unwrap();
+        let keeper = MachineId::parse("c".repeat(32)).unwrap();
+        let line = KeptBaton {
+            birth: birth(4),
+            record: Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+                number: ployz_core::baton::Number(9),
+                branch: Some(ployz_core::authority::StepDigest::of("anyway")),
+                owner: ployz_core::DeploymentLogId::parse("r9").unwrap(),
+                volumes: Vec::new(),
+                started: Vec::new(),
+                skipped: vec![ployz_core::baton::Skipped {
+                    machine: skipped,
+                    number: ployz_core::baton::Number(8),
+                }],
+                fault: None,
+                served: true,
+                service: None,
+                moved: false,
+            }),
+        };
+        assert!(of_an_older_line(Some(&line), skipped, Some(&stamped(4, 8))));
+        assert!(of_an_older_line(Some(&line), skipped, Some(&stamped(4, 7))));
+        assert!(!of_an_older_line(
+            Some(&line),
+            skipped,
+            Some(&stamped(4, 9))
+        ));
+        assert!(!of_an_older_line(
+            Some(&line),
+            skipped,
+            Some(&stamped(5, 1))
+        ));
+        assert!(!of_an_older_line(Some(&line), skipped, None));
+        assert!(!of_an_older_line(Some(&line), keeper, Some(&stamped(4, 8))));
+        assert!(!of_an_older_line(None, skipped, Some(&stamped(4, 8))));
+    }
+
+    fn here(stamp: Option<ployz_core::baton::StampedBaton>) -> Answer {
+        Answer::Seen(MirrorSeen::Here {
+            newest: None,
+            pulling: None,
+            failure: None,
+            size_bytes: None,
+            stamp: stamp.map(Box::new),
+        })
+    }
+
+    #[test]
+    fn a_slot_its_server_says_is_gone_or_holds_an_older_line_isnt_listed_as_a_mirror() {
+        let skipped = MachineId::parse("b".repeat(32)).unwrap();
+        let slot = SlotId::new(1);
+        let key = crate::sealing_key::SealingKey::generate();
+        let line = KeptBaton {
+            birth: birth(4),
+            record: Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+                number: ployz_core::baton::Number(9),
+                branch: None,
+                owner: ployz_core::DeploymentLogId::parse("r9").unwrap(),
+                volumes: Vec::new(),
+                started: Vec::new(),
+                skipped: vec![ployz_core::baton::Skipped {
+                    machine: skipped,
+                    number: ployz_core::baton::Number(8),
+                }],
+                fault: None,
+                served: true,
+                service: None,
+                moved: false,
+            }),
+        };
+        let listing = |answer| listed(answer, skipped, slot, Some(&line), Some(&key));
+        assert!(listing(Answer::Seen(MirrorSeen::Gone)).is_none());
+        assert!(matches!(
+            listing(Answer::Silent("down".to_owned())),
+            Some(Ok(VolumeMirror {
+                silent: Some(_),
+                ..
+            }))
+        ));
+        assert_eq!(
+            listing(here(key.stamp(stamped(4, 8)))),
+            Some(Err((skipped, slot)))
+        );
+        let forged = crate::sealing_key::SealingKey::generate().stamp(stamped(4, 8));
+        assert!(matches!(listing(here(forged)), Some(Ok(_))));
+        assert!(matches!(
+            listing(here(key.stamp(stamped(4, 9)))),
+            Some(Ok(_))
+        ));
+        assert!(matches!(listing(here(None)), Some(Ok(_))));
     }
 }

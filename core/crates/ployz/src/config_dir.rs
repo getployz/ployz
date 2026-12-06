@@ -46,6 +46,10 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("published")
     }
 
+    pub(crate) fn pending_steps(self) -> PathBuf {
+        self.0.with_file_name("pending-steps")
+    }
+
     /// Whether this computer keeps Ployz state here: the config, or a file beside it.
     pub(crate) fn kept(self) -> bool {
         [
@@ -58,6 +62,7 @@ impl<'a> ConfigDir<'a> {
             self.sealing_keys(),
             self.links(),
             self.published(),
+            self.pending_steps(),
         ]
         .iter()
         .any(|path| path.try_exists().is_ok_and(|exists| exists))
@@ -81,6 +86,7 @@ mod tests {
             (dir.sealing_keys(), "sealing-keys.json"),
             (dir.links(), "links.json"),
             (dir.published(), "published"),
+            (dir.pending_steps(), "pending-steps"),
         ];
         for (path, name) in files {
             assert_eq!(path, Path::new("/home/ada/.ployz").join(name));

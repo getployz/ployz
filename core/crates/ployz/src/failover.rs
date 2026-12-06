@@ -1,0 +1,628 @@
+use std::collections::BTreeMap;
+
+use futures_util::{StreamExt as _, stream};
+use ployz_core::{
+    CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId, MachineObservation,
+    MachineTarget, Namespace, OperationId, RpcError, RpcErrorCode, SealingPublicKey, ServiceName,
+    SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
+    authority::{
+        ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
+        RetireTerms, Signed, SkippedHolder, Timestamp,
+    },
+    baton::{
+        BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
+        ListSnapshotsRequest, Number, Record, ServiceBirth,
+    },
+    op,
+};
+use serde::{Deserialize, Serialize};
+use ts_rs::TS;
+
+use crate::cluster::{Call, Deadline};
+use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+
+const ASKED_AT_ONCE: usize = 8;
+
+/// A Server whose Mirror of a Volume could start its Service, and what a confirmation
+/// names for it: the Service birth, and the Server the Mirror copies with the last Baton
+/// number its pull saw there, as that Server MACed them.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct FailoverChoice {
+    pub server: MachineId,
+    pub server_name: String,
+    /// The Volume the Mirror copies.
+    pub volume: DockerVolumeName,
+    pub slot: SlotId,
+    /// The newest whole point the Mirror holds, which the Service starts from.
+    pub point: SnapshotGuid,
+    /// When it was taken: writes after it may be lost.
+    pub taken_at: Timestamp,
+    pub birth: ServiceBirth,
+    pub skipped: SkippedHolder,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
+    pub before: Vec<SkippedHolder>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct ConfirmedStart {
+    #[ts(type = "number")]
+    pub number: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct Retired {
+    #[ts(type = "number")]
+    pub number: u64,
+}
+
+pub async fn choices(
+    client: &mut Client,
+    volume: &DockerVolumeName,
+) -> Result<Vec<FailoverChoice>, RpcError> {
+    let machines = client.machines().await.map_err(RpcError::from)?;
+    let client = &*client;
+    let mut found: Vec<FailoverChoice> = stream::iter(machines)
+        .map(|observed| async move {
+            let id = observed.machine.id;
+            let status = client
+                .call_shared::<op::BatonStatus>(
+                    BatonStatusRequest {
+                        mirrors: vec![volume.clone()],
+                    },
+                    Call::once()
+                        .to(&MachineTarget::from(&id))
+                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .ok()?;
+            let mirrored = status.mirrors.into_iter().next()?;
+            let newest = mirrored.newest?;
+            let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
+                fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
+            });
+            let baton = mirrored.stamped.baton;
+            if baton.passed.is_some() || fenced {
+                return None;
+            }
+            let holder = |machine, number: Number| SkippedHolder {
+                machine,
+                number: number.0,
+            };
+            Some(FailoverChoice {
+                server: id,
+                server_name: observed.machine.name.to_string(),
+                volume: baton.volume,
+                slot: baton.slot,
+                point: newest.guid,
+                taken_at: Timestamp::from_millis(
+                    u64::try_from(newest.created_unix_seconds)
+                        .unwrap_or(0)
+                        .saturating_mul(1000),
+                )
+                .ok()?,
+                birth: baton.birth,
+                skipped: holder(baton.home, baton.number),
+                before: baton
+                    .skipped
+                    .iter()
+                    .map(|skipped| holder(skipped.machine, skipped.number))
+                    .collect(),
+            })
+        })
+        .buffer_unordered(ASKED_AT_ONCE)
+        .filter_map(std::future::ready)
+        .collect()
+        .await;
+    found.sort_by_key(|choice| std::cmp::Reverse(choice.taken_at));
+    Ok(found)
+}
+
+pub async fn confirm(
+    client: &Client,
+    step: Signed<ConfirmationStep>,
+) -> Result<ConfirmedStart, RpcError> {
+    let target = step
+        .open()
+        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?
+        .target;
+    match hand(
+        client,
+        target,
+        BatonAsk::Confirm {
+            step: Box::new(step),
+        },
+    )
+    .await?
+    {
+        BatonHanded::Taken { number } => Ok(ConfirmedStart { number: number.0 }),
+        BatonHanded::Passed { .. } | BatonHanded::Retired { .. } => Err(RpcError::internal(
+            "the target answered a confirmation with a pass",
+        )),
+    }
+}
+
+pub(crate) fn one_governed_volume(
+    listed: &[ployz_store::VolumeListing],
+    service: &ServiceName,
+) -> Result<(), RpcError> {
+    let governed = listed
+        .iter()
+        .filter(|listing| {
+            matches!(
+                listing.volume.storage,
+                ployz_core::config::VolumeKind::Provisioned { .. }
+            ) && !listing.volume.shared_writes
+                && listing.mounts.iter().any(|mount| mount.service == *service)
+        })
+        .count();
+    if governed > 1 {
+        return Err(RpcError::new(
+            RpcErrorCode::Conflict,
+            format!(
+                "{service} mounts more than one volume, and it starts somewhere else only with one. Nothing changed."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn mounting<'a>(
+    volume: &'a ployz_store::VolumeName,
+    listed: &'a [ployz_store::VolumeListing],
+) -> impl Iterator<Item = &'a ServiceName> {
+    listed
+        .iter()
+        .filter(move |listing| {
+            listing.volume.name == *volume
+                || listing.restore.as_ref().is_some_and(|restore| {
+                    restore.state == ployz_store::RestoreState::Pending
+                        && !restore.moved
+                        && restore.from.as_ref() == Some(volume)
+                })
+        })
+        .flat_map(|listing| &listing.mounts)
+        .map(|mount| &mount.service)
+}
+
+pub(crate) fn staged_elsewhere<'a>(
+    listed: &'a [ployz_store::VolumeListing],
+    volume: &ployz_store::VolumeName,
+    service: &ServiceName,
+    at: u64,
+) -> Option<&'a ployz_store::VolumeName> {
+    listed
+        .iter()
+        .find(|listing| {
+            listing.restore.as_ref().is_some_and(|restore| {
+                restore.state == ployz_store::RestoreState::Pending
+                    && !restore.moved
+                    && restore.from.as_ref() == Some(volume)
+                    && restore.at != at
+            }) && listing.mounts.iter().any(|mount| mount.service == *service)
+        })
+        .map(|listing| &listing.volume.name)
+}
+
+const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
+
+pub async fn failover_terms(
+    client: &Client,
+    choice: &FailoverChoice,
+    service: ServiceName,
+    (into, birth): (&DockerVolumeName, &VolumeBirth),
+    moves: &[CopyMove],
+) -> Result<ConfirmationTerms, RpcError> {
+    let cluster = cluster_key(client, choice.server, &choice.server_name).await?;
+    let origin =
+        VolumeOrigin::of(birth).map_err(|error| RpcError::invalid_argument(error.to_string()))?;
+    let handing_to = handing_to(choice, &service, moves);
+    terms(
+        cluster,
+        TermsOf {
+            service,
+            birth: choice.birth.clone(),
+            skipped: choice.skipped.clone(),
+            before: choice.before.clone(),
+            handing_to,
+            target: choice.server,
+            volumes: vec![ConfirmedVolume {
+                name: into.clone(),
+                origin,
+                point: choice.point,
+                taken_at: choice.taken_at,
+                mirror: Some(ConfirmedMirror {
+                    of: choice.volume.clone(),
+                    slot: choice.slot,
+                }),
+            }],
+        },
+    )
+}
+
+pub(crate) fn handing_to(
+    choice: &FailoverChoice,
+    service: &ServiceName,
+    moves: &[CopyMove],
+) -> Option<SkippedHolder> {
+    moves
+        .iter()
+        .find(|moving| {
+            moving.service == *service
+                && moving.from == choice.skipped.machine
+                && moving.to != choice.server
+        })
+        .map(|moving| SkippedHolder {
+            machine: moving.to,
+            number: choice.skipped.number.saturating_add(1),
+        })
+}
+
+pub async fn start_anyway_terms(
+    client: &Client,
+    server: MachineId,
+    volumes: &[DockerVolumeName],
+) -> Result<ConfirmationTerms, RpcError> {
+    let target = MachineTarget::from(&server);
+    let ask = || {
+        Call::once()
+            .to(&target)
+            .within(Deadline::Target(TARGET_RPC_TIMEOUT))
+    };
+    let status = client
+        .call_shared::<op::BatonStatus>(BatonStatusRequest::default(), ask())
+        .await
+        .map_err(crate::connect::rpc_error)?;
+    let mut listed = Vec::with_capacity(volumes.len());
+    for volume in volumes {
+        let mut points: Vec<(SnapshotGuid, i64)> = client
+            .call_shared::<op::ListSnapshots>(
+                ListSnapshotsRequest {
+                    name: volume.clone(),
+                },
+                ask(),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?
+            .snapshots
+            .into_iter()
+            .map(|listed| (listed.guid, listed.created_unix_seconds))
+            .collect();
+        let inspected = client
+            .call_shared::<op::InspectVolumeCopy>(
+                ployz_core::InspectVolumeCopyRequest {
+                    name: volume.clone(),
+                    prove: false,
+                },
+                ask(),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        if let Some(ployz_core::VolumeCopy::Root {
+            newest: Some(newest),
+            ..
+        }) = inspected.copy
+        {
+            points.push((newest.guid, newest.created_unix_seconds));
+        }
+        listed.push((volume, points));
+    }
+    let not_handed = || {
+        RpcError::new(
+            RpcErrorCode::Conflict,
+            "This Server didn't hand a Service on these volumes to another Server, so there is nothing to start anyway.",
+        )
+    };
+    let (birth, passed, successor, confirmed) = status
+        .batons
+        .into_iter()
+        .find_map(|kept| {
+            let Record::Passed(passed) = kept.record else {
+                return None;
+            };
+            let successor = passed.successor?;
+            let confirmed = given_on(&passed, &listed)?;
+            Some((kept.birth, passed, successor, confirmed))
+        })
+        .ok_or_else(not_handed)?;
+    let service = passed.service.clone().ok_or_else(not_handed)?;
+    let cluster = cluster_key(client, server, "This Server").await?;
+    terms(
+        cluster,
+        TermsOf {
+            service: service.name,
+            birth,
+            skipped: SkippedHolder {
+                machine: successor,
+                number: passed.number.next().0,
+            },
+            before: passed
+                .skipped
+                .iter()
+                .map(|skipped| SkippedHolder {
+                    machine: skipped.machine,
+                    number: skipped.number.0,
+                })
+                .collect(),
+            handing_to: None,
+            target: server,
+            volumes: confirmed,
+        },
+    )
+}
+
+fn given_on(
+    passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
+    listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
+) -> Option<Vec<ConfirmedVolume>> {
+    if passed.gave.len() != listed.len() || passed.volumes.len() != listed.len() {
+        return None;
+    }
+    passed
+        .gave
+        .iter()
+        .zip(&passed.volumes)
+        .map(|(origin, given)| {
+            let point = given.point?;
+            let (name, created) = listed.iter().find_map(|(name, points)| {
+                points
+                    .iter()
+                    .find(|(guid, _)| *guid == point)
+                    .map(|(_, created)| (*name, *created))
+            })?;
+            Some(ConfirmedVolume {
+                name: name.clone(),
+                origin: *origin,
+                point,
+                taken_at: Timestamp::from_millis(
+                    u64::try_from(created).unwrap_or(0).saturating_mul(1000),
+                )
+                .ok()?,
+                mirror: None,
+            })
+        })
+        .collect()
+}
+
+pub async fn retire_terms(
+    client: &Client,
+    server: MachineId,
+    birth: ServiceBirth,
+    number: u64,
+) -> Result<RetireTerms, RpcError> {
+    let cluster = cluster_key(client, server, "This Server").await?;
+    let issued_at = Timestamp::now();
+    Ok(RetireTerms {
+        cluster,
+        namespace: birth.namespace.clone(),
+        machine: server,
+        birth,
+        number,
+        operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(|error| RpcError::internal(error.to_string()))?,
+        issued_at,
+        expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
+    })
+}
+
+struct TermsOf {
+    service: ServiceName,
+    birth: ServiceBirth,
+    skipped: SkippedHolder,
+    before: Vec<SkippedHolder>,
+    handing_to: Option<SkippedHolder>,
+    target: MachineId,
+    volumes: Vec<ConfirmedVolume>,
+}
+
+fn terms(cluster: SealingPublicKey, of: TermsOf) -> Result<ConfirmationTerms, RpcError> {
+    let issued_at = Timestamp::now();
+    Ok(ConfirmationTerms {
+        cluster,
+        namespace: of.birth.namespace.clone(),
+        service: of.service,
+        birth: of.birth,
+        skipped: of.skipped,
+        before: of.before,
+        handing_to: of.handing_to,
+        target: of.target,
+        volumes: of.volumes,
+        operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
+            .map_err(|error| RpcError::internal(error.to_string()))?,
+        issued_at,
+        expires_at: issued_at.plus(TERMS_WINDOW_MILLIS),
+    })
+}
+
+pub async fn cluster_of(
+    client: &Client,
+    machines: &[ployz_core::MachineObservation],
+) -> Result<SealingPublicKey, RpcError> {
+    stream::iter(machines)
+        .map(|observed| cluster_key(client, observed.machine.id, observed.machine.name.as_str()))
+        .buffer_unordered(ASKED_AT_ONCE)
+        .filter_map(|key| std::future::ready(key.ok()))
+        .next()
+        .await
+        .ok_or_else(|| {
+            RpcError::new(
+                RpcErrorCode::Unavailable,
+                "No Server of this Cluster answered, so nothing was sent.",
+            )
+        })
+}
+
+async fn cluster_key(
+    client: &Client,
+    server: MachineId,
+    name: &str,
+) -> Result<SealingPublicKey, RpcError> {
+    client
+        .call_shared::<op::Inspect>(
+            ployz_core::InspectRequest::default(),
+            Call::once()
+                .to(&MachineTarget::from(&server))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)?
+        .sealing
+        .and_then(ployz_core::Sealing::held_key)
+        .ok_or_else(|| {
+            RpcError::new(
+                RpcErrorCode::Unavailable,
+                format!("{name} holds no Cluster key yet, so it can't sign for the service."),
+            )
+        })
+}
+
+pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
+    let machine = step
+        .open()
+        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?
+        .machine;
+    match hand(
+        client,
+        machine,
+        BatonAsk::Retire {
+            step: Box::new(step),
+        },
+    )
+    .await?
+    {
+        BatonHanded::Retired { number } => Ok(Retired { number: number.0 }),
+        BatonHanded::Passed { .. } | BatonHanded::Taken { .. } => Err(RpcError::internal(
+            "the Server answered a Retire with another step",
+        )),
+    }
+}
+
+const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
+
+pub(crate) fn may_have_batons(intent: &DeployIntent) -> bool {
+    !intent.deployed_volumes.is_empty()
+        || intent.target.iter().any(|spec| {
+            spec.volume_graph()
+                .mounted_volumes()
+                .any(|volume| volume.source.managed_docker_volume_name().is_some())
+        })
+}
+
+pub(crate) async fn old_copies(
+    client: &Client,
+    machines: &[MachineObservation],
+    intent: &DeployIntent,
+) -> Vec<DeployWarning> {
+    if !may_have_batons(intent) {
+        return Vec::new();
+    }
+    old_copies_on(client, machines, &intent.namespace).await
+}
+
+pub(crate) async fn old_copies_on(
+    client: &Client,
+    machines: &[MachineObservation],
+    namespace: &Namespace,
+) -> Vec<DeployWarning> {
+    let asked: Vec<(MachineId, String)> = machines
+        .iter()
+        .map(|observed| (observed.machine.id, observed.machine.name.to_string()))
+        .collect();
+    let seen: BTreeMap<MachineId, (String, Option<BatonStatus>)> =
+        futures_util::future::join_all(asked.into_iter().map(|(id, name)| async move {
+            let batons = client
+                .call_shared::<op::BatonStatus>(
+                    BatonStatusRequest::default(),
+                    Call::once()
+                        .to(&MachineTarget::from(&id))
+                        .within(Deadline::Target(OLD_COPY_READ)),
+                )
+                .await
+                .ok();
+            (id, (name, batons))
+        }))
+        .await
+        .into_iter()
+        .collect();
+    old_copies_in(&seen, namespace)
+}
+
+pub(crate) fn old_copies_in(
+    seen: &BTreeMap<MachineId, (String, Option<BatonStatus>)>,
+    namespace: &Namespace,
+) -> Vec<DeployWarning> {
+    let mut found: Vec<DeployWarning> = Vec::new();
+    for kept in seen
+        .values()
+        .filter_map(|(_, status)| status.as_ref())
+        .flat_map(|status| &status.batons)
+        .filter(|kept| kept.birth.namespace == *namespace)
+    {
+        let Record::Held(held) = &kept.record else {
+            continue;
+        };
+        let (Some(branch), Some(service)) = (&held.branch, &held.service) else {
+            continue;
+        };
+        for skipped in &held.skipped {
+            let (mut at, mut number) = (skipped.machine, skipped.number);
+            for _ in 0..=seen.len() {
+                let Some((name, batons)) = seen.get(&at) else {
+                    break;
+                };
+                let warning = |number: Number, unanswered, held_back| DeployWarning::OldCopy {
+                    service: service.name.clone(),
+                    on: name.clone(),
+                    machine_id: at,
+                    birth: kept.birth.clone(),
+                    number: number.0,
+                    unanswered,
+                    held_back,
+                };
+                let Some(status) = batons else {
+                    found.push(warning(number, true, false));
+                    break;
+                };
+                let held_back = status.held_back.contains(&kept.birth);
+                let Some(there) = status.batons.iter().find(|there| there.birth == kept.birth)
+                else {
+                    break;
+                };
+                if there.record.branch() == Some(branch) {
+                    break;
+                }
+                match &there.record {
+                    Record::Held(old) => found.push(warning(old.number, false, held_back)),
+                    Record::Passing(passing) => {
+                        found.push(warning(passing.held.number, false, held_back));
+                    }
+                    Record::Passed(passed) => {
+                        if let Some(next) = passed.successor {
+                            (at, number) = (next, passed.number.next());
+                            continue;
+                        }
+                    }
+                }
+                break;
+            }
+        }
+    }
+    found.dedup();
+    found
+}
+
+async fn hand(client: &Client, machine: MachineId, ask: BatonAsk) -> Result<BatonHanded, RpcError> {
+    client
+        .call_shared::<op::BatonHand>(
+            BatonHandRequest { ask },
+            Call::once()
+                .to(&MachineTarget::from(&machine))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+}
+
+#[cfg(test)]
+#[path = "failover_tests.rs"]
+mod tests;

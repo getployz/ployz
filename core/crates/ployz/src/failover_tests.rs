@@ -1,0 +1,310 @@
+use ployz_core::{
+    BirthNonce, DeploymentLogId, QualifiedService, ServiceName,
+    authority::StepDigest,
+    baton::{Held, MachineIds, Passed, Skipped},
+};
+
+use super::*;
+
+fn machine(fill: char) -> MachineId {
+    MachineId::parse(fill.to_string().repeat(32)).unwrap()
+}
+
+fn app() -> Namespace {
+    Namespace::parse("app").unwrap()
+}
+
+fn birth() -> ServiceBirth {
+    ServiceBirth {
+        namespace: app(),
+        made_at: Timestamp::from_millis(1).unwrap(),
+        nonce: BirthNonce::from_bytes([4; 16]),
+    }
+}
+
+fn held(number: u64, branch: Option<StepDigest>, skipped: &[(char, u64)]) -> Record<MachineIds> {
+    Record::Held(Held {
+        number: Number(number),
+        branch,
+        owner: DeploymentLogId::parse("r1").unwrap(),
+        volumes: Vec::new(),
+        started: Vec::new(),
+        skipped: skipped
+            .iter()
+            .map(|(fill, number)| Skipped {
+                machine: machine(*fill),
+                number: Number(*number),
+            })
+            .collect(),
+        fault: None,
+        served: true,
+        service: Some(QualifiedService::new(
+            app(),
+            ServiceName::parse("db").unwrap(),
+        )),
+        moved: false,
+    })
+}
+
+fn passed_to(number: u64, successor: Option<char>) -> Record<MachineIds> {
+    Record::Passed(Passed {
+        number: Number(number),
+        branch: None,
+        run: DeploymentLogId::parse("r1").unwrap(),
+        successor: successor.map(machine),
+        volumes: Vec::new(),
+        skipped: Vec::new(),
+        gave: Vec::new(),
+        service: None,
+        signed: true,
+    })
+}
+
+fn kept(record: Record<MachineIds>) -> Option<BatonStatus> {
+    Some(BatonStatus {
+        batons: vec![ployz_core::baton::KeptBaton {
+            birth: birth(),
+            record,
+        }],
+        mirrors: Vec::new(),
+        held_back: Vec::new(),
+    })
+}
+
+fn found(seen: Vec<(char, Option<BatonStatus>)>) -> Vec<(MachineId, u64, bool)> {
+    let seen = seen
+        .into_iter()
+        .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
+        .collect();
+    old_copies_in(&seen, &app())
+        .into_iter()
+        .filter_map(|warning| {
+            if let DeployWarning::OldCopy {
+                machine_id,
+                number,
+                unanswered,
+                ..
+            } = warning
+            {
+                Some((machine_id, number, unanswered))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_plan_follows_the_old_line_to_the_server_that_holds_it_now() {
+    let branch = Some(StepDigest::of("confirmation"));
+    let copies = found(vec![
+        ('a', kept(passed_to(2, Some('b')))),
+        ('b', kept(held(3, None, &[]))),
+        ('c', kept(held(3, branch, &[('a', 2)]))),
+    ]);
+    assert_eq!(copies, vec![(machine('b'), 3, false)]);
+}
+
+#[test]
+fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
+    let branch = Some(StepDigest::of("confirmation"));
+    assert_eq!(
+        found(vec![('a', None), ('c', kept(held(3, branch, &[('a', 2)])))]),
+        vec![(machine('a'), 2, true)]
+    );
+    assert!(
+        found(vec![
+            ('a', kept(passed_to(2, None))),
+            ('c', kept(held(3, branch, &[('a', 2)]))),
+        ])
+        .is_empty()
+    );
+}
+
+fn spec(volumes: serde_json::Value, mounts: serde_json::Value) -> ployz_core::RequestedServiceSpec {
+    serde_json::from_value(serde_json::json!({
+        "name": "db",
+        "mode": {"mode": "replicated", "replicas": 1},
+        "container": {"image": "postgres:16", "pull_policy": "missing"},
+        "volumes": volumes,
+        "mounts": mounts,
+    }))
+    .unwrap()
+}
+
+#[test]
+fn a_plan_reads_batons_only_for_an_environment_with_a_managed_volume() {
+    let intent = |specs: &[ployz_core::RequestedServiceSpec]| {
+        DeployIntent::apply_all(app(), specs, ployz_core::PlanOptions::default())
+    };
+    let stateless = spec(serde_json::json!([]), serde_json::json!([]));
+    assert!(!may_have_batons(&intent(std::slice::from_ref(&stateless))));
+    let stateful = spec(
+        serde_json::json!([{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824_u64}}]),
+        serde_json::json!([{"volume": "data", "target": "/data"}]),
+    );
+    assert!(may_have_batons(&intent(&[stateless.clone(), stateful])));
+    let mut outgoing = intent(std::slice::from_ref(&stateless));
+    outgoing
+        .deployed_volumes
+        .insert(ployz_core::DockerVolumeName::parse("app_vol-data").unwrap());
+    assert!(may_have_batons(&outgoing));
+}
+
+fn choice() -> FailoverChoice {
+    FailoverChoice {
+        server: machine('b'),
+        server_name: "b".to_owned(),
+        volume: DockerVolumeName::parse("app_data").unwrap(),
+        slot: SlotId::new(1),
+        point: SnapshotGuid::new(9),
+        taken_at: Timestamp::from_millis(1_000).unwrap(),
+        birth: birth(),
+        skipped: SkippedHolder {
+            machine: machine('a'),
+            number: 7,
+        },
+        before: Vec::new(),
+    }
+}
+
+#[test]
+fn a_failover_names_the_server_a_move_in_flight_hands_its_service_to() {
+    let db = ServiceName::parse("db").unwrap();
+    let moving = |service: &str, from: char, to: char| CopyMove {
+        service: ServiceName::parse(service).unwrap(),
+        from: machine(from),
+        to: machine(to),
+    };
+    assert_eq!(
+        handing_to(
+            &choice(),
+            &db,
+            &[moving("web", 'a', 'd'), moving("db", 'a', 'c')]
+        ),
+        Some(SkippedHolder {
+            machine: machine('c'),
+            number: 8,
+        })
+    );
+    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'a', 'b')]), None);
+    assert_eq!(handing_to(&choice(), &db, &[moving("db", 'd', 'c')]), None);
+    assert_eq!(handing_to(&choice(), &db, &[moving("web", 'a', 'c')]), None);
+}
+
+#[test]
+fn start_anyway_names_each_volume_by_the_point_it_was_handed_at() {
+    let data = DockerVolumeName::parse("app_data").unwrap();
+    let logs = DockerVolumeName::parse("app_logs").unwrap();
+    let origin = VolumeOrigin::legacy(&data);
+    let Record::Passed(mut passed) = passed_to(7, Some('c')) else {
+        unreachable!()
+    };
+    passed.gave = vec![origin];
+    passed.volumes = vec![ployz_core::baton::Mount {
+        volume: origin,
+        point: Some(SnapshotGuid::new(9)),
+    }];
+    let listed = |guid: u64| (SnapshotGuid::new(guid), 100);
+    assert_eq!(
+        given_on(&passed, &[(&data, vec![listed(8), listed(9)])]),
+        Some(vec![ConfirmedVolume {
+            name: data.clone(),
+            origin,
+            point: SnapshotGuid::new(9),
+            taken_at: Timestamp::from_millis(100_000).unwrap(),
+            mirror: None,
+        }])
+    );
+    assert_eq!(given_on(&passed, &[(&data, vec![listed(8)])]), None);
+    assert_eq!(
+        given_on(
+            &passed,
+            &[(&data, vec![listed(9)]), (&logs, vec![listed(9)])]
+        ),
+        None
+    );
+}
+
+fn listing(
+    name: &str,
+    storage: ployz_core::config::VolumeKind,
+    mounts: &[&str],
+    restore: Option<ployz_store::RestoreListing>,
+) -> ployz_store::VolumeListing {
+    ployz_store::VolumeListing {
+        volume: ployz_store::VolumeSummary {
+            id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            name: ployz_store::VolumeName::parse(name).unwrap(),
+            storage,
+            shared_writes: false,
+        },
+        mounts: mounts
+            .iter()
+            .map(|service| ployz_store::Mount {
+                service: ServiceName::parse(*service).unwrap(),
+                path: "/data".to_owned(),
+            })
+            .collect(),
+        deployed: true,
+        storage_locked: true,
+        born: false,
+        recorded_storage: None,
+        change: None,
+        restore,
+    }
+}
+
+fn restoring(from: &str) -> ployz_store::RestoreListing {
+    ployz_store::RestoreListing {
+        from: Some(ployz_store::VolumeName::parse(from).unwrap()),
+        at: 1,
+        moved: false,
+        state: ployz_store::RestoreState::Pending,
+        source: None,
+        source_birth: None,
+        into: None,
+        birth: None,
+    }
+}
+
+#[test]
+fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
+    let managed = ployz_core::config::VolumeKind::provisioned_default;
+    let listed = [
+        listing("data", managed(), &[], None),
+        listing("data-restored", managed(), &["db"], Some(restoring("data"))),
+    ];
+    let data = ployz_store::VolumeName::parse("data").unwrap();
+    let services: Vec<&ServiceName> = mounting(&data, &listed).collect();
+    let db = ServiceName::parse("db").unwrap();
+    assert_eq!(services, vec![&db]);
+    assert_eq!(staged_elsewhere(&listed, &data, &db, 1), None);
+    assert_eq!(
+        staged_elsewhere(&listed, &data, &db, 2).map(|name| name.as_str()),
+        Some("data-restored")
+    );
+    let web = ServiceName::parse("web").unwrap();
+    assert_eq!(staged_elsewhere(&listed, &data, &web, 2), None);
+}
+
+#[test]
+fn a_service_on_two_managed_volumes_is_refused_before_anything_is_signed() {
+    let managed = ployz_core::config::VolumeKind::provisioned_default;
+    let db = ServiceName::parse("db").unwrap();
+    let one = [
+        listing("data", managed(), &["db"], None),
+        listing(
+            "cache",
+            ployz_core::config::VolumeKind::Docker {},
+            &["db"],
+            None,
+        ),
+    ];
+    assert!(one_governed_volume(&one, &db).is_ok());
+    let two = [
+        listing("data", managed(), &["db"], None),
+        listing("logs", managed(), &["db"], None),
+    ];
+    assert!(one_governed_volume(&two, &db).is_err());
+}

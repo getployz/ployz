@@ -31,8 +31,9 @@ pub use crate::settings::edit::{
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
-    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, Mount, RecordRestore, RemoveVolume, RenameVolume,
-    RestoreStaged, RestoreVolume, SetVolumeSharedWrites, SetVolumeStorage, StageMove, VolumeStaged,
+    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
+    RecordRestore, RecordStartAnyway, RemoveVolume, RenameVolume, RestoreStaged, RestoreVolume,
+    SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged,
     VolumeSummary,
 };
 
@@ -151,6 +152,8 @@ in_environment!(
     StageMove,
     RestoreVolume,
     RecordRestore,
+    RecordFailover,
+    RecordStartAnyway,
     CreateConfig,
     PutConfigFile,
     RemoveConfigFile,
@@ -386,6 +389,18 @@ commands! {
         needs ChangesStage
         agent none "A restore is recorded by the client that sent its step."
         => crate::volume::record_restore(tx, who, c, trusted);
+    /// Record a failover once its target took the Service and landed its Volumes, so a
+    /// Deploy starts the Service there.
+    RecordFailover(RecordFailover) -> FailedOver(FailoverRecorded)
+        needs ChangesStage
+        agent none "A failover is recorded by the client that sent its confirmation."
+        => crate::volume::failover::record_failover(tx, who, c, trusted);
+    /// Record a Start anyway once the Server that handed a Service on took it back on its
+    /// own Volumes, so a Deploy starts the Service there again.
+    RecordStartAnyway(RecordStartAnyway) -> StartedAnyway(StartAnywayRecorded)
+        needs ChangesStage
+        agent none "A Start anyway is recorded by the client that sent its confirmation."
+        => crate::volume::failover::record_start_anyway(tx, who, c, trusted);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
@@ -703,10 +718,6 @@ macro_rules! written {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
         #[serde(tag = "written", rename_all = "snake_case")]
         #[ts(rename = "ConfigWritten")]
-        #[expect(
-            clippy::large_enum_variant,
-            reason = "one per command, serialized at once: boxing a Deployment saves nothing"
-        )]
         pub enum Written {
             $($(#[doc = $doc])* $variant($answer),)*
         }
@@ -735,6 +746,8 @@ written! {
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
     Restored(RestoreStaged),
+    FailedOver(FailoverRecorded),
+    StartedAnyway(StartAnywayRecorded),
     /// A Volume was removed from Working State.
     VolumeRemoved(VolumeStaged),
     VolumeRenamed(VolumeStaged),
@@ -845,6 +858,8 @@ touched! {
     ServiceStaged => |it| [Touched::Config(&it.environment.id)];
     VolumeStaged => |it| [Touched::Config(&it.environment.id)];
     RestoreStaged => |it| [Touched::Config(&it.environment.id)];
+    FailoverRecorded => |it| [Touched::Config(&it.environment.id)];
+    StartAnywayRecorded => |it| [Touched::Config(&it.environment.id)];
     ConfigStaged => |it| [Touched::Config(&it.environment.id)];
     Edited => |it| [Touched::Config(&it.environment.id)];
     Published => |it| [Touched::Config(&it.environment.id)];

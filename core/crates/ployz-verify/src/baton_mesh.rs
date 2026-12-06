@@ -70,6 +70,12 @@ const MAX_WRITES: u8 = 2;
 const WARM: Point = Point { id: 0, data: 1 };
 const MAX_PASSES: u8 = 8;
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Stamp {
+    number: Number,
+    passed_on: bool,
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Host {
     record: Option<Record<Mesh>>,
@@ -77,11 +83,16 @@ struct Host {
     newest: Option<Point>,
     landed: bool,
     slot: Option<Point>,
+    stamp: Option<Stamp>,
     arrived: bool,
     running: bool,
     routed: bool,
     served: bool,
     away: bool,
+    rebooted: bool,
+    boot_passed: bool,
+    beside_at_boot: bool,
+    held_back: bool,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -130,6 +141,11 @@ struct State {
     started_short: bool,
     lost: bool,
     other_ran: bool,
+    retired: Option<Server>,
+    routed_beside: bool,
+    ran_past_peer: bool,
+    planned: Option<Server>,
+    deployed_past: bool,
 }
 
 impl State {
@@ -185,10 +201,14 @@ enum Action {
     Write(Server),
     Away(Server),
     Back(Server),
-    Confirm,
+    Confirm(Server),
     R3,
     Replay,
     OtherStart(Server),
+    Retire(Server),
+    Restart(Server, bool),
+    Reboot(Server),
+    BootPass(Server),
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -202,6 +222,13 @@ enum Mutation {
     GenesisAgain,
     GenesisOnArrived,
     AnyService,
+    RetireStopsOnly,
+    ConfirmationKeepsLine,
+    ConfirmationAnyService,
+    ConfirmationForgetsTheMove,
+    RestartBeforeBootPass,
+    RestartIgnoresPeers,
+    StartAnywayUnrecorded,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -336,9 +363,25 @@ impl BatonMesh {
             Request::Take(proof, run) => self.take(state, server, proof, *run),
             Request::Pull => {
                 let newest = state.host(Server::A).newest;
+                let stamp = match state.record(Server::A) {
+                    Some(Record::Held(held)) => Some(Stamp {
+                        number: held.number,
+                        passed_on: false,
+                    }),
+                    Some(Record::Passing(passing)) => Some(Stamp {
+                        number: passing.held.number,
+                        passed_on: false,
+                    }),
+                    Some(Record::Passed(passed)) => Some(Stamp {
+                        number: passed.number,
+                        passed_on: true,
+                    }),
+                    None => None,
+                };
                 let host = state.host_mut(server);
                 if !host.landed {
                     host.slot = newest;
+                    host.stamp = stamp;
                 }
             }
             Request::Land => {
@@ -495,15 +538,19 @@ impl BatonMesh {
         } else {
             state.record(server).cloned()
         };
+        let confirmed = matches!(proof, Proof::Confirmation(_));
         let request = Take {
             proof: proof.clone(),
             run,
             me,
-            service: Some(Svc::S),
+            service: (!confirmed || !self.has(Mutation::ConfirmationAnyService)).then_some(Svc::S),
         };
-        if let Ok(held) = take(record.as_ref(), &request) {
-            if matches!(proof, Proof::Confirmation(_)) {
+        if let Ok(mut held) = take(record.as_ref(), &request) {
+            if confirmed {
                 state.waived = true;
+                if self.has(Mutation::ConfirmationKeepsLine) {
+                    held.branch = None;
+                }
             }
             state.host_mut(server).record = Some(Record::Held(held));
         }
@@ -535,11 +582,14 @@ impl BatonMesh {
         let Some(confirmation) = state.confirmation.clone() else {
             return;
         };
-        let target = confirmation.target;
         let step = state.r3;
         state.r3 += 1;
+        let target = match step {
+            0 | 1 => confirmation.target,
+            _ => state.planned.unwrap_or(confirmation.target),
+        };
         let request = match step {
-            0 => Request::Take(Proof::Confirmation(confirmation), Run::R3),
+            0 => Request::Take(Proof::Confirmation(confirmation.clone()), Run::R3),
             1 => Request::Land,
             2 | 5 => match state.held(target) {
                 Some(held) => Request::Start(held.number, Run::R3),
@@ -561,7 +611,17 @@ impl BatonMesh {
             },
             _ => return,
         };
+        let was_running = state.host(target).running;
         self.deliver(state, target, &request);
+        if !was_running
+            && state.host(target).running
+            && (confirmation.skipped.machine == target
+                || confirmation
+                    .handing_to
+                    .is_some_and(|holder| holder.machine == target))
+        {
+            state.deployed_past = true;
+        }
     }
 
     fn at_rest(self, state: &State) -> bool {
@@ -604,11 +664,19 @@ impl Model for BatonMesh {
             newest: (server == Server::A).then_some(WARM),
             landed: server == Server::A,
             slot: (server != Server::A).then_some(WARM),
+            stamp: (server != Server::A).then_some(Stamp {
+                number: Number::FIRST,
+                passed_on: false,
+            }),
             arrived: false,
             running: server == Server::A,
             routed: server == Server::A,
             served: server == Server::A,
             away: false,
+            rebooted: false,
+            boot_passed: false,
+            beside_at_boot: false,
+            held_back: false,
         };
         vec![State {
             hosts: SERVERS.map(host),
@@ -636,6 +704,11 @@ impl Model for BatonMesh {
             started_short: false,
             lost: false,
             other_ran: false,
+            retired: None,
+            routed_beside: false,
+            ran_past_peer: false,
+            planned: None,
+            deployed_past: false,
         }]
     }
 
@@ -714,23 +787,72 @@ impl Model for BatonMesh {
                 }
                 if host.away {
                     actions.push(Action::Back(server));
+                    actions.push(Action::Reboot(server));
+                }
+                if host.rebooted && !host.boot_passed && !host.away {
+                    actions.push(Action::BootPass(server));
                 }
             }
         }
         if state.confirmation.is_none() && SERVERS.into_iter().any(|s| state.host(s).away) {
-            actions.push(Action::Confirm);
+            for target in SERVERS {
+                actions.push(Action::Confirm(target));
+            }
         }
-        if scenario == Scenario::Move {
-            for server in [Server::B, Server::C] {
+        let others = match scenario {
+            Scenario::Move => [Server::B, Server::C].as_slice(),
+            Scenario::Away => SERVERS.as_slice(),
+            Scenario::TwoRunners | Scenario::LateGenesis => [].as_slice(),
+        };
+        for server in others.iter().copied() {
+            let first_on_branch = state.confirmation.as_ref().is_some_and(|confirmation| {
+                state.held(server).is_some_and(|held| {
+                    held.branch.is_some() && held.number == confirmation.skipped.number.next()
+                })
+            });
+            if scenario == Scenario::Away && !first_on_branch {
+                continue;
+            }
+            let host = state.host(server);
+            if host.landed
+                && !host.running
+                && !state.other_ran
+                && state
+                    .held(server)
+                    .is_some_and(|held| held.started.is_empty())
+            {
+                actions.push(Action::OtherStart(server));
+            }
+        }
+        if scenario == Scenario::Away {
+            for server in SERVERS {
                 let host = state.host(server);
-                if host.landed
-                    && !host.running
-                    && !state.other_ran
+                if host.away {
+                    continue;
+                }
+                let branch = state.held(server).map(|held| held.branch);
+                let skipped = SERVERS.into_iter().any(|holder| {
+                    state.held(holder).is_some_and(|held| {
+                        Some(held.branch) != branch
+                            && held.skipped.iter().any(|skipped| {
+                                skipped.machine == server
+                                    || passed_on(state, skipped.machine, server)
+                            })
+                    })
+                });
+                if skipped && state.retired != Some(server) && state.held(server).is_some() {
+                    actions.push(Action::Retire(server));
+                }
+                if !host.running
+                    && !host.held_back
                     && state
                         .held(server)
-                        .is_some_and(|held| held.started.is_empty())
+                        .is_some_and(|held| held.service_container() == Some(&server))
                 {
-                    actions.push(Action::OtherStart(server));
+                    actions.push(Action::Restart(server, false));
+                    if host.rebooted {
+                        actions.push(Action::Restart(server, true));
+                    }
                 }
             }
         }
@@ -817,19 +939,71 @@ impl Model for BatonMesh {
                 state.host_mut(server).away = true;
             }
             Action::Back(server) => state.host_mut(server).away = false,
-            Action::Confirm => {
+            Action::Reboot(server) => {
+                let host = state.host_mut(server);
+                host.away = false;
+                host.running = false;
+                host.rebooted = true;
+                host.boot_passed = false;
+            }
+            Action::BootPass(server) => {
+                let newer = SERVERS.into_iter().any(|other| {
+                    other != server && state.host(other).running && state.host(other).routed
+                });
+                let host = state.host_mut(server);
+                if newer {
+                    host.routed = false;
+                }
+                host.boot_passed = true;
+                host.beside_at_boot = newer;
+            }
+            Action::Confirm(target) => {
                 let skipped = SERVERS.into_iter().find(|s| state.host(*s).away)?;
-                let (target, number, point) = match skipped {
-                    Server::B => {
-                        let passed = state.passed(Server::A)?;
-                        (Server::A, passed.number, state.host(Server::A).newest?)
+                if state.host(target).away {
+                    return None;
+                }
+                let holds_beside = SERVERS.into_iter().any(|server| {
+                    server != skipped
+                        && matches!(
+                            state.record(server),
+                            Some(Record::Held(_) | Record::Passing(_))
+                        )
+                });
+                if holds_beside {
+                    return None;
+                }
+                let moving = match state.r1.goal {
+                    Goal::To(to) if state.r1.alive && skipped == Server::A && to != target => {
+                        Some(to)
                     }
-                    Server::A => {
-                        let held = state.held(Server::A)?;
-                        (Server::B, held.number, state.host(Server::B).slot?)
-                    }
-                    Server::C => return None,
+                    Goal::To(_) | Goal::Back => None,
                 };
+                let (number, point) = match (skipped, target) {
+                    (Server::B, Server::A) => {
+                        let passed = state.passed(Server::A)?;
+                        if passed.successor != Some(Server::B) {
+                            return None;
+                        }
+                        (passed.number.next(), state.host(Server::A).newest?)
+                    }
+                    (Server::A, Server::B | Server::C) => {
+                        let host = state.host(target);
+                        let Stamp { number, passed_on } = host.stamp?;
+                        if passed_on || host.landed {
+                            return None;
+                        }
+                        (number, host.slot?)
+                    }
+                    _ => return None,
+                };
+                let start_anyway = skipped == Server::B && target == Server::A;
+                state.planned = Some(
+                    if start_anyway && self.has(Mutation::StartAnywayUnrecorded) {
+                        Server::B
+                    } else {
+                        target
+                    },
+                );
                 state.confirmation = Some(Confirmation {
                     branch: Dlc,
                     target,
@@ -837,6 +1011,13 @@ impl Model for BatonMesh {
                         machine: skipped,
                         number,
                     },
+                    before: Vec::new(),
+                    handing_to: moving
+                        .filter(|_| !self.has(Mutation::ConfirmationForgetsTheMove))
+                        .map(|machine| Skipped {
+                            machine,
+                            number: number.next(),
+                        }),
                     volumes: vec![Mount {
                         volume: target,
                         point: Some(point),
@@ -864,12 +1045,85 @@ impl Model for BatonMesh {
                 admit_start(state.record(server), &start).ok()?;
                 state.other_ran = true;
             }
+            Action::Retire(server) => {
+                let held = state.held(server)?.clone();
+                if self.has(Mutation::RetireStopsOnly) {
+                    let host = state.host_mut(server);
+                    host.running = false;
+                    host.routed = false;
+                } else {
+                    self.deliver(
+                        &mut state,
+                        server,
+                        &Request::Pass(Pass {
+                            number: held.number,
+                            to: To::Nobody,
+                            run: Run::R3,
+                            volumes: Vec::new(),
+                            signed: false,
+                        }),
+                    );
+                    state.held(server).is_none().then_some(())?;
+                }
+                state.retired = Some(server);
+            }
+            Action::Restart(server, reached) => {
+                let start = Start {
+                    service: Svc::S,
+                    by: Starter::Supervisor,
+                    container: server,
+                    kind: Kind::Service,
+                    volumes: vec![(server, state.host(server).newest)],
+                    beside: None,
+                };
+                admit_start(state.record(server), &start).ok()?;
+                let host = state.host(server);
+                let rebooted = host.rebooted;
+                if rebooted && !host.boot_passed && !self.has(Mutation::RestartBeforeBootPass) {
+                    return None;
+                }
+                let branch = state.held(server).map(|held| held.branch);
+                let listed = rebooted
+                    && SERVERS.into_iter().any(|holder| {
+                        holder != server
+                            && !state.host(holder).away
+                            && state.held(holder).is_some_and(|held| {
+                                held.branch.is_some()
+                                    && Some(held.branch) != branch
+                                    && held.skipped.iter().any(|skipped| skipped.machine == server)
+                            })
+                    });
+                if reached && listed && !self.has(Mutation::RestartIgnoresPeers) {
+                    state.host_mut(server).held_back = true;
+                    return Some(state);
+                }
+                let beside = SERVERS.into_iter().any(|other| {
+                    other != server
+                        && state.host(other).running
+                        && state.host(other).routed
+                        && state.held(other).map(|held| held.branch) != branch
+                });
+                let host = state.host(server);
+                let known = !host.boot_passed || host.beside_at_boot || reached;
+                if rebooted && state.host(server).routed && beside && known {
+                    state.routed_beside = true;
+                }
+                if reached && listed {
+                    state.ran_past_peer = true;
+                }
+                let host = state.host_mut(server);
+                host.running = true;
+                host.rebooted = false;
+            }
             Action::Replay => {
                 state.replayed = true;
                 let confirmation = state.confirmation.clone()?;
+                let elsewhere = SERVERS.into_iter().find(|server| {
+                    *server != confirmation.target && *server != confirmation.skipped.machine
+                })?;
                 self.deliver(
                     &mut state,
-                    Server::C,
+                    elsewhere,
                     &Request::Take(Proof::Confirmation(confirmation), Run::R3),
                 );
             }
@@ -884,6 +1138,16 @@ impl Model for BatonMesh {
             Property::always(POINT_CARRIED, |_, state: &State| !state.started_short),
             Property::always(NOTHING_LOST, |_, state: &State| !state.lost),
             Property::always(ONE_SERVICE, |_, state: &State| !state.other_ran),
+            Property::always(RETIRED_STAYS_DOWN, |_, state: &State| {
+                state
+                    .retired
+                    .is_none_or(|server| !state.host(server).running)
+            }),
+            Property::always(PEERS_HOLD_BACK, |_, state: &State| !state.ran_past_peer),
+            Property::always(BOOT_PASS_FIRST, |_, state: &State| !state.routed_beside),
+            Property::always(DEPLOYS_WHERE_CONFIRMED, |_, state: &State| {
+                !state.deployed_past
+            }),
             Property::always(PROGRESS, |model: &Self, state: &State| {
                 let quiet = state.confirmation.is_none()
                     && !state.beside
@@ -934,8 +1198,33 @@ impl Model for BatonMesh {
                 })
             }
         });
+        if self.scenario == Scenario::Away {
+            properties.push(Property::sometimes(
+                "a returning skipped Server is retired while the new branch runs",
+                |_, state: &State| {
+                    state.retired.is_some()
+                        && SERVERS
+                            .into_iter()
+                            .filter(|s| state.host(*s).running)
+                            .count()
+                            == 1
+                },
+            ));
+        }
         properties
     }
+}
+
+fn passed_on(state: &State, from: Server, to: Server) -> bool {
+    let mut at = from;
+    for _ in SERVERS {
+        match state.passed(at).and_then(|passed| passed.successor) {
+            Some(next) if next == to => return true,
+            Some(next) => at = next,
+            None => return false,
+        }
+    }
+    false
 }
 
 fn one_holder(state: &State) -> bool {
@@ -970,6 +1259,8 @@ fn forks_signed(state: &State) -> bool {
 }
 
 const ONE_HOLDER: &str = "M1: each number is Held on at most one Server per branch";
+const RETIRED_STAYS_DOWN: &str =
+    "M7: a Server a Confirmation skipped runs no copy once Retire reached it";
 const ONE_SERVICE: &str =
     "M6: no other Service's Container makes the first start on Volumes a move brought";
 const FORKS_SIGNED: &str =
@@ -977,6 +1268,9 @@ const FORKS_SIGNED: &str =
 const POINT_CARRIED: &str = "M3: a number's first start holds every write before the previous stop, unless a signed version or a Confirmation names its data";
 const NOTHING_LOST: &str =
     "M4: no start loses a client's acknowledged write, short of a Confirmation";
+const PEERS_HOLD_BACK: &str = "M8: a Server back from a reboot that reaches a holder listing it as skipped never runs its copy";
+const BOOT_PASS_FIRST: &str = "M9: a Server back from a reboot never restarts a copy that takes traffic beside another branch's copy that took traffic at its boot pass, or whose holder answered";
+const DEPLOYS_WHERE_CONFIRMED: &str = "M10: a Deploy after a confirmation never starts the Service on a Server the confirmation went past";
 const PROGRESS: &str = "M5: with every Server answering, the runs end with one copy running";
 
 fn story(path: &[(State, Option<Action>)]) -> String {
@@ -1023,7 +1317,7 @@ fn story(path: &[(State, Option<Action>)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::{Narrated, breaks, check};
+    use crate::harness::{Narrated, breaks, breaks_where, check};
     use stateright::Checker;
 
     impl Narrated for BatonMesh {
@@ -1096,6 +1390,83 @@ mod tests {
     #[test]
     fn every_pass_carries_the_skipped_holders() {
         breaks(mutated(Scenario::Away, Mutation::DropSkipped), FORKS_SIGNED);
+    }
+
+    #[test]
+    fn retire_keeps_a_returning_skipped_server_down() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RetireStopsOnly),
+            RETIRED_STAYS_DOWN,
+        );
+    }
+
+    #[test]
+    fn a_confirmation_begins_its_own_branch_past_a_stale_mirror_number() {
+        let path = breaks_where(
+            mutated(Scenario::Away, Mutation::ConfirmationKeepsLine),
+            ONE_HOLDER,
+            |path| {
+                path.iter().any(|(state, _)| {
+                    let (Some(confirmation), Some(Record::Held(held))) =
+                        (&state.confirmation, state.record(Server::A))
+                    else {
+                        return false;
+                    };
+                    confirmation.skipped.machine == Server::A
+                        && confirmation.skipped.number < held.number
+                })
+            },
+        );
+        println!("{}", story(&path));
+    }
+
+    #[test]
+    fn a_confirmation_starts_only_its_own_service() {
+        breaks(
+            mutated(Scenario::Away, Mutation::ConfirmationAnyService),
+            ONE_SERVICE,
+        );
+    }
+
+    #[test]
+    fn a_confirmation_names_where_a_running_move_was_handing_the_copy() {
+        breaks(
+            mutated(Scenario::Away, Mutation::ConfirmationForgetsTheMove),
+            FORKS_SIGNED,
+        );
+    }
+
+    #[test]
+    fn a_rebooted_server_restarts_only_after_its_boot_pass() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RestartBeforeBootPass),
+            BOOT_PASS_FIRST,
+        );
+    }
+
+    #[test]
+    fn a_rebooted_server_keeps_its_copy_stopped_when_a_holder_lists_it() {
+        breaks(
+            mutated(Scenario::Away, Mutation::RestartIgnoresPeers),
+            PEERS_HOLD_BACK,
+        );
+    }
+
+    #[test]
+    fn a_deploy_after_start_anyway_starts_the_service_where_it_was_taken_back() {
+        let path = breaks_where(
+            mutated(Scenario::Away, Mutation::StartAnywayUnrecorded),
+            DEPLOYS_WHERE_CONFIRMED,
+            |path| {
+                path.iter().any(|(state, _)| {
+                    state.confirmation.as_ref().is_some_and(|confirmation| {
+                        confirmation.target == Server::A
+                            && confirmation.skipped.machine == Server::B
+                    })
+                })
+            },
+        );
+        println!("{}", story(&path));
     }
 
     #[test]

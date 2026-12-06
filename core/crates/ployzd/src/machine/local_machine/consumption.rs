@@ -98,6 +98,9 @@ CREATE TABLE IF NOT EXISTS copies (
     place TEXT PRIMARY KEY,
     digest TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS confirmations (
+    digest TEXT PRIMARY KEY
+);
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
@@ -136,6 +139,12 @@ pub(crate) enum PreviewState {
     Closing,
     /// The sweep finished.
     Closed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ConfirmationTake {
+    First,
+    Resend,
 }
 
 /// Where a Copy step is kept: the operation and index its bundle lists it at.
@@ -1148,6 +1157,40 @@ impl ConsumptionLog {
                             params![key, digest],
                         )?;
                         Commit(())
+                    }
+                })
+            })
+        })
+        .await?
+    }
+
+    pub(crate) async fn take_confirmation(
+        &self,
+        digest: ployz_core::authority::StepDigest,
+        window: ployz_core::authority::ConfirmationWindow,
+    ) -> Result<ConfirmationTake, Error> {
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let digest = json(&digest)?;
+                let taken = tx
+                    .query_row(
+                        "SELECT 1 FROM confirmations WHERE digest = ?1",
+                        [&digest],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                Ok(match (taken, window) {
+                    (true, _) => Commit(ConfirmationTake::Resend),
+                    (false, ployz_core::authority::ConfirmationWindow::Closed) => {
+                        Refuse(Error::ConfirmationRefused(AuthorityRefusal::Expired))
+                    }
+                    (false, ployz_core::authority::ConfirmationWindow::Open) => {
+                        tx.execute(
+                            "INSERT INTO confirmations (digest) VALUES (?1)",
+                            params![digest],
+                        )?;
+                        Commit(ConfirmationTake::First)
                     }
                 })
             })

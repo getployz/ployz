@@ -116,6 +116,8 @@ pub(super) enum Mark {
     /// when its last pull failed (`-` for none) and why. It stops counting once a later
     /// point lands.
     MirrorLag,
+    MirrorBaton,
+    LandedBaton,
 }
 
 impl Mark {
@@ -149,6 +151,8 @@ impl Mark {
             Self::MirrorRequest => "ployz:mirror-request",
             Self::MirrorHome => "ployz:mirror-home",
             Self::MirrorLag => "ployz:mirror-lag",
+            Self::MirrorBaton => "ployz:mirror-baton",
+            Self::LandedBaton => "ployz:landed-baton",
         }
     }
 }
