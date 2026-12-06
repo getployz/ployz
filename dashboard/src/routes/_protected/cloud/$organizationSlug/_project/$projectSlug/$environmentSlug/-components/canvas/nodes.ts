@@ -183,11 +183,10 @@ export function hangOverhang(hang: readonly VolumeCopies[]) {
   return Math.max(0, (width - SERVICE_NODE_WIDTH) / 2);
 }
 
-/** A link between Services stays in the background: thin, dashed and faint, until hovered or picked. */
-export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 55%, transparent)";
-const SERVICE_EDGE_STYLE = { stroke: SERVICE_EDGE_COLOR, strokeWidth: 1, strokeDasharray: "4 4" };
+export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 65%, var(--background))";
+export const SERVICE_EDGE_SHOWN_COLOR = "var(--muted-foreground)";
+const SERVICE_EDGE_STYLE = { stroke: SERVICE_EDGE_COLOR, strokeWidth: 1, strokeDasharray: "6 6" };
 
-/** Why `reader` links to `read`: "api references postgres.DATABASE_URL", each key it reads. */
 export const serviceEdgeReason = ({ reader, read, keys }: ServiceEdgeData) =>
   `${reader} references ${keys.map((key) => `${read}.${key}`).join(", ")}`;
 
