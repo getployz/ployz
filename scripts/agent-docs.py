@@ -1,6 +1,4 @@
 #!/usr/bin/env python3
-import hashlib
-import json
 import re
 import subprocess
 import sys
@@ -81,7 +79,10 @@ def check(root: Path) -> list[str]:
         text = doc.read_text()
         bare = re.sub(r"```.*?```", "", text, flags=re.S)
         for n, line in enumerate(bare.splitlines(), 1):
-            for ref in PATH.findall(line) + LINK.findall(line):
+            for ref in LINK.findall(line):
+                if "://" not in ref and not ref.startswith(("mailto:", "~", "/")) and not (doc.parent / ref).exists():
+                    problems.append(f"{rel}: `{ref}` does not exist")
+            for ref in PATH.findall(line):
                 if "://" in ref or ref.startswith(("mailto:", "~", "/")):
                     continue
                 if not exists(root, doc, ref, files, dirs):
@@ -110,14 +111,6 @@ def check(root: Path) -> list[str]:
                 problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "
                                 f"{DESCRIPTION_BUDGET}; it loads into every session")
 
-    lock = root / "skills-lock.json"
-    if lock.exists():
-        for name, entry in json.loads(lock.read_text()).get("skills", {}).items():
-            skill = root / ".agents/skills" / name / "SKILL.md"
-            if not skill.exists():
-                problems.append(f"skills-lock.json: {name} is not installed")
-            elif hashlib.sha256(skill.read_bytes()).hexdigest() != entry.get("computedHash"):
-                problems.append(f"skills-lock.json: {name} differs from its locked hash")
     return problems
 
 

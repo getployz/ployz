@@ -9,6 +9,8 @@ of Docker Machines. Ployz Cloud lives in [dashboard/](../dashboard/README.md).
 curl -fsSL https://ployz.sh | sh
 ```
 
+Releases and channels: [docs/RELEASE.md](docs/RELEASE.md).
+
 ## CLI
 
 Cloud holds the configuration, and `ployz deploy` and `ployz up` deploy through it. The CLI

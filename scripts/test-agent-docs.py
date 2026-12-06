@@ -32,6 +32,11 @@ class AgentDocsTest(unittest.TestCase):
             "core/CODING_STANDARDS.md: `drop_live` names no symbol in code",
         ])
 
+    def test_a_link_to_a_deleted_doc_fails(self):
+        root = repo({".agents/skills/soak/SKILL.md": SKILL.format(name="soak", description="Use when soaking.") +
+                     "See [the map](../../feature-map/README.md).\n"})
+        self.assertEqual(docs["check"](root), [".agents/skills/soak/SKILL.md: `../../feature-map/README.md` does not exist"])
+
     def test_runtime_artifacts_and_foreign_paths_are_not_repo_references(self):
         root = repo({
             ".gitignore": "dashboard/.verify/\n",

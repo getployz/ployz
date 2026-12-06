@@ -25,6 +25,12 @@ class MembershipLintTest(unittest.TestCase):
                      "fn away(m: &M) -> bool { m.membership == MembershipObservation::Down }\n"})
         self.assertEqual(len(lint["problems"](root, Counter())), 1)
 
+    def test_a_comparison_after_a_test_module_still_counts(self):
+        root = repo({"core/crates/ployz/src/deploy/planning.rs":
+                     "#[cfg(test)]\nmod planning_tests;\n#[cfg(test)]\nmod inline { fn f() { let _ = {}; } }\n"
+                     "fn away(m: &M) -> bool { m.membership == MembershipObservation::Down }\n"})
+        self.assertEqual(len(lint["problems"](root, Counter())), 1)
+
     def test_invites_rpc_tests_and_allowed_wording_pass(self):
         root = repo({
             "core/crates/ployz/src/deploy/planning.rs": "fn away(m: &M) -> bool { !m.invites_rpc() }\n"

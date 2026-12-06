@@ -13,8 +13,7 @@
 //! missing and return, ZFS imports at boot the Pools its cache file lists, and
 //! `local_storage` (ployzd host_facts.rs) reports what `zpool list` shows.
 //!
-//! How ZFS imports at boot comes from a reboot run on Ubuntu 24.04.4 with ZFS 2.2.2 (the
-//! verify-pool-ownership skill's ZFS at boot). Neither `zpool create` sets a cachefile, so
+//! How ZFS imports at boot comes from a reboot run on Ubuntu 24.04.4 with ZFS 2.2.2. Neither `zpool create` sets a cachefile, so
 //! both Pools land in the default cache file. A boot without the disk fails to import
 //! `ployz-device` and leaves the file as it is. A later Pool change rewrites the file from
 //! the imported Pools (OpenZFS module/zfs/spa_config.c `spa_write_cachefile`).
@@ -272,13 +271,11 @@ enum Branch {
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 enum Action {
     /// The host boots without the disk. ZFS's cache-file import of `ployz-device` fails and
-    /// leaves the cache file as it is (verify-pool-ownership, ZFS at boot).
+    /// leaves the cache file as it is.
     DiskMissing,
-    /// The disk is attached again. Nothing imports it on attach (verify-pool-ownership, ZFS
-    /// at boot).
+    /// The disk is attached again. Nothing imports it on attach.
     DiskReturns,
-    /// At boot, `zfs-import-cache` imports `ployz-device`, which the cache file still lists
-    /// (verify-pool-ownership, ZFS at boot).
+    /// At boot, `zfs-import-cache` imports `ployz-device`, which the cache file still lists.
     AutoImport,
     /// The installer stops between two steps. It crashes, or, after `zpool create`,
     /// `existing_device_pool`'s backing check refuses with `ployz-device` still imported

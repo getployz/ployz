@@ -17,6 +17,23 @@ COMPARE = re.compile(r"[!=]=\s*(?:ployz_core::)?MembershipObservation::Down\b|Me
 TEST_FILE = re.compile(r"(_tests?\.rs|/tests?/|/tests\.rs)$|/tests/")
 
 
+def without_test_items(text: str) -> str:
+    out, i = [], 0
+    for m in re.finditer(r"#\[cfg\(test\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*([;{])", text):
+        if m.start() < i:
+            continue
+        out.append(text[i:m.start()])
+        if m.group(1) == ";":
+            i = m.end()
+            continue
+        depth, j = 1, m.end()
+        while j < len(text) and depth:
+            depth += {"{": 1, "}": -1}.get(text[j], 0)
+            j += 1
+        i = j
+    return "".join(out) + text[i:]
+
+
 def found(root: Path) -> Counter:
     files = subprocess.run(["git", "ls-files", "core/crates/*.rs"], cwd=root, capture_output=True, text=True,
                            check=True).stdout.split()
@@ -25,7 +42,7 @@ def found(root: Path) -> Counter:
         if TEST_FILE.search(rel) or rel.startswith("core/crates/ployz-core/"):
             continue
         text = (root / rel).read_text()
-        text = text.split("#[cfg(test)]", 1)[0]
+        text = without_test_items(text)
         hits[rel] += len(COMPARE.findall(text))
     return +hits
 
