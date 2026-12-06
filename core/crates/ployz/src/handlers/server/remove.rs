@@ -416,6 +416,7 @@ fn start(
     let key = uuid::Uuid::new_v4().to_string();
     let signed = device_approval(leaf_matches(root), chosen)?;
     let started = crate::yes::answered(leaf_matches(root), &confirmed.retry, |approval| {
+        let signed = approval.and(signed.as_ref());
         let carried = cloud::http::Carried {
             key: Some(&key),
             approval,
@@ -426,7 +427,7 @@ fn start(
                     credential,
                     selected,
                     &confirmed.confirmation,
-                    signed.as_ref(),
+                    signed,
                     carried,
                 )
                 .await
@@ -435,7 +436,7 @@ fn start(
                     match cloud::account::start_forget(
                         credential,
                         selected,
-                        signed.as_ref(),
+                        signed,
                         carried,
                     )
                     .await
