@@ -12,6 +12,7 @@ import { findService } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
 import { session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
+import { refusalFor } from "#/modules/organization/permissions";
 import {
   advanceProposal,
   fillDeploy,
@@ -750,8 +751,7 @@ it.live("an agent's role change or removal of a member waits for a person who ma
       const asked = yield* call(tool, input);
       const id = idOf(asked);
       expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
-      const refused = yield* cluster(approveSigned(plain, id)).pipe(Effect.flip);
-      expect(refused, tool).toMatchObject({ _tag: "Forbidden" });
+      expect(yield* cluster(approveSigned(plain, id)), tool).toMatchObject({ ok: false, message: refusalFor("members:manage") });
       expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
       expect(yield* cluster(approveSigned(owner, id)), tool).toMatchObject({ ok: true, proposal: { status: "approved" } });
       expect(yield* roleOf("bob@example.test"), tool).toBe(after);
