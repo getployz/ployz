@@ -570,6 +570,13 @@ pub(crate) const GITHUB_LS: Verb = Verb::cloud(
     Run::Result(github::list),
 )
 .docs("deploy/github.md");
+pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
+    "github workflow",
+    Never,
+    github::workflow_command,
+    Run::Result(github::workflow),
+)
+.docs("builds/where-builds-run.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,
@@ -760,7 +767,8 @@ pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     account::org_build_order_command,
     Run::Result(account::org_build_order),
 )
-.needs(Permission::OrgSettings);
+.needs(Permission::OrgSettings)
+.docs("builds/where-builds-run.md");
 pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
     "org leave",
     Always,
@@ -1263,6 +1271,7 @@ pub(crate) const VERBS: &[Verb] = &[
     GITHUB_RULE_END,
     GITHUB_RULE_LS,
     GITHUB_TREE,
+    GITHUB_WORKFLOW,
     HISTORY,
     HISTORY_RESTORE,
     INGRESS,

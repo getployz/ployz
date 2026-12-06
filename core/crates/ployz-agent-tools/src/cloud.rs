@@ -396,4 +396,23 @@ pub struct GithubAnswer {
     /// The page that connects more.
     #[serde(default)]
     pub connect_at: Option<String>,
+    /// Whether each repository Ployz builds holds the workflow Ployz offers it on its default
+    /// branch; none when GitHub couldn't be checked.
+    #[serde(default)]
+    pub workflows: Option<Vec<GithubWorkflow>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct GithubWorkflow {
+    pub repository: String,
+    pub workflow: WorkflowReadiness,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkflowReadiness {
+    Ready,
+    Outdated,
+    SetupNeeded,
+    NoPermission,
 }

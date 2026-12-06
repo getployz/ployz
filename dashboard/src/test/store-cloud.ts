@@ -8,7 +8,7 @@ import { RunningObserver } from "#/modules/config-store/running-evidence.server"
 import { cloudStore, CloudStoreLive } from "#/modules/config-store/store-sdk.server";
 import { GithubRepositories, GithubRepositoriesLive } from "#/modules/github/github-cli.server";
 import { GithubAuthority, type GithubAuthorityService } from "#/modules/github/github-authority.server";
-import { GithubApi, type GithubApiService } from "#/modules/github/github-observation.api";
+import { GithubApi, type GithubApiService, GithubObservationError } from "#/modules/github/github-observation.api";
 import { GithubSourcesLive } from "#/modules/github/github-sources.server";
 import { githubInstallation, organizationGithubInstallation } from "#/modules/github/tables";
 import { ANONYMOUS_ORGANIZATION_NAME } from "#/modules/sandbox/anonymous-signup.server";
@@ -60,7 +60,9 @@ const storeCloudLayer = Effect.fn(function* (options: StoreCloudOptions) {
     CloudStoreLive.pipe(Layer.provide(Layer.merge(configLayer, database))),
     Layer.succeed(GithubApi, github),
     GithubSourcesLive,
-    Layer.succeed(GithubAuthority, options.authority ?? fakeGithubAuthority().service),
+    Layer.succeed(GithubAuthority, options.authority ?? fakeGithubAuthority({
+      buildWorkflow: () => Effect.fail(new GithubObservationError({ code: "not_found", operation: "fetch_workflow", status: 404, retriable: false, message: "Not Found" })),
+    }).service),
     options.repositories === undefined
       ? GithubRepositoriesLive.pipe(Layer.provide(Layer.merge(database, Layer.succeed(GithubApi, github))))
       : Layer.succeed(GithubRepositories, options.repositories),
