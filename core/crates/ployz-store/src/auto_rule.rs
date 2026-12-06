@@ -97,6 +97,9 @@ pub struct RuleView {
     pub target: Vec<RequestedServiceSpec>,
     /// Services a live rule covers whose Saved settings it no longer approves.
     pub changed: Vec<ServiceName>,
+    /// The source of each live rule whose next push or image would be held back.
+    #[serde(default)]
+    pub held: Vec<RuleSource>,
     /// The latest Saved revision's Volumes, by the name `target` declares each under.
     #[serde(default)]
     pub volumes: PlannedVolumes,
@@ -170,14 +173,7 @@ impl RuleView {
                 },
                 state: match kept.ended {
                     true => RuleState::Revoked,
-                    false
-                        if kept
-                            .services
-                            .iter()
-                            .any(|service| self.changed.contains(&service.name)) =>
-                    {
-                        RuleState::OnHold
-                    }
+                    false if self.held.contains(&kept.source) => RuleState::OnHold,
                     false => RuleState::On,
                 },
                 services: kept
@@ -521,10 +517,18 @@ fn view_of(
     };
     let mut changed_all = Vec::new();
     let mut held_branches = Vec::new();
+    let mut held_rules = Vec::new();
     if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
         for rule in rules.iter().filter_map(opened).filter(|rule| !rule.ended) {
             let ships = following(tx, id, saved, &rule)?;
             let held = changed(&rule, &namespace, &target, &sources, &ships);
+            let approves = approved(&rule, &namespace, saved, &target);
+            if !held.is_empty()
+                || (rule.source.registry().is_some()
+                    && (rule.services.iter()).any(|service| !approves.contains(&service.name)))
+            {
+                held_rules.push(rule.source.clone());
+            }
             if let Some(github) = rule.source.github().filter(|_| !held.is_empty()) {
                 held_branches.push((github.repository_id, github.branch.clone()));
             }
@@ -581,6 +585,7 @@ fn view_of(
         images,
         target,
         changed: changed_all,
+        held: held_rules,
         volumes,
         version,
     })

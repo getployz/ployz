@@ -1903,7 +1903,7 @@ fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
         "{from}"
     );
 
-    set(&store, &who, "web.env.GREETING", json!("hello"));
+    add_git_service(&store, &who, 5, "worker");
     publish(&store, &who);
     assert_eq!(listed(&store)[0].1, ployz_store::RuleState::OnHold);
 

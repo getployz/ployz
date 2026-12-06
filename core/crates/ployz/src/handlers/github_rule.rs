@@ -154,7 +154,9 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             RuleSource::Registry(registry) => {
                 branch.is_none()
                     && image.is_none_or(|named| {
-                        registry.name() == *named || registry.repository == *named
+                        ployz_core::registry_image(named).is_ok_and(|named| {
+                            named.host == registry.host && named.repository == registry.repository
+                        })
                     })
             }
         })

@@ -48,10 +48,15 @@ impl Tool for Review {
                     environment: scope.clone(),
                     staged: true,
                 })?,
+                store(&RuleQuery {
+                    environment: scope.clone(),
+                    staged: false,
+                })?,
             ])?
             .into_iter();
         let diff = cx.view::<DiffQuery>(answers.next())?;
         let rule = cx.view::<RuleQuery>(answers.next()).ok();
+        let saved_rules = cx.view::<RuleQuery>(answers.next()).ok();
         let destroys = diff
             .effects
             .iter()
@@ -101,7 +106,7 @@ impl Tool for Review {
             "reason": decision.reason,
             "rule": decision.rule,
             "automatic_deploys": automatic_deploys,
-            "rules": rule.as_ref().map(ployz_store::RuleView::listed).unwrap_or_default(),
+            "rules": saved_rules.as_ref().map(ployz_store::RuleView::listed).unwrap_or_default(),
             "destroys": destroys,
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
         }))
