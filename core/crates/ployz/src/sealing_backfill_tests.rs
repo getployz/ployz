@@ -76,6 +76,7 @@ fn request(expected: Option<u8>, generator: Option<u8>) -> BackfillSealingKeyReq
     BackfillSealingKeyRequest {
         expected: expected.map(key),
         generator: generator.map(id),
+        replaces: None,
     }
 }
 
@@ -263,7 +264,7 @@ fn distribution_sorts_every_machine_against_the_key() {
 
 #[derive(Debug, PartialEq)]
 enum Call {
-    Generate(MachineId),
+    Generate(MachineId, Option<SealingPublicKey>),
     Share {
         holder: MachineId,
         recipient: MachineId,
@@ -274,6 +275,7 @@ enum Call {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
+        replaces: Option<SealingPublicKey>,
     },
 }
 
@@ -298,6 +300,32 @@ fn a_holder_outranks_a_machine_awaiting_recovery() {
     assert_eq!(
         distribution(public_key, &sights, None).recipients,
         vec![(id(2), wg(2))]
+    );
+}
+
+#[test]
+fn replacing_the_awaited_key_lets_the_generator_go_on() {
+    let sights = sights(vec![(1, awaits(1, 7)), (2, awaits(2, 7)), (3, needs(3))]);
+    let replacing = BackfillSealingKeyRequest {
+        replaces: Some(key(7)),
+        ..request(None, Some(1))
+    };
+    assert_eq!(
+        plan(&replacing, &sights),
+        Plan::Generate { generator: id(1) }
+    );
+}
+
+#[test]
+fn replacing_one_key_still_stops_on_a_machine_awaiting_another() {
+    let sights = sights(vec![(1, awaits(1, 7)), (2, awaits(2, 8))]);
+    let replacing = BackfillSealingKeyRequest {
+        replaces: Some(key(7)),
+        ..request(None, Some(1))
+    };
+    assert_eq!(
+        plan(&replacing, &sights),
+        Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine: id(2) })
     );
 }
 
@@ -331,8 +359,12 @@ impl BackfillClient for Fake {
         self.sights.clone()
     }
 
-    async fn generate(&mut self, generator: MachineId) -> Result<SealingPublicKey, RpcError> {
-        self.calls.push(Call::Generate(generator));
+    async fn generate(
+        &mut self,
+        generator: MachineId,
+        replaces: Option<SealingPublicKey>,
+    ) -> Result<SealingPublicKey, RpcError> {
+        self.calls.push(Call::Generate(generator, replaces));
         self.generate.clone().expect("test set a generate outcome")
     }
 
@@ -359,12 +391,14 @@ impl BackfillClient for Fake {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
+        replaces: Option<SealingPublicKey>,
     ) -> Result<(), RpcError> {
         self.calls.push(Call::Install {
             recipient,
             from,
             sealed,
             public_key,
+            replaces,
         });
         if self.install_fails_from.contains(&from) {
             return Err(failure("install refused"));
@@ -426,7 +460,7 @@ fn generates_then_carries_the_key_sealed_to_each_recipient() {
     assert_eq!(
         fake.calls,
         vec![
-            Call::Generate(id(2)),
+            Call::Generate(id(2), None),
             Call::Share {
                 holder: id(2),
                 recipient: id(1),
@@ -437,7 +471,62 @@ fn generates_then_carries_the_key_sealed_to_each_recipient() {
                 from: id(2),
                 sealed: sealed_by(id(2)),
                 public_key: key(7),
+                replaces: None,
             },
+        ]
+    );
+}
+
+#[test]
+fn replacing_generates_then_installs_on_the_machines_that_awaited_the_old_key() {
+    let mut fake = Fake {
+        sights: sights(vec![(1, awaits(1, 7)), (2, awaits(2, 7)), (3, needs(3))]),
+        generate: Some(Ok(key(9))),
+        ..Fake::default()
+    };
+    let replacing = BackfillSealingKeyRequest {
+        replaces: Some(key(7)),
+        ..request(None, Some(1))
+    };
+    let (public_key, machines) = distributed(run(&mut fake, replacing));
+    assert_eq!(public_key, key(9));
+    assert_eq!(
+        machines,
+        vec![
+            MachineBackfill {
+                machine: id(1),
+                outcome: MachineOutcome::Generated,
+            },
+            MachineBackfill {
+                machine: id(2),
+                outcome: MachineOutcome::Installed { from: id(1) },
+            },
+            MachineBackfill {
+                machine: id(3),
+                outcome: MachineOutcome::Installed { from: id(1) },
+            },
+        ]
+    );
+    let install = |n| Call::Install {
+        recipient: id(n),
+        from: id(1),
+        sealed: sealed_by(id(1)),
+        public_key: key(9),
+        replaces: Some(key(7)),
+    };
+    let share = |n| Call::Share {
+        holder: id(1),
+        recipient: id(n),
+        public_key: wg(n),
+    };
+    assert_eq!(
+        fake.calls,
+        vec![
+            Call::Generate(id(1), Some(key(7))),
+            share(2),
+            install(2),
+            share(3),
+            install(3),
         ]
     );
 }

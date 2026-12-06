@@ -34,6 +34,12 @@ pub struct BackfillSealingKeyRequest {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub generator: Option<MachineId>,
+    /// The key the Cluster awaits recovery of, given up for a new one. Set, Machines
+    /// awaiting exactly this key no longer stop the pass: `generator` makes a new key and
+    /// every other Participating Machine installs it, those still awaiting this key too.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub replaces: Option<SealingPublicKey>,
 }
 
 /// What one backfill pass found and did, flat on `result`.
@@ -59,7 +65,8 @@ pub enum BackfillSealingKeyReport {
     /// The chosen `generator` was not seen Participating with a daemon that can generate.
     Waiting { generator: MachineId },
     /// The Cluster lost its key, as `machine` reported or refused to generate, so no new
-    /// one is made: it awaits recovery of the key it published.
+    /// one is made: it awaits recovery of the key it published, one the request does not
+    /// name as `replaces`.
     AwaitsRecovery { machine: MachineId },
     /// The `generator` did not make a key. A refusal names itself in `error.details`.
     GenerationFailed {
@@ -179,7 +186,7 @@ pub(crate) fn plan(
             }
             match keys.as_slice() {
                 [] => {
-                    return awaiting_recovery(sights)
+                    return awaiting_recovery(sights, request.replaces)
                         .unwrap_or_else(|| generation(request.generator, sights));
                 }
                 [key] => *key,
@@ -198,9 +205,15 @@ pub(crate) fn plan(
     }
 }
 
-fn awaiting_recovery(sights: &BTreeMap<MachineId, Sight>) -> Option<Plan> {
+/// The first Machine awaiting recovery of a key other than `replaces` stops the pass.
+fn awaiting_recovery(
+    sights: &BTreeMap<MachineId, Sight>,
+    replaces: Option<SealingPublicKey>,
+) -> Option<Plan> {
     seen(sights)
-        .find(|(_, seen)| matches!(seen.sealing, Sealing::AwaitsRecovery { .. }))
+        .find(|(_, seen)| {
+            matches!(seen.sealing, Sealing::AwaitsRecovery { public_key } if Some(public_key) != replaces)
+        })
         .map(|(machine, _)| Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine }))
 }
 
@@ -282,7 +295,11 @@ pub(crate) fn distribution(
 pub(crate) trait BackfillClient {
     async fn list(&mut self) -> Result<Vec<Listed>, RpcError>;
     async fn observe(&mut self, listed: &[Listed]) -> BTreeMap<MachineId, Sight>;
-    async fn generate(&mut self, generator: MachineId) -> Result<SealingPublicKey, RpcError>;
+    async fn generate(
+        &mut self,
+        generator: MachineId,
+        replaces: Option<SealingPublicKey>,
+    ) -> Result<SealingPublicKey, RpcError>;
     async fn share(
         &mut self,
         holder: MachineId,
@@ -295,6 +312,7 @@ pub(crate) trait BackfillClient {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
+        replaces: Option<SealingPublicKey>,
     ) -> Result<(), RpcError>;
 }
 
@@ -310,7 +328,7 @@ pub(crate) async fn execute<C: BackfillClient>(
             public_key,
             sources,
         } => (public_key, sources, None),
-        Plan::Generate { generator } => match client.generate(generator).await {
+        Plan::Generate { generator } => match client.generate(generator, request.replaces).await {
             Ok(public_key) => {
                 let shares = matches!(
                     sights.get(&generator),
@@ -334,7 +352,15 @@ pub(crate) async fn execute<C: BackfillClient>(
         settled: mut machines,
     } = distribution(public_key, &sights, generated);
     for (recipient, wireguard_key) in recipients {
-        let outcome = carry(client, &sources, recipient, wireguard_key, public_key).await;
+        let outcome = carry(
+            client,
+            &sources,
+            recipient,
+            wireguard_key,
+            public_key,
+            request.replaces,
+        )
+        .await;
         machines.push(MachineBackfill {
             machine: recipient,
             outcome,
@@ -353,6 +379,7 @@ async fn carry<C: BackfillClient>(
     recipient: MachineId,
     wireguard_key: WireGuardPublicKey,
     public_key: SealingPublicKey,
+    replaces: Option<SealingPublicKey>,
 ) -> MachineOutcome {
     let mut last = RpcError::unsupported("no Machine that holds the Sealing Key can share it");
     for &source in sources {
@@ -363,7 +390,10 @@ async fn carry<C: BackfillClient>(
                 continue;
             }
         };
-        match client.install(recipient, source, sealed, public_key).await {
+        match client
+            .install(recipient, source, sealed, public_key, replaces)
+            .await
+        {
             Ok(()) => return MachineOutcome::Installed { from: source },
             Err(error) => last = error,
         }
@@ -402,9 +432,13 @@ impl BackfillClient for Client {
         sights
     }
 
-    async fn generate(&mut self, generator: MachineId) -> Result<SealingPublicKey, RpcError> {
+    async fn generate(
+        &mut self,
+        generator: MachineId,
+        replaces: Option<SealingPublicKey>,
+    ) -> Result<SealingPublicKey, RpcError> {
         self.call::<op::GenerateSealingKey>(
-            GenerateSealingKeyRequest {},
+            GenerateSealingKeyRequest { replaces },
             Call::keyed()
                 .to(&MachineTarget::from(&generator))
                 .budget(crate::connect::target_read_timeout()),
@@ -441,12 +475,14 @@ impl BackfillClient for Client {
         from: MachineId,
         sealed: SealedSealingKey,
         public_key: SealingPublicKey,
+        replaces: Option<SealingPublicKey>,
     ) -> Result<(), RpcError> {
         self.call::<op::InstallSealingKey>(
             InstallSealingKeyRequest {
                 from,
                 sealed,
                 public_key,
+                replaces,
             },
             Call::keyed()
                 .to(&MachineTarget::from(&recipient))
