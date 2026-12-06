@@ -270,7 +270,7 @@ it.live("the entry trusting the passkey approves without asking every Server, an
     }));
     let fannedOut = 0;
     const trust = (entry: string[] | null, answering = servers) => ({
-      entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[] }),
+      entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[], deviceKeys: [] as string[] }),
       trusted: () => Effect.sync(() => { fannedOut += 1; return answering; }),
     });
     const endEveryAct = Effect.gen(function* () {

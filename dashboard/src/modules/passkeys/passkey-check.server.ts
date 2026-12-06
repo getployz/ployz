@@ -3,7 +3,6 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import type { PasskeyAssertion } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
-import { deviceCode } from "@ployz/sdk/authority";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
@@ -108,11 +107,10 @@ export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz
 export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";
 
 export const deviceRefusal = Effect.fn("Passkeys.deviceRefusal")(function* (organizationId: string, key: string) {
-  const code = deviceCode(key);
   const trust = yield* PasskeyTrust;
   const entry = yield* trust.entry(organizationId);
-  if (entry?.devices.includes(code) === true) return null;
+  if (entry?.deviceKeys.includes(key) === true) return null;
   const servers = yield* trust.trusted(organizationId);
   if (servers === null || (servers.length > 0 && servers.every(({ keys }) => keys === null))) return UNREACHED_DEVICE;
-  return servers.some(({ keys }) => keys?.devices.some((device) => deviceCode(device) === code) === true) ? null : UNTRUSTED_DEVICE;
+  return servers.some(({ keys }) => keys?.devices.includes(key) === true) ? null : UNTRUSTED_DEVICE;
 });

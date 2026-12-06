@@ -10,7 +10,9 @@ import type { GithubAuthority } from "#/modules/github/github-authority.server";
 import type { Polar } from "#/modules/billing/polar-provider.server";
 import type { Ployz } from "#/modules/runtime/ployz.server";
 import type { Caller } from "#/modules/identity/actor";
-import { isDeploy, PROPOSAL_STATUSES, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { isDeploy, PROPOSAL_STATUSES, type ProposalStep, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { destroyedLine, droppedLine, prunes } from "#/modules/deploy-approval/review";
+import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import { DeviceApproval } from "#/modules/proposals/proposal-decision";
 import { proposalStatement } from "#/modules/proposals/proposal-statement";
 import { askerNames, decideProposal, getProposal, pendingProposals, type ProposalDecision, type ProposalView } from "#/modules/proposals/proposals.server";
@@ -84,6 +86,19 @@ const Shown = Schema.Struct({
   statement: Schema.String,
 });
 
+const said = (line: ReturnType<typeof destroyedLine>) => `${line.verb}${line.name === null ? "" : ` ${line.name}`}${line.after}`;
+
+const losses = (step: ProposalStep) => {
+  if (!isDeploy(step)) return stepLosses(step).map(said);
+  const review = step.deploy.review?.review;
+  if (review === undefined) return [];
+  const dropped = droppedLine(review);
+  return [
+    ...review.effects.map((effect) => said(destroyedLine(effect))),
+    ...prunes(review) ? [`Also removes any other service running in this environment${dropped === null ? "" : `. ${dropped}`}`] : [],
+  ];
+};
+
 const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* () {
   const asker = yield* askedBy(caller, [proposal]);
   const [first] = proposal.steps;
@@ -96,14 +111,14 @@ const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* (
     asked_at: proposal.created_at,
     steps: proposal.steps.map((step) => ({
       title: stepTitle(step),
-      destroys: stepLosses(step).map((loss) => `${loss.verb}${loss.name === null ? "" : ` ${loss.name}`}${loss.after}`),
+      destroys: losses(step),
     })),
     reason: proposal.reason,
     deploy: command === null ? null : {
       project: command.environment.project,
       environment: command.environment.environment,
       services: [...command.services ?? []],
-      version: command.version ?? null,
+      version: command.version?.split(LOSS_MARK)[0] ?? null,
       at: { ...command.at },
     },
     statement: yield* Effect.promise(() => proposalStatement(proposal)),

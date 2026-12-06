@@ -21,7 +21,9 @@ pub(super) fn approve_command(command: Command) -> Command {
     .long_about(
         "Approve a proposal with this computer's device key, which starts its first step. \
              A deploy in it is signed here, as ployz deploy signs one. It shows each step and \
-             asks first; without a terminal, pass --yes.",
+             what it destroys and asks first; without a terminal, pass --yes. A deploy that \
+             picks an older commit still asks at a terminal; without one, approve it in \
+             Ployz Cloud.",
     )
     .arg(positional("proposal", true).help("The proposal's ID, from ployz approval ls"))
     .arg(crate::cli::yes("Approve without asking"))
@@ -56,6 +58,7 @@ struct Shipped {
     project: Option<ProjectName>,
     environment: Option<EnvironmentName>,
     services: Vec<ServiceName>,
+    version: Option<String>,
     at: BTreeMap<ServiceName, CommitSha>,
 }
 
@@ -127,6 +130,15 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                  approved.",
             ));
         };
+        if let Some(bound) = &deploy.version
+            && *bound != signed.version
+            && !bound.starts_with(&format!("{}:", signed.version))
+        {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                "The deploy changed since the agent asked. Nothing was approved.",
+            ));
+        }
         approval.insert("versions".into(), json!(signed.versions));
         if let Some(rule) = signed.rule {
             approval.insert("rule".into(), json!(rule));
@@ -158,11 +170,7 @@ fn asking(id: &str, shown: &Shown) -> String {
     let mut lines = vec![format!("Approve {id} in {}?", shown.place)];
     for step in &shown.steps {
         lines.push(format!("  {}", step.title));
-        lines.extend(
-            step.destroys
-                .iter()
-                .map(|loss| format!("    destroys {loss}")),
-        );
+        lines.extend(step.destroys.iter().map(|loss| format!("    {loss}")));
     }
     lines.join("\n")
 }
