@@ -5670,284 +5670,7 @@
     ]
   },
   {
-    "tool": "server_metrics",
-    "input": {
-      "server": "web-1",
-      "since_minutes": 180
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-server_metrics",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "namespaces"
-              }
-            },
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "servers",
-                "only": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "namespaces": [],
-              "view": "namespaces"
-            }
-          },
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "unavailable",
-              "message": "Can't check that name. no Ployz Cloud in this transcript",
-              "retry": {
-                "tool": "server_metrics",
-                "input": {
-                  "server": "web-1",
-                  "since_minutes": 180
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "server_metrics",
-    "input": {
-      "server": "web-1",
-      "since_minutes": 180
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-server_metrics",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "server_metrics",
-                "input": {
-                  "server": "web-1",
-                  "since_minutes": 180
-                }
-              },
-              "writes": "none",
-              "next": [],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "logs",
-    "input": {
-      "deployment": 12,
-      "lines": 50,
-      "service": "web"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-logs",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "namespace",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                }
-              }
-            },
-            {
-              "at": "store",
-              "ask": {
-                "query": "numbered_deployment",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "number": 12
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "authored": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "namespace": "shop-production",
-              "routes": [],
-              "services": {},
-              "view": "namespace"
-            }
-          },
-          {
-            "error": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "details": {
-                "follow_up": {
-                  "kind": "deployment_list",
-                  "place": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                },
-                "next": "ployz deployment ls --project shop --env production"
-              }
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "retry": {
-                "tool": "logs",
-                "input": {
-                  "deployment": 12,
-                  "lines": 50,
-                  "service": "web"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "deployment_list",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "logs",
-    "input": {
-      "deployment": 12,
-      "lines": 50,
-      "service": "web"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-logs",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "logs",
-                "input": {
-                  "deployment": 12,
-                  "lines": 50,
-                  "service": "web"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "deployment_show",
-                  "input": {}
-                }
-              ],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_metrics",
+    "tool": "metrics",
     "input": {
       "deployment": 12,
       "service": "web"
@@ -5960,7 +5683,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-service_metrics",
+    "call_key": "call-metrics",
     "turns": [
       {
         "step": {
@@ -6059,7 +5782,7 @@
               "code": "not_found",
               "message": "shop/production has no Deployment #12",
               "retry": {
-                "tool": "service_metrics",
+                "tool": "metrics",
                 "input": {
                   "deployment": 12,
                   "service": "web"
@@ -6082,7 +5805,7 @@
     ]
   },
   {
-    "tool": "service_metrics",
+    "tool": "metrics",
     "input": {
       "deployment": 12,
       "service": "web"
@@ -6094,7 +5817,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-service_metrics",
+    "call_key": "call-metrics",
     "turns": [
       {
         "step": {
@@ -6105,9 +5828,169 @@
               "code": "not_here",
               "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
               "retry": {
-                "tool": "service_metrics",
+                "tool": "metrics",
                 "input": {
                   "deployment": 12,
+                  "service": "web"
+                }
+              },
+              "writes": "none",
+              "next": [
+                {
+                  "tool": "deployment_show",
+                  "input": {}
+                }
+              ],
+              "details": {
+                "fix": {
+                  "fix": "use_cloud"
+                }
+              }
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "logs",
+    "input": {
+      "deployment": 12,
+      "lines": 50,
+      "service": "web"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-logs",
+    "turns": [
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "namespace",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "numbered_deployment",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                },
+                "number": 12
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "value": {
+              "authored": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "namespace": "shop-production",
+              "routes": [],
+              "services": {},
+              "view": "namespace"
+            }
+          },
+          {
+            "error": {
+              "code": "not_found",
+              "message": "shop/production has no Deployment #12",
+              "details": {
+                "follow_up": {
+                  "kind": "deployment_list",
+                  "place": {
+                    "environment": "production",
+                    "project": "shop"
+                  }
+                },
+                "next": "ployz deployment ls --project shop --env production"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "not_found",
+              "message": "shop/production has no Deployment #12",
+              "retry": {
+                "tool": "logs",
+                "input": {
+                  "deployment": 12,
+                  "lines": 50,
+                  "service": "web"
+                }
+              },
+              "writes": "none",
+              "next": [
+                {
+                  "tool": "deployment_list",
+                  "input": {
+                    "environment": "production",
+                    "project": "shop"
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "logs",
+    "input": {
+      "deployment": 12,
+      "lines": 50,
+      "service": "web"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-logs",
+    "turns": [
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "not_here",
+              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
+              "retry": {
+                "tool": "logs",
+                "input": {
+                  "deployment": 12,
+                  "lines": 50,
                   "service": "web"
                 }
               },

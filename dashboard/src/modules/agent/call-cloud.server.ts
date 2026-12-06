@@ -190,6 +190,7 @@ const metricsRead = Effect.fn("CallCloud.metricsRead")(function* (caller: Caller
   if (scope.refused !== undefined) return scope.refused;
   const read = yield* answerMetrics(caller.organization.id, query, yield* Clock.currentTimeMillis, scope.readable);
   if (read.type === "not_configured") return refused("conflict", "Metrics aren’t enabled on this Cloud.");
+  if (read.type === "empty_range") return refused("invalid_argument", "The range ends at or before it starts.");
   return answer(read.answer);
 });
 

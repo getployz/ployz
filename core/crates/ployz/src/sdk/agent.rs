@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use futures_util::future::join_all;
 use ployz_agent_tools::cloud::{
     ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, ServerLog, ServerReport,
-    ServerState, ServersAnswer,
+    ServerSettings, ServerState, ServersAnswer,
 };
 use ployz_agent_tools::{
     CloudQuery, Freshness, LogsQuery, ServerLogsQuery, ServerName, ServerRef, Source, Timestamp,
@@ -203,6 +203,24 @@ fn server(
             .collect(),
         capabilities: (!machine.runtime.capabilities.is_empty())
             .then(|| machine.runtime.capabilities.clone()),
+        settings: ServerSettings {
+            accepts_builds: machine.accepts_builds,
+            accepts_services: machine.accepts_services,
+            accepts_ingress: machine.accepts_ingress,
+            build_concurrency: machine.effective_build_concurrency(),
+            build_concurrency_automatic: machine.build_concurrency.is_none(),
+            pool: machine
+                .labels
+                .iter()
+                .find(|(key, _)| key.as_str() == ployz_core::Pool::LABEL)
+                .map(|(_, value)| value.as_str().to_owned()),
+            public_ip: machine.public_ip,
+            storage: machine
+                .runtime
+                .storage
+                .as_ref()
+                .and_then(|reading| reading.storage),
+        },
     }
 }
 

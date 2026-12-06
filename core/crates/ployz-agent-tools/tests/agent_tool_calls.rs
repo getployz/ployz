@@ -1530,11 +1530,10 @@ fn two_organizations_create_with_the_same_key() {
 }
 
 /// The tools that need Ployz Cloud's view of the Servers.
-const CLOUD_TOOLS: [&str; 15] = [
+const CLOUD_TOOLS: [&str; 14] = [
     "server_show",
-    "server_metrics",
     "logs",
-    "service_metrics",
+    "metrics",
     "volume_show",
     "service_action",
     "server_set",
@@ -1564,7 +1563,7 @@ fn servers(names: &[(&str, char)]) -> Value {
             json!({
                 "machine": machine(*letter), "name": name, "state": "online",
                 "release": null, "upgrade": null, "draining": false,
-                "namespaces": [],
+                "namespaces": [], "settings": { "accepts_builds": true, "accepts_services": true, "accepts_ingress": true, "build_concurrency": 1, "build_concurrency_automatic": true, "pool": null, "public_ip": null, "storage": null },
             })
         })
         .collect::<Vec<_>>();
@@ -3091,7 +3090,7 @@ fn a_deployment_shows_its_progress_then_where_its_failure_logged() {
         failed["next"],
         json!([
             { "tool": "logs", "input": input },
-            { "tool": "service_metrics", "input": input },
+            { "tool": "metrics", "input": input },
         ])
     );
 }
@@ -4057,7 +4056,7 @@ fn a_deployments_metrics_show_its_oom_kill_and_exit_code_by_deployment_number() 
     let shown = drive(
         &store,
         in_org(),
-        "service_metrics",
+        "metrics",
         json!({ "service": "web", "deployment": 1 }),
         "metrics-1",
         &mut cloud,
@@ -4186,7 +4185,7 @@ fn a_deployments_metrics_refuse_a_service_it_did_not_deploy() {
     let refusal = drive(
         &store,
         in_org(),
-        "service_metrics",
+        "metrics",
         json!({ "service": "worker", "deployment": 2 }),
         "metrics-1",
         &mut cloud,
@@ -4228,7 +4227,7 @@ fn a_servers_metrics_name_each_events_environment_or_its_leftover() {
     let shown = drive(
         &store,
         in_org(),
-        "server_metrics",
+        "metrics",
         json!({ "server": "web-2" }),
         "metrics-1",
         &mut cloud,
@@ -4240,6 +4239,8 @@ fn a_servers_metrics_name_each_events_environment_or_its_leftover() {
             subject: MetricsSubject::Server { server },
             since: MetricsSince::MinutesAgo { minutes: 60 },
             deployment: None,
+            until: None,
+            by_server: false,
         },
     ] = asked.as_slice()
     else {
@@ -4274,7 +4275,7 @@ fn metrics_of_an_unknown_server_are_refused_before_any_are_read() {
     let refusal = drive(
         &store,
         in_org(),
-        "server_metrics",
+        "metrics",
         json!({ "server": "web-9" }),
         "metrics-1",
         &mut cloud,
@@ -4909,18 +4910,15 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
             json!({ "environment": "nope", "versions": true }),
         ),
         ("server_show", json!({ "server": "web-9" })),
-        ("server_metrics", json!({ "server": "web-9" })),
+        ("metrics", json!({ "server": "web-9" })),
         ("logs", json!({ "server": "web-9", "process": "ployz" })),
         ("service_show", json!({ "service": "nope" })),
         ("service_show", json!({ "environment": "nope" })),
         ("logs", json!({ "service": "nope" })),
         ("logs", json!({ "service": "web", "deployment": 99 })),
         ("logs", json!({ "service": "web", "server": "web-9" })),
-        ("service_metrics", json!({ "service": "nope" })),
-        (
-            "service_metrics",
-            json!({ "service": "web", "deployment": 99 }),
-        ),
+        ("metrics", json!({ "service": "nope" })),
+        ("metrics", json!({ "service": "web", "deployment": 99 })),
         ("volume_show", json!({ "volume": "nope" })),
         ("volume_show", json!({ "environment": "nope" })),
     ]
