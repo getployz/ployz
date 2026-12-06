@@ -35,7 +35,7 @@ const unfinishedReplacement = Effect.fn("StartFresh.unfinished")(function* (
   if (held.size !== 1 || key === undefined) return null;
   const pairing = yield* currentFounder(organizationId);
   if (pairing === null) return null;
-  const recorded = yield* readSealingPublicKey(organizationId, pairing.generation);
+  const recorded = (yield* readSealingPublicKey(organizationId, pairing.generation)) ?? (yield* readOrganizationSealingKey(organizationId))?.publicKey;
   return recorded !== undefined && recorded !== key ? recorded : null;
 });
 
@@ -101,5 +101,6 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
 export const readRecoveryBackupState = Effect.fn("StartFresh.readBackup")(function* (actor: Actor, organizationSlug: string) {
   const { organization } = yield* requireAccess(actor, organizationSlug, "servers:operate");
   const stored = yield* readOrganizationSealingKey(organization.id);
-  return { backup: stored?.recoveryBlob != null };
+  const awaits = yield* readAwaitedKey(organization.id).pipe(Effect.orElseSucceed(() => null));
+  return { backup: stored?.recoveryBlob != null, awaits: awaits !== null };
 });

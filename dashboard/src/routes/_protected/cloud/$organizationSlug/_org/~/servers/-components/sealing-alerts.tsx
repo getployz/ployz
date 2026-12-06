@@ -40,7 +40,7 @@ export function SealingAlerts({ organizationSlug, servers }: { organizationSlug:
   const holders = servers.filter(({ machine }) => machine.sealing?.kind === "held");
   const ip = holders.find(({ machine }) => machine.publicIp !== null)?.machine.publicIp;
   const address = ip === undefined || ip === null ? "SERVER_IP" : ip.includes(":") ? `[${ip}]` : ip;
-  return <>{holders.length > 0 ? <NoRecoveryCode organizationSlug={organizationSlug} address={address} /> : null}{dialog}</>;
+  return <>{holders.length > 0 ? <NoRecoveryCode organizationSlug={organizationSlug} address={address} onStart={() => setStarting(true)} /> : null}{dialog}</>;
 }
 
 function LockedAlert({ onStart }: { onStart: () => void }) {
@@ -58,8 +58,9 @@ function LockedAlert({ onStart }: { onStart: () => void }) {
   );
 }
 
-function NoRecoveryCode({ organizationSlug, address }: { organizationSlug: string; address: string }) {
+function NoRecoveryCode({ organizationSlug, address, onStart }: { organizationSlug: string; address: string; onStart: () => void }) {
   const backup = useQuery(recoveryBackupQueryOptions(organizationSlug));
+  if (backup.data?.awaits === true) return <LockedAlert onStart={onStart} />;
   if (backup.data?.backup !== false) return null;
   return (
     <Alert>
