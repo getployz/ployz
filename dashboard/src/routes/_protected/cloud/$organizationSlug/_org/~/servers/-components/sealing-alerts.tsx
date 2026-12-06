@@ -45,26 +45,26 @@ export function SealingAlerts({ organizationSlug, servers }: { organizationSlug:
 }
 
 function LockedAlert({ organizationSlug, onStart }: { organizationSlug: string; onStart: () => void }) {
+  const recovery = useQuery(passkeyRecoveryQueryOptions(organizationSlug)).data;
   return (
     <Alert>
       <KeyRoundIcon />
       <AlertTitle>Sealed values are locked</AlertTitle>
       <AlertDescription>
-        Run <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.
+        {recovery == null ? "Run " : "Recover with your passkey, or run "}
+        <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.
       </AlertDescription>
       <AlertAction className="flex gap-2">
         <Button variant="outline" size="sm" onClick={onStart}>Start fresh</Button>
-        <RecoverButton organizationSlug={organizationSlug} />
+        {recovery == null ? null : <RecoverButton organizationSlug={organizationSlug} recovery={recovery} />}
       </AlertAction>
     </Alert>
   );
 }
 
-function RecoverButton({ organizationSlug }: { organizationSlug: string }) {
+function RecoverButton({ organizationSlug, recovery }: { organizationSlug: string; recovery: PasskeyRecovery }) {
   const queryClient = useQueryClient();
-  const recovery = useQuery(passkeyRecoveryQueryOptions(organizationSlug)).data;
   const [pending, setPending] = useState(false);
-  if (recovery == null) return null;
   async function recover(available: PasskeyRecovery) {
     setPending(true);
     try {
