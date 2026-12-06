@@ -4,7 +4,8 @@
 //! Cloud doesn't carry, the local socket or SSH, the entry Server reports its own key.
 //! Through Cloud, a relayed key is compared with the one `ployz device pin`, or `ployz
 //! server add` founding a Cluster, read from a Server that way, and a seal goes ahead only
-//! when they match. Forgetting every Server drops the pin with the Cluster.
+//! when they match. Forgetting every Server keeps the pin: a recovered key still matches it,
+//! and a new key asks to pin again.
 
 use std::{
     collections::BTreeMap,
@@ -91,20 +92,6 @@ impl Pins {
         let replaced = file.organizations.insert(organization.to_owned(), pin);
         self.save(&file)?;
         Ok(replaced)
-    }
-
-    /// Drop the pin for `organization`, whose Cluster is gone, answering the pin it held.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the file can't be read, isn't a pin file, or can't be written.
-    pub(crate) fn remove(&self, organization: &str) -> Result<Option<Pin>, PinError> {
-        let mut file = self.load()?;
-        let Some(removed) = file.organizations.remove(organization) else {
-            return Ok(None);
-        };
-        self.save(&file)?;
-        Ok(Some(removed))
     }
 
     fn load(&self) -> Result<PinFile, PinError> {

@@ -231,9 +231,10 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. `ployz server forget` with no server named drops this computer's pin with the cluster, and the
-next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
-example because you started a new cluster from another computer, run `pin` again. Over
+computer. `ployz server forget` with no server named keeps this computer's pin, so a server that
+recovers the key still matches it, and the next cluster you start over SSH pins its own key. If
+your cluster's key changed another way, for example because you started a new cluster from another
+computer or started fresh without the recovery code, run `pin` again. Over
 `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
 that server and need no pin.
 
