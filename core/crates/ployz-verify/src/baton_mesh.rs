@@ -70,6 +70,12 @@ const MAX_WRITES: u8 = 2;
 const WARM: Point = Point { id: 0, data: 1 };
 const MAX_PASSES: u8 = 8;
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Stamp {
+    number: Number,
+    passed_on: bool,
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct Host {
     record: Option<Record<Mesh>>,
@@ -77,20 +83,15 @@ struct Host {
     newest: Option<Point>,
     landed: bool,
     slot: Option<Point>,
-    /// The number the slot's last pull stamped, as A held it then, and whether A had
-    /// passed it on.
-    stamp: Option<(Number, bool)>,
+    stamp: Option<Stamp>,
     arrived: bool,
     running: bool,
     routed: bool,
     served: bool,
     away: bool,
-    /// It came back from a reboot, and its supervisor waits for the boot pass.
     rebooted: bool,
     boot_passed: bool,
-    /// Another copy took traffic when its boot pass ran.
     beside_at_boot: bool,
-    /// Its supervisor heard from a holder listing it as skipped, and keeps the copy stopped.
     held_back: bool,
 }
 
@@ -141,14 +142,9 @@ struct State {
     lost: bool,
     other_ran: bool,
     retired: Option<Server>,
-    /// A rebooted Server restarted a copy that took traffic beside another branch's.
     routed_beside: bool,
-    /// A rebooted Server restarted its copy after a holder told it a branch went past it.
     ran_past_peer: bool,
-    /// Where the Config Store plans the Service once a confirmation was recorded.
     planned: Option<Server>,
-    /// A Deploy after a confirmation started the Service on a Server the confirmation went
-    /// past.
     deployed_past: bool,
 }
 
@@ -368,9 +364,18 @@ impl BatonMesh {
             Request::Pull => {
                 let newest = state.host(Server::A).newest;
                 let stamp = match state.record(Server::A) {
-                    Some(Record::Held(held)) => Some((held.number, false)),
-                    Some(Record::Passing(passing)) => Some((passing.held.number, false)),
-                    Some(Record::Passed(passed)) => Some((passed.number, true)),
+                    Some(Record::Held(held)) => Some(Stamp {
+                        number: held.number,
+                        passed_on: false,
+                    }),
+                    Some(Record::Passing(passing)) => Some(Stamp {
+                        number: passing.held.number,
+                        passed_on: false,
+                    }),
+                    Some(Record::Passed(passed)) => Some(Stamp {
+                        number: passed.number,
+                        passed_on: true,
+                    }),
                     None => None,
                 };
                 let host = state.host_mut(server);
@@ -659,7 +664,10 @@ impl Model for BatonMesh {
             newest: (server == Server::A).then_some(WARM),
             landed: server == Server::A,
             slot: (server != Server::A).then_some(WARM),
-            stamp: (server != Server::A).then_some((Number::FIRST, false)),
+            stamp: (server != Server::A).then_some(Stamp {
+                number: Number::FIRST,
+                passed_on: false,
+            }),
             arrived: false,
             running: server == Server::A,
             routed: server == Server::A,
@@ -980,8 +988,8 @@ impl Model for BatonMesh {
                     }
                     (Server::A, Server::B | Server::C) => {
                         let host = state.host(target);
-                        let (number, passed) = host.stamp?;
-                        if passed || host.landed {
+                        let Stamp { number, passed_on } = host.stamp?;
+                        if passed_on || host.landed {
                             return None;
                         }
                         (number, host.slot?)

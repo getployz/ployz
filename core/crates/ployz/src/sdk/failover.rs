@@ -1,7 +1,3 @@
-//! A person's start of a stateful Service past a Server that can't answer, and Retire of a
-//! Server such a start went past, as Ployz Cloud drives them. Each Server checks the
-//! signature, the Service birth and the last Baton number itself.
-
 use std::sync::Arc;
 
 use ployz_core::{
@@ -14,8 +10,6 @@ use ts_rs::TS;
 use super::{PlacesQuery, Session};
 use crate::failover::{ConfirmedStart, FailoverChoice, Retired};
 
-/// What a failover's terms are drawn from: the Environment, the Mirror a person chose, the
-/// Service it starts there, and the new Volume a restore staged for it.
 #[derive(Clone, Debug, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct FailoverTermsQuery {
@@ -36,14 +30,6 @@ pub struct StartAnywayQuery {
     pub volumes: Vec<DockerVolumeName>,
 }
 
-/// The terms a person signs to start `query`'s Service on its chosen Mirror, read over
-/// `connections`. When a Deployment of the Environment in flight in `store` moves the
-/// Service off the Server it goes past, the terms name the move's destination as a
-/// Server that may be running it.
-///
-/// # Errors
-/// Returns the Store's error, the connection's error when no Server can be reached, or
-/// the chosen Server's.
 pub async fn failover_terms_kept(
     connections: Vec<crate::context::Connection>,
     expect: Option<crate::connect::ClusterExpectation>,
@@ -109,13 +95,6 @@ async fn in_flight_moves(
 }
 
 impl Session {
-    /// Each Server that could start `volume`'s Service from its Mirror, newest point first,
-    /// with what a confirmation names for it.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed or the Cluster's Servers
-    /// can't be listed.
     pub async fn failover_choices(
         &self,
         volume: PlacesQuery,
@@ -125,14 +104,6 @@ impl Session {
             .await
     }
 
-    /// Hand a person's signed confirmation to the Server it names as its target, which
-    /// takes the Baton past the Server it names and lands each Volume from its Mirror. A
-    /// Deploy then starts the Service there.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, `step` doesn't open,
-    /// or the target refuses it.
     pub async fn confirm_start(
         &self,
         step: Signed<ConfirmationStep>,
@@ -142,13 +113,6 @@ impl Session {
             .await
     }
 
-    /// The terms a person signs to start a Service again on the Server that handed it to
-    /// one that went silent, on its own Volumes, read from that Server's record of the pass.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, the Server can't be
-    /// asked, or it handed no Service on exactly these Volumes to another Server.
     pub async fn start_anyway_terms(
         &self,
         query: StartAnywayQuery,
@@ -162,14 +126,6 @@ impl Session {
         .await
     }
 
-    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
-    /// past: whatever runs there on the Service's Volumes stops, and they stay read-only,
-    /// Not in use.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, `step` doesn't open, or
-    /// the Server refuses.
     pub async fn retire(&self, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
         let client = self.client()?;
         self.until_closed(crate::failover::retire(&client, step))

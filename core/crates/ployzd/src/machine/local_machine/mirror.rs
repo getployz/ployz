@@ -26,8 +26,6 @@ use crate::{
     volume_send::protocol::{MirrorAsk as Ask, mirror_url},
 };
 
-const PULL_EVERY: Duration = Duration::from_secs(15 * 60);
-
 const ASK_TIMEOUT: Duration = Duration::from_secs(6);
 
 const ASK_CONNECT: Duration = Duration::from_secs(3);
@@ -196,7 +194,7 @@ impl LocalMachine {
     /// Every 15 minutes until `shutdown`, a pull for each Mirror this Server holds points
     /// for, starting at once so a pull a restart cut short goes on.
     pub(crate) async fn mirror_pulls(self, shutdown: CancellationToken) {
-        let mut ticks = tokio::time::interval(PULL_EVERY);
+        let mut ticks = tokio::time::interval(ployz_core::baton::MIRROR_PULL_EVERY);
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -448,7 +446,6 @@ impl LocalMachine {
         }
     }
 
-    /// The Baton this Server keeps for `name`, MACed for its Mirror in slot `slot`.
     async fn baton_stamp(&self, name: &DockerVolumeName, slot: SlotId) -> Option<StampedBaton> {
         let record = self.record();
         let key = self.held_sealing_key(record.phase())?;

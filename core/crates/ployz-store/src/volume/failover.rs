@@ -1,8 +1,3 @@
-//! A failover's record: once a person's confirmation took a stateful Service's Baton on a
-//! Server past one that isn't answering and landed its Volumes there from their Mirrors,
-//! the Store records each new Volume's birth and that its data is on that Server, so the
-//! next Deploy starts the Service there. A restore staged each new Volume first.
-
 use ployz_core::{
     MachineId, RpcError, VolumeOrigin,
     authority::{ConfirmationStep, Signed},
@@ -20,8 +15,6 @@ use crate::id::EnvironmentId;
 use crate::scope::{self, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 
-/// Record a failover once its target took the Baton and landed each Volume from its
-/// Mirror, so a Deploy starts the Service there on them.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RecordFailover {
@@ -31,7 +24,6 @@ pub struct RecordFailover {
     pub step: Signed<ConfirmationStep>,
 }
 
-/// The new Volumes a failover landed, now held on its target for the next Deploy.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct FailoverRecorded {
     pub environment: EnvironmentSummary,
@@ -144,10 +136,6 @@ pub(crate) fn record_failover(
     })
 }
 
-/// Record a Start anyway once the Server that handed a stateful Service to one that went
-/// silent took it back on its own Volumes: the Service mounts each of them again where a
-/// move of it was mounted, and each stays placed on that Server, so the next Deploy starts
-/// the Service there and leaves the move's Volume not in use.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RecordStartAnyway {
@@ -157,8 +145,6 @@ pub struct RecordStartAnyway {
     pub step: Signed<ConfirmationStep>,
 }
 
-/// The Volumes a Start anyway took back, and the mounts it moved back to them, waiting for
-/// a Deploy.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct StartAnywayRecorded {
     pub environment: EnvironmentSummary,

@@ -141,6 +141,12 @@ pub(crate) enum PreviewState {
     Closed,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ConfirmationTake {
+    First,
+    Resend,
+}
+
 /// Where a Copy step is kept: the operation and index its bundle lists it at.
 fn copy_key(place: ProposalRef) -> String {
     format!("{}/{}", place.operation, place.index)
@@ -1158,20 +1164,11 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// Take the confirmation whose step has `digest`, verified at the floored clock in
-    /// `window`. Answers whether it was taken here before: one taken before is answered
-    /// again whatever its window, so a resend finishes what it began; one not taken yet is
-    /// taken only while its window holds.
-    ///
-    /// # Errors
-    /// Returns [`Error::ConfirmationRefused`] for a confirmation past its window that was
-    /// never taken here, and [`Error::ApprovalRecord`] when the record cannot be read or
-    /// written.
     pub(crate) async fn take_confirmation(
         &self,
         digest: ployz_core::authority::StepDigest,
         window: ployz_core::authority::ConfirmationWindow,
-    ) -> Result<bool, Error> {
+    ) -> Result<ConfirmationTake, Error> {
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
                 let digest = json(&digest)?;
@@ -1184,7 +1181,7 @@ impl ConsumptionLog {
                     .optional()?
                     .is_some();
                 Ok(match (taken, window) {
-                    (true, _) => Commit(true),
+                    (true, _) => Commit(ConfirmationTake::Resend),
                     (false, ployz_core::authority::ConfirmationWindow::Closed) => {
                         Refuse(Error::ConfirmationRefused(AuthorityRefusal::Expired))
                     }
@@ -1193,7 +1190,7 @@ impl ConsumptionLog {
                             "INSERT INTO confirmations (digest) VALUES (?1)",
                             params![digest],
                         )?;
-                        Commit(false)
+                        Commit(ConfirmationTake::First)
                     }
                 })
             })

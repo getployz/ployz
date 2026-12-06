@@ -1,8 +1,3 @@
-//! Starting a stateful Service past a Server that holds its Baton and can't answer: onto a
-//! Mirror of its Volume (a failover), or on the Server that handed it to one that went
-//! silent (Start anyway), each under a person's signed confirmation; and Retire, which
-//! keeps a Server a confirmation went past from running its copy again.
-
 use std::collections::BTreeMap;
 
 use futures_util::{StreamExt as _, stream};
@@ -49,25 +44,18 @@ pub struct FailoverChoice {
     pub before: Vec<SkippedHolder>,
 }
 
-/// The Baton number a confirmation's target took.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct ConfirmedStart {
     #[ts(type = "number")]
     pub number: u64,
 }
 
-/// The Baton number a Retire passed to nobody.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct Retired {
     #[ts(type = "number")]
     pub number: u64,
 }
 
-/// Every Server that answers with a Mirror of `volume` its home stamped and that holds a
-/// whole point, newest point first.
-///
-/// # Errors
-/// Returns when the Cluster's Servers can't be listed.
 pub async fn choices(
     client: &mut Client,
     volume: &DockerVolumeName,
@@ -127,11 +115,6 @@ pub async fn choices(
     Ok(found)
 }
 
-/// Hand `step` to the Server it names as its target, which takes the Baton past the Server
-/// it names and lands each Volume from its Mirror there.
-///
-/// # Errors
-/// Returns a body that doesn't open, or the target's refusal.
 pub async fn confirm(
     client: &Client,
     step: Signed<ConfirmationStep>,
@@ -156,17 +139,8 @@ pub async fn confirm(
     }
 }
 
-/// How long a person has to sign the terms a terms call returns.
 const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
 
-/// The terms a person signs to start `service` on `choice`'s Mirror: each Volume lands in
-/// `staged`, the new Volume a restore staged for it, whose origin comes from its birth. When
-/// a Deployment in flight moves the Service off the skipped Server, `moves` names it, and
-/// the terms name its destination as a Server that may be running it.
-///
-/// # Errors
-/// Returns when `choice`'s Server can't be asked or holds no Cluster key, or the staged
-/// birth has no origin.
 pub async fn failover_terms(
     client: &Client,
     choice: &FailoverChoice,
@@ -201,9 +175,6 @@ pub async fn failover_terms(
     )
 }
 
-/// The Server a Deployment in flight in `moves` hands `service` to from the Server
-/// `choice` goes past, when that isn't `choice`'s own Server: it may take the next number
-/// there and run a copy.
 pub(crate) fn handing_to(
     choice: &FailoverChoice,
     service: &ServiceName,
@@ -222,14 +193,6 @@ pub(crate) fn handing_to(
         })
 }
 
-/// The terms a person signs to start a Service again on `server`, the Server that handed
-/// it to one that went silent, on its own `volumes` at the points it gave them at. Read
-/// from `server`'s own record of the pass: the Service birth, the silent Server and the
-/// number it was handed, and the Servers that pass went past.
-///
-/// # Errors
-/// Returns when `server` can't be asked, holds no Cluster key, or handed no Service on
-/// exactly these Volumes to another Server.
 pub async fn start_anyway_terms(
     client: &Client,
     server: MachineId,
@@ -323,9 +286,6 @@ pub async fn start_anyway_terms(
     )
 }
 
-/// Each Volume `passed` gave, named by the one in `listed` that holds the point it gave
-/// it at, each point with when it was taken; none unless `listed` names exactly those
-/// Volumes.
 fn given_on(
     passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
     listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
@@ -359,11 +319,6 @@ fn given_on(
         .collect()
 }
 
-/// The terms a person signs to retire the copy of `birth`'s Service on `server` that holds
-/// `number`, a copy a confirmation went past.
-///
-/// # Errors
-/// Returns when `server` can't be asked or holds no Cluster key.
 pub async fn retire_terms(
     client: &Client,
     server: MachineId,
@@ -438,11 +393,6 @@ async fn cluster_key(
         })
 }
 
-/// Hand a person's signed Retire to the Server it names, which passes the Baton number it
-/// names to nobody.
-///
-/// # Errors
-/// Returns a body that doesn't open, or the Server's refusal.
 pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
     let machine = step
         .open()
@@ -464,11 +414,9 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     }
 }
 
-/// How long a plan waits for every Server's Baton records, asked at once.
 const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Whether a Service of `intent` mounts a Managed Volume, so it holds or may hold a Baton.
-pub(crate) fn holds_batons(intent: &DeployIntent) -> bool {
+pub(crate) fn mounts_managed_volume(intent: &DeployIntent) -> bool {
     intent.target.iter().any(|spec| {
         spec.volume_graph()
             .mounted_volumes()
@@ -476,22 +424,17 @@ pub(crate) fn holds_batons(intent: &DeployIntent) -> bool {
     })
 }
 
-/// Each old copy of `intent`'s stateful Services that may run beside the copy a
-/// confirmation started, read from every Server in `machines` at once for this plan.
-/// Reads nothing for an Environment with no Service on a Managed Volume.
 pub(crate) async fn old_copies(
     client: &Client,
     machines: &[MachineObservation],
     intent: &DeployIntent,
 ) -> Vec<DeployWarning> {
-    if !holds_batons(intent) {
+    if !mounts_managed_volume(intent) {
         return Vec::new();
     }
     old_copies_on(client, machines, &intent.namespace).await
 }
 
-/// Each old copy of a stateful Service of `namespace` that may run beside the copy a
-/// confirmation started, read from every Server in `machines` at once.
 pub(crate) async fn old_copies_on(
     client: &Client,
     machines: &[MachineObservation],
@@ -520,9 +463,6 @@ pub(crate) async fn old_copies_on(
     old_copies_in(&seen, namespace)
 }
 
-/// Each Server a branch holder in `seen` lists as skipped, or the Server it handed the
-/// Service to on its own line, followed until one holds the Baton there or stops
-/// answering. A Server that passed to nobody was retired.
 pub(crate) fn old_copies_in(
     seen: &BTreeMap<MachineId, (String, Option<BatonStatus>)>,
     namespace: &Namespace,

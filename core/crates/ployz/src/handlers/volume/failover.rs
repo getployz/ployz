@@ -90,8 +90,6 @@ fn located(root: &ArgMatches) -> Result<Located, Error> {
     })
 }
 
-/// The Volume a Start anyway takes back: the one named, or the one a move of it left, which
-/// the Server that handed the Service on still holds; and the Service the move took.
 fn located_back(root: &ArgMatches) -> Result<Located, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
@@ -460,13 +458,18 @@ pub(in crate::handlers) fn start_anyway(
     )
 }
 
-/// The old copy of `service` on `server` that `warnings` name, as its birth and the
-/// number a Retire passes to nobody.
+#[derive(Debug, PartialEq)]
+struct OldCopy {
+    birth: ployz_core::baton::ServiceBirth,
+    number: u64,
+    unanswered: bool,
+}
+
 fn old_copy(
     warnings: Vec<DeployWarning>,
     server: MachineId,
     service: &ServiceName,
-) -> Option<(ployz_core::baton::ServiceBirth, u64, bool)> {
+) -> Option<OldCopy> {
     warnings.into_iter().find_map(|warning| {
         let DeployWarning::OldCopy {
             service: named,
@@ -479,7 +482,11 @@ fn old_copy(
         else {
             return None;
         };
-        (machine_id == server && named == *service).then_some((birth, number, unanswered))
+        (machine_id == server && named == *service).then_some(OldCopy {
+            birth,
+            number,
+            unanswered,
+        })
     })
 }
 
@@ -500,7 +507,12 @@ pub(in crate::handlers) fn retire(
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
         let warnings = crate::failover::old_copies_on(&client, &machines, &at.namespace).await;
-        let Some((birth, number, unanswered)) = old_copy(warnings, server, service) else {
+        let Some(OldCopy {
+            birth,
+            number,
+            unanswered,
+        }) = old_copy(warnings, server, service)
+        else {
             return Err(Error::not_found(format!(
                 "{on} has no old {service} a failover went past, so there's nothing to retire."
             )));

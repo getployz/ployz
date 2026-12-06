@@ -121,9 +121,7 @@ fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
     }
 }
 
-/// How old a Mirror's newest point may grow before it reads Lagging, whatever the
-/// reason: three of its Server's pulls, one every 15 minutes.
-const LAGGING_AFTER_SECONDS: i64 = 3 * 15 * 60;
+const LAGGING_AFTER_SECONDS: i64 = 3 * ployz_core::baton::MIRROR_PULL_EVERY.as_secs() as i64;
 
 fn state(mirror: &VolumeMirror, server: &str) -> (String, Tone) {
     state_at(mirror, server, Utc::now().timestamp())

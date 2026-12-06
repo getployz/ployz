@@ -138,12 +138,14 @@ fn a_plan_reads_batons_only_for_an_environment_with_a_managed_volume() {
         DeployIntent::apply_all(app(), specs, ployz_core::PlanOptions::default())
     };
     let stateless = spec(serde_json::json!([]), serde_json::json!([]));
-    assert!(!holds_batons(&intent(std::slice::from_ref(&stateless))));
+    assert!(!mounts_managed_volume(&intent(std::slice::from_ref(
+        &stateless
+    ))));
     let stateful = spec(
         serde_json::json!([{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824_u64}}]),
         serde_json::json!([{"volume": "data", "target": "/data"}]),
     );
-    assert!(holds_batons(&intent(&[stateless, stateful])));
+    assert!(mounts_managed_volume(&intent(&[stateless, stateful])));
 }
 
 fn choice() -> FailoverChoice {

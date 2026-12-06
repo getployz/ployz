@@ -680,7 +680,7 @@ impl LocalMachine {
     pub(crate) async fn watch_batons(
         self,
         shutdown: CancellationToken,
-        boot_passed: tokio::sync::watch::Receiver<bool>,
+        boot_passed: crate::boot_pass::BootPassWait,
     ) {
         let restarts = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
         let mut boot = Some(boot_passed);
@@ -946,13 +946,10 @@ impl LocalMachine {
         .await
     }
 
-    /// At daemon start, `boot` holds every restart until the boot pass has set Out each
-    /// copy here that a newer one replaced, and a copy whose Service a newer branch went
-    /// past this Server for stays stopped.
     async fn reconcile_batons(
         &self,
         containers: &ContainerRuntime,
-        boot: Option<tokio::sync::watch::Receiver<bool>>,
+        boot: Option<crate::boot_pass::BootPassWait>,
     ) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
@@ -1017,13 +1014,18 @@ impl LocalMachine {
         if let Some(boot) = boot
             && !named.is_empty()
         {
-            held_back::until_boot_passed(boot, crate::boot_pass::BOOT_PASS_WAIT).await;
+            boot.until_passed(crate::boot_pass::BOOT_PASS_WAIT).await;
         }
         for (governed, birth) in named {
-            if starting && self.skipped_by_a_peer(&birth).await {
-                Self::hold_back(&birth);
-                tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
-                continue;
+            if starting {
+                match self.peers_on(&birth).await {
+                    held_back::PeersSay::Skipped => {
+                        Self::hold_back(&birth);
+                        tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
+                        continue;
+                    }
+                    held_back::PeersSay::NotListed | held_back::PeersSay::NoAnswer => {}
+                }
             }
             match self.restart_named(&governed).await {
                 Ok(Restart::Done) => {

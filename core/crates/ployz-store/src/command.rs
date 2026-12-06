@@ -746,7 +746,6 @@ written! {
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
     Restored(RestoreStaged),
-    /// A failover's Volumes were recorded on its target.
     FailedOver(FailoverRecorded),
     StartedAnyway(StartAnywayRecorded),
     /// A Volume was removed from Working State.

@@ -1,11 +1,3 @@
-//! A person's signed yes to retire a Server a confirmation went past: it passes that
-//! Server's Baton for one Service birth to nobody, so what runs there on the Service's
-//! Volumes stops and never starts again.
-//!
-//! Only a passkey or a full CLI key signs it, as a step of a bundle, inside the bundle's
-//! window. It names the Cluster, the Server, the Service birth and the Baton number held
-//! there, so it retires that number once and nothing a later take brings.
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -27,7 +19,6 @@ pub struct RetireStep {
     pub namespace: Namespace,
     pub proposal: ProposalRef,
     pub signer: SignerKey,
-    /// The Server that retires.
     pub machine: MachineId,
     pub birth: ServiceBirth,
     /// The Baton number the Server holds.
@@ -82,10 +73,6 @@ pub struct RetireDraft {
 }
 
 impl RetireStep {
-    /// The Retire `terms` names as step 0 of a bundle `signer` signs.
-    ///
-    /// # Errors
-    /// Returns a body that has no canonical form.
     pub fn drafted(
         terms: &RetireTerms,
         signer: SignerKey,
@@ -118,10 +105,6 @@ impl RetireStep {
         Ok((body, bundle))
     }
 
-    /// The Retire `terms` names as step 0 of a bundle a passkey answers.
-    ///
-    /// # Errors
-    /// Returns a body that has no canonical form.
     pub fn passkey_step(
         terms: &RetireTerms,
     ) -> Result<RetireDraft, super::canonical::CanonicalError> {
@@ -136,21 +119,11 @@ impl RetireStep {
 #[derive(Clone, Copy, Debug)]
 pub struct RetireFacts<'a> {
     pub trusted: &'a TrustedKeys,
-    /// The Sealing public key this Machine holds, or `None` while it holds none.
     pub cluster: Option<SealingPublicKey>,
     pub machine: MachineId,
-    /// This Machine's floored clock.
     pub now: Timestamp,
 }
 
-/// Check a Retire on the Machine `facts` describes. It opens as a step of a bundle a
-/// passkey or a full CLI key signed, never alone and never by a CI or agent key, inside
-/// the bundle's window, and names this Cluster, this Machine, and a birth in the step's
-/// Namespace.
-///
-/// # Errors
-/// Returns the opening's refusal, the window's, or a mismatch naming the Cluster, this
-/// Machine or the Namespace.
 pub fn verify(
     step: &Signed<RetireStep>,
     facts: &RetireFacts<'_>,
