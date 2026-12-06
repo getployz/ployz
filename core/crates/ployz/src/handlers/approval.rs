@@ -99,17 +99,7 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             &shown,
         ));
     } else if !crate::yes::said(matches) {
-        crate::ui::confirm(
-            &steps(&format!("Approve {id} in {}?", shown.place), &shown),
-            |why| {
-                Error::coded(
-                    RpcErrorCode::ConfirmationRequired,
-                    format!("Approving {id} needs your yes, and {why}. Nothing was approved."),
-                )
-                .hint(crate::cli::Rerun::again(root).switch("yes"))
-            },
-            "Nothing was approved.",
-        )?;
+        confirm(root, &id, &shown)?;
     }
     let mut approval = Map::new();
     approval.insert(
@@ -135,6 +125,11 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                  approved.",
             ));
         };
+        let unasked =
+            signed.versions.is_empty() && signed.rule.is_none() && signed.selected.is_empty();
+        if unasked && !crate::yes::said(matches) {
+            confirm(root, &id, &shown)?;
+        }
         if let Some(bound) = &deploy.version
             && *bound != signed.version
             && !bound.starts_with(&format!("{}:", signed.version))
@@ -168,6 +163,20 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 .as_deref()
                 .unwrap_or("Approved. It's running.")
         ),
+    )
+}
+
+fn confirm(root: &ArgMatches, id: &str, shown: &Shown) -> Result<(), Error> {
+    crate::ui::confirm(
+        &steps(&format!("Approve {id} in {}?", shown.place), shown),
+        |why| {
+            Error::coded(
+                RpcErrorCode::ConfirmationRequired,
+                format!("Approving {id} needs your yes, and {why}. Nothing was approved."),
+            )
+            .hint(crate::cli::Rerun::again(root).switch("yes"))
+        },
+        "Nothing was approved.",
     )
 }
 

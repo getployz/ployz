@@ -526,7 +526,7 @@ const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exe
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false };
+  const answers = { pending: true, loss: false, effect: true };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
   vi.spyOn(store, "read").mockImplementation((organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
@@ -549,7 +549,7 @@ const pendingCopy = (store: ConfigStore, diff: DiffView) => {
     }
     if (trusted?.approval === "required" || JSON.stringify(trusted?.approval) !== JSON.stringify({ approved: approval })) {
       throw new RpcError({ code: "approval_required", message: "A human must approve this first: deletes data", details: {
-        approval, effects: [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }], diff: { ...diff, version },
+        approval, effects: answers.effect ? [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }] : [], diff: { ...diff, version },
       } });
     }
     return write(organization, { ...command, version: null, accept_volume_loss: [] }, trusted && { ...trusted, approval: "not_required" }, principal);
@@ -609,6 +609,18 @@ it.live("a copy whose password has no value yet and whose Deploy loses data take
       .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Deletes volume data. Not recoverable."] }], deploy: { version: expect.not.stringContaining("#loss-") } } });
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* admitted(id)).toBe(1);
+  }));
+
+it.live("a Volume loss the Deploy accepted that the review doesn't name still shows on the CLI's approval", () =>
+  Effect.gen(function* () {
+    const { cluster, provided, owner, agent, store } = yield* deployable();
+    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
+    answers.loss = true;
+    answers.effect = false;
+    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
+    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
+      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Loses data on volume data. Not recoverable."] }] } });
   }));
 
 it.live("a fill another edit beat denies the proposal, even an edit that made the same password", () =>

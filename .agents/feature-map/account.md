@@ -274,8 +274,8 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 
 ### ACC-32 Without Production, uptime and analytics ask for it
 - **Surface:** dashboard
-- **Reach:** BILLING=1 instance: service **Monitoring** tab, `/cloud/ada/shop/production/analytics`, `ployz uptime show web`
-- **Proof:** Monitoring shows **Uptime is part of Production** where status and **Response time** would be, metrics charts still render; Analytics shows **Analytics is part of Production** with a **Billing** link; `uptime show` answers `needs_production`; a self-hosted (no BILLING) Cloud shows both to everyone
+- **Reach:** BILLING=1 instance: service **Monitoring** tab, `/cloud/ada/shop/production/analytics`, `ployz uptime web`
+- **Proof:** Monitoring shows **Uptime is part of Production** where status and **Response time** would be, metrics charts still render; Analytics shows **Analytics is part of Production** with a **Billing** link; `ployz uptime web` answers `needs_production`; a self-hosted (no BILLING) Cloud shows both to everyone
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard BILLING=1
 - **Compat:** none
