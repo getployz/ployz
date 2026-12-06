@@ -40,9 +40,6 @@ describe("the zone rule", () => {
   });
 });
 
-describe("the records setup writes", () => {
-});
-
 type Seen = { readonly method: string; readonly path: string; readonly body: Schema.Json | undefined; readonly authorization: string | null };
 type Answer = { readonly status: number; readonly result?: Schema.Json };
 

@@ -3667,6 +3667,17 @@ mod tests {
         assert!(last(&path).row.started_on(RUN));
     }
 
+    /// Without its look, the start limit settles by the grant, and the finding comes back.
+    #[test]
+    fn the_start_limit_needs_its_look() {
+        let path = breaks(timed_out(), STARTED_RUN_KEPT);
+        assert!(before(
+            &path,
+            the_limit_read_no_grant,
+            the_check_in_committed
+        ));
+    }
+
     /// A retried record follows the run it handed the build to. The Servers get that build once
     /// the start limit ends the run Unstarted, and `record` takes their report.
     #[test]

@@ -76,9 +76,6 @@ describe("codexSettled", () => {
   });
 });
 
-describe("stripServer", () => {
-});
-
 describe("render", () => {
   it("sends a lone user message as itself", () => {
     expect(render([{ role: "user", content: "set web's memory limit to 1 GiB" }], "tools")).toBe("set web's memory limit to 1 GiB");

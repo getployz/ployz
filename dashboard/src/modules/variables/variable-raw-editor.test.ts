@@ -264,9 +264,6 @@ describe("findSealedVariableNameCollisions", () => {
   });
 });
 
-describe("getSealedVariableCollisionMessage", () => {
-});
-
 describe("serializeVariablesToJson", () => {
   it("omits sealed values", () => {
     const json = serializeVariablesToJson([

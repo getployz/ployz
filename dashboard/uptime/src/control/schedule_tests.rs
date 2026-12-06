@@ -3,9 +3,7 @@ use std::time::{Duration, Instant};
 
 use uuid::Uuid;
 
-use super::{
-    ConfirmBudget, Liveness, SeenBatches, drop_after, next_slot, ranked, region_for, slot_index,
-};
+use super::{ConfirmBudget, Liveness, SeenBatches, next_slot, ranked, region_for, slot_index};
 use crate::domain::{CheckId, Job, OrgId, ProbeKey, ProbeKind, Region, Target, UnixMs};
 
 const PERIOD: Duration = Duration::from_secs(60);

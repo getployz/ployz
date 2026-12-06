@@ -415,6 +415,23 @@ fn interrupted_summary() -> Value {
     .unwrap()
 }
 
+/// A takeover that lands after the run's last read: the run sends what executing did,
+/// and the store keeps it as Interrupted, the one outcome it takes from a lost run.
+#[tokio::test]
+async fn a_run_taken_over_after_its_last_read_keeps_its_outcome_as_interrupted() {
+    let (run, actor) = run();
+    prepared(&run).await;
+    take_over(&run, &actor);
+    let outcome = DeployOutcome::Success {
+        completed: Vec::new(),
+        services: Vec::new(),
+    };
+    let recorded = run.executed(outcome, Vec::new(), Vec::new()).await;
+    let summary = recorded.expect("the store refuses the run's outcome, and nothing keeps it");
+    assert_eq!(summary.status, DeploymentStatus::Unknown);
+    assert_eq!(kept_summary(&run, &actor), Some(interrupted_summary()));
+}
+
 /// A lost run whose outcome the store refused sends it again as Interrupted only when it
 /// tried to delete no Volume, since the store reads an Interrupted outcome's removed
 /// Volumes as never attempted.
