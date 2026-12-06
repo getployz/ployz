@@ -23,13 +23,14 @@ import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
-import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { acmeWeb, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000c303";
 const SERVICE = "00000000-0000-4000-8000-00000000c304";
+const STAGING = "00000000-0000-4000-8000-00000000c305";
 const SERVES_500 = JSON.stringify({
   quorum: { oneRegion: { probes: 2, spacingMs: 30000 } },
   observations: [{ region: "eu-west", kind: "routine", verdict: "fail", status: 500, failedPhase: null, error: null, remoteIp: null, at: "2026-10-12T00:00:00.000Z" }],
@@ -231,6 +232,19 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect((yield* route(name, {})).status, name).toBe(403);
       expect(yield* sidebar(name, {}), name).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
     }
+  }));
+
+it.live("lists an Environment in Trash and restores it through ployz", () =>
+  Effect.gen(function* () {
+    const { route, provided } = yield* parity();
+    const store = yield* provided(cloudStore);
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove", project: "shop", environment: "staging", version: null, accept_volume_loss: {}, every_copy: {} }, { ...acmeWeb(), trash: 3600 }));
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toMatchObject([{ name: "shop/staging", kind: "environment" }]);
+    const restored = yield* route("trash_restore", { name: "shop/staging" });
+    expect(restored.status).toBe(200);
+    expect(asRecord(restored.body)?.["output"]).toEqual({ name: "shop/staging" });
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toEqual([]);
   }));
 
 it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>

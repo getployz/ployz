@@ -106,9 +106,7 @@ fn arg(arg: &PublishedArg) -> Arg {
     if arg.positional {
         clap = clap.value_name(arg.name.to_uppercase());
     } else {
-        clap = clap
-            .long(arg.flag().to_owned())
-            .value_name(arg.name.to_uppercase());
+        clap = clap.long(arg.flag()).value_name(arg.name.to_uppercase());
     }
     if let Some(help) = &arg.help {
         clap = clap.help(help.clone());

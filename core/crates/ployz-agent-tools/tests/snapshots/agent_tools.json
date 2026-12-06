@@ -30,7 +30,7 @@
       "title": "Search the Ployz docs"
     },
     {
-      "description": "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments.",
+      "description": "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -3234,7 +3234,7 @@
       "title": "Restore a Volume from a Server's copy"
     },
     {
-      "description": "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove an Environment: its Services come off the Servers, then it waits in Trash until deleted with its Volumes' data. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,
@@ -3242,7 +3242,7 @@
         "additionalProperties": false,
         "properties": {
           "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, named as the refusal listed them.",
+            "description": "Volumes whose data the member agreed to lose, as the refusal listed them.",
             "items": {
               "type": "string"
             },
@@ -3254,7 +3254,7 @@
             "type": "string"
           },
           "every_copy": {
-            "description": "Volumes the member agreed to delete every copy of, Mirrors included, exactly as a refusal offered them.",
+            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as a refusal offered them.",
             "items": {
               "type": "string"
             },
@@ -3264,6 +3264,10 @@
             "description": "Project name. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
+          },
+          "undo": {
+            "description": "Restore it from Trash.",
+            "type": "boolean"
           },
           "version": {
             "description": "The version the refusal gave. Fails if what it covers changed since.",
@@ -3290,7 +3294,7 @@
       "title": "Remove an Environment"
     },
     {
-      "description": "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove a Project: its Services come off the Servers, then it waits in Trash until deleted with every Environment and Volume. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,
@@ -3298,14 +3302,14 @@
         "additionalProperties": false,
         "properties": {
           "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, as `environment/volume`, as a refusal listed them.",
+            "description": "Volumes whose data the member agreed to lose, as `environment/volume`.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "every_copy": {
-            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`, as a refusal offered them.",
+            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`.",
             "items": {
               "type": "string"
             },
@@ -3315,6 +3319,10 @@
             "description": "The Project to remove, e.g. `trial`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
+          },
+          "undo": {
+            "description": "Restore it from Trash.",
+            "type": "boolean"
           },
           "version": {
             "description": "The version the refusal gave. Fails if what it covers changed since.",

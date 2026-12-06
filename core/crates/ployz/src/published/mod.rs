@@ -91,13 +91,14 @@ pub(crate) struct PublishedArg {
 }
 
 impl PublishedArg {
-    /// The long flag a named argument takes. Cloud's `environment` input is `--env`,
-    /// as on every compiled command.
-    pub(crate) fn flag(&self) -> &str {
+    /// The long flag a named argument takes: Cloud's `agent_deploys` input is
+    /// `--agent-deploys`, and its `environment` input is `--env`, as on every compiled
+    /// command.
+    pub(crate) fn flag(&self) -> String {
         if self.name == "environment" {
-            "env"
+            "env".to_owned()
         } else {
-            &self.name
+            self.name.replace('_', "-")
         }
     }
 }
@@ -550,7 +551,7 @@ fn args(input: &Value, positional: &[String]) -> Option<Vec<PublishedArg>> {
     }
     let mut args = Vec::new();
     for (name, schema) in properties {
-        if !noun(name) {
+        if !tool_name(name) {
             return None;
         }
         args.push(PublishedArg {

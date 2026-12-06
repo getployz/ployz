@@ -13,6 +13,8 @@ import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.serv
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCheck, uptimeShow } from "#/modules/uptime/uptime.commands.server";
+import { orgAsks } from "#/modules/policy/asks.commands.server";
+import { trashLs, trashRestore } from "#/modules/config-store/trash.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
 export const COMMANDS = [
@@ -27,6 +29,9 @@ export const COMMANDS = [
   orgMemberRm,
   orgInviteLs,
   orgInviteRevoke,
+  orgAsks,
+  trashLs,
+  trashRestore,
   uptimeShow,
   uptimeCheck,
 ] as const;

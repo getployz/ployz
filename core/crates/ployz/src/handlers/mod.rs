@@ -52,6 +52,7 @@ mod status;
 mod status_servers;
 pub(crate) mod store;
 mod teardown;
+mod trash;
 pub(crate) mod up;
 pub(crate) mod verbs;
 pub(crate) mod volume;

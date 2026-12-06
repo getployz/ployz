@@ -16,8 +16,8 @@ use super::step::{AcceptedLoss, DashboardPage, Fix, Gate, ServerName};
 use ployz_store::Accept;
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    EnvironmentName, EnvironmentsQuery, Left, ProjectName, Removal, Remove, RemovedQuery,
-    VolumeName, Waiting,
+    CancelRemoval, EnvironmentName, EnvironmentsQuery, Left, ProjectName, Removal, Remove,
+    RemovedQuery, VolumeName, Waiting,
 };
 
 /// Volumes by Environment, as `remove` takes them.
@@ -302,17 +302,20 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         project: Option<ProjectName>,
-        /// Volumes whose data the member agreed to lose, named as the refusal listed them.
+        /// Volumes whose data the member agreed to lose, as the refusal listed them.
         #[serde(default)]
         #[schemars(with = "Vec<String>")]
         accept_volume_loss: Vec<VolumeName>,
-        /// Volumes the member agreed to delete every copy of, Mirrors included, exactly as a refusal offered them.
+        /// Volumes the member agreed to delete every copy of, Mirrors included, as a refusal offered them.
         #[serde(default)]
         #[schemars(with = "Vec<String>")]
         every_copy: Vec<VolumeName>,
         /// The version the refusal gave. Fails if what it covers changed since.
         #[serde(default)]
         version: Option<String>,
+        /// Restore it from Trash.
+        #[serde(default)]
+        undo: bool,
         @wait,
     }
 }
@@ -320,7 +323,7 @@ tool_input! {
 impl Tool for EnvironmentRemove {
     const NAME: &'static str = "environment_remove";
     const TITLE: &'static str = "Remove an Environment";
-    const DESCRIPTION: &'static str = "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove an Environment: its Services come off the Servers, then it waits in Trash until deleted with its Volumes' data. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Environment has the name and the same call is refused.
@@ -336,6 +339,9 @@ impl Tool for EnvironmentRemove {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let project = project(cx, self.project.as_ref())?;
+        if self.undo {
+            return restore(cx, project, Some(self.environment));
+        }
         AcceptedLoss::from_input(
             self.accept_volume_loss
                 .iter()
@@ -368,15 +374,18 @@ tool_input! {
         /// The Project to remove, e.g. `trial`.
         #[schemars(with = "String", pattern(NODE_NAME))]
         project: ProjectName,
-        /// Volumes whose data the member agreed to lose, as `environment/volume`, as a refusal listed them.
+        /// Volumes whose data the member agreed to lose, as `environment/volume`.
         #[serde(default)]
         accept_volume_loss: Vec<String>,
-        /// Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`, as a refusal offered them.
+        /// Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`.
         #[serde(default)]
         every_copy: Vec<String>,
         /// The version the refusal gave. Fails if what it covers changed since.
         #[serde(default)]
         version: Option<String>,
+        /// Restore it from Trash.
+        #[serde(default)]
+        undo: bool,
         @wait,
     }
 }
@@ -384,7 +393,7 @@ tool_input! {
 impl Tool for ProjectRemove {
     const NAME: &'static str = "project_remove";
     const TITLE: &'static str = "Remove a Project";
-    const DESCRIPTION: &'static str = "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove a Project: its Services come off the Servers, then it waits in Trash until deleted with every Environment and Volume. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Project has the name and the same call is refused.
@@ -399,6 +408,9 @@ impl Tool for ProjectRemove {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.undo {
+            return restore(cx, self.project, None);
+        }
         AcceptedLoss::from_input(self.accept_volume_loss.clone(), self.version.clone())?;
         let command = Remove {
             project: self.project,
@@ -411,6 +423,23 @@ impl Tool for ProjectRemove {
         shown.insert("at".into(), command.project.to_string().into());
         Ok(shown.into())
     }
+}
+
+/// Bring `project`, or its `environment`, back from Trash.
+fn restore(
+    cx: &mut Cx<'_>,
+    project: ProjectName,
+    environment: Option<EnvironmentName>,
+) -> Result<Value, Stop> {
+    let restored = cx.write(&CancelRemoval {
+        project,
+        environment,
+    })?;
+    let at = match &restored.environment {
+        Some(environment) => format!("{}/{environment}", restored.project),
+        None => restored.project.to_string(),
+    };
+    Ok(json!({ "at": at, "restored": true }))
 }
 
 #[cfg(test)]

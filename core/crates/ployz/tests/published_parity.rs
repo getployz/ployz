@@ -287,7 +287,7 @@ fn expected_args(entry: &Value) -> Vec<String> {
             } else if property == "environment" {
                 "--env".to_owned()
             } else {
-                format!("--{property}")
+                format!("--{}", property.replace('_', "-"))
             }
         })
         .collect();

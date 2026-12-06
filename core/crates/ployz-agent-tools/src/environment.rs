@@ -19,7 +19,7 @@ use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
     DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ServicesQuery, SettingPath,
-    SourceKind, VolumesQuery,
+    SourceKind, TrashQuery, TrashView, VolumesQuery,
 };
 
 tool_input! {
@@ -31,7 +31,7 @@ tool_input! {
 impl Tool for EnvironmentShow {
     const NAME: &'static str = "environment_show";
     const TITLE: &'static str = "Show an Environment";
-    const DESCRIPTION: &'static str = "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments.";
+    const DESCRIPTION: &'static str = "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -63,9 +63,14 @@ impl Tool for EnvironmentShow {
                 limit: Some(1),
                 cursor: None,
             })?,
+            store(&TrashQuery {})?,
         ];
         let mut answers = cx.read(asks)?.into_iter();
         let projects = cx.view::<ProjectsQuery>(answers.next())?;
+        // A Store with no Trash, as without Cloud, lists none rather than failing the read.
+        let trash = cx
+            .view::<TrashQuery>(answers.next_back())
+            .map_or_else(|_| Vec::new(), |trash| in_trash(&trash));
         // An Organization with no Project yet is an empty list, not a refusal; its scoped reads all failed for it.
         if projects.projects.is_empty() && self.project.is_none() {
             return Ok(json!({
@@ -77,6 +82,7 @@ impl Tool for EnvironmentShow {
                 "configs": [],
                 "staged": 0,
                 "latest_deployment": null,
+                "trash": trash,
                 "next": Call::to(ToolId::ProjectCreate, json!({})),
             }));
         }
@@ -109,8 +115,20 @@ impl Tool for EnvironmentShow {
             "staged": diff.review_count(),
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "latest_deployment": latest,
+            "trash": trash,
         }))
     }
+}
+
+fn in_trash(trash: &TrashView) -> Vec<String> {
+    trash
+        .entries
+        .iter()
+        .map(|entry| match &entry.environment {
+            Some(environment) => format!("{}/{environment}", entry.project),
+            None => entry.project.to_string(),
+        })
+        .collect()
 }
 
 fn services_with_domains(

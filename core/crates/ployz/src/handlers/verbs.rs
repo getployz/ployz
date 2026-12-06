@@ -11,7 +11,7 @@ use super::{
     Error, account, build, catalog, cloud, cluster, completion, config, config_item, context,
     deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
     metrics, operator, permissions, private_access, project, recovery, region, review, server,
-    service, up, volume,
+    service, trash, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -1092,6 +1092,14 @@ pub(crate) const VOLUME_RM: Verb = Verb::cloud(
     Run::Result(volume::remove),
 )
 .docs("services/volumes.md");
+pub(crate) const TRASH_RM: Verb = Verb::cloud(
+    "trash rm",
+    Always,
+    trash::rm_command,
+    Run::Result(trash::rm),
+)
+.docs("environments/environments.md")
+.needs(Permission::TrashDelete);
 pub(crate) const VOLUME_RUNS: Verb = Verb::cloud(
     "volume runs",
     Never,
@@ -1265,6 +1273,7 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVICE_STOP,
     SET,
     STATUS,
+    TRASH_RM,
     UNSET,
     UP,
     VOLUME_ADD,
@@ -1364,6 +1373,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "service",
         command: service::group,
+    },
+    Group {
+        path: "trash",
+        command: trash::group,
     },
     Group {
         path: "volume",

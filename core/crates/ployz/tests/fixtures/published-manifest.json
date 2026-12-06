@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6bd2fc7591a2",
+  "revision": "dc91951e3c5c",
   "permissions": [
     "org:read",
     "org:settings",
@@ -725,6 +725,205 @@
         "required": [
           "id",
           "email"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "org_asks",
+      "path": [
+        "org",
+        "asks"
+      ],
+      "about": "Show or change what an agent asks a person first across the Organization. An Environment's own setting, from ployz env asks, comes before these",
+      "title": "Change Organization approvals",
+      "examples": [
+        "ployz org asks",
+        "ployz org asks --agent-deploys allow",
+        "ployz org asks --server-removals ask"
+      ],
+      "requires": "environments:approvals",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "agent_deploys": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ],
+            "description": "Whether every deploy an agent makes asks a person first: ask or allow. Leave it out to keep it as it is"
+          },
+          "destructive_deploys": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ],
+            "description": "Whether an agent's deploy that removes a Service or deletes Volume data asks a person first: ask or allow. Leave it out to keep it as it is"
+          },
+          "server_removals": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ],
+            "description": "Whether an agent's Server removal asks a person first: ask or allow. Leave it out to keep it as it is"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "agent_deploys": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ]
+          },
+          "destructive_deploys": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ]
+          },
+          "server_removals": {
+            "type": "string",
+            "enum": [
+              "ask",
+              "allow"
+            ]
+          }
+        },
+        "required": [
+          "agent_deploys",
+          "destructive_deploys",
+          "server_removals"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
+      "name": "trash_ls",
+      "path": [
+        "trash",
+        "ls"
+      ],
+      "about": "List the Projects and Environments in Trash, newest first, with when each was deleted and when Trash deletes it for good",
+      "title": "List Trash",
+      "examples": [
+        "ployz trash ls"
+      ],
+      "requires": "project:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "project",
+                "environment"
+              ]
+            },
+            "deleted_at": {
+              "type": "string"
+            },
+            "deletes_at": {
+              "type": "string"
+            },
+            "removing": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "name",
+            "kind",
+            "deleted_at",
+            "deletes_at",
+            "removing"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
+      "name": "trash_restore",
+      "path": [
+        "trash",
+        "restore"
+      ],
+      "about": "Restore a Project, or one of its Environments, from Trash. Its configuration and history come back; deploy it to run its Services again",
+      "title": "Restore from Trash",
+      "examples": [
+        "ployz trash restore shop",
+        "ployz trash restore shop/staging"
+      ],
+      "requires": "changes:deploy",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "name"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^/]+(\\/[^/]+)?$",
+            "description": "What to restore, as trash_ls names it: a Project, e.g. shop, or one of its Environments, e.g. shop/staging"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
         ],
         "additionalProperties": false
       },

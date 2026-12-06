@@ -1710,6 +1710,65 @@ fn an_undeployed_project_is_removed_in_one_call() {
 }
 
 #[test]
+fn environment_show_lists_trash_and_undo_restores_from_it() {
+    let store = shop();
+    store
+        .write(
+            &who(),
+            &CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000006").unwrap(),
+                project: None,
+                name: EnvironmentName::parse("preview").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let trash = Trusted {
+        trash: Some(3600),
+        ..Trusted::default()
+    };
+    let removing = drive_as(
+        &store,
+        (&who(), &trash),
+        StoreAt::Local,
+        "environment_remove",
+        json!({ "environment": "preview" }),
+        "remove-1",
+        &mut no_cloud,
+    );
+    assert_eq!(removing.ok()["state"], "in_trash");
+    let shown = |key| {
+        drive(
+            &store,
+            StoreAt::Local,
+            "environment_show",
+            json!({}),
+            key,
+            &mut no_cloud,
+        )
+        .ok()
+    };
+    assert_eq!(shown("show-1")["trash"], json!(["shop/preview"]));
+
+    let restored = drive(
+        &store,
+        StoreAt::Local,
+        "environment_remove",
+        json!({ "environment": "preview", "undo": true }),
+        "undo-1",
+        &mut no_cloud,
+    );
+
+    assert_eq!(restored.writes, 1);
+    assert_eq!(
+        restored.ok(),
+        json!({ "at": "shop/preview", "restored": true })
+    );
+    assert_eq!(shown("show-2")["trash"], json!([]));
+}
+
+#[test]
 fn a_lost_reply_retries_with_the_key_that_names_the_same_attempt() {
     for (tool, input) in [
         ("server_drain", json!({ "server": "web-2" })),
