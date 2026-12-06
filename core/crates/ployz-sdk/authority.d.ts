@@ -115,7 +115,7 @@ export function trashApprovalBody(terms: TrashTerms): string;
  * The approval of one Server's removal a passkey answers for `terms`, in canonical form, by the ployz-core code the
  * Servers run. Throws an Error for malformed terms.
  */
-export function removalApprovalBody(terms: RemovalTerms): string;
+export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`
