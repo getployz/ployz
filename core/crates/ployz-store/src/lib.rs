@@ -32,6 +32,7 @@ mod project;
 mod pull_request;
 mod query;
 mod region;
+mod region_move;
 mod registry;
 mod removal;
 mod replay;
@@ -40,6 +41,7 @@ mod review;
 mod rules;
 mod scope;
 mod seal_scrub;
+mod sealed_values;
 mod sealing;
 mod sealing_targets;
 mod service;
@@ -61,8 +63,8 @@ use std::collections::BTreeSet;
 use ployz_core::RpcError;
 
 pub use auto_rule::{
-    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RulePrior, RuleQuery,
-    RuleView, SavedRule, revoked_reason,
+    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RuleLine, RulePrior,
+    RuleQuery, RuleState, RuleView, SavedRule, revoked_reason,
 };
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,
@@ -121,6 +123,7 @@ pub use region::{
     NameRegion, NewRegionQuery, NewRegionView, Region, RegionName, RegionsQuery, RegionsView,
     deserialize_key, deserialize_optional_key, region_key, region_servers,
 };
+pub use region_move::{Leaving, NextDeploy, RegionMove, Seat};
 pub use removal::{
     CancelRemoval, ConsentedQuery, ConsentedView, DeleteNow, Due, DueQuery, Fix, Left, LeftStatus,
     Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,
@@ -134,6 +137,7 @@ pub use review::{
 };
 pub use rules::{BrokenReference, Missing, ReferenceAt};
 pub use scope::{EnvironmentRef, EnvironmentSummary, lists_projects};
+pub use sealed_values::SealedVariable;
 pub use sealing::SealingKey;
 pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
@@ -330,6 +334,20 @@ impl ConfigStore {
     pub fn legacy_count(&self, organization: &OrganizationId) -> Result<LegacyCount, RpcError> {
         self.storage
             .read(|tx| reseal::legacy_count(tx, organization))
+    }
+
+    /// Every Sealed variable in the Working State, Saved head or Applied State of
+    /// `organization`'s Environments, whoever sealed it, ordered by Project, Environment,
+    /// Service and key. Empty when the Organization holds no Sealed value. In-process only.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn sealed_values(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<SealedVariable>, RpcError> {
+        self.storage
+            .read(|tx| sealed_values::sealed_values(tx, organization))
     }
 
     /// The Environments of `organization` whose Working State or Saved head holds a

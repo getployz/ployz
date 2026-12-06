@@ -159,6 +159,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_store::Trusted>();
     declarations.add::<ployz_store::OperationVerb>();
     declarations.add::<ployz_store::LegacyCount>();
+    declarations.add::<ployz_store::SealedVariable>();
     declarations.add::<ployz_store::Resealed>();
     declarations.add::<ployz_store::DatabasePreset>();
     declarations.add::<ployz_store::GitSource>();

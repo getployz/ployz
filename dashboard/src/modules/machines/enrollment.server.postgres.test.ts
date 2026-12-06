@@ -1,7 +1,8 @@
+import { randomUUID } from "node:crypto";
 import { inspect } from "node:util";
 import { testConfigEnvironment } from "#/test/config-environment";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
-import type { Client, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
+import type { Client, ConfigCommand, ConfigStore, ConnectOptions, EnrollmentAssignment, EnrollmentSnapshot, MachineRow, Row } from "@ployz/sdk";
 import { registerRequestFromEnrollmentIdentity } from "./enrollment";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ConfigProvider, Effect, Exit, Layer, ManagedRuntime, Result, Schema } from "effect";
@@ -39,6 +40,7 @@ import type { SetupReport } from "#/modules/machines/enrollment";
 import { disableOrganizationPairing, revokeOrganizationPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { asTestDouble } from "#/lib/test-double";
+import { sealedSecret } from "#/test/sealed-secret";
 import { recoveryDigest } from "#/modules/sealing/sealing-key.server";
 import { readCollection } from "#/collections/read.server";
 import { firstRuntimeRows, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS } from "#/modules/runtime/organization-runtime.server";
@@ -392,6 +394,29 @@ describe("organization enrollment coordinator", () => {
     };
     const recoveryOf = (outcome: Awaited<ReturnType<typeof found>>) =>
       Result.isSuccess(outcome) && outcome.success.kind === "initialize" ? outcome.success.recovery : "not initialized";
+    const organizationKey = async () => (await harness.pool.query(
+      "select public_key, recovery_blob from organization_sealing_key where organization_id = $1", [organizationId],
+    )).rows;
+    let sealedProjects = 0;
+    const sealValue = async () => {
+      sealedProjects += 1;
+      const project = `sealed-${sealedProjects}`;
+      const opened = await harness.runEffect(store.open);
+      const api = { environment: randomUUID(), service: randomUUID() };
+      const production = { project, environment: "production" };
+      const commands: ConfigCommand[] = [
+        { command: "create_project", id: randomUUID(), name: project, default_environment: api.environment },
+        { command: "create_service", id: api.service, environment: production, name: "api", image: "whoami:1" },
+        { command: "edit", environment: production, expect: null, changes: [
+          { op: "set", path: "api.env.SECRET_KEY", value: sealedSecret(api, "SECRET_KEY") },
+        ] },
+      ];
+      for (const command of commands) await opened.write(organizationId, command);
+    };
+
+    beforeEach(async () => {
+      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
+    });
 
     it("asks the first Server to back up the key it makes", async () => {
       expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
@@ -399,10 +424,42 @@ describe("organization enrollment coordinator", () => {
 
     it("seeds a Server with its Organization's key and backup, and again on resume", async () => {
       await storeOrganizationKey(backup);
+      await sealValue();
       const seed = { kind: "seed", expectedPublicKey: sealingKey, backup };
 
       expect(recoveryOf(await found())).toEqual(seed);
       expect(recoveryOf(await found())).toEqual(seed);
+    });
+
+    it("forgets a backed-up key that seals nothing, and asks the founder for a new key and its backup", async () => {
+      await storeOrganizationKey(backup);
+
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
+      expect(await organizationKey()).toEqual([]);
+      await sealValue();
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
+    });
+
+    it("keeps the backup of a founder that resumes, though it seals nothing", async () => {
+      await sealValue();
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
+      await storeOrganizationKey(backup);
+      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
+
+      expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
+      expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
+    });
+
+    it("keeps the key when Cloud can't list the Sealed values", async () => {
+      await storeOrganizationKey(backup);
+      const opened = store;
+      store = { open: Effect.succeed(asTestDouble<ConfigStore>()({ sealedValues: () => Promise.reject(new RpcError({ code: "unavailable", message: "The Config Store did not answer in time", details: null })) })) };
+      try {
+        expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
+      } finally {
+        store = opened;
+      }
+      expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
     });
 
     it("asks for a new key and its backup when no backup holds the Organization's key", async () => {

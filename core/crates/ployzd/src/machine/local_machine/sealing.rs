@@ -84,23 +84,16 @@ impl LocalMachine {
 
     pub(crate) async fn generate_sealing_key(
         &self,
-        GenerateSealingKeyRequest {}: GenerateSealingKeyRequest,
+        GenerateSealingKeyRequest { replaces }: GenerateSealingKeyRequest,
     ) -> Result<SealingKeyHeld, super::Error> {
-        self.finish_mutation(move |local| async move { local.generate_admitted().await })
+        self.finish_mutation(move |local| async move { local.generate_admitted(replaces).await })
             .await
     }
 
-    /// Generate answers from this Machine's key file first, and reads the
-    /// Cluster's Sealing only when the file holds no key:
-    ///
-    /// - a key: answers that key, with no Cluster read;
-    /// - no file, or a file that is not 32 bytes: refuses [`Error::Published`]
-    ///   or [`Error::AwaitsRecovery`] when the Cluster names a key, and under
-    ///   [`ClusterSealing::Unsealed`] writes a new key to the file, then
-    ///   inserts its public half as the Cluster's (a no-op when a key is
-    ///   already published there) and answers it;
-    /// - a file that cannot be read: refuses [`Error::Unreadable`].
-    async fn generate_admitted(&self) -> Result<SealingKeyHeld, super::Error> {
+    async fn generate_admitted(
+        &self,
+        replaces: Option<SealingPublicKey>,
+    ) -> Result<SealingKeyHeld, super::Error> {
         let record = self.record();
         record.require_participating()?;
         let data_dir = self.owner.data_dir();
@@ -108,6 +101,13 @@ impl LocalMachine {
         match &file {
             KeyFile::Held(held) => {
                 let public_key = held.public_key();
+                if replaces.is_some_and(|awaited| awaited != public_key) {
+                    let replicated = self.replicated()?;
+                    let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
+                    if cluster.blocking_recovery(None) == replaces {
+                        replicated.publish_sealing_public_key(public_key).await?;
+                    }
+                }
                 tracing::info!(
                     machine = %record.id(),
                     %public_key,
@@ -118,14 +118,12 @@ impl LocalMachine {
             KeyFile::Absent | KeyFile::Unusable => {}
         }
         let replicated = self.replicated()?;
-        match replicated.cluster_sealing(record.recovery_seed()).await? {
-            ClusterSealing::Published { key: published, .. } => {
-                return Err(Error::Published(published).into());
-            }
-            ClusterSealing::AwaitsRecovery(awaited) => {
-                return Err(Error::AwaitsRecovery(awaited).into());
-            }
-            ClusterSealing::Unsealed => {}
+        let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
+        if let ClusterSealing::Published { key: published, .. } = cluster {
+            return Err(Error::Published(published).into());
+        }
+        if let Some(awaited) = cluster.blocking_recovery(replaces) {
+            return Err(Error::AwaitsRecovery(awaited).into());
         }
         let key = SealingKey::generate();
         let public_key = key.public_key();
@@ -292,26 +290,6 @@ impl LocalMachine {
         .await
     }
 
-    /// Install opens the sealed key and checks it is the one named before it
-    /// reads this Machine's key file, then answers from the file:
-    ///
-    /// - the same key: reads the Cluster's Sealing, then
-    ///   - refuses [`Error::AwaitsRecovery`] and inserts nothing when this
-    ///     Machine reads its Cluster awaiting recovery of another key
-    ///     ([`ClusterSealing::awaits_another`]);
-    ///   - otherwise takes the sender's removals, inserts its public half as
-    ///     the Cluster's (a no-op when a key is already published there, this
-    ///     one or another) and answers it;
-    ///   - when the read fails, logs the failure, inserts and answers as
-    ///     above;
-    /// - another key: refuses [`Error::HeldAnother`];
-    /// - no file, or a file that is not 32 bytes: reads the Cluster's Sealing
-    ///   and refuses [`Error::Published`] when it publishes another key, or
-    ///   [`Error::AwaitsRecovery`] when it awaits recovery of another key (the
-    ///   rule `awaits_another` states), and otherwise takes the sender's
-    ///   removals, writes the key over the file, inserts its public half as the
-    ///   Cluster's and answers it. A failed read refuses with its error;
-    /// - a file that cannot be read: refuses [`Error::Unreadable`].
     async fn install_admitted(
         &self,
         request: InstallSealingKeyRequest,
@@ -345,7 +323,10 @@ impl LocalMachine {
             KeyFile::Held(held) if *held == key => {
                 match replicated.cluster_sealing(record.recovery_seed()).await {
                     Ok(cluster) => {
-                        if let Some(awaited) = cluster.awaits_another(public_key) {
+                        if let Some(awaited) = cluster
+                            .blocking_recovery(request.replaces)
+                            .filter(|awaited| *awaited != public_key)
+                        {
                             return Err(Error::AwaitsRecovery(awaited).into());
                         }
                     }
@@ -375,16 +356,17 @@ impl LocalMachine {
             }
             KeyFile::Absent | KeyFile::Unusable => {}
         }
-        match replicated.cluster_sealing(record.recovery_seed()).await? {
-            ClusterSealing::Published { key: published, .. } if published != public_key => {
-                return Err(Error::Published(published).into());
-            }
-            ClusterSealing::AwaitsRecovery(awaited) if awaited != public_key => {
-                return Err(Error::AwaitsRecovery(awaited).into());
-            }
-            ClusterSealing::Published { .. }
-            | ClusterSealing::AwaitsRecovery(_)
-            | ClusterSealing::Unsealed => {}
+        let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
+        if let ClusterSealing::Published { key: published, .. } = cluster
+            && published != public_key
+        {
+            return Err(Error::Published(published).into());
+        }
+        if let Some(awaited) = cluster
+            .blocking_recovery(request.replaces)
+            .filter(|awaited| *awaited != public_key)
+        {
+            return Err(Error::AwaitsRecovery(awaited).into());
         }
         // Removals land before the key, so an Install cut off after either write leaves a
         // Machine that already enforces them, and a retry finds it holding the key.

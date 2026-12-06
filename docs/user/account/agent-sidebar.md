@@ -15,7 +15,8 @@ can create or rename a project, add, change and rename services, [configs](../se
 and volumes, add and change domains, check a domain and list the DNS records it still needs,
 review what's staged, restore or undo a saved version, save without deploying, and deploy. It can
 also remove services, volumes, domains and configs, discard staged changes, remove an environment
-or a project with its volumes' data, and turn preview environments on or off. It can list an
+or a project with its volumes' data, and list pull requests and deploy one as a
+[preview](../environments/preview-environments.md). It can list an
 environment's deployments, follow one to its end and say which variables it left out, as
 `ployz deploy` does, redeploy a failed, cancelled or unknown one, start
 a queued one now, and cancel one, like the
@@ -46,10 +47,12 @@ replied. It can:
   from that deployment's start and keeps only its events.
 - Restart, start or stop a service (**service restart**, **service start**, **service stop**).
 - Drain, upgrade, clean up after, remove or forget a server (**server drain**, **server upgrade**,
-  **server clean**, **server remove**, **server forget**).
+  **server clean**, **server remove**, **server forget**). It can also upgrade every server
+  that's behind, one at a time.
 - Change what a server takes: builds, services and web traffic, and how many builds it runs at
-  once (**server set**). It can turn web traffic off but not on; that takes
-  `ployz server set web-1 --accepts-ingress=true` in your terminal.
+  once, and its region and pool (**server set**). It can turn web traffic off but not on; that takes
+  `ployz server set web-1 --accepts-ingress=true` in your terminal. A region that moves services
+  off the server shows which first, and changes only once you accept.
 - Mirror a volume to another server, refresh that mirror, move a volume, release it, remove a
   mirror, or restore a volume from a server's copy (**volume mirror**, **volume move**,
   **volume release**, **volume mirror remove**, **volume restore**). To refresh a mirror, ask for a

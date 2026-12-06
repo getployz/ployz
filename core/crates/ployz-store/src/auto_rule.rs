@@ -97,6 +97,9 @@ pub struct RuleView {
     pub target: Vec<RequestedServiceSpec>,
     /// Services a live rule covers whose Saved settings it no longer approves.
     pub changed: Vec<ServiceName>,
+    /// The source of each live rule whose next push or image would be held back.
+    #[serde(default)]
+    pub held: Vec<RuleSource>,
     /// The latest Saved revision's Volumes, by the name `target` declares each under.
     #[serde(default)]
     pub volumes: PlannedVolumes,
@@ -104,6 +107,36 @@ pub struct RuleView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RuleLine {
+    /// `pushes to acme/web:main` or `images from ghcr.io/acme/web`.
+    pub from: String,
+    pub services: Vec<ServiceName>,
+    pub state: RuleState,
+    pub issued_at: Timestamp,
+}
+
+/// Whether a rule deploys: on, held while a Service it covers changed since it was
+/// signed, or revoked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleState {
+    On,
+    OnHold,
+    Revoked,
+}
+
+impl RuleState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::OnHold => "on hold",
+            Self::Revoked => "revoked",
+        }
+    }
 }
 
 impl RuleView {
@@ -119,6 +152,38 @@ impl RuleView {
             volumes: self.volumes.clone(),
             minted: Births::new(),
         }
+    }
+
+    #[must_use]
+    pub fn own(&self) -> Vec<AutoDeployRule> {
+        (self.basis().kept().into_iter())
+            .filter(|kept| kept.preview.is_none() && kept.namespace == self.namespace)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn listed(&self) -> Vec<RuleLine> {
+        (self.own().into_iter())
+            .map(|kept| RuleLine {
+                from: match &kept.source {
+                    RuleSource::Github(github) => {
+                        format!("pushes to {}:{}", github.repository, github.branch)
+                    }
+                    RuleSource::Registry(registry) => format!("images from {}", registry.name()),
+                },
+                state: match kept.ended {
+                    true => RuleState::Revoked,
+                    false if self.held.contains(&kept.source) => RuleState::OnHold,
+                    false => RuleState::On,
+                },
+                services: kept
+                    .services
+                    .into_iter()
+                    .map(|service| service.name)
+                    .collect(),
+                issued_at: kept.issued_at,
+            })
+            .collect()
     }
 
     /// What a Deploy of this read does to automatic deploys when it signs the rule
@@ -452,10 +517,22 @@ fn view_of(
     };
     let mut changed_all = Vec::new();
     let mut held_branches = Vec::new();
+    let mut held_rules = Vec::new();
     if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
         for rule in rules.iter().filter_map(opened).filter(|rule| !rule.ended) {
             let ships = following(tx, id, saved, &rule)?;
-            let held = changed(&rule, &namespace, &target, &sources, &ships);
+            let mut held = changed(&rule, &namespace, &target, &sources, &ships);
+            if rule.source.registry().is_some() {
+                let approves = approved(&rule, &namespace, saved, &target);
+                for service in &rule.services {
+                    if !approves.contains(&service.name) && !held.contains(&service.name) {
+                        held.push(service.name.clone());
+                    }
+                }
+            }
+            if !held.is_empty() {
+                held_rules.push(rule.source.clone());
+            }
             if let Some(github) = rule.source.github().filter(|_| !held.is_empty()) {
                 held_branches.push((github.repository_id, github.branch.clone()));
             }
@@ -512,6 +589,7 @@ fn view_of(
         images,
         target,
         changed: changed_all,
+        held: held_rules,
         volumes,
         version,
     })
