@@ -26,6 +26,7 @@ use super::cleanup::{self, ACK_WAIT};
 pub(super) use super::progress::Progress;
 use crate::image::ImageHolders;
 
+mod asked;
 mod gens;
 mod health;
 mod hooks;
@@ -1231,6 +1232,7 @@ struct Shared<'a> {
     late_strays: LateStrays,
     stop_first: StopFirstSteps<'a>,
     started: Started,
+    asked: asked::AskedOnce,
 }
 
 impl<'a> Shared<'a> {
@@ -1252,6 +1254,7 @@ impl<'a> Shared<'a> {
             late_strays: LateStrays::default(),
             stop_first: StopFirstSteps::new(plan.operations(), plan.groups()),
             started: Started::default(),
+            asked: asked::AskedOnce::default(),
         }
     }
 }
@@ -1434,6 +1437,14 @@ async fn execute_operation<C: MachineOperations>(
         | DeployOperation::ReplaceContainer(_)
         | DeployOperation::RunHook { .. } => OperationPhase::Starting,
     });
+    if let DeployOperation::RunContainer { spec, .. } | DeployOperation::RunHook { spec, .. } =
+        operation
+    {
+        asked::before_start(client, progress, shared, &spec.name).await;
+    }
+    if let DeployOperation::ReplaceContainer(replacement) = operation {
+        asked::before_start(client, progress, shared, &replacement.spec.name).await;
+    }
     let attempt = Attempt {
         client,
         row: Some(row),

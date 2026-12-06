@@ -1968,6 +1968,7 @@ fn resolve(
             ResolvedUpdateConfig {
                 order,
                 monitor_millis: requested.update.monitor_millis,
+                snapshot_before_start: requested.update.snapshot_before_start.clone(),
             },
         )
         .expect("volume graph is scoped")

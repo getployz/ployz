@@ -208,8 +208,13 @@ const CALLS: &[Call] = &[
         &["volume", "restore", "data", "--from", "web-1"],
     ),
     call("volume rm", &["volume", "rm", "data"]),
+    call(
+        "volume rollback",
+        &["volume", "rollback", "data", "--to", "manual-1"],
+    ),
     call("volume runs", &["volume", "runs", "data"]),
     call("volume set", &["volume", "set", "data", "--size", "10GB"]),
+    call("volume snapshot", &["volume", "snapshot", "data"]),
     call("volume sync", &["volume", "sync", "data"]),
     call("volume trash empty", &["volume", "trash", "empty"]),
     call("volume trash ls", &["volume", "trash", "ls"]),

@@ -278,3 +278,49 @@ pub struct KeptBaton {
     pub birth: ServiceBirth,
     pub record: Record<MachineIds>,
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SnapshotVolumeRequest {
+    pub name: crate::DockerVolumeName,
+    pub ask: SnapshotAsk,
+}
+
+/// Who asks for a snapshot. Each names its snapshot, so a resend answers the one taken.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum SnapshotAsk {
+    /// A person, under a request id the client mints once.
+    Manual { request: String },
+    /// `service`'s Deploy `deployment`, before its first new Container starts.
+    Asked {
+        deployment: crate::DeploymentLogId,
+        service: crate::ServiceName,
+    },
+}
+
+/// The snapshot a Server took, or found already taken under the same name.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct VolumeSnapshotTaken {
+    /// The part after `@`: `manual-<request>` or `asked-<deployment>-<service>`.
+    pub snapshot: String,
+    pub guid: crate::SnapshotGuid,
+}
+
+/// A person's rollback of a Volume to one of its snapshots on the Server that writes it.
+/// Nothing may run on the Volume.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RollbackVolumeRequest {
+    pub name: crate::DockerVolumeName,
+    /// The part after `@`, as `ployz volume snapshot` prints it.
+    pub snapshot: String,
+}
+
+/// The data a rollback replaced, kept in the Server's Trash.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct VolumeRolledBack {
+    pub snapshot: String,
+    /// None when a rollback run again found it already done.
+    pub trash: Option<crate::TrashId>,
+}

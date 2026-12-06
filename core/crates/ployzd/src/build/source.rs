@@ -248,6 +248,7 @@ async fn captured(
             let update = ResolvedUpdateConfig {
                 order: signed.update.order.unwrap_or(UpdateOrder::StartFirst),
                 monitor_millis: signed.update.monitor_millis,
+                snapshot_before_start: signed.update.snapshot_before_start.clone(),
             };
             let resolved = signed
                 .to_resolved(

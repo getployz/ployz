@@ -1182,6 +1182,20 @@ pub(crate) const VOLUME_RUNS: Verb = Verb::cloud(
     Run::Result(volume::run::runs),
 )
 .docs("services/move-a-volume.md");
+pub(crate) const VOLUME_ROLLBACK: Verb = Verb::cloud(
+    "volume rollback",
+    Always,
+    volume::snapshot::rollback_command,
+    Run::Result(volume::snapshot::rollback),
+)
+.docs("services/volumes.md");
+pub(crate) const VOLUME_SNAPSHOT: Verb = Verb::cloud(
+    "volume snapshot",
+    Never,
+    volume::snapshot::command,
+    Run::Result(volume::snapshot::run),
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_TRASH_EMPTY: Verb = Verb::local(
     "volume trash empty",
     Always,
@@ -1372,8 +1386,10 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_RENAME,
     VOLUME_RESTORE,
     VOLUME_RM,
+    VOLUME_ROLLBACK,
     VOLUME_RUNS,
     VOLUME_SET,
+    VOLUME_SNAPSHOT,
     VOLUME_SYNC,
     VOLUME_TRASH_EMPTY,
     VOLUME_TRASH_LS,
