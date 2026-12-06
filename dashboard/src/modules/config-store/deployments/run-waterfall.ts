@@ -8,6 +8,8 @@ import { rowLabel, type RunGraph, type RunNode } from "./run-graph";
 export type RunGroup = "problems" | "running" | "queued" | "done" | "other";
 export const runGroups: readonly RunGroup[] = ["problems", "running", "queued", "done", "other"];
 
+export type OldCopy = { text: string; copy: Extract<DeployWarning, { type: "old_copy" }> };
+
 /** A span on the run's time axis, in seconds from its start; `open` while it still runs. `gap` draws a Server it skipped. */
 export type RunBar = { start: number; end: number; open: boolean; light: RunNode["light"] | "gap" };
 
@@ -17,7 +19,7 @@ export type RunBar = { start: number; end: number; open: boolean; light: RunNode
  * show, sits on a "Deployment" row.
  */
 export type RunRow = {
-  id: string; name: string; group: RunGroup; label: string; bar?: RunBar; warnings: string[];
+  id: string; name: string; group: RunGroup; label: string; bar?: RunBar; warnings: string[]; oldCopies: OldCopy[];
 } & ({ kind: "node"; node: RunNode } | { kind: "server" | "ingress" | "deployment" });
 
 /** The rows by group, the axis span in seconds and whether it still runs. */
@@ -75,6 +77,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
     if (!list.includes(text)) list.push(text);
     warningsOf.set(id, list);
   };
+  const oldCopiesOf = new Map<string, OldCopy[]>();
   const services = graph.nodes.filter((node) => node.type === "service");
   const servers = new Map<string, { planned: boolean }>();
   const serverRow = (name: string, planned: boolean) =>
@@ -121,8 +124,17 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       case "snapshot_missed":
       case "moved":
       case "went_back":
-      case "old_copy":
         return onService(warning.service, text);
+      case "old_copy": {
+        const node = warnedService(deployment, warning.service);
+        const id = node?.id ?? "deployment";
+        const list = oldCopiesOf.get(id) ?? [];
+        if (!list.some(({ copy }) => copy.machine_id === warning.machine_id && copy.number === warning.number)) {
+          list.push({ text: text(node?.name ?? runtimeName(warning.service)), copy: warning });
+        }
+        oldCopiesOf.set(id, list);
+        return;
+      }
       case "skipped_dependency_health":
         return onService(warning.dependent, text);
       case "ingress_hostname":
@@ -164,7 +176,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
 
   const planning = deployment.steps.find((step) => step.name === "planning");
   const nodeRowsOut = graph.nodes.map((node): RunRow => {
-    const group = warningsOf.has(node.id) ? "problems" : groupOf(node, live);
+    const group = warningsOf.has(node.id) || oldCopiesOf.has(node.id) ? "problems" : groupOf(node, live);
     const timing = node.timing;
     const status = node.type === "build" ? undefined : node.type === "untargeted" ? node.status : shownNodeStatus(node.node);
     const running = nodeRows(node).find((row) => row.state === "running");
@@ -177,19 +189,19 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
       : live ? "Queued" : status === "not_attempted" ? "Not attempted" : status === "cancelled" ? "Cancelled" : "Unknown";
     return {
       kind: "node", node, id: node.id, name: node.name, group, label,
-      warnings: warningsOf.get(node.id) ?? [],
+      warnings: warningsOf.get(node.id) ?? [], oldCopies: oldCopiesOf.get(node.id) ?? [],
       bar: timing ? { start: at(timing.started), end: at(timing.finished ?? end), open: timing.finished === null && live, light: node.light } : undefined,
     };
   });
   const serverRows = [...servers].map(([name, { planned }]): RunRow => ({
-    kind: "server", id: `server:${name}`, name, group: "problems", warnings: warningsOf.get(`server:${name}`) ?? [],
+    kind: "server", id: `server:${name}`, name, group: "problems", warnings: warningsOf.get(`server:${name}`) ?? [], oldCopies: [],
     label: planned ? "Skipped by this deployment" : "Server",
     // A Server the plan couldn't check is skipped from the end of planning on.
     bar: planned && planning?.ended_at ? { start: at(planning.ended_at / 1000), end: at(end), open: live, light: "gap" } : undefined,
   }));
-  const ingressRows = (["deployment", "ingress"] as const).filter((id) => warningsOf.has(id)).map((id): RunRow => {
+  const ingressRows = (["deployment", "ingress"] as const).filter((id) => warningsOf.has(id) || oldCopiesOf.has(id)).map((id): RunRow => {
     const name = id === "ingress" ? "Ingress" : "Deployment";
-    return { kind: id, id, name, group: "problems", warnings: warningsOf.get(id) ?? [], label: name };
+    return { kind: id, id, name, group: "problems", warnings: warningsOf.get(id) ?? [], oldCopies: oldCopiesOf.get(id) ?? [], label: name };
   });
   const rows = [...ingressRows, ...serverRows, ...nodeRowsOut.sort((a, b) =>
     (a.bar?.start ?? Infinity) - (b.bar?.start ?? Infinity) || (a.kind === "node" && b.kind === "node" ? a.node.column - b.node.column : 0))];
