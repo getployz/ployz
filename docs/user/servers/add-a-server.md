@@ -109,7 +109,7 @@ server.
 With the line from `ployz server add --command`, approve from the computer whose device the line
 carries. The join command on the server prints a 20-character code, and `ployz server joins`
 lists it too, beside each server waiting for approval, its address, when its join expires and
-the one key it trusts. On that computer, run:
+the first key it trusts. On that computer, run:
 
 ```sh
 ployz device approve --join CODE

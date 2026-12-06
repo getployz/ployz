@@ -55,7 +55,6 @@ const Approved = Schema.Struct({
   approval: Schema.String.check(Schema.isMaxLength(64_000)).annotate({ description: "This computer's Device approval of the entries, as JSON" }),
 });
 
-/** What the Servers answered, as the refusal `ployz` reads, in their words and with their code. */
 const serversRefused = (error: PloyzSdkError) => new StoreRefused(refusal(rpcErrorCode(error) ?? "unavailable", refusalWords(error)));
 
 const answered = <A, E, R>(caller: Caller, work: Effect.Effect<A, E | Validation, R>) => {

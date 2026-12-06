@@ -30,8 +30,6 @@ export const COMMANDS = [
   uptimeCommand,
 ] as const;
 
-/**
- * What Cloud runs: every published command, plus the ones `ployz` compiles in: `org_leave`, because leaving switches the
- * device, and the Server Trash and join commands its own `volume trash --server` and `server joins` call.
- */
-export const RUNNABLE = [...COMMANDS, orgLeave, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
+const COMPILED_IN = [orgLeave, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
+
+export const RUNNABLE = [...COMMANDS, ...COMPILED_IN] as const;

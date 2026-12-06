@@ -28,8 +28,7 @@ struct Cloud {
     revision: String,
     /// The reply to the next run, as `(status, body)`.
     run: Option<(u16, Value)>,
-    /// The reply to a run of one named command, ahead of `run`.
-    runs: Vec<(String, Value)>,
+    by_command: Vec<(String, Value)>,
     routes: Vec<String>,
     /// Request keys seen on run routes.
     keys: Vec<String>,
@@ -88,7 +87,7 @@ fn fake_cloud(cloud: Arc<Mutex<Cloud>>) -> String {
                         .bodies
                         .extend(serde_json::from_slice::<Value>(&body).ok());
                     let named = run.trim_start_matches("POST /api/cli/run/");
-                    match cloud.runs.iter().find(|(name, _)| name == named) {
+                    match cloud.by_command.iter().find(|(name, _)| name == named) {
                         Some((_, output)) => (200, json!({ "output": output })),
                         None => cloud.run.clone().unwrap_or((200, json!({ "output": {} }))),
                     }
@@ -777,7 +776,7 @@ fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_s
         "place": "slot",
         "state": { "kind": "landed" },
     });
-    cloud.cloud.lock().unwrap().runs = vec![
+    cloud.cloud.lock().unwrap().by_command = vec![
         (
             "server_trash_ls".to_owned(),
             json!({

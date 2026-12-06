@@ -28,31 +28,36 @@ export type PendingJoin = {
   readonly cliApproving: boolean;
 };
 
+type ReadJoins = { readonly kind: "unanswered" } | { readonly kind: "pending"; readonly joins: readonly PendingJoin[] };
+
+const UNANSWERED: ReadJoins = { kind: "unanswered" };
+const answered = (joins: readonly PendingJoin[]): ReadJoins => ({ kind: "pending", joins });
+
 /**
  * The joins waiting on the Cluster for a person to approve them, as the Server Cloud reaches drafted them. None when no
  * Server answers: the page offers what it can read.
  */
 export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
+  const read = yield* readPendingJoins(actor, organization.id);
   const none: readonly PendingJoin[] = [];
-  return (yield* readPendingJoins(actor, organization.id)) ?? none;
+  return read.kind === "pending" ? read.joins : none;
 });
 
-/** {@link pendingPasskeyJoins} in the Organization `organizationId`, or null when no Server answers. */
 export const readPendingJoins = Effect.fn("PasskeyJoin.read")(function* (actor: Actor, organizationId: string) {
   if (import.meta.env.DEV && (yield* AppConfig).verify.runtime) {
-    return (yield* Effect.promise(() => import("#/modules/machines/add-server/pending-joins.verify-fixture"))).verifyPendingJoins();
+    return answered((yield* Effect.promise(() => import("#/modules/machines/add-server/pending-joins.verify-fixture"))).verifyPendingJoins());
   }
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
-  if (session.status !== "connected") return null;
+  if (session.status !== "connected") return UNANSWERED;
   const pending = yield* session.connected.pendingJoins().pipe(
     Effect.map((pending): PendingJoins | null => pending),
     Effect.catch((error) => Effect.logWarning("Could not read the joins waiting for approval.", error).pipe(Effect.as(null))),
   );
-  if (pending === null) return null;
-  if (pending.joins.length === 0) return [];
+  if (pending === null) return UNANSWERED;
+  if (pending.joins.length === 0) return answered([]);
   const own = new Map((yield* ownPasskeys(actor.userId)).map((row) => [row.code, row.credentialId]));
-  return pending.joins.map((join): PendingJoin => {
+  return answered(pending.joins.map((join): PendingJoin => {
     const expected = pending.first_keys?.[join.machine.id] ?? null;
     return {
       join,
@@ -61,7 +66,7 @@ export const readPendingJoins = Effect.fn("PasskeyJoin.read")(function* (actor: 
       credentialId: expected?.kind === "passkey" ? own.get(expected.code) ?? null : null,
       cliApproving: pending.cli_approving?.includes(join.machine.id) ?? false,
     };
-  });
+  }));
 }, Effect.scoped);
 
 export const claimsLiveUntil = Effect.fn("PasskeyJoin.claimsLiveUntil")(function* (actor: Actor, input: { readonly organizationSlug: string }) {

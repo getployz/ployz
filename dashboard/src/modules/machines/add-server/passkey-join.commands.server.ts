@@ -10,7 +10,7 @@ const Waiting = Schema.Struct({
   code: Schema.String,
   address: Schema.NullOr(Schema.String),
   expires_at: Schema.String,
-  trusts: Schema.NullOr(Schema.Struct({ kind: Schema.Literals(["device", "passkey"]), code: Schema.String })),
+  first_key: Schema.NullOr(Schema.Struct({ kind: Schema.Literals(["device", "passkey"]), code: Schema.String })),
 });
 
 export const serverJoins = defineCommand({
@@ -29,16 +29,16 @@ export const serverJoins = defineCommand({
   render: "table",
   run: (caller) => Effect.gen(function* () {
     if (kindOf(caller) !== "full") return refused("forbidden", PERSON_ONLY_REFUSAL);
-    const pending = yield* readPendingJoins(caller, caller.organization.id);
-    if (pending === null) return refused("unavailable", SERVERS_UNANSWERED_MESSAGE);
+    const read = yield* readPendingJoins(caller, caller.organization.id);
+    if (read.kind === "unanswered") return refused("unavailable", SERVERS_UNANSWERED_MESSAGE);
     return {
       ok: true,
-      output: pending.filter((join) => !join.cliApproving).map(({ join, code, expected }) => ({
+      output: read.joins.filter((join) => !join.cliApproving).map(({ join, code, expected }) => ({
         server: join.machine.name,
         code,
         address: join.machine.public_ip ?? null,
         expires_at: new Date(join.expires_at).toISOString(),
-        trusts: expected === null ? null : { kind: expected.kind, code: expected.code },
+        first_key: expected === null ? null : { kind: expected.kind, code: expected.code },
       })),
     } as const;
   }),

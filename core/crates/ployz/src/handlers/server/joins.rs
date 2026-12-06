@@ -1,6 +1,3 @@
-//! `server joins`: the Servers waiting for a person to approve their join, as Ployz Cloud
-//! reads them from the Cluster, each with the code `ployz device approve --join` takes.
-
 use chrono::{DateTime, Utc};
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
@@ -26,12 +23,11 @@ struct Waiting {
     code: String,
     address: Option<String>,
     expires_at: DateTime<Utc>,
-    trusts: Option<Trusts>,
+    first_key: Option<FirstKey>,
 }
 
-/// The one key the Server takes an approval from, when its install command named one.
 #[derive(Deserialize, Serialize)]
-struct Trusts {
+struct FirstKey {
     kind: String,
     code: String,
 }
@@ -59,7 +55,7 @@ pub(in crate::handlers) fn joins(
         })
     })?;
     let mut table = Table::new(
-        ["SERVER", "JOIN CODE", "ADDRESS", "EXPIRES", "TRUSTS ONLY"],
+        ["SERVER", "JOIN CODE", "ADDRESS", "EXPIRES", "FIRST KEY"],
         "No Servers are waiting to join.",
     );
     for join in &waiting {
@@ -68,9 +64,9 @@ pub(in crate::handlers) fn joins(
             join.code.clone(),
             join.address.clone().unwrap_or_default(),
             join.expires_at.format("%Y-%m-%d %H:%M UTC").to_string(),
-            join.trusts
+            join.first_key
                 .as_ref()
-                .map(|trusts| format!("{} {}", trusts.kind, trusts.code))
+                .map(|key| format!("{} {}", key.kind, key.code))
                 .unwrap_or_default(),
         ]);
     }

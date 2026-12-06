@@ -1,9 +1,3 @@
-//! `ployz volume trash`: list, restore and empty one Server's Trash. It reaches that Server's
-//! own socket, on the Server or over `--connect ssh://`, which needs no approval: the socket
-//! is Full. With `--server`, it goes through Ployz Cloud instead, and restore and empty carry
-//! this computer's Device approval of exactly those entries on that Server, which the Server
-//! checks itself (DESIGN.md bet 7), as it checks a passkey's from the dashboard.
-
 use std::path::PathBuf;
 
 use chrono::DateTime;
@@ -83,7 +77,6 @@ fn id_arg(required: bool) -> clap::Arg {
         .value_parser(|id: &str| TrashId::parse(id).map_err(|error| error.to_string()))
 }
 
-/// One Server, how this command reaches its Trash, and its name for every line.
 struct Server {
     reach: Reach,
     id: MachineId,
@@ -95,7 +88,6 @@ enum Reach {
     Cloud(Box<Cloud>),
 }
 
-/// The Trash Ployz Cloud listed for `--server`, and what an approval of its entries needs.
 struct Cloud {
     credential: Credential,
     config: PathBuf,
@@ -203,10 +195,7 @@ async fn restore_here(
 ) -> Result<TrashRestored, Error> {
     let first = restore_call(client, server, id, false).await?;
     match first.state {
-        // A deleted root waits, pinned, until every Server shows it holds no copy.
         TrashRestore::Pinned { .. } => {
-            // The members asked are the ones after the pin: a Server that joined before
-            // it, holding its own entry, reads this pin or is read here.
             let view = client.runtime_rows().await?;
             let seen = copies(client, &view, &first.name, true).await;
             proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
@@ -223,8 +212,6 @@ async fn restore_here(
     }
 }
 
-/// Restore `id` through Ployz Cloud under this computer's Device approval of it alone,
-/// pinning and promoting it there as `restore_here` does on the socket.
 async fn restore_through(
     cloud: &Cloud,
     server: &Server,
@@ -643,9 +630,6 @@ pub(crate) fn proven(
     Ok(())
 }
 
-/// The Server `--server` names through Ployz Cloud, or else its own socket: `--connect`,
-/// `--context`, the current context or the local daemon. A context listing several
-/// Servers is refused rather than raced, since each keeps its own Trash.
 async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     let matches = leaf_matches(root);
     if let Some(name) = matches.get_one::<String>("server") {
@@ -683,8 +667,6 @@ async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     })
 }
 
-/// The Server named `name` as Ployz Cloud lists it for the signed-in account, with its
-/// Trash as Cloud read it just now.
 async fn through_cloud(root: &ArgMatches, name: &str) -> Result<Server, Error> {
     let config = config_path(leaf_matches(root))?;
     let credential = cloud::account::from_env(&CredentialStore::beside(&config)).await?;
@@ -716,7 +698,6 @@ fn unread() -> Error {
 }
 
 impl Cloud {
-    /// This computer's Device key, which signs every approval sent through Cloud.
     fn signing(&self, nothing: &str) -> Result<DeviceSigning, Error> {
         DeviceSigning::load(&crate::device::key::path(&self.config))?.ok_or_else(|| {
             Error::coded(
@@ -730,8 +711,6 @@ impl Cloud {
     }
 }
 
-/// This computer's Device approval of `action` on exactly `ids` in `server`'s Trash, as
-/// the JSON Cloud carries to that Server.
 fn approve(
     cloud: &Cloud,
     server: &Server,
@@ -756,7 +735,6 @@ fn approve(
     serde_json::to_string(&signing.sign(&approval)?).map_err(Error::command)
 }
 
-/// Empty exactly `ids` through Ployz Cloud under this computer's Device approval of them.
 async fn empty_through(
     cloud: &Cloud,
     server: &Server,
