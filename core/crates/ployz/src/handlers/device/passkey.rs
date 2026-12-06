@@ -321,7 +321,7 @@ fn trust(passkey: &Passkey, members: Vec<ployz_core::authority::KeyMember>) -> K
 pub(super) fn confirm(root: &ArgMatches, yours: &Yours, servers: &[&str]) -> Result<(), Error> {
     let code = yours.check_code();
     ui::note(format!(
-        "Passkey {code} ({}, added {}) can then approve server joins, deploy rules, Private Access and trash restores on {}.",
+        "Passkey {code} ({}, added {}) can then approve server joins and removals, deploy rules, Private Access and trash restores on {}.",
         yours.passkey.account,
         shown_time(&yours.added),
         servers.join(", ")

@@ -240,7 +240,7 @@ that server and need no pin.
 ### Add a passkey
 
 A passkey approves a deploy from the dashboard, an [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push),
-a Private Access key, a new server's [join](add-a-server.md#approve-a-join), and restoring or
+a Private Access key, a new server's [join](add-a-server.md#approve-a-join), a server's [removal](#remove-a-server), and restoring or
 deleting the entries you pick in one server's [trash](../services/volumes.md#get-deleted-data-back)
 from your browser, and nothing else: it can't open a connection, run `exec`, or approve a device.
 
