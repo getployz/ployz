@@ -197,9 +197,6 @@ fn print(
     }
 }
 
-/// One field per property, in schema order, leaving out one with nothing under it the
-/// way `inline` does. A list of records under one property takes one field per
-/// record, the way `volume show` repeats `mounted by`.
 fn record(schema: &Value, output: &Value) -> ui::Fields {
     let mut fields = ui::Fields::new();
     for name in properties(schema) {
@@ -380,8 +377,6 @@ mod tests {
         }
     }
 
-    /// The fixture manifest, with `org member invite` and `uptime` asking yes or
-    /// no, so an entry that asks takes named flags too, `--env` among them.
     fn gated() -> crate::published::Published {
         let mut published = crate::published::Published::parse(include_bytes!(
             "../../tests/fixtures/published-manifest.json"

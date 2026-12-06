@@ -228,7 +228,6 @@ export const whileChecking = <A extends ServiceUptime | null | NeedsProduction, 
     Effect.flatMap((last) => probeOf(last)?.answered ? read.pipe(Effect.delay("1500 millis")) : Effect.succeed(last)),
   );
 
-/** One Service's round after asking for a probe the way Check now does, waiting for the checker by `whileChecking`. */
 const checked = (caller: Caller, scope: { organizationSlug: string; environmentId: string; serviceId: string }, name: string) =>
   Effect.gen(function* () {
     yield* requestUptimeProbe(caller, scope);
@@ -259,7 +258,6 @@ export const uptimeCommand = defineCommand({
   examples: ["ployz uptime", "ployz uptime web --from 6h", "ployz uptime web --check true", "ployz uptime --project shop --env staging"],
   kind: "read",
   agents: true,
-  // `check` has the uptime checker request the Service's public URL from each region.
   openWorld: true,
   positional: ["service"],
   input: Schema.Struct({
