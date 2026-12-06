@@ -21,10 +21,11 @@ use ployz_store::{
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct GithubLs {
-    /// GitHub repository, e.g. `acme/api`.
-    #[schemars(with = "String", pattern(REPOSITORY))]
-    repository: RepositoryName,
+pub(crate) struct Github {
+    /// GitHub repository, e.g. `acme/api`. Leave out to show the connection: whether GitHub is connected, the repositories Ployz can read, and where a member connects more.
+    #[serde(default)]
+    #[schemars(with = "Option<String>", pattern(REPOSITORY))]
+    repository: Option<RepositoryName>,
     /// Directory to list or file to read, e.g. `src` or `Dockerfile`. Omit for the repository's root.
     #[serde(default)]
     path: Option<String>,
@@ -34,12 +35,15 @@ pub(crate) struct GithubLs {
     /// Glob, e.g. `*.rs` or `src/**`. Lists every matching file under path and reads none.
     #[serde(default, rename = "match")]
     glob: Option<String>,
+    /// List ref's newest 20 commits instead.
+    #[serde(default)]
+    commits: bool,
 }
 
-impl Tool for GithubLs {
-    const NAME: &'static str = "github_ls";
-    const TITLE: &'static str = "List or read GitHub repository files";
-    const DESCRIPTION: &'static str = "List the files and directories at a path in a GitHub repository Ployz can read, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
+impl Tool for Github {
+    const NAME: &'static str = "github";
+    const TITLE: &'static str = "Show GitHub and read repositories";
+    const DESCRIPTION: &'static str = "Show whether GitHub is connected and the repositories Ployz can read. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
     // Cloud answers from GitHub's API (dashboard/src/modules/github/github-cli.server.ts,
@@ -51,8 +55,22 @@ impl Tool for GithubLs {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let Some(repository) = self.repository else {
+            if self.path.is_some() || self.git_ref.is_some() || self.glob.is_some() || self.commits
+            {
+                return Err(Refusal::invalid(
+                    "path, ref, match and commits read a repository: name the repository",
+                    "repository",
+                )
+                .into());
+            }
+            return connection(cx);
+        };
+        if self.commits {
+            return commits(cx, &repository, self.git_ref);
+        }
         let tree = GithubTreeQuery {
-            repository: self.repository.clone(),
+            repository: repository.clone(),
             path: self.path.clone(),
             git_ref: self.git_ref.clone(),
             glob: self.glob.clone(),
@@ -67,14 +85,14 @@ impl Tool for GithubLs {
             .map(|path| path.trim_matches('/'))
             .filter(|path| !path.is_empty());
         if path.is_some() && self.glob.is_none() && tree.paths.is_empty() && !tree.truncated {
-            return Err(missing(&self.repository, path, &tree.git_ref).into());
+            return Err(missing(&repository, path, &tree.git_ref).into());
         }
         let is_file = path.is_some_and(|path| tree.paths.iter().any(|one| one == path));
         let Some(file) = path.filter(|_| is_file && self.glob.is_none()) else {
             return Ok(listing(&tree, path, self.glob.is_some()));
         };
         let query = GithubFileQuery {
-            repository: self.repository,
+            repository,
             path: file.to_owned(),
             git_ref: Some(tree.git_ref),
         };
@@ -123,7 +141,7 @@ fn missing(repository: &RepositoryName, path: Option<&str>, git_ref: &str) -> Re
         None => json!({ "repository": repository, "ref": git_ref }),
     };
     let mut refusal = Refusal::not_found("No file or directory at that path")
-        .with_next(Call::to(ToolId::GithubLs, input));
+        .with_next(Call::to(ToolId::Github, input));
     refusal.field = Some("path".to_owned());
     refusal
 }
@@ -172,30 +190,59 @@ fn listing(tree: &GithubTreeView, path: Option<&str>, globbed: bool) -> Value {
     })
 }
 
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct GithubConnect {}
+#[derive(Deserialize)]
+struct Commit {
+    sha: String,
+    message: String,
+    author: Option<String>,
+    committed_at: Option<String>,
+}
 
-impl Tool for GithubConnect {
-    const NAME: &'static str = "github_connect";
-    const TITLE: &'static str = "Show the GitHub connection";
-    const DESCRIPTION: &'static str = "Show whether GitHub is connected, the repositories Ployz can read, and the page where a member connects more.";
-    const EFFECT: Effect = Effect::Read;
-    const REACH: Reach = Reach::CloudOnly { local_next: None };
+#[derive(Deserialize)]
+struct Commits {
+    commits: Vec<Commit>,
+}
 
-    fn example() -> Value {
-        json!({})
-    }
+fn commits(
+    cx: &mut Cx<'_>,
+    repository: &RepositoryName,
+    branch: Option<String>,
+) -> Result<Value, Stop> {
+    let query = CloudQuery::GithubCommits {
+        repository: repository.to_string(),
+        branch: branch.clone(),
+    };
+    let mut answers = cx.read(vec![Ask::Cloud(query)])?.into_iter();
+    let listed = cx.cloud::<Commits>(answers.next())?;
+    let note = (listed.commits.is_empty()).then_some("GitHub lists no commits on this branch");
+    let commits = listed
+        .commits
+        .into_iter()
+        .map(|commit| {
+            json!({
+                "sha": commit.sha,
+                "committed_at": commit.committed_at,
+                "author": commit.author,
+                "message": commit.message,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "repository": repository,
+        "ref": branch,
+        "untrusted": { "commits": commits },
+        "note": note,
+    }))
+}
 
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let mut answers = cx
-            .read(vec![Ask::Cloud(CloudQuery::GithubConnection)])?
-            .into_iter();
-        let github = cx.cloud::<GithubAnswer>(answers.next())?;
-        Ok(json!({
-            "connected": github.connected,
-            "repositories": github.repositories,
-            "connect_at": github.connect_at,
-        }))
-    }
+fn connection(cx: &mut Cx<'_>) -> Result<Value, Stop> {
+    let mut answers = cx
+        .read(vec![Ask::Cloud(CloudQuery::GithubConnection)])?
+        .into_iter();
+    let github = cx.cloud::<GithubAnswer>(answers.next())?;
+    Ok(json!({
+        "connected": github.connected,
+        "repositories": github.repositories,
+        "connect_at": github.connect_at,
+    }))
 }

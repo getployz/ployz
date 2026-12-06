@@ -423,7 +423,7 @@ commands! {
     /// Set and unset Settings in one Environment.
     Edit(Edit) -> Edited(Edited)
         needs ChangesStage
-        agent [service_update, environment_region]
+        agent [service_update, environment_setup]
         => crate::settings::edit::edit(tx, who, c, trusted);
     /// Save Working State as the next Saved revision.
     Publish(Publish) -> Published(Published)
@@ -446,7 +446,7 @@ commands! {
     Admit(Admit) -> Deployment(crate::DeploymentSummary)
         keyed [c.id().as_str()] if crate::replay::admit
         needs ChangesDeploy
-        agent [deploy, deployment_retry]
+        agent [deploy, environment_remove]
         => crate::deployment::admit::admit(tx, who, c, trusted);
     /// Hand a queued Deployment to a runner now.
     Start(Start) -> Deployment(crate::DeploymentSummary)
@@ -461,12 +461,12 @@ commands! {
     /// Give a Service a generated or custom public domain.
     AddDomain(crate::AddDomain) -> DomainAdded(crate::DomainAdded)
         needs ChangesStage
-        agent [domain_add, domain_update]
+        agent [domain_set]
         => crate::domain::add_domain(tx, who, c, trusted);
     /// Change the prefix of a Service's generated domain.
     SetGeneratedDomain(crate::SetGeneratedDomain) -> Domain(crate::DomainStaged)
         needs ChangesStage
-        agent [domain_update]
+        agent [domain_set]
         => crate::domain::set_generated_domain(tx, who, c, trusted);
     /// Take a public domain off its Service.
     RemoveDomain(crate::RemoveDomain) -> Domain(crate::DomainStaged)
@@ -477,7 +477,7 @@ commands! {
     /// another: staged there, never removing or deploying.
     Sync(crate::SyncChanges) -> Synced(crate::Synced)
         needs ChangesStage
-        agent none "No tool syncs Environments."
+        agent [environment_create]
         => crate::branch::sync(tx, who, c, trusted);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
@@ -493,7 +493,7 @@ commands! {
     SetDefaultEnvironment(crate::SetDefaultEnvironment)
         -> DefaultEnvironment(crate::EnvironmentsView)
         needs ProjectEdit
-        agent none "No tool sets the default Environment."
+        agent [project_rename]
         => crate::teardown::set_default(tx, who, c);
     /// Change whether an agent's deploys into an Environment, and its deploys that
     /// destroy something, ask a person first.

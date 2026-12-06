@@ -346,7 +346,7 @@ Staging changes, deploying them from the dashboard, the CLI, CI and agents, foll
 
 ### DEP-39 Redeploy a finished deployment
 - **Surface:** dashboard
-- **Reach:** **Redeploy** on the newest finished deployment; CLI `ployz deployment redeploy 6`; MCP `deployment_retry`
+- **Reach:** **Redeploy** on the newest finished deployment; CLI `ployz deployment redeploy 6`; MCP `deploy` with `retry: 6`
 - **Proof:** a new Deployment ships #6's saved revision and commits; staged changes stay staged; **Copies wait for Deploy** shows when volume changes are staged; while #5 runs, `Wait for #5 to finish, then redeploy.`; a failed restore refuses with `Restore failed. Restore again.`; an applied removal can't be redeployed
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=1

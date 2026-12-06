@@ -682,7 +682,7 @@ async fn tools_list_serves_the_catalog_with_its_hints_and_schemas() {
     };
     assert_eq!(hints("volume_restore")["destructiveHint"], true);
     assert_eq!(hints("service_remove")["destructiveHint"], false);
-    assert_eq!(hints("service_stop")["destructiveHint"], false);
+    assert_eq!(hints("service_action")["destructiveHint"], false);
 }
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
@@ -2522,14 +2522,14 @@ mod published {
         publisher.lock().unwrap().lag = Duration::from_secs(3);
         let entry = agent_facing()
             .into_iter()
-            .find(|entry| name(entry) == "server_upgrade_policy_show")
+            .find(|entry| name(entry) == "org_members")
             .unwrap();
         let done = client.call(2, name(&entry), arguments(&entry)).await;
         assert_eq!(done["result"]["isError"], true, "{done}");
         assert_eq!(
             done["result"]["content"][0]["text"],
-            "ployz mcp stopped `server_upgrade_policy_show` after 1 seconds. What it started \
-             may still be running; check with `server_show`.",
+            "ployz mcp stopped `org_members` after 1 seconds. What it started \
+             may still be running; check with `deployment_show`.",
             "{done}"
         );
     }
@@ -2600,7 +2600,6 @@ mod tool_facts {
         "server_upgrade",
         "server_clean",
         "server_remove",
-        "server_forget",
     ];
     const REGION: &[&str] = &["region_list", "region_rename"];
     const VOLUME: &[&str] = &[
@@ -2609,23 +2608,19 @@ mod tool_facts {
         "volume_remove",
         "volume_show",
         "volume_mirror",
-        "volume_mirror_remove",
         "volume_move",
         "volume_release",
         "volume_restore",
     ];
     const SERVICE: &[&str] = &[
-        "service_inspect",
+        "service_show",
         "service_add",
         "service_update",
         "service_rename",
         "service_remove",
-        "service_status",
         "service_logs",
         "service_metrics",
-        "service_restart",
-        "service_start",
-        "service_stop",
+        "service_action",
     ];
     const DEPLOYMENT: &[&str] = &[
         "docs",
@@ -2633,8 +2628,7 @@ mod tool_facts {
         "project_create",
         "project_rename",
         "domain_check",
-        "domain_add",
-        "domain_update",
+        "domain_set",
         "domain_remove",
         "config_write",
         "config_rename",
@@ -2645,14 +2639,11 @@ mod tool_facts {
         "deploy",
         "deployment_list",
         "deployment_show",
-        "deployment_retry",
         "deployment_start",
         "deployment_cancel",
         "environment_create",
-        "environment_region",
         "environment_setup",
-        "github_ls",
-        "github_connect",
+        "github",
         "environment_remove",
         "project_remove",
     ];

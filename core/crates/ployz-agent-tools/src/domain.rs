@@ -1,10 +1,7 @@
-//! Tools on a Service's public domains: check one, add one, change its prefix
-//! or port, remove it.
-
 use ployz_core::{DomainPrefix, RpcErrorCode, ServiceName};
 use serde_json::{Value, json};
 
-use super::input::tool_input;
+use super::input::{HasPlace, tool_input};
 use super::machine::{Cx, Effect, Stop, Tool};
 use super::refusal::Refusal;
 use ployz_store::catalog::NODE_NAME;
@@ -32,7 +29,6 @@ fn domain(domain: &Domain) -> Value {
     })
 }
 
-/// A domain with where it stands, as `service_inspect` lists it.
 pub(crate) fn row(row: &DomainRow) -> Value {
     let status = match row.status {
         DomainStatus::Ready => "ready",
@@ -86,38 +82,115 @@ fn domains(
 }
 
 tool_input! {
-    pub(crate) struct DomainAdd {
-        /// The Service to give the domain.
-        #[schemars(with = "String", pattern(NODE_NAME), example = &"web")]
-        service: ServiceName,
-        /// Subdomain for a generated domain, e.g. `api`. With no prefix and no hostname, the Service keeps its generated domain or gets one named after it.
+    pub(crate) struct DomainSet {
+        /// The domain to change, by its hostname or a generated domain's prefix, e.g. `app.example.com`. Leave out to add a domain to service.
+        #[serde(default)]
+        #[schemars(length(min = 1))]
+        domain: Option<String>,
+        /// The Service to give a new domain, e.g. `web`. Leave out when changing a domain.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        service: Option<ServiceName>,
+        /// Subdomain for a generated domain, e.g. `api`; on a changed one it must be unique in the Organization. Adding with no prefix and no hostname keeps the Service's generated domain or gives it one named after it.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         prefix: Option<DomainPrefix>,
-        /// A hostname the member owns, e.g. `app.example.com`. Give this or prefix, not both.
+        /// A hostname the member owns, for a new domain, e.g. `app.example.com`. Give this or prefix, not both.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(HOSTNAME), length(max = 253))]
         hostname: Option<Hostname>,
-        /// Container port the domain reaches, e.g. `8080`. Defaults to the container's PORT.
+        /// Container port the domain reaches, e.g. `8080`. A new domain defaults to the container's PORT; a changed one keeps its port.
         #[serde(default)]
         #[schemars(range(min = 1, max = 65535))]
         port: Option<u16>,
+        /// When changing a domain, go back to the container's PORT. Not with port.
+        #[serde(default)]
+        default_port: bool,
         @revision,
         @place(named),
     }
 }
 
-impl Tool for DomainAdd {
-    const NAME: &'static str = "domain_add";
-    const TITLE: &'static str = "Add a public domain to a Service";
-    const DESCRIPTION: &'static str = "Give a Service a public domain: a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.";
-    // The same input again finds the domain in place and sets the same port.
+impl Tool for DomainSet {
+    const NAME: &'static str = "domain_set";
+    const TITLE: &'static str = "Add or change a public domain";
+    const DESCRIPTION: &'static str = "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches or a generated domain's prefix, which changes its hostname. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.";
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
         json!({ "service": "web", "hostname": "app.example.com" })
     }
 
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        match (self.domain, self.service) {
+            (Some(_), Some(_)) => Err(Refusal::invalid(
+                "Name the domain to change, or the service to add one to, not both",
+                "service",
+            )
+            .into()),
+            (None, None) => Err(Refusal::invalid(
+                "Name the service to add a domain to, or the domain to change",
+                "service",
+            )
+            .into()),
+            (Some(domain), None) => {
+                if self.hostname.is_some() {
+                    return Err(Refusal::invalid(
+                        "A domain's hostname can't change: remove it and add the new one",
+                        "hostname",
+                    )
+                    .into());
+                }
+                DomainUpdate {
+                    domain,
+                    prefix: self.prefix,
+                    port: self.port,
+                    default_port: self.default_port,
+                    expect_revision: self.expect_revision,
+                    project: self.project,
+                    environment: self.environment,
+                }
+                .plan(cx)
+            }
+            (None, Some(_)) if self.default_port => Err(Refusal::invalid(
+                "A new domain already reaches the container's PORT; leave out default_port",
+                "default_port",
+            )
+            .into()),
+            (None, Some(service)) => DomainAdd {
+                service,
+                prefix: self.prefix,
+                hostname: self.hostname,
+                port: self.port,
+                expect_revision: self.expect_revision,
+                project: self.project,
+                environment: self.environment,
+            }
+            .plan(cx),
+        }
+    }
+}
+
+struct DomainAdd {
+    service: ServiceName,
+    prefix: Option<DomainPrefix>,
+    hostname: Option<Hostname>,
+    port: Option<u16>,
+    expect_revision: Option<u64>,
+    project: Option<ployz_store::ProjectName>,
+    environment: Option<ployz_store::EnvironmentName>,
+}
+
+impl HasPlace for DomainAdd {
+    fn project(&self) -> Option<&ployz_store::ProjectName> {
+        self.project.as_ref()
+    }
+    fn environment(&self) -> Option<&ployz_store::EnvironmentName> {
+        self.environment.as_ref()
+    }
+}
+
+impl DomainAdd {
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         if self.prefix.is_some() && self.hostname.is_some() {
             return Err(Refusal::invalid("Give prefix or hostname, not both", "prefix").into());
@@ -134,7 +207,7 @@ impl Tool for DomainAdd {
             let service = self.service;
             return Err(Refusal {
                 field: Some("hostname".to_owned()),
-                example: Some(Self::example()),
+                example: Some(DomainSet::example()),
                 ..Refusal::new(
                     RpcErrorCode::Unsupported,
                     format!(
@@ -209,43 +282,41 @@ impl Tool for DomainCheck {
     }
 }
 
-tool_input! {
-    pub(crate) struct DomainUpdate {
-        /// The domain's hostname, or a generated domain's prefix.
-        #[schemars(length(min = 1), example = &"app.example.com")]
-        domain: String,
-        /// New prefix for a generated domain, e.g. `whoami`. Must be unique in the Organization.
-        #[serde(default)]
-        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
-        prefix: Option<DomainPrefix>,
-        /// New container port, e.g. `8080`. Leave out to keep the current port.
-        #[serde(default)]
-        #[schemars(range(min = 1, max = 65535))]
-        port: Option<u16>,
-        @revision,
-        @place(named),
+struct DomainUpdate {
+    domain: String,
+    prefix: Option<DomainPrefix>,
+    port: Option<u16>,
+    default_port: bool,
+    expect_revision: Option<u64>,
+    project: Option<ployz_store::ProjectName>,
+    environment: Option<ployz_store::EnvironmentName>,
+}
+
+impl HasPlace for DomainUpdate {
+    fn project(&self) -> Option<&ployz_store::ProjectName> {
+        self.project.as_ref()
+    }
+    fn environment(&self) -> Option<&ployz_store::EnvironmentName> {
+        self.environment.as_ref()
     }
 }
 
-impl Tool for DomainUpdate {
-    const NAME: &'static str = "domain_update";
-    const TITLE: &'static str = "Change a public domain";
-    const DESCRIPTION: &'static str = "Change the port a public domain reaches, or a generated domain's prefix, which changes its hostname. Staged until the next deploy.";
-    // A port set again changes nothing; a changed prefix leaves the old name
-    // unknown, so the same call is refused.
-    const EFFECT: Effect = Effect::Change { idempotent: true };
-
-    fn example() -> Value {
-        json!({ "domain": "whoami-2", "prefix": "whoami" })
-    }
-
+impl DomainUpdate {
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
         let view = domains(cx, scope.clone(), self.expect_revision)?;
         let found = find(&view, &self.domain)?.domain.clone();
-        let staged = match (self.prefix, self.port, &found.name) {
+        let port = match (self.port, self.default_port) {
+            (Some(_), true) => {
+                return Err(Refusal::invalid("Give port or default_port, not both", "port").into());
+            }
+            (Some(port), false) => Some(Some(port)),
+            (None, true) => Some(None),
+            (None, false) => None,
+        };
+        let staged = match (self.prefix, port, &found.name) {
             (None, None, _) => {
-                return Err(Refusal::invalid("Give prefix or port", "prefix").into());
+                return Err(Refusal::invalid("Give prefix, port or default_port", "prefix").into());
             }
             (Some(_), _, DomainName::Custom { .. }) => {
                 return Err(
@@ -258,26 +329,26 @@ impl Tool for DomainUpdate {
                     service: found.service.clone(),
                     domain: Some(self.domain),
                     prefix,
-                    port: port.map(Some),
+                    port,
                 })?
             }
-            (None, Some(port), name) => {
-                let (hostname, prefix) = match name {
-                    DomainName::Custom { hostname } => (Some(hostname.clone()), None),
-                    DomainName::Generated { prefix, .. } => (
-                        None,
-                        Some(
-                            DomainPrefix::parse(prefix.clone())
-                                .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
-                        ),
-                    ),
-                };
+            (None, Some(port), DomainName::Generated { prefix, .. }) => {
+                cx.write(&SetGeneratedDomain {
+                    environment: scope,
+                    service: found.service.clone(),
+                    domain: Some(self.domain),
+                    prefix: DomainPrefix::parse(prefix.clone())
+                        .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
+                    port: Some(port),
+                })?
+            }
+            (None, Some(port), DomainName::Custom { hostname }) => {
                 cx.write(&AddDomain {
                     environment: scope,
                     service: found.service.clone(),
-                    hostname,
-                    prefix,
-                    port: Some(port),
+                    hostname: Some(hostname.clone()),
+                    prefix: None,
+                    port,
                 })?
                 .written
             }

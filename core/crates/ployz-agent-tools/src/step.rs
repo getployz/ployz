@@ -108,6 +108,11 @@ pub enum CloudQuery {
     GithubBranches {
         repository: String,
     },
+    /// A branch's newest commits, the repository's default branch when none is named.
+    GithubCommits {
+        repository: String,
+        branch: Option<String>,
+    },
     Servers {
         only: Option<ServerName>,
     },
@@ -310,7 +315,7 @@ pub enum Action {
     },
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceVerb {
     Restart,

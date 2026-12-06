@@ -7,7 +7,7 @@ use ployz_core::config::{ChangeKind, EnvironmentNodeType, ReviewLifecycleKind};
 use ployz_core::{ConfigName, ServiceName};
 use serde_json::{Value, json};
 
-use super::deployment::follow_call;
+use super::deployment::{follow_call, redeploy};
 use super::input::tool_input;
 use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store, written};
 use super::refusal::Refusal;
@@ -172,7 +172,7 @@ fn lines(change: &NodeChange, labels: &BTreeMap<String, String>) -> Vec<String> 
 }
 
 /// A value on one line, cut long.
-fn shown(value: &Value) -> String {
+pub(crate) fn shown(value: &Value) -> String {
     let text = match value {
         Value::String(text) => format!("{text:?}"),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
@@ -199,6 +199,10 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         config: Option<ConfigName>,
+        /// Discard only this Setting's change, e.g. `web.env.LOG_LEVEL`.
+        #[serde(default)]
+        #[schemars(length(min = 1))]
+        setting: Option<String>,
         @revision,
         @place(named),
     }
@@ -217,23 +221,34 @@ impl Tool for DiscardInput {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let (path, what) = match (&self.service, &self.volume, &self.config) {
-            (None, None, None) => (None, "everything".to_owned()),
-            (Some(service), None, None) => {
+        let (path, what) = match (&self.service, &self.volume, &self.config, &self.setting) {
+            (None, None, None, None) => (None, "everything".to_owned()),
+            (Some(service), None, None, None) => {
                 (Some(service.to_string()), format!("service {service}"))
             }
-            (None, Some(volume), None) => (
+            (None, Some(volume), None, None) => (
                 Some(format!("volumes.{volume}")),
                 format!("volume {volume}"),
             ),
-            (None, None, Some(config)) => (
+            (None, None, Some(config), None) => (
                 Some(format!("configs.{config}")),
                 format!("config {config}"),
             ),
-            (Some(_) | None, Some(_) | None, Some(_) | None) => {
-                return Err(
-                    Refusal::invalid("Give one of service, volume or config", "service").into(),
-                );
+            (None, None, None, Some(setting)) => {
+                SettingPath::parse(setting).map_err(|_| {
+                    Refusal::invalid(
+                        "A setting is a path as review shows it, like web.env.LOG_LEVEL",
+                        "setting",
+                    )
+                })?;
+                (Some(setting.clone()), format!("setting {setting}"))
+            }
+            _ => {
+                return Err(Refusal::invalid(
+                    "Give one of service, volume, config or setting",
+                    "service",
+                )
+                .into());
             }
         };
         let path = path
@@ -304,6 +319,10 @@ tool_input! {
         /// Deploy the named Services as last saved, at their branch's newest commit or their tag's newest image. Staged changes stay staged. Needs services.
         #[serde(default)]
         latest: bool,
+        /// Redeploy the ended Deployment with this number, e.g. `12`, instead: a new Deployment ships its Saved revision and pinned commits again, whatever was saved since. Redeploying an older one rolls back the newer ones, and fails until you accept the loss of any Volume data it would delete. Takes only version, accept_volume_loss and request_key beside it.
+        #[serde(default)]
+        #[schemars(range(min = 1))]
+        retry: Option<u64>,
         @place(named),
     }
 }
@@ -311,7 +330,7 @@ tool_input! {
 impl Tool for DeployInput {
     const NAME: &'static str = "deploy";
     const TITLE: &'static str = "Deploy an Environment";
-    const DESCRIPTION: &'static str = "Deploy an Environment: save everything staged and queue a Deployment of every Service, or only the ones named. Returns once the Deployment is queued, so check progress with `deployment_show`. Deploying every Service removes running Services that are not in the Environment, unless no_prune. With skip_deploy it only saves. Where approval is asked, every deploy waits for it; a save alone waits only if deploying it would destroy something.";
+    const DESCRIPTION: &'static str = "Deploy an Environment: save everything staged and queue a Deployment of every Service, or only the ones named. Returns once the Deployment is queued, so check progress with `deployment_show`. Deploying every Service removes running Services that are not in the Environment, unless no_prune. With skip_deploy it only saves; with retry it redeploys an ended Deployment. Where approval is asked, every deploy waits for it; a save alone waits only if deploying it would destroy something.";
     const GATE: Gate = Gate::Store;
     // Without a request_key, each call queues a new Deployment.
     const EFFECT: Effect = Effect::Remove { idempotent: false };
@@ -320,6 +339,9 @@ impl Tool for DeployInput {
     const OPEN_WORLD: bool = true;
 
     fn verb(input: &Value) -> DiffVerb {
+        if input.get("retry").is_some_and(|retry| !retry.is_null()) {
+            return DiffVerb::Retry;
+        }
         match input.get("skip_deploy").and_then(Value::as_bool) {
             Some(true) => DiffVerb::Publish,
             _ => DiffVerb::Deploy,
@@ -333,6 +355,29 @@ impl Tool for DeployInput {
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         version_for_loss(&self.accept_volume_loss, self.version.as_ref())?;
         let scope = cx.scope(&self);
+        if let Some(number) = self.retry {
+            if !self.services.is_empty()
+                || self.message.is_some()
+                || self.skip_deploy
+                || self.no_prune
+                || self.at.is_some()
+                || self.latest
+            {
+                return Err(Refusal::invalid(
+                    "retry ships what that Deployment shipped; give only version, accept_volume_loss and request_key beside it",
+                    "retry",
+                )
+                .into());
+            }
+            return redeploy(
+                cx,
+                scope,
+                number,
+                self.request_key,
+                self.version,
+                self.accept_volume_loss,
+            );
+        }
         if self.skip_deploy {
             if !self.services.is_empty() {
                 return Err(Refusal::invalid(

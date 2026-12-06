@@ -529,17 +529,17 @@ fn told(follow_up: FollowUp) -> Told {
             Told::Call(Call::to(ToolId::EnvironmentShow, place(&at)))
         }
         FollowUp::GithubList { repository } => Told::Call(Call::to(
-            ToolId::GithubLs,
+            ToolId::Github,
             json!({ "repository": repository }),
         )),
-        FollowUp::GithubConnect => Told::Call(Call::to(ToolId::GithubConnect, json!({}))),
+        FollowUp::GithubConnect => Told::Call(Call::to(ToolId::Github, json!({}))),
         FollowUp::Deploy { .. } => Told::Call(Call::to(ToolId::DeployInput, json!({}))),
         FollowUp::DeploymentList { place: at } => {
             Told::Call(Call::to(ToolId::DeploymentList, place(&at)))
         }
         FollowUp::Diff { place: at } => Told::Call(Call::to(ToolId::Review, place(&at))),
         FollowUp::DomainAdd { service } => {
-            Told::Call(Call::to(ToolId::DomainAdd, json!({ "service": service })))
+            Told::Call(Call::to(ToolId::DomainSet, json!({ "service": service })))
         }
         FollowUp::VolumeAllowSharedWrites { volume, place: at } => Told::Call(Call::to(
             ToolId::VolumeUpdate,
@@ -560,10 +560,10 @@ fn told(follow_up: FollowUp) -> Told {
 
 /// Settings agents reach for that are not Settings, and the tool that owns each.
 pub const NOT_SETTINGS: &[(&str, ToolId)] = &[
-    ("managedHostnames", ToolId::DomainAdd),
-    ("customHostnames", ToolId::DomainAdd),
-    ("domains", ToolId::DomainAdd),
-    ("hostnames", ToolId::DomainAdd),
+    ("managedHostnames", ToolId::DomainSet),
+    ("customHostnames", ToolId::DomainSet),
+    ("domains", ToolId::DomainSet),
+    ("hostnames", ToolId::DomainSet),
     ("volumes", ToolId::VolumeAdd),
 ];
 
@@ -577,8 +577,8 @@ pub(crate) fn not_setting(key: &str) -> Option<ToolId> {
 
 /// The sentence for a key that lives in another tool.
 pub(crate) fn not_setting_sentence(tool: ToolId) -> String {
-    match tool == ToolId::DomainAdd {
-        true => "Domains are not Service Settings; add and change them with domain_add and domain_update".to_owned(),
+    match tool == ToolId::DomainSet {
+        true => "Domains are not Service Settings; add and change them with domain_set".to_owned(),
         false => format!("That is not a Service Setting; use {}", tool.name()),
     }
 }

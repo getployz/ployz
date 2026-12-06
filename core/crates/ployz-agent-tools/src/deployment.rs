@@ -3,19 +3,19 @@
 
 use std::collections::BTreeMap;
 
-use ployz_core::{MachineId, RpcErrorCode};
+use ployz_core::MachineId;
 use serde_json::{Map, Value, json};
 
 use super::ToolId;
 use super::input::tool_input;
-use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store};
+use super::machine::{Cx, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
-use super::step::{Gate, version_for_loss};
+use super::step::RequestKey;
 use ployz_store::{
     Admit, Cancel, CiVerdict, CommitSha, DeployedNode, DeploymentId, DeploymentQuery,
     DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, DeploymentsView,
-    EnvironmentRef, EnvironmentSummary, NodeOutcome, NumberedDeploymentQuery, Outcome, Retry,
-    RowState, Start, VolumeName,
+    EnvironmentRef, EnvironmentSummary, HistoryQuery, NodeOutcome, NumberedDeploymentQuery,
+    Outcome, Retry, RowState, Start, VolumeName,
 };
 
 /// The Deployment `number` names, or the latest numbered one when it names none,
@@ -34,14 +34,6 @@ fn find(
         number: number.or(view.deployment.number),
     };
     Ok((query, view))
-}
-
-fn newest(environment: &EnvironmentRef) -> DeploymentsQuery {
-    DeploymentsQuery {
-        environment: environment.clone(),
-        limit: Some(1),
-        cursor: None,
-    }
 }
 
 /// Why the Deployment ended as it did, when its runner said.
@@ -228,6 +220,9 @@ tool_input! {
         /// The `next_cursor` from the previous page, to read the next one.
         #[serde(default)]
         cursor: Option<String>,
+        /// List Saved revisions instead, with each change's path.
+        #[serde(default)]
+        versions: bool,
         @place(here),
     }
 }
@@ -244,6 +239,14 @@ impl Tool for DeploymentList {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        if self.versions {
+            if self.cursor.is_some() {
+                return Err(
+                    Refusal::invalid("Versions page by limit; omit cursor", "cursor").into(),
+                );
+            }
+            return versions(cx, scope, self.limit);
+        }
         let page = cx.one(&DeploymentsQuery {
             environment: scope,
             limit: self.limit,
@@ -267,6 +270,37 @@ impl Tool for DeploymentList {
         }
         Ok(listed)
     }
+}
+
+fn versions(
+    cx: &mut Cx<'_>,
+    environment: EnvironmentRef,
+    limit: Option<usize>,
+) -> Result<Value, Stop> {
+    let view = cx.one(&HistoryQuery {
+        environment,
+        limit: limit.and_then(|limit| u32::try_from(limit).ok()),
+    })?;
+    let revisions = view
+        .revisions
+        .iter()
+        .map(|revision| {
+            json!({
+                "revision": revision.revision.0,
+                "live": view.live == Some(revision.revision),
+                "failed": view.failed == Some(revision.revision),
+                "saved_by": revision.saved_by.as_ref().map(ployz_store::Principal::as_str),
+                "saved_at": revision.saved_at,
+                "message": revision.message,
+                "changes": super::history::changes(revision),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "at": view.environment.to_string(),
+        "revisions": revisions,
+        "more": view.more,
+    }))
 }
 
 tool_input! {
@@ -466,107 +500,45 @@ impl Tool for DeploymentCancel {
     }
 }
 
-tool_input! {
-    pub(crate) struct DeploymentRetry {
-        /// Deployment number, e.g. `12`. Leave out for the latest numbered one.
-        #[serde(default)]
-        #[schemars(range(min = 1))]
-        deployment: Option<u64>,
-        @key,
-        /// The version the refusal gave. Fails if what it covers changed since.
-        #[serde(default)]
-        version: Option<String>,
-        /// Volumes whose data the member agreed to lose, named as the refusal listed them.
-        #[serde(default)]
-        #[schemars(with = "Vec<String>")]
-        accept_volume_loss: Vec<VolumeName>,
-        @place(named),
-    }
+pub(crate) fn redeploy(
+    cx: &mut Cx<'_>,
+    scope: EnvironmentRef,
+    number: u64,
+    request_key: Option<RequestKey>,
+    version: Option<String>,
+    accept_volume_loss: Vec<VolumeName>,
+) -> Result<Value, Stop> {
+    let id: DeploymentId = cx.mint(request_key)?;
+    let source = cx.one(&NumberedDeploymentQuery {
+        environment: scope,
+        number: Some(number),
+    })?;
+    let retry = Admit::Retry(Retry {
+        id,
+        deployment: source.deployment.id.clone(),
+        rolls_back: None,
+        version,
+        accept_volume_loss,
+        versions: Vec::new(),
+        copies: Vec::new(),
+    });
+    let summary = cx.write(&retry)?;
+    let rolls_back = runs_before(&source.rolls_back, summary.number);
+    Ok(retried(
+        cx,
+        &source.environment,
+        &summary,
+        source.deployment.number,
+        &rolls_back,
+    ))
 }
 
-impl Tool for DeploymentRetry {
-    const NAME: &'static str = "deployment_retry";
-    const TITLE: &'static str = "Redeploy an ended Deployment";
-    const DESCRIPTION: &'static str = "Redeploy an ended Deployment. A new Deployment ships its Saved revision and pinned commits again, whatever was saved since. Redeploying an older one rolls back the newer ones, and fails until you accept the loss of any Volume data it would delete. Check progress with `deployment_show`.";
-    const GATE: Gate = Gate::Store;
-    // Without a request_key every call queues another Deployment.
-    const EFFECT: Effect = Effect::Remove { idempotent: false };
-    // The Deployment it queues builds on GitHub Actions and pulls images from
-    // public registries.
-    const OPEN_WORLD: bool = true;
-
-    fn verb(_input: &Value) -> DiffVerb {
-        DiffVerb::Retry
-    }
-
-    fn example() -> Value {
-        json!({ "deployment": 12, "request_key": "r8Tq2wLm5XcV" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        version_for_loss(&self.accept_volume_loss, self.version.as_ref())?;
-        let scope = cx.scope(&self);
-        let id: DeploymentId = cx.mint(self.request_key)?;
-        let number = match self.deployment {
-            Some(number) => Some(number),
-            // A replay must not resolve the latest again: by now that is the retry itself.
-            None => {
-                let asks = vec![
-                    store(&DeploymentQuery { id: id.clone() })?,
-                    store(&newest(&scope))?,
-                ];
-                let mut answers = cx.read(asks)?.into_iter();
-                let replay = answers.next();
-                let page = cx.view::<DeploymentsQuery>(answers.next())?;
-                let recorded = match replay {
-                    Some(Err(error)) if error.code == RpcErrorCode::NotFound => None,
-                    answer => Some(cx.view::<DeploymentQuery>(answer)?.deployment),
-                };
-                // The reads run together, so the original can land between them
-                // and show up only as the latest; see
-                // a_keyed_retry_that_lands_between_its_replays_reads_is_the_replay.
-                let recorded = recorded
-                    .or_else(|| page.deployments.first().cloned())
-                    .filter(|recorded| recorded.id == id)
-                    .filter(|recorded| recorded.environment_id == page.environment.id);
-                if let Some(recorded) = recorded {
-                    return Ok(retried(cx, &page.environment, &recorded, None, &[]));
-                }
-                None
-            }
-        };
-        let query = NumberedDeploymentQuery {
-            environment: scope,
-            number,
-        };
-        let source = cx.one(&query)?;
-        // A human approves the exact set it rolls back, so the agent confirms none.
-        let retry = Admit::Retry(Retry {
-            id,
-            deployment: source.deployment.id.clone(),
-            rolls_back: None,
-            version: self.version,
-            accept_volume_loss: self.accept_volume_loss,
-            versions: Vec::new(),
-            copies: Vec::new(),
-        });
-        let summary = cx.write(&retry)?;
-        let retries = source.deployment.number;
-        // On a replay the source's newer runs include this redeploy and any after it.
-        let rolls_back: Vec<u64> = source
-            .rolls_back
-            .iter()
-            .copied()
-            .filter(|number| summary.number.is_some_and(|retried| *number < retried))
-            .collect();
-        Ok(retried(
-            cx,
-            &source.environment,
-            &summary,
-            retries,
-            &rolls_back,
-        ))
-    }
+fn runs_before(newer: &[u64], redeploy: Option<u64>) -> Vec<u64> {
+    newer
+        .iter()
+        .copied()
+        .filter(|run| redeploy.is_some_and(|redeploy| *run < redeploy))
+        .collect()
 }
 
 fn retried(

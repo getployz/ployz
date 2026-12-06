@@ -507,7 +507,7 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-57 Forget a dead server from the CLI
 - **Surface:** CLI
-- **Reach:** `ployz server forget web-2 [--yes] [--json]`; also MCP `server_forget`
+- **Reach:** `ployz server forget web-2 [--yes] [--json]`; also MCP `server_remove` with `forget`
 - **Proof:** prints `Forgot Server web-2.`; offline or up-but-silent takes seconds; a Server that answers is forgotten too, after listing its sole-copy Volumes and asking yes or no; without a terminal or `--yes` it exits 4
 - **Needs:** 2 Machines (one powered off, or management ports dropped per verify-server "Running but unreachable to forget") · Volumes: Managed (ZFS) · Cloud: local Cloud and Standalone
 - **Drive:** verify-server; verify-member-removal
@@ -678,8 +678,8 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 
 ### SRV-76 An agent drains a server, and asks to remove or forget one
 - **Surface:** MCP
-- **Reach:** `ployz mcp` (stdio), remote `/mcp` on Cloud, or the dashboard Agent sidebar: call `server_drain`, `server_remove`, `server_forget` on a Server of a claimed Organization, then in an unclaimed agent sandbox
-- **Proof:** in a claimed Organization the drain runs without asking; with **Server removals** on **Ask first** a remove or forget comes back as a link or **Proposal** card and `ployz server ls` is unchanged until a person approves; in an unclaimed sandbox the same call runs and `server_show` no longer lists the Server; `server_forget` on a Server that answers and holds a Volume copy is refused
+- **Reach:** `ployz mcp` (stdio), remote `/mcp` on Cloud, or the dashboard Agent sidebar: call `server_drain`, `server_remove` and `server_remove` with `forget` on a Server of a claimed Organization, then in an unclaimed agent sandbox
+- **Proof:** in a claimed Organization the drain runs without asking; with **Server removals** on **Ask first** a remove or forget comes back as a link or **Proposal** card and `ployz server ls` is unchanged until a person approves; in an unclaimed sandbox the same call runs and `server_show` no longer lists the Server; `server_remove` with `forget` on a Server that answers and holds a Volume copy is refused
 - **Needs:** 2 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-dashboard SERVERS=2 (Agent sidebar needs `ANTHROPIC_API_KEY`) or `ployz mcp` against the `--cloud` run
 - **Compat:** none

@@ -75,6 +75,9 @@ tool_input! {
         #[serde(default)]
         #[schemars(pattern(SIZE), example = &"10GiB")]
         size: Option<String>,
+        /// A plain Docker volume instead: no size limit, backups or moves. Not with size.
+        #[serde(default)]
+        docker: bool,
         /// Service to mount the Volume into, e.g. `db`. Needs path.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
@@ -110,9 +113,15 @@ impl Tool for VolumeAdd {
                 return Err(Refusal::invalid("A mount needs a service", "service").into());
             }
         };
-        let storage = match &self.size {
-            Some(size) => bytes(size, "size")?,
-            None => VolumeKind::provisioned_default(),
+        let storage = match (&self.size, self.docker) {
+            (Some(_), true) => {
+                return Err(
+                    Refusal::invalid("A Docker volume has no size; omit size", "size").into(),
+                );
+            }
+            (Some(size), false) => bytes(size, "size")?,
+            (None, true) => VolumeKind::Docker {},
+            (None, false) => VolumeKind::provisioned_default(),
         };
         let create = CreateVolume {
             id: cx.mint(None)?,

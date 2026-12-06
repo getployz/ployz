@@ -206,11 +206,11 @@ Some things are not tools. Run these yourself in a terminal:
   set: `ployz env new --from` lists them, like
   `1 secret not set in staging: web.env.TOKEN`, with the command to set one.
 
-Tools that can delete something when they run are marked destructive: `deploy`,
-`deployment_retry`, `deployment_start`, `discard`, `environment_remove`, `project_remove`, the
-server commands that drain, clean, forget or remove a server, the Volume commands that move,
-mirror, release or restore a copy or remove a mirror, and removing an organization member or
-invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
+Tools that can delete something when they run are marked destructive: `deploy` (a redeploy
+with `retry` too), `deployment_start`, `discard`, `environment_remove`, `project_remove`, the
+server commands that drain, clean or remove a server (forgetting a gone one included), the Volume
+commands that move, mirror, release or restore a copy or remove a mirror, and
+`org_member_remove`, which removes a member or revokes an invite. Staging a removal, such as `service_remove`, deletes nothing until the next deploy, so it
 isn't marked.
 
 By default an agent's deploy comes back with a link where you review and approve it, and so does
@@ -220,8 +220,9 @@ call then comes back once with what it destroys, and runs when the agent repeats
 `approve` set to the yes Ployz handed back. Stops, restarts, drains and upgrades run without
 asking. An agent app that can open links for you, such as a recent Claude Code, asks you to open
 that page itself; otherwise the agent passes you the link. Agreeing to open it approves nothing:
-you still approve or deny on the page. What only a person does is refused with where a person
-does it: in Ployz Cloud, or the `ployz` command when there is one. No tool can approve a link.
+you still approve or deny on the page. Changing a member's role and `org_member_remove` always
+come back with a link. What only a person does is refused with where a person does it: in Ployz
+Cloud, or the `ployz` command when there is one. No tool can approve a link.
 
 `ployz mcp` stops a call that runs for more than 30 minutes. A deployment or Volume run it
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
@@ -259,8 +260,8 @@ who runs it gets "You can't deploy here." and exit code 5. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime show`
-and `check`, and the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`, and
+the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches
@@ -282,14 +283,15 @@ ployz org member invite bob@example.com --role admin
 ployz org member role bob@example.com member
 ployz org member rm bob@example.com
 ployz org invite ls
-ployz org invite revoke bob@example.com
+ployz org member rm --invite bob@example.com
 ```
 
 `invite` prints the link, which works once and lasts 7 days. When Ployz Cloud sends email, it
 emails the link to the address you gave and says so. Otherwise, send the link yourself.
 Roles are `owner`, `admin` and `member`. Only an owner can make, change or remove an owner.
 Any member can run `ployz org member ls`. Pending invites name who was invited, so
-`ployz org invite ls` refuses anyone but an owner or admin.
+`ployz org invite ls` refuses anyone but an owner or admin. `member rm --invite` revokes
+an invite, by its ID or the email it names.
 
 Through Ployz Cloud, commands that talk to your servers directly need an owner or admin too: `exec`,
 `service start`, `service stop`, `service restart`, `service move`, `service port-forward`,
@@ -325,10 +327,10 @@ even before anything is deployed to production. See
 Pick a member by email or by name. When two members share a name, the command refuses with
 `ambiguous`, lists both emails and exits 2, so name the one you mean by email.
 
-`role`, `rm` and `revoke` show what they will change, and in which Organization, and ask yes or no
+`role` and `rm` show what they will change, and in which Organization, and ask yes or no
 before they run. Without a terminal they change nothing and name the command to run again with
 `--yes`. Through `ployz mcp`, your agent is refused and told to do it in Ployz Cloud. The
-dashboard's Members page never asks. `ployz org member ls` and `ployz org invite ls` never ask.
+dashboard's Members page never asks. `ployz org member ls` never asks.
 
 `ployz org leave` takes you out of the Organization this device acts in, after you confirm. It
 leaves that Organization even if you switched to another one in the dashboard since.
@@ -414,7 +416,8 @@ and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy
 image instead, set it on the service and run `ployz deploy`.
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
-connect another. `ployz github disconnect <login>` disconnects one from this organization only.
+connect another. `ployz github ls acme/web --branch main` lists that branch's newest commits; deploy an
+older one with `ployz deploy web --at 3f2a91c`. Services that run web's image deploy with it. `ployz github disconnect <login>` disconnects one from this organization only.
 
 ## Deploy from CI
 
@@ -880,12 +883,15 @@ Before a rollback, `ployz deployment redeploy 4` asks in a terminal; outside one
 and asks `Delete the data of postgres-data? [y/N]`; `--yes` answers that too.
 
 `ployz history` lists the environment's saved versions with when and by whom each was saved, the
-settings it changed and its message; the live one says `(live)`.
-`ployz history restore 2 --preview` reviews a rollback without writing. `ployz history undo 2` stages an Undo. One that
+settings it changed and its message; the live one says `(live)`. It shows the newest 50; `--limit 100`
+shows more.
+`ployz history restore 2 --preview` reviews a rollback without writing. `ployz history undo 2` stages an Undo, and
+`ployz history undo 2 --change web.env.LOG_LEVEL` undoes only that one change, with any change the same save tied to it. One that
 would overwrite draft changes refuses, names those fields and gives the same command with
 `--accept-overwrite`; run it only after reviewing them. Both list each variable that came back Not
-set, and `--json` carries them as `not_set`. The agent's `history` tool does the same by revision
-number; one that would overwrite draft changes refuses and names them first.
+set, and `--json` carries them as `not_set`. The agent's `deployment_list` tool, with `versions`, lists them with
+each change's path, and its `history` tool restores or undoes one by revision number, or one change by
+its path; one that would overwrite draft changes refuses and names them first.
 
 When a deploy would delete a volume's data, `ployz deploy` and `ployz deploy --skip-deploy` show
 what goes and ask once, like `Delete the data of postgres-data? [y/N]`. Your yes holds for the
