@@ -247,7 +247,7 @@ pub async fn start_anyway_terms(
         .map_err(crate::connect::rpc_error)?;
     let mut listed = Vec::with_capacity(volumes.len());
     for volume in volumes {
-        let snapshots = client
+        let mut points: Vec<(SnapshotGuid, i64)> = client
             .call_shared::<op::ListSnapshots>(
                 ListSnapshotsRequest {
                     name: volume.clone(),
@@ -256,8 +256,28 @@ pub async fn start_anyway_terms(
             )
             .await
             .map_err(crate::connect::rpc_error)?
-            .snapshots;
-        listed.push((volume, snapshots));
+            .snapshots
+            .into_iter()
+            .map(|listed| (listed.guid, listed.created_unix_seconds))
+            .collect();
+        let inspected = client
+            .call_shared::<op::InspectVolumeCopy>(
+                ployz_core::InspectVolumeCopyRequest {
+                    name: volume.clone(),
+                    prove: false,
+                },
+                ask(),
+            )
+            .await
+            .map_err(crate::connect::rpc_error)?;
+        if let Some(ployz_core::VolumeCopy::Root {
+            newest: Some(newest),
+            ..
+        }) = inspected.copy
+        {
+            points.push((newest.guid, newest.created_unix_seconds));
+        }
+        listed.push((volume, points));
     }
     let not_handed = || {
         RpcError::new(
@@ -304,10 +324,11 @@ pub async fn start_anyway_terms(
 }
 
 /// Each Volume `passed` gave, named by the one in `listed` that holds the point it gave
-/// it at; none unless `listed` names exactly those Volumes.
+/// it at, each point with when it was taken; none unless `listed` names exactly those
+/// Volumes.
 fn given_on(
     passed: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
-    listed: &[(&DockerVolumeName, Vec<ployz_core::baton::ListedSnapshot>)],
+    listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
 ) -> Option<Vec<ConfirmedVolume>> {
     if passed.gave.len() != listed.len() || passed.volumes.len() != listed.len() {
         return None;
@@ -318,20 +339,18 @@ fn given_on(
         .zip(&passed.volumes)
         .map(|(origin, given)| {
             let point = given.point?;
-            let (name, snapshot) = listed.iter().find_map(|(name, snapshots)| {
-                snapshots
+            let (name, created) = listed.iter().find_map(|(name, points)| {
+                points
                     .iter()
-                    .find(|snapshot| snapshot.guid == point)
-                    .map(|snapshot| (*name, snapshot))
+                    .find(|(guid, _)| *guid == point)
+                    .map(|(_, created)| (*name, *created))
             })?;
             Some(ConfirmedVolume {
                 name: name.clone(),
                 origin: *origin,
                 point,
                 taken_at: Timestamp::from_millis(
-                    u64::try_from(snapshot.created_unix_seconds)
-                        .unwrap_or(0)
-                        .saturating_mul(1000),
+                    u64::try_from(created).unwrap_or(0).saturating_mul(1000),
                 )
                 .ok()?,
                 mirror: None,

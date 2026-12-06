@@ -200,13 +200,7 @@ fn start_anyway_names_each_volume_by_the_point_it_was_handed_at() {
         volume: origin,
         point: Some(SnapshotGuid::new(9)),
     }];
-    let listed = |guid: u64| ployz_core::baton::ListedSnapshot {
-        snapshot: "w-1-1".to_owned(),
-        guid: SnapshotGuid::new(guid),
-        kind: ployz_core::baton::SnapshotKind::BeforeDeploy,
-        created_unix_seconds: 100,
-        used_bytes: 0,
-    };
+    let listed = |guid: u64| (SnapshotGuid::new(guid), 100);
     assert_eq!(
         given_on(&passed, &[(&data, vec![listed(8), listed(9)])]),
         Some(vec![ConfirmedVolume {
