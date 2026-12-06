@@ -6,6 +6,7 @@ import { Button } from "#/components/ui/button";
 import type { EnvironmentRef, FailoverChoice, MachineId, Places, RestoreStaged } from "@ployz/sdk";
 import { lossSeconds } from "#/modules/volumes/confirmation";
 import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart } from "#/modules/volumes/volumes.queries";
+import { failoverOffer } from "#/modules/volumes/volumes";
 import type { StartProgress } from "#/modules/volumes/start-progress";
 import { lossTime } from "#/utils/relative-time";
 import type { VolumeServer } from "./VolumeMirrors";
@@ -47,7 +48,8 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
       void deploy(shownService);
     };
   };
-  const choice = handedTo === null && read?.kind === "read" ? read.choices[0] : undefined;
+  const offer = handedTo === null && read?.kind === "read" ? failoverOffer(read.choices) : null;
+  const choice = offer?.kind === "restore" ? offer.choice : undefined;
   const since = (seconds: number) => `writes to ${volumeName} after ${lossTime(new Date(seconds * 1000))} may be lost.`;
   const way: Way | null = !live ? null : leftId !== null && left !== null
     ? terms.data ? { label: `Start on ${left}…`, title: `Start on ${left} anyway`, confirm: "Start",
@@ -61,7 +63,7 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
   return <>
     {live ? <Alert variant="destructive">
       <AlertTitle>{left !== null ? `${service} is stopped: handed to ${down}, which isn't answering` : `${down} isn't answering · ${service} is stopped`}</AlertTitle>
-      <AlertDescription>{left !== null ? `If ${down} comes back, Deploy again to finish the move.` : `If ${down} comes back first, ${service} starts again with nothing lost.`}</AlertDescription>
+      <AlertDescription>{left !== null ? `If ${down} comes back, Deploy again to finish the move.` : `If ${down} comes back first, ${service} starts again with nothing lost.${offer?.kind === "blocked" ? ` ${offer.reason}` : ""}`}</AlertDescription>
       {way ? <AlertAction><Button variant="outline" size="sm" onClick={() => setOpened(way)}>{way.label}</Button></AlertAction> : null}
     </Alert> : null}
     {opened === null ? null : <WayDialog way={opened} place={place} onClose={() => setOpened(null)} />}
