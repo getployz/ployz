@@ -9,12 +9,6 @@ import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart, type Star
 import { lossTime } from "#/utils/relative-time";
 import type { VolumeServer } from "./VolumeMirrors";
 
-/**
- * The Server that writes a Volume isn't answering, so its Service is stopped until that Server comes back. Two ways out
- * cost writes, and the person types the Environment to accept them, then signs: the newest Mirror the Engine offers takes
- * over at its last copy, or, when a move had already handed the Service to the silent Server, it starts again on the
- * Server the move left, losing what the silent one wrote since the hand-over.
- */
 export function VolumeRecovery({ organizationSlug, environment, volumeId, places, volumeName, service, place, servers, stage }: {
   organizationSlug: string;
   environment: EnvironmentRef;
@@ -22,24 +16,19 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
   places: Places;
   volumeName: string;
   service: string | null;
-  /** `project/environment`, typed to accept the loss. */
   place: string;
   servers: readonly VolumeServer[];
-  /** Stage the restore a failover lands in, at the chosen Mirror's point. */
   stage: (choice: FailoverChoice) => Promise<RestoreStaged>;
 }) {
-  // The way the person opened stays up until they close it: a failover's staged restore takes the mount off this Volume.
   const [opened, setOpened] = useState<Way | null>(null);
   const confirm = useConfirmStart(organizationSlug, environment, volumeId);
   const handedTo = places.handed_to !== null && !places.handed_to.answering ? places.handed_to.server : null;
   const down = handedTo ?? (places.server === null ? places.silent[0]?.server ?? null : null);
-  // A hand-over to a silent Server leaves the old copy on the Server it came from.
   const left = handedTo === null ? null : places.not_in_use[0]?.server ?? null;
   const leftId = servers.find((server) => server.name === left)?.id ?? null;
   const live = down !== null && service !== null;
   const { data: read } = useQuery({ ...failoverChoicesQuery(organizationSlug, environment, volumeId), enabled: live && handedTo === null });
   const terms = useQuery({ ...startAnywayTermsQuery(organizationSlug, environment, volumeId, leftId), enabled: live });
-  // A retry signs the restore the first try staged rather than staging another, and records what the target already took.
   const failoverRun = (choice: FailoverChoice, shownService: string) => {
     const progress: StartProgress = { approval: null, taken: false };
     let staged: RestoreStaged | null = null;

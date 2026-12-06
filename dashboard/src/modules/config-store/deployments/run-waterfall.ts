@@ -8,7 +8,6 @@ import { rowLabel, type RunGraph, type RunNode } from "./run-graph";
 export type RunGroup = "problems" | "running" | "queued" | "done" | "other";
 export const runGroups: readonly RunGroup[] = ["problems", "running", "queued", "done", "other"];
 
-/** An old copy of a Service still holding its Baton on a Server this run went past, with the Engine's words for it. */
 export type OldCopy = { text: string; copy: Extract<DeployWarning, { type: "old_copy" }> };
 
 /** A span on the run's time axis, in seconds from its start; `open` while it still runs. `gap` draws a Server it skipped. */

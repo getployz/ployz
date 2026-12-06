@@ -14,7 +14,6 @@ import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { usePendingNode } from "./usePendingNode";
 
-/** Where an unmounted Volume's data is, and whether a Container still runs on it; for a deployed one no Server reports, which Servers are silent. */
 const placedLine = (places: Places, deployed: boolean) => {
   const server = places.server ?? places.not_in_use[0]?.server;
   if (server === undefined) {

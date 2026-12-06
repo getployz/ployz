@@ -21,16 +21,12 @@ const KIND = {
   manual: "Manual",
 } satisfies Record<SnapshotKind, string>;
 
-/** A Volume's Snapshots tab: what is taken on its own, the snapshots its Server keeps, and taking one now. */
 export function VolumeSnapshots({ volumeName, service, sharedWrites, snapshots, take, restore }: {
   volumeName: string;
-  /** The one Service that mounts it, which a Deploy stops before its snapshot. */
   service: string | null;
   sharedWrites: boolean;
-  /** Null until the Server that writes it is known. */
   snapshots: SnapshotsRead | undefined | null;
   take: { run: () => Promise<void>; pending: boolean } | null;
-  /** Stage the snapshot taken at `at` into a new Volume, mounted where this one is unless `keepAsNew`. */
   restore: (snapshot: ListedSnapshot, keepAsNew: boolean) => Promise<void>;
 }) {
   const now = useMinute() ?? new Date();
@@ -76,7 +72,6 @@ export function VolumeSnapshots({ volumeName, service, sharedWrites, snapshots, 
   </div>;
 }
 
-/** Staging a restore changes nothing until a Deploy; a refusal stays in the dialog. */
 function RestoreConfirm({ volumeName, service, at, keepAsNew, onClose, onConfirm }: {
   volumeName: string;
   service: string | null;

@@ -9,5 +9,4 @@ export const VOLUME_PAGES = [
 
 export const volumePageSchema = Schema.Literals(VOLUME_PAGES.map((page) => page.id));
 
-/** The open tab, which falls back to Mirrors. */
 export const volumeSearchSchema = tabSearchSchema(VOLUME_PAGES, "mirrors");

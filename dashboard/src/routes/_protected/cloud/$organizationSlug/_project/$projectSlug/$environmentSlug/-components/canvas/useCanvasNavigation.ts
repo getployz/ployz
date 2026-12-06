@@ -122,7 +122,6 @@ export function viewportShowing(viewport: Viewport, box: Box, width: number, hei
   };
 }
 
-/** The flow box `nodes` cover. */
 export function nodesBox(nodes: readonly CanvasResourceNode[]): Box {
   const x = Math.min(...nodes.map((node) => node.position.x));
   const y = Math.min(...nodes.map((node) => node.position.y));

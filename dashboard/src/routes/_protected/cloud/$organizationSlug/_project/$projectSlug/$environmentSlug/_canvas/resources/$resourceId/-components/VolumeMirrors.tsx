@@ -15,11 +15,9 @@ import type { VolumePlaces } from "#/modules/volumes/volumes.queries";
 
 export type VolumeServer = { readonly id: MachineId; readonly name: string; readonly offline: boolean };
 
-/** A Volume's Mirrors tab: where its data lives, each Mirror's state, and adding or removing one. */
 export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMirror }: {
   volumeName: string;
   places: VolumePlaces;
-  /** Servers with managed storage, which can hold a Mirror. */
   servers: readonly VolumeServer[];
   addMirror: { run: (to: string) => Promise<void>; pending: boolean };
   removeMirror: { run: (mirror: Placed) => Promise<void>; pending: boolean };
@@ -68,7 +66,6 @@ export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMi
           <ItemDescription>{notInUseOn(where) === null ? `Not in use · ${kept.why}` : "Not in use"}</ItemDescription>
         </ItemContent>
       </Item>)}
-      {/* A Mirror's own row already reads Not answering for its Server. */}
       {where.silent.filter((silent) => !where.mirrors.some((mirror) => mirror.server === silent.server)).map((silent) => <Item key={`silent-${silent.server}`} role="listitem" variant="outline" size="sm">
         <Dot dot="destructive" />
         <ItemContent>
@@ -110,7 +107,6 @@ export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMi
   </div>;
 }
 
-/** The Server that writes the Volume, first in its list. */
 function Home({ places }: { places: Places }) {
   if (notInUseOn(places) !== null) return null;
   if (places.server === null) {

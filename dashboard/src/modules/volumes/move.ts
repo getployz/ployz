@@ -1,6 +1,5 @@
 import type { ConfigCommand, EnvironmentRef, MachineId, StageMove, VolumeListing } from "@ployz/sdk";
 
-/** The downtime a move may estimate before it stops its Service, unless the person sets another. */
 export const DEFAULT_MAX_DOWNTIME_SECS = 20;
 
 export type MoveAsk = {
@@ -13,10 +12,6 @@ export type MoveAsk = {
   readonly keepMirror: boolean;
 };
 
-/**
- * Stage `service`'s move to `to` for the next Deploy, as `ployz service move` does: a new Volume the move fills from its
- * Mirror there, mounted where the old one was. Names `volume` only when the Service mounts more than one.
- */
 export function stageMoveCommand(ask: MoveAsk): ConfigCommand {
   const mounted = ask.volumes.filter((other) => other.mounts.some((mount) => mount.service === ask.service));
   const command: StageMove = {
@@ -31,11 +26,6 @@ export function stageMoveCommand(ask: MoveAsk): ConfigCommand {
   return { command: "stage_move", ...command };
 }
 
-/**
- * Stage a restore of `volume`'s point taken at `at` into a new Volume on the Server that holds it. A roll back mounts the
- * new Volume where `volume` was; keeping it as new leaves every mount alone. Its data lands only once its Restore step
- * runs, and a Deploy naming it is refused until then.
- */
 export function restoreVolumeCommand(ask: {
   readonly environment: EnvironmentRef;
   readonly volume: VolumeListing;

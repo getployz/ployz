@@ -1,6 +1,4 @@
-// A WebAuthn virtual authenticator on the verify browser's tab, so passkey prompts answer at once with user
-// verification. Chrome drops it when this DevTools session detaches, so passkey.sh keeps this running until down.sh.
-// Usage: node scripts/verify/authenticator.mjs <browser websocket from `agent-browser get cdp-url`> <dashboard origin> <ready file>
+// Chrome drops it when this DevTools session detaches, so passkey.sh keeps this running until down.sh.
 import { writeFileSync } from "node:fs";
 
 const [url, origin, ready] = process.argv.slice(2);
@@ -35,7 +33,6 @@ socket.addEventListener("open", async () => {
       },
     }, sessionId);
     writeFileSync(ready, `${authenticatorId}\n`);
-    // How many passkeys it holds, kept current beside `ready` so passkey.sh can tell an add that never reached it.
     setInterval(() => {
       send("WebAuthn.getCredentials", { authenticatorId }, sessionId)
         .then(({ credentials }) => writeFileSync(`${ready}.credentials`, `${credentials.length}\n`))

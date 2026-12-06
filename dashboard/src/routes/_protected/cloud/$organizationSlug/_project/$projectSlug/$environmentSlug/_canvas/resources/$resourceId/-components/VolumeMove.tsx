@@ -10,35 +10,29 @@ import type { MachineId, Placed } from "@ployz/sdk";
 import { DEFAULT_MAX_DOWNTIME_SECS } from "#/modules/volumes/move";
 import type { VolumeServer } from "./VolumeMirrors";
 
-export type MoveChoice = { readonly to: VolumeServer; readonly maxDowntimeSecs: number; readonly keepMirror: boolean };
+export type MoveChoice = { readonly service: string; readonly to: VolumeServer; readonly maxDowntimeSecs: number; readonly keepMirror: boolean };
 
-/**
- * Move to…: pick a Server, then the move's downtime budget and whether the old Server keeps a Mirror. It stages the
- * move; the next Deploy runs it.
- */
 export function VolumeMove({ service, home, homeName, servers, mirrors, onMove }: {
-  service: string;
+  service: string | null;
   home: MachineId;
   homeName: string;
-  /** Servers with managed storage that accept Services. */
   servers: readonly VolumeServer[];
   mirrors: readonly Placed[];
   onMove: (choice: MoveChoice) => Promise<void>;
 }) {
-  const [to, setTo] = useState<VolumeServer | null>(null);
+  const [asked, setAsked] = useState<{ readonly service: string; readonly to: VolumeServer } | null>(null);
   const [budget, setBudget] = useState(String(DEFAULT_MAX_DOWNTIME_SECS));
   const [keepMirror, setKeepMirror] = useState(true);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const offered = servers.filter((server) => server.id !== home);
   const mirrorOn = (server: VolumeServer) => mirrors.find((mirror) => mirror.machine === server.id) ?? null;
-  // A move needs the destination's Mirror, so Servers with one come first.
   const sorted = [...offered].sort((a, b) => Number(mirrorOn(b) !== null) - Number(mirrorOn(a) !== null));
   const seconds = Number(budget);
   const valid = Number.isInteger(seconds) && seconds > 0;
 
-  function open(server: VolumeServer) {
-    setTo(server);
+  function open(moved: string, server: VolumeServer) {
+    setAsked({ service: moved, to: server });
     setBudget(String(DEFAULT_MAX_DOWNTIME_SECS));
     setKeepMirror(true);
     setError(null);
@@ -46,35 +40,35 @@ export function VolumeMove({ service, home, homeName, servers, mirrors, onMove }
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (to === null || !valid) return;
+    if (asked === null || !valid) return;
     setPending(true);
     setError(null);
-    onMove({ to, maxDowntimeSecs: seconds, keepMirror })
-      .then(() => setTo(null), (failed: Error) => setError(failed.message))
+    onMove({ ...asked, maxDowntimeSecs: seconds, keepMirror })
+      .then(() => setAsked(null), (failed: Error) => setError(failed.message))
       .finally(() => setPending(false));
   }
 
   return <>
-    <DropdownMenu>
+    {service === null ? null : <DropdownMenu>
       <DropdownMenuTrigger render={<Button variant="outline" disabled={offered.length === 0} />}>Move to…</DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-56">
         <DropdownMenuGroup>
         <DropdownMenuLabel>Move {service} to</DropdownMenuLabel>
         {sorted.map((server) => {
           const mirror = mirrorOn(server);
-          return <DropdownMenuItem key={server.id} disabled={server.offline || mirror === null} onClick={() => open(server)}>
+          return <DropdownMenuItem key={server.id} disabled={server.offline || mirror === null} onClick={() => open(service, server)}>
             {server.name}
             <span className="ml-auto pl-4 text-muted-foreground">{server.offline ? "Offline" : mirror ? `Mirror · ${mirror.state}` : "No mirror"}</span>
           </DropdownMenuItem>;
         })}
         </DropdownMenuGroup>
       </DropdownMenuContent>
-    </DropdownMenu>
-    <Dialog open={to !== null} onOpenChange={(next) => { if (!next && !pending) setTo(null); }}>
+    </DropdownMenu>}
+    <Dialog open={asked !== null} onOpenChange={(next) => { if (!next && !pending) setAsked(null); }}>
       <DialogContent>
         <form onSubmit={submit}>
           <DialogHeader>
-            <DialogTitle>Move {service} to {to?.name}</DialogTitle>
+            <DialogTitle>Move {asked?.service} to {asked?.to.name}</DialogTitle>
           </DialogHeader>
           <FieldGroup className="py-4">
             <Field data-invalid={valid ? undefined : true}>
@@ -90,7 +84,7 @@ export function VolumeMove({ service, home, homeName, servers, mirrors, onMove }
             {error ? <FieldError>{error}</FieldError> : null}
           </FieldGroup>
           <DialogFooter>
-            <Button type="button" variant="outline" disabled={pending} onClick={() => setTo(null)}>Cancel</Button>
+            <Button type="button" variant="outline" disabled={pending} onClick={() => setAsked(null)}>Cancel</Button>
             <Button type="submit" disabled={!valid || pending}>{pending ? <Spinner data-icon="inline-start" /> : null}Move</Button>
           </DialogFooter>
         </form>

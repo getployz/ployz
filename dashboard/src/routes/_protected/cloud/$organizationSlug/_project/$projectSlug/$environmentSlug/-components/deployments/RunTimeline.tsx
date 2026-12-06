@@ -273,7 +273,6 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
   );
 }
 
-/** An old copy a confirmation went past, in the Engine's words, and its Retire once the person signs it. */
 function OldCopyRetire({ old }: { old: OldCopy }) {
   const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const retire = useRetireOldCopy(organizationSlug);

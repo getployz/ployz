@@ -44,7 +44,6 @@ it.live("a Deploy asks for the passkey while a Server is down, naming it, once t
     const details = asTestDouble<MachineDetails>()({
       devices: [], grants: [], passkeys: [{ passkey: { public_key: { algorithm: "es256", key: passkey.key } } }],
     });
-    // machine-1 is powered off: a read through the entry never answers.
     const ployz = asTestDouble<PloyzService>()({
       connect: () => Effect.succeed(asTestDouble<PloyzSession>()({ inspectMachine: (id: string) => id === UP ? Effect.succeed(details) : Effect.never })),
     });

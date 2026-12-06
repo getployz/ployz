@@ -9,10 +9,6 @@ import { restoreSource } from "#/modules/volumes/places";
 import { approvedRestore } from "#/modules/volumes/restore";
 import { placesQuery, snapshotsQuery, useRestoreProgress, useRestoreRun } from "#/modules/volumes/volumes.queries";
 
-/**
- * A restored Volume whose data hasn't landed: Restoring while this browser's copy runs, otherwise not restored yet, with
- * the restore to run again when this page can name everything its approval needs.
- */
 export function VolumeRestore({ organizationSlug, environment, volume, volumes }: {
   organizationSlug: string;
   environment: EnvironmentRef;

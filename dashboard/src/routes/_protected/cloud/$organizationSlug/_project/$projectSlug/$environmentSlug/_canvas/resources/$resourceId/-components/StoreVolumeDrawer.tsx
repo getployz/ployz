@@ -122,22 +122,15 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
     .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
   const moveServers = storageServers.filter((server) => machines.some((machine) => machine.id === server.id && machine.acceptsServices));
-  // A move carries one Service with its own Volume; shared writes and Volumes mounted by several Services stay put.
   const mover = volume.mounts.length === 1 && !volume.shared_writes ? volume.mounts[0]?.service ?? null : null;
-  // A mirror's own address opens on Mirrors, whatever tab it carried in.
   const page = copy !== null || !Schema.is(volumePageSchema)(tab) ? "mirrors" : tab;
 
-  // The staged write moves the mount at once, so the dialog stays up on the Service it opened for until the Store answers.
-  const [moving, setMoving] = useState<string | null>(null);
   async function move(choice: MoveChoice) {
-    if (mover === null) return;
-    setMoving(mover);
-    await writer.commit(stageMoveCommand({ environment, service: mover, volume, volumes, to: choice.to.id,
-      maxDowntimeSecs: choice.maxDowntimeSecs, keepMirror: choice.keepMirror })).finally(() => setMoving(null));
+    await writer.commit(stageMoveCommand({ environment, service: choice.service, volume, volumes, to: choice.to.id,
+      maxDowntimeSecs: choice.maxDowntimeSecs, keepMirror: choice.keepMirror }));
     void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
   }
 
-  // Staged, then approved with one passkey prompt; Cloud finishes the copy and records it.
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
     if (home === null) throw new Error("Waiting for your servers.");
     const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew }));
@@ -151,7 +144,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
     void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
   }
 
-  // A failover lands the chosen Mirror in a restore staged at its point, in place of this Volume.
   async function stageFailover(choice: FailoverChoice): Promise<RestoreStaged> {
     const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
@@ -162,8 +154,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={managed && home !== null && where !== null && (mover !== null || moving !== null)
-          ? <VolumeMove service={mover ?? moving ?? ""} home={home} homeName={where.server ?? home} servers={moveServers} mirrors={where.mirrors} onMove={move} />
+        actions={managed && home !== null && where !== null
+          ? <VolumeMove service={mover} home={home} homeName={where.server ?? home} servers={moveServers} mirrors={where.mirrors} onMove={move} />
           : null}>
         {removing ? <p className="truncate font-semibold">{volume.name}</p> : (
           <div className="min-w-0"><CanvasInspectorNameEditor value={shownName} schema={nameSchema} editTitle="Edit volume name"
@@ -177,7 +169,6 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
         <Tabs value={page}
           onValueChange={(value) => {
             if (!Schema.is(volumePageSchema)(value)) return;
-            // Leaving Mirrors closes the mirror address it opened on.
             if (copy !== null) void navigate({ params: { ...params, resourceId: volume.id }, search: (prev) => ({ ...prev, tab: value }) });
             else void navigate({ search: (prev) => ({ ...prev, tab: value }), replace: true });
           }}
@@ -238,7 +229,6 @@ function Unmanaged({ removing, deployed }: { removing: boolean; deployed: boolea
   </Empty>;
 }
 
-/** Under the name: where its data is written, and the spec's one line for a Volume that can't move or restore. */
 function VolumeSubtitle({ where, sharedWrites }: { where: Places | null; sharedWrites: boolean }) {
   const kept = where === null ? null : notInUseOn(where);
   const parts = sharedWrites ? ["Shared writes · restore and move aren't available"]
