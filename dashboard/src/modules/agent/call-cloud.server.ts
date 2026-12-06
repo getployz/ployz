@@ -403,7 +403,7 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
   }
 }, Effect.scoped);
 
-type CloudServices = Effect.Services<ReturnType<typeof act>> | Effect.Services<ReturnType<typeof ask>>;
+export type CloudServices = Effect.Services<ReturnType<typeof act>> | Effect.Services<ReturnType<typeof ask>>;
 type CloudError = Effect.Error<ReturnType<typeof act>> | Effect.Error<ReturnType<typeof ask>>;
 
 type Failure = CloudError extends infer E ? E extends BeforeWrite<infer Read> ? Read : E : never;

@@ -555,7 +555,7 @@ it.live("a remote agent's restart runs at once, a stop it stages waits in the pr
     const presented = yield* call("proposal_present", { proposal });
     expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\?chat=/) } } });
     expect(JSON.stringify(presented.body)).toContain("A human must approve it");
-    expect(yield* call("proposal_status", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
+    expect(yield* call("approvals", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
 
     expect(JSON.stringify(answers)).not.toMatch(SECRET_KEY);
   }).pipe(Effect.scoped), 30_000);

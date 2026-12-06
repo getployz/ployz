@@ -150,7 +150,7 @@ it.live("an agent stages steps without running any, presents them, and the perso
     expect(yield* call("service_stop", { service: "api", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* call("service_stop", { service: "web", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: true, value: { steps: 2 } });
     expect(yield* call("service_restart", { service: "web", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
@@ -345,10 +345,10 @@ it.live("steps staged at once all land, each at its own index, and the plan hold
     const stage = (verb: "stop" | "start" | "restart") => provided(stageStep(agent, id, { environment: ENVIRONMENT, service: "web", verb, only: null }));
     const landed = yield* Effect.all([stage("stop"), stage("start"), stage("restart")], { concurrency: "unbounded" });
     expect(landed.map((result) => result.ok && "value" in result ? result.value.step : expect.fail("not staged")).sort((left, right) => left - right)).toEqual([1, 2, 3]);
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { steps: [{ index: 1 }, { index: 2 }, { index: 3 }] } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { steps: [{ index: 1 }, { index: 2 }, { index: 3 }] } });
     yield* Effect.all(Array.from({ length: 7 }, () => stage("restart")), { concurrency: "unbounded" });
     expect(yield* stage("restart")).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "A proposal holds at most 10 steps." } });
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { steps: expect.arrayContaining([{ index: 10, verb: "restart", service: "web", state: "not_run", reason: null }]) } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { steps: expect.arrayContaining([{ index: 10, verb: "restart", service: "web", state: "not_run", reason: null }]) } });
   }));
 
 it.live("a token limited to other Environments can't open or add to a proposal here, and a step rechecks that before it runs", () =>

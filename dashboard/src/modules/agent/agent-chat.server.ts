@@ -130,7 +130,7 @@ const agentTools = (caller: AgentCaller, run: Run, turn: string, here: Here, ori
     }));
 
 /** The system prompt's account of which calls may need a person. */
-export const GATE_NOTE = "A Deploy, and any call that destroys something (removing a Service, a Volume or a Server, a Volume restore), may wait for a person, as this Environment's settings say: the call answers a link to a proposal instead of running. Don't call it again and don't work around it: tell the member it waits for their approval, and follow it with proposal_status. A call that destroys something may also come back once naming what it destroys; call it again with the approval it hands back only if the member asked for exactly that. A deploy of code no key signed waits for a person's passkey. Members, keys, GitHub connections and these settings are a person's to change: you can't.";
+export const GATE_NOTE = "A Deploy, and any call that destroys something (removing a Service, a Volume or a Server, a Volume restore), may wait for a person, as this Environment's settings say: the call answers a link to a proposal instead of running. Don't call it again and don't work around it: tell the member it waits for their approval, and follow it with approvals. A call that destroys something may also come back once naming what it destroys; call it again with the approval it hands back only if the member asked for exactly that. A deploy of code no key signed waits for a person's passkey. Members, keys, GitHub connections and these settings are a person's to change: you can't.";
 
 const systemPrompt = (caller: AgentCaller, model: string) => `${CATALOG.instructions}
 

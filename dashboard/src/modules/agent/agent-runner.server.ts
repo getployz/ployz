@@ -19,7 +19,7 @@ import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
 import { changeDecision } from "#/modules/policy/asks.server";
-import { createProposal, presentProposal, proposalStatus, stageStep } from "#/modules/proposals/proposals.server";
+import { createProposal, presentProposal, proposalStatus, stageStep, waitingProposals } from "#/modules/proposals/proposals.server";
 import type { ProposalStatus } from "#/modules/proposals/proposal";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { asRecord, asString, projectJsonValue } from "#/lib/json";
@@ -95,7 +95,7 @@ const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
   {
     name: "proposal_present",
     title: "Present a proposal for approval",
-    description: "Hand a proposal to the people who can approve it. It needs at least one step, and nothing more can be staged into it afterwards. Check progress with `proposal_status`.",
+    description: "Hand a proposal to the people who can approve it. It needs at least one step, and nothing more can be staged into it afterwards. Follow it with `approvals`.",
     inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: ["proposal"] },
     gated: false,
     readOnly: false,
@@ -106,10 +106,10 @@ const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
     keyed: false,
   },
   {
-    name: "proposal_status",
-    title: "Show a proposal's status",
-    description: "Show where a proposal stands: waiting on a human, denied with their reason, or how far each step got, with the number of the Deployment it started.",
-    inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: ["proposal"] },
+    name: "approvals",
+    title: "Show approvals",
+    description: "Without proposal, list what waits on a human's approval in the Organization. With one, show where it stands: waiting, denied with their reason, or how far each step got, with the number of the Deployment it started. Only a human approves.",
+    inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: [] },
     gated: false,
     readOnly: true,
     destructive: false,
@@ -206,7 +206,7 @@ type Linked = Omit<DeployLinked, "status"> & { readonly status: ProposalStatus }
 
 /** A linked proposal as the model hears it: where it waits, and to follow it rather than call again. */
 const linkedAnswer = (linked: Linked, again = "call it"): AgentResult => ({
-  outcome: { ok: true, value: { ...linked, next: `Don't ${again} again. Call proposal_status with proposal ${linked.proposal_id} to follow it.` } },
+  outcome: { ok: true, value: { ...linked, next: `Don't ${again} again. Call approvals with proposal ${linked.proposal_id} to follow it.` } },
   held: { proposal_id: linked.proposal_id, url: linked.url, status: linked.status },
 });
 
@@ -274,8 +274,9 @@ const runProposalTool = Effect.fn("Agent.runProposalTool")(function* (caller: Ag
     const environment = asString(input["environment"]) ?? at.environment;
     return yield* createProposal(caller, { project, environment });
   }
+  if (call.tool === "approvals") return proposal === null ? { ok: true as const, value: yield* waitingProposals(caller) } : yield* proposalStatus(caller, proposal);
   if (proposal === null) return refused("invalid_argument", `This input does not fit: proposal is a proposal's id, a string.`);
-  return call.tool === "proposal_present" ? yield* presentProposal(caller, proposal) : yield* proposalStatus(caller, proposal);
+  return yield* presentProposal(caller, proposal);
 });
 
 /** Runs a Service tool as far as the Cloud act it would send, then stages that act into `proposal` instead of sending it. */

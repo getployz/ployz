@@ -185,7 +185,7 @@ export function stubScript(messages: ReadonlyArray<ModelMessage>): ScriptedTurn 
   const plan = /\bpropose (.+)/.exec(said)?.[1];
   if (plan !== undefined) return proposing(results, plan);
   const followed = /\bfollow ([0-9a-f-]{36})/.exec(said)?.[1];
-  if (followed !== undefined && results.length === 0) return { calls: [{ tool: "proposal_status", input: { proposal: followed } }] };
+  if (followed !== undefined && results.length === 0) return { calls: [{ tool: "approvals", input: { proposal: followed } }] };
   const last = results.at(-1);
   if (last !== undefined) {
     const stands = Schema.decodeUnknownOption(Followed)(last);

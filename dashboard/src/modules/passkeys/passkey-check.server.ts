@@ -3,6 +3,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import type { PasskeyAssertion } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
+import { deviceCode } from "@ployz/sdk/authority";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
@@ -91,4 +92,32 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   const answered = servers.flatMap(({ passkeys }) => passkeys ?? []);
   if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED_PASSKEY;
   return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED_PASSKEY;
+});
+
+const DEVICE_KEY = /^[0-9a-f]{64}$/u;
+const DEVICE_SIGNATURE = /^[0-9a-f]{128}$/u;
+
+/** Whether `answer` is the Ed25519 signature of its own Device key over `input`, both as lowercase hex. */
+export function deviceAnswers(answer: { readonly key: string; readonly signature: string }, input: Uint8Array) {
+  if (!DEVICE_KEY.test(answer.key) || !DEVICE_SIGNATURE.test(answer.signature)) return false;
+  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
+  try {
+    return verify(null, input, key, Buffer.from(answer.signature, "hex"));
+  } catch {
+    return false;
+  }
+}
+
+export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz login and approve it with your passkey.";
+export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";
+
+/** Why Device `key` can't approve in the Organization, or null when a Server that answers trusts it. */
+export const deviceRefusal = Effect.fn("Passkeys.deviceRefusal")(function* (organizationId: string, key: string) {
+  const code = deviceCode(key);
+  const trust = yield* PasskeyTrust;
+  const entry = yield* trust.entry(organizationId);
+  if (entry?.devices.includes(code) === true) return null;
+  const servers = yield* trust.trusted(organizationId);
+  if (servers === null || (servers.length > 0 && servers.every(({ keys }) => keys === null))) return UNREACHED_DEVICE;
+  return servers.some(({ keys }) => keys?.devices.some((device) => deviceCode(device) === code) === true) ? null : UNTRUSTED_DEVICE;
 });
