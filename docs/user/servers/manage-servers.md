@@ -390,10 +390,10 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
   [automatic deploy rule](../deploy/github.md#approve-a-rule-for-deploys-on-push).
   `ployz deploy` from an approved device signs what it deploys; see
   [Deploy from an approved device](../deploy/deployments.md#deploy-from-an-approved-device).
-  The dashboard's **Deploy** asks for your passkey and signs in your browser; see
-  [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard). A rollback,
-  or a change of only replicas, placement or limits, signs nothing: it sends the signature of a
-  version a device or your passkey already signed.
+  The dashboard's **Deploy** signs with your passkey, in your browser, whenever the deploy needs a
+  signature; see [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard).
+  A version a device or your passkey already signed needs no new signature: Ployz Cloud sends the
+  one it kept.
   A server refuses any other container with `ployz.container.signed-version.v1` and names
   `ployz deploy from an approved device`.
 - **Builds.** A server refuses a build Ployz Cloud starts with

@@ -88,8 +88,8 @@ An accepted deployment and its redeploys keep their original snapshot while you 
 
 A redeploy or rollback starts new containers. For a service that
 [reaches your data](deployments.md#deploy-from-an-approved-device), a server takes it only when an
-[approved device](../servers/manage-servers.md#what-needs-an-approved-device) signed that
-version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) covers it.
+[approved device](../servers/manage-servers.md#what-needs-an-approved-device) or your passkey
+signed that version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) covers it.
 
 - **A service that runs from an image:** **Redeploy** and **Roll back** run the digest that
   deployment pinned for its tag, so every server runs the same image even after the tag moved. To
@@ -99,10 +99,11 @@ version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-pu
   that ran the build you want back. A server runs it under the rule while the rule's approval
   stands, even after the branch moved on. After you approve the rule again, it runs only builds
   pushed since, so [deploy that commit](github.md#deploy-a-specific-commit) instead.
-- **Redeploy** and **Roll back** in the dashboard, `ployz deployment redeploy` and a redeploy by
-  [the agent](../account/agent-sidebar.md) sign nothing. They send the signature Ployz Cloud
-  kept for each version that deployment ran, so a server runs a version a device or your passkey
-  signed. It refuses any other container, and the deployment fails without changing what runs.
+- **Redeploy** and **Roll back** on a signed deployment's page, `ployz deployment redeploy` and a
+  redeploy by [the agent](../account/agent-sidebar.md) sign nothing. They send the signature
+  Ployz Cloud kept for each version that deployment ran, so a server runs a version a device or
+  your passkey signed. It refuses any other container, and the deployment fails without changing
+  what runs.
 
 ## Forget older versions
 
