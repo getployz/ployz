@@ -485,8 +485,6 @@ impl Tool for ServerSet {
     }
 }
 
-/// Refuse moving Server `name` to region `to` while that takes Services off it, listing them
-/// with the retry that accepts it.
 fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> Result<(), Stop> {
     let mut answers = cx
         .read(vec![store(&NamespacesQuery {})?, servers()])?

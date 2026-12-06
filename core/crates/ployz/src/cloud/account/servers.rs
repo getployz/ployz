@@ -195,27 +195,18 @@ pub(crate) async fn forget_servers(
     cli_answer(credential, Method::POST, "forget-servers", &body, approval).await
 }
 
-/// A Server the Rollout upgrades, in its turn.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct BehindServer {
     pub(crate) id: MachineId,
     pub(crate) name: MachineName,
 }
 
-/// The Rollout Cloud started over every Server behind `channel`.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Rollout {
     pub(crate) channel: String,
     pub(crate) servers: Vec<BehindServer>,
 }
 
-/// Have Cloud upgrade every Server behind the Organization's Release Channel, one at a
-/// time, as the dashboard's Upgrade does.
-///
-/// # Errors
-///
-/// Returns Cloud's refusal (`channel_mismatch` when `channel` isn't the Organization's),
-/// or a Cloud failure.
 pub(crate) async fn upgrade_behind(
     credential: &Credential,
     channel: Option<&str>,

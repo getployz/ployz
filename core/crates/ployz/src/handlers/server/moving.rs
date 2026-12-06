@@ -1,5 +1,3 @@
-//! The yes `server set` asks before a region change takes Services off the Server.
-
 use std::collections::BTreeSet;
 
 use clap::ArgMatches;
@@ -10,7 +8,6 @@ use crate::cli::Rerun;
 use crate::connect::Client;
 use crate::handlers::{Error, route, store};
 
-/// The region `update` puts the Server in: the default one when it takes the label away.
 pub(super) fn region_to(update: &MachineUpdate) -> Option<Region> {
     let key = MachineLabelKey::parse(Region::LABEL).expect("region is a label key");
     update
@@ -19,22 +16,18 @@ pub(super) fn region_to(update: &MachineUpdate) -> Option<Region> {
         .map(|value| Region::labelled(value.as_ref().map(|value| value.as_str())))
 }
 
-/// The Namespaces the signed-in Organization's Environments own. Without Cloud there are no
-/// Environments, so nothing a region change could move; nor has a Cluster `--context` or
-/// `--connect` names any of that Organization's.
 pub(super) fn owned(root: &ArgMatches) -> Result<Vec<OwnedNamespace>, Error> {
     let Some(store) = store::reachable(root)? else {
         return Ok(Vec::new());
     };
-    if matches!(store.backend(), store::Backend::Cloud(..))
-        && route::names_cluster(crate::handlers::leaf_matches(root))
-    {
+    let names_another_cluster = matches!(store.backend(), store::Backend::Cloud(..))
+        && route::names_cluster(crate::handlers::leaf_matches(root));
+    if names_another_cluster {
         return Ok(Vec::new());
     }
     Ok(store.read(&NamespacesQuery {})?.namespaces)
 }
 
-/// Ask before moving the Server `selector` names to `to` when that takes Services off it.
 pub(super) async fn confirm(
     client: &mut Client,
     root: &ArgMatches,

@@ -1,5 +1,3 @@
-//! The cases of the dashboard's `server-move.test.ts`, on the same Servers and Environments.
-
 use std::collections::BTreeMap;
 
 use ployz_core::{MachineId, Namespace, Region, ServiceName};
@@ -136,7 +134,6 @@ fn one_region(service: &str, key: &str) -> OwnedNamespace {
     owned
 }
 
-/// Services each in their own Environment named for them, in the region given.
 fn spread(rows: &[(&str, &str)]) -> (Vec<(Namespace, ServiceName)>, Vec<OwnedNamespace>) {
     let services = rows
         .iter()

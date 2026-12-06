@@ -164,8 +164,6 @@ pub(in crate::handlers) fn upgrade(
     })
 }
 
-/// `--all`: Cloud's Rollout over every Server behind the Release Channel, which this
-/// starts and leaves running.
 fn behind(
     root: &ArgMatches,
     release: Option<&MachineRelease>,

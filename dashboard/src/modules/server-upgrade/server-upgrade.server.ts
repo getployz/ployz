@@ -242,7 +242,6 @@ export const serversBehind = Effect.fn("ServerUpgrade.behind")(function* (
     .pipe(Effect.as<Array<{ readonly id: MachineId; readonly name: string }>>([])),
 ));
 
-/** {@link serversBehind}, by ID. */
 export const listServersBehind = (organizationId: string, trigger: UpgradeTrigger, channel: ReleaseChannel) =>
   Effect.map(serversBehind(organizationId, trigger, channel), (behind) => behind.map(({ id }) => id));
 
@@ -593,10 +592,6 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
   });
 });
 
-/**
- * The Rollout the dashboard's Upgrade starts, over every Server behind the Organization's Release Channel, and those
- * Servers in the order it takes them. `asked` is the channel the caller expects; another refuses.
- */
 export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function* (
   caller: Actor & { readonly organization: { readonly id: string; readonly slug: string } },
   asked: string | undefined,

@@ -1,6 +1,3 @@
-//! What moving a Server to another region takes off it on the next Deploy, by the rules the
-//! dashboard's confirm uses (`dashboard/src/modules/machines/server-move.ts`).
-
 use std::fmt;
 
 use ployz_core::{MachineId, Namespace, Region, ServiceName};
@@ -17,7 +14,6 @@ pub struct Seat<'a> {
     pub takes_services: bool,
 }
 
-/// A Service on the Server, the Environment that owns it and where it runs.
 struct Placed<'a> {
     service: &'a ServiceName,
     environment: String,
@@ -25,14 +21,9 @@ struct Placed<'a> {
 }
 
 enum Runs {
-    /// No Environment owns it, so a region change never moves it.
     Unowned,
-    /// Its Environment's Working State couldn't be read, so where it runs next is unknown.
     Unread,
-    /// The region its Environment names.
     In(Region),
-    /// The regions it counts replicas in, whatever its Environment names. A Server in one of
-    /// them holds that region's replica.
     PerRegion(Vec<Region>),
 }
 
@@ -162,11 +153,6 @@ fn placed<'a>(
         .collect()
 }
 
-/// A Service that runs in one region leaves when `to` isn't it. One that counts replicas by
-/// region leaves too when the Server holds the replica of the region it is in now, which it
-/// stops doing once `to` is another, though `to` is counted as well. A Deploy places a Service
-/// only when each of its regions has a Server that takes Services, this Server counting in
-/// `to`: then it moves to the other such Servers, else it waits.
 fn leaving(
     server: MachineId,
     to: &Region,
@@ -193,7 +179,7 @@ fn leaving(
                 Runs::In(region) => (std::slice::from_ref(region), false),
                 Runs::PerRegion(regions) => (regions.as_slice(), true),
             };
-            let held = from.filter(|from| per_region && regions.contains(from) && *from != to);
+            let held = from.filter(|from| per_region && holds_replica_of(from, regions, to));
             if held.is_none() && regions.contains(to) {
                 return None;
             }
@@ -227,6 +213,10 @@ fn leaving(
             })
         })
         .collect()
+}
+
+fn holds_replica_of(from: &Region, regions: &[Region], to: &Region) -> bool {
+    regions.contains(from) && from != to
 }
 
 #[cfg(test)]

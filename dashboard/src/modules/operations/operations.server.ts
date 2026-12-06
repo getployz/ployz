@@ -134,7 +134,6 @@ export const upgradeServer = (
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
 
-/** Every Server behind the Release Channel, upgraded one at a time by the dashboard's Rollout. A second call finds the ones still upgrading busy and skips them. */
 export const upgradeBehind = (caller: Caller, channel: string | undefined) =>
   holding(caller, "server.upgrade", undefined, requestRollout(caller, channel));
 
