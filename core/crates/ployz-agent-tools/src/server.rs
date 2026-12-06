@@ -622,6 +622,11 @@ impl Tool for ServerUpgrade {
                 "wait_seconds",
             )
             .into()),
+            (None, true) if key.0.is_some() => Err(Refusal::invalid(
+                "With all, a call can't be resent by key; leave out request_key",
+                "request_key",
+            )
+            .into()),
             (None, true) => {
                 let read = server_show(None);
                 let rollout = cx.act(Action::UpgradeBehind, key.0, key.1, read.clone())?;
