@@ -34,7 +34,7 @@ const isCliRoute = (route: string): route is keyof typeof CLI_ROUTES => Object.h
 
 /**
  * `/api/cli/*`: the `ployz` CLI's account surface (Organizations, making and removing them, Organization Tokens, signed-in devices,
- * GitHub connections, the permissions a caller gets), and removing, draining, upgrading or cleaning up after a Server Cloud manages through durable runs, or forgetting deleted ones (Forget Servers), reading or deciding an approval a destructive write waits on, following a Deploy's proposal, and setting up Cloudflare Tunnel from an API token. Every call acts as one Caller, bound to one Organization. Replies are snake_case JSON for the CLI.
+ * GitHub connections, the permissions a caller gets), and removing, draining, upgrading or cleaning up after a Server Cloud manages through durable runs, or forgetting deleted ones (Forget Servers), reading or deciding an approval a destructive write waits on, and following a Deploy's proposal. Every call acts as one Caller, bound to one Organization. Replies are snake_case JSON for the CLI.
  */
 export const cliReply = Effect.fn("Cli.handle")(function* (request: Request) {
   const caller = yield* resolveCaller(request.headers);

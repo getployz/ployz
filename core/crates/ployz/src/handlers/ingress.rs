@@ -1,6 +1,5 @@
 //! `ployz ingress`: which Doors each Server with the ingress role holds open for web
-//! traffic, and `ployz ingress use` to open the Public Door or the Tunnel Door instead, or
-//! to have Ployz Cloud set Cloudflare Tunnel up from an API token.
+//! traffic, and `ployz ingress use` to open the Public Door or the Tunnel Door instead.
 
 use std::io::Read;
 
@@ -19,12 +18,7 @@ use crate::ui::{self, Cell, Gaps, Table};
 
 /// The most a Cloudflare tunnel token holds on stdin. Cloudflare's run a few hundred bytes.
 const TOKEN_LIMIT: usize = 8192;
-
-/// The longest Cloudflare API token Cloud takes. Cloudflare's are 40 characters.
-const API_TOKEN_LIMIT: usize = 512;
-
-/// Outlasts Cloud's setup, which spends at most five minutes before it undoes what it did.
-const SETUP_WAIT: std::time::Duration = std::time::Duration::from_secs(11 * 60);
+const API_TOKEN_READ_LIMIT: usize = 1024;
 
 pub(crate) fn show_command(command: Command) -> Command {
     base(
@@ -164,13 +158,11 @@ pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Don
     })
 }
 
-/// What Cloud set up: the zone, the tunnel it made there, and whether it is already
-/// moving web traffic to it, as it does for a Cluster founded with its ports closed.
 #[derive(Deserialize, Serialize)]
 struct CloudflareSetUp {
     zone: String,
     tunnel: String,
-    switching: bool,
+    switch_started: bool,
 }
 
 #[derive(Serialize)]
@@ -198,11 +190,11 @@ fn set_up_cloudflare(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
             &credential,
             "cloudflare-setup",
             &json!({ "token": token, "zone": zone }),
-            SETUP_WAIT,
+            crate::cloud::http::CALL_DEADLINE,
         ))
         .map_err(Error::from)?;
     let sentence = format!("Cloudflare Tunnel is set up on {}.", set.zone);
-    if set.switching {
+    if set.switch_started {
         ui::note("Your servers are switching to Cloudflare. Follow it with ployz cluster show.");
     } else {
         ui::hint(&Hint::Next("ployz cluster web-traffic cloudflare".into()));
@@ -210,7 +202,6 @@ fn set_up_cloudflare(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
     out.done(&SetUp { cloudflare: set }, sentence)
 }
 
-/// The zone to set up on, picked from those the API token sees.
 async fn pick_zone(
     credential: &Credential,
     token: &str,
@@ -253,7 +244,7 @@ async fn pick_zone(
 }
 
 fn read_api_token(stdin: impl Read) -> Result<String, Error> {
-    let bytes = super::read_bounded(stdin, 2 * API_TOKEN_LIMIT)
+    let bytes = super::read_bounded(stdin, API_TOKEN_READ_LIMIT)
         .map_err(|error| {
             Error::caused(
                 RpcErrorCode::InvalidArgument,
@@ -261,7 +252,11 @@ fn read_api_token(stdin: impl Read) -> Result<String, Error> {
                 error,
             )
         })?
-        .ok_or_else(|| Error::usage(too_long()))?;
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "The token on stdin is over {API_TOKEN_READ_LIMIT} bytes. A Cloudflare API token is 40 characters."
+            ))
+        })?;
     let token = String::from_utf8(bytes)
         .map_err(|_| Error::usage("The Cloudflare API token on stdin isn't UTF-8"))?;
     let token = token.trim();
@@ -270,16 +265,7 @@ fn read_api_token(stdin: impl Read) -> Result<String, Error> {
             "stdin holds no Cloudflare API token. Create one under My Profile, API Tokens.",
         ));
     }
-    if token.len() > API_TOKEN_LIMIT {
-        return Err(Error::usage(too_long()));
-    }
     Ok(token.to_owned())
-}
-
-fn too_long() -> String {
-    format!(
-        "The token on stdin is over {API_TOKEN_LIMIT} bytes. A Cloudflare API token is 40 characters."
-    )
 }
 
 fn names(doors: &IngressDoors) -> Vec<String> {

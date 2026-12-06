@@ -290,12 +290,6 @@ pub(crate) async fn refusable_operation<T: DeserializeOwned>(
     stored(credential, reply.status, &reply.body)
 }
 
-/// [`refusable`] for a write Cloud answers only once it has finished, which may take
-/// up to `within`.
-///
-/// # Errors
-///
-/// Returns Cloud's refusal, or a Cloud failure.
 pub(crate) async fn refusable_within<T: DeserializeOwned>(
     credential: &Credential,
     path: &str,
