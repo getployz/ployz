@@ -395,6 +395,7 @@ const DIRECT: &[&str] = &[
     "RecoverSealingKey",
     "SetDevice",
     "SetKey",
+    "Leave",
     "SeedVolume",
     "Exec",
     "Build",
