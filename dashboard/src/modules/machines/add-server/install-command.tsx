@@ -13,6 +13,7 @@ import { clusterNameProblem } from "#/modules/cluster-name/cluster-name";
 import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
+import type { TrafficPlan } from "#/modules/organization-setup/organization-setup";
 import { TrafficPlanPicker, useTunnelTokenMissing } from "#/modules/organization-setup/traffic-plan-picker";
 import { type InstallCode, INSTALL_CODE_SERVERS_MAX, installCodeLines, type InstallCodeProgress, type InstallStep, installStep } from "./install-code";
 import { installCodeProgressQueryOptions } from "./install-code.queries";
@@ -40,7 +41,17 @@ export function InstallCommand({ organizationSlug, cluster }: {
 
   useEffect(() => {
     if (allowed) remint(servers);
-  }, [allowed, remint, servers, tunnel]);
+  }, [allowed, remint, servers]);
+
+  const remintOnceSaved = (saving: Promise<void>) => saving.then(() => remint(servers));
+  const picking = cluster === null ? null : {
+    ...cluster,
+    traffic: {
+      ...cluster.traffic,
+      choose: (next: TrafficPlan, token?: string) => remintOnceSaved(cluster.traffic.choose(next, token)),
+      chooseTunnel: (choice: { readonly token: string; readonly zone: string }) => remintOnceSaved(cluster.traffic.chooseTunnel(choice)),
+    },
+  };
 
   const copied = () => {
     if (cluster !== null && plan === null) void cluster.traffic.choose({ kind: "public" }).catch(() => undefined);
@@ -48,7 +59,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
 
   if (gate.reason === ADD_SERVERS_REFUSED) return <p className="text-sm text-muted-foreground">{ADD_SERVERS_REFUSED}</p>;
   const options = (
-    <Options organizationSlug={organizationSlug} cluster={cluster} servers={servers} onServers={setServers} />
+    <Options organizationSlug={organizationSlug} cluster={picking} servers={servers} onServers={setServers} />
   );
   if (tokenMissing) {
     return (
@@ -66,7 +77,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
     <MintedCode
       organizationSlug={organizationSlug}
       code={minted}
-      stale={mint.isPending}
+      stale={mint.isPending || (cluster !== null && minted.ingressClosed !== tunnel)}
       founding={cluster !== null}
       cloudInit={cloudInit}
       onCloudInit={setCloudInit}
