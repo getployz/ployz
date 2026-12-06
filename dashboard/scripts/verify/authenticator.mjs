@@ -36,9 +36,10 @@ socket.addEventListener("open", async () => {
     }, sessionId);
     writeFileSync(ready, `${authenticatorId}\n`);
     // How many passkeys it holds, kept current beside `ready` so passkey.sh can tell an add that never reached it.
-    setInterval(async () => {
-      const { credentials } = await send("WebAuthn.getCredentials", { authenticatorId }, sessionId);
-      writeFileSync(`${ready}.credentials`, `${credentials.length}\n`);
+    setInterval(() => {
+      send("WebAuthn.getCredentials", { authenticatorId }, sessionId)
+        .then(({ credentials }) => writeFileSync(`${ready}.credentials`, `${credentials.length}\n`))
+        .catch((error) => console.error(`authenticator: ${error.message}`));
     }, 500);
   } catch (error) {
     console.error(`authenticator: ${error.message}`);
