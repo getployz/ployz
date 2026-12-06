@@ -51,6 +51,12 @@ pub enum BirthError {
     #[error("{0} mounts a volume from another environment. Nothing signed.")]
     OtherEnvironment(ServiceName),
     #[error(
+        "{service} moves with its data at {path}, but no version you approved mounts data \
+         there to move. Approve the version {service} runs now, then approve the move. \
+         Nothing signed."
+    )]
+    Unmoved { service: ServiceName, path: String },
+    #[error(
         "{service} mounts {volume}, data from before Ployz recorded where data began, but \
          {why} Nothing signed."
     )]
@@ -107,6 +113,20 @@ pub fn mint<'a>(
             before,
         )
     });
+    for spec in &target {
+        if let Some(unmoved) = mounts_of(namespace, spec).into_iter().find(|mounted| {
+            mounted.volume.birth.is_none()
+                && volumes
+                    .get(mounted.volume.name)
+                    .is_some_and(|planned| planned.unborn && planned.moved)
+                && !continued.contains_key(mounted.volume.name)
+        }) {
+            return Err(BirthError::Unmoved {
+                service: spec.name.clone(),
+                path: unmoved.mount.target.as_str().to_owned(),
+            });
+        }
+    }
     let mut nonce = |name: &DockerVolumeName| {
         continued
             .get(name)

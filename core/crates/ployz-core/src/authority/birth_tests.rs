@@ -863,3 +863,32 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
     assert!(minted(&moved).continues(&origin));
     assert!(!minted(&planned("previews", true)).continues(&origin));
 }
+
+#[test]
+fn a_move_with_no_approved_version_to_carry_from_is_refused_before_anything_is_signed() {
+    let moved = BTreeMap::from([(
+        declared(),
+        PlannedVolume {
+            name: "previews".to_owned(),
+            unborn: true,
+            moved: true,
+        },
+    )]);
+    let unapproved = BTreeMap::from([(
+        ServiceName::parse("files").unwrap(),
+        Before::Unknown(Unknown::NoRecord),
+    )]);
+    for before in [Some(&unapproved), None] {
+        let mut target = vec![files(None)];
+        let refused = mint(
+            &mut target,
+            (&namespace(), &moved, before),
+            at(MADE),
+            |_| BirthNonce::from_bytes([7; 16]),
+        );
+        assert!(
+            matches!(refused, Err(BirthError::Unmoved { ref path, .. }) if path == "/srv/previews"),
+            "{refused:?}"
+        );
+    }
+}
