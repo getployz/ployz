@@ -103,23 +103,25 @@ fn a_step_sent_without_an_answer_is_sent_again_by_the_next_run_until_a_server_re
     let step: ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> =
         serde_json::from_value(serde_json::json!({ "body": "{}", "signatures": [] })).unwrap();
     let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
-    let pending = Pending::at(&steps, &cluster, "failover", &volume);
+    let at = |cluster: &ployz_core::SealingPublicKey, kind: &str| {
+        Pending::at(&steps, cluster, kind, (&volume, "failover of data"))
+    };
+    let pending = at(&cluster, "failover").unwrap();
     assert_eq!(pending.step(), None);
     pending.keep(&step).unwrap();
-    assert_eq!(
-        Pending::at(&steps, &cluster, "failover", &volume).step(),
-        Some(step)
-    );
-    assert_eq!(
-        Pending::at(&steps, &cluster, "start-anyway", &volume).step(),
-        None
-    );
+    assert!(at(&cluster, "failover").is_err());
+    assert_eq!(at(&cluster, "start-anyway").unwrap().step(), None);
     let elsewhere = ployz_core::SealingPublicKey::from_bytes([2; 32]);
-    assert_eq!(
-        Pending::at(&steps, &elsewhere, "failover", &volume).step(),
-        None
-    );
-    pending.done().unwrap();
+    assert_eq!(at(&elsewhere, "failover").unwrap().step(), None);
+    drop(pending);
+    let pending = at(&cluster, "failover").unwrap();
+    assert_eq!(pending.step(), Some(step.clone()));
+    let other: ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> =
+        serde_json::from_value(serde_json::json!({ "body": "{\"other\":1}", "signatures": [] }))
+            .unwrap();
+    pending.done(&other).unwrap();
+    assert_eq!(pending.step(), Some(step.clone()));
+    pending.done(&step).unwrap();
     assert_eq!(pending.step(), None);
     let lost = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Unavailable, "lost");
     let failed = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Internal, "zfs");

@@ -2982,6 +2982,55 @@ fn a_failover_records_the_volume_it_staged_on_its_target_and_nothing_else() {
     assert_eq!(recorded.volumes[0].name.as_str(), "data-2");
 }
 
+#[test]
+fn a_failover_into_a_volume_the_service_doesnt_mount_is_refused() {
+    let (store, who) = shop();
+    let staged = restore(&store, &who, true);
+    let origin = ployz_core::VolumeOrigin::of(&staged.birth).unwrap();
+    let refused = store
+        .write(
+            &who,
+            &ployz_store::RecordFailover {
+                environment: EnvironmentRef::default(),
+                step: failover_step(&staged, origin),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+}
+
+#[test]
+fn a_restore_staged_again_at_a_newer_point_takes_the_mount_from_the_one_that_never_landed() {
+    let (store, who) = shop();
+    restore(&store, &who, false);
+    let again = store
+        .write(
+            &who,
+            &ployz_store::RestoreVolume {
+                id: VolumeId::parse("00000000-0000-4000-8000-00000000000a").unwrap(),
+                environment: EnvironmentRef::default(),
+                volume: VolumeName::parse("data").unwrap(),
+                at: 1_700_000_060,
+                name: None,
+                keep_as_new: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(again.volume.name.as_str(), "data-3");
+    assert_eq!(mounts_of(&store, &who, "data-3").len(), 1);
+    assert!(
+        store
+            .read(
+                &who,
+                &VolumeQuery {
+                    environment: EnvironmentRef::default(),
+                    volume: VolumeName::parse("data-2").unwrap(),
+                },
+            )
+            .is_err()
+    );
+}
+
 fn start_anyway_step(
     namespace: &ployz_core::Namespace,
     volume: &ployz_core::DockerVolumeName,

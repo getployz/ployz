@@ -290,7 +290,12 @@ pub(in crate::handlers) fn failover(
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let cluster = crate::failover::cluster_of(&client, &machines).await?;
-        let pending = Pending::of(root, &cluster, "failover", &at.docker)?;
+        let pending = Pending::of(
+            root,
+            &cluster,
+            "failover",
+            (&at.docker, &format!("failover of {}", at.volume)),
+        )?;
         Ok::<_, Error>((client, machines, pending))
     })?;
     if let Some(step) = pending.step() {
@@ -307,7 +312,7 @@ pub(in crate::handlers) fn failover(
             ));
         }
         let Some(landed) = body.volumes.first() else {
-            pending.done()?;
+            pending.done(&step)?;
             return Err(Error::usage(
                 "the failover this computer sent names no volume; fail over again",
             ));
@@ -396,6 +401,18 @@ pub(in crate::handlers) fn failover(
                 (staged.into, staged.birth, staged.volume.name)
             }
         };
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: at.environment.clone(),
+    })?;
+    if !mounts(&listed.volumes, &restored, &at.service) {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "{} doesn't mount {restored}, so failing over into it wouldn't start it. Nothing was signed.",
+                at.service
+            ),
+        ));
+    }
     let started = runtime.block_on(async {
         let terms = crate::failover::failover_terms(
             &client,
@@ -480,7 +497,12 @@ pub(in crate::handlers) fn start_anyway(
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
         let cluster = crate::failover::cluster_of(&client, &machines).await?;
-        let pending = Pending::of(root, &cluster, "start-anyway", &at.docker)?;
+        let pending = Pending::of(
+            root,
+            &cluster,
+            "start-anyway",
+            (&at.docker, &format!("Start anyway of {}", at.volume)),
+        )?;
         Ok::<_, Error>((client, machines, server, pending))
     })?;
     if let Some(step) = pending.step() {
@@ -590,34 +612,55 @@ fn started_anyway(
     )
 }
 
-struct Pending(std::path::PathBuf);
+struct Pending {
+    path: std::path::PathBuf,
+    _held: std::fs::File,
+}
 
 impl Pending {
     fn of(
         root: &ArgMatches,
         cluster: &ployz_core::SealingPublicKey,
         kind: &str,
-        volume: &DockerVolumeName,
+        (volume, what): (&DockerVolumeName, &str),
     ) -> Result<Self, Error> {
         let config = crate::handlers::config_path(root)?;
-        Ok(Self::at(
+        Self::at(
             &crate::config_dir::ConfigDir::new(&config).pending_steps(),
             cluster,
             kind,
-            volume,
-        ))
+            (volume, what),
+        )
     }
 
     fn at(
         dir: &std::path::Path,
         cluster: &ployz_core::SealingPublicKey,
         kind: &str,
-        volume: &DockerVolumeName,
-    ) -> Self {
-        Self(
-            dir.join(hex::encode(cluster.as_bytes()))
-                .join(format!("{kind}-{volume}.json")),
-        )
+        (volume, what): (&DockerVolumeName, &str),
+    ) -> Result<Self, Error> {
+        let dir = dir.join(hex::encode(cluster.as_bytes()));
+        std::fs::create_dir_all(&dir).map_err(Error::command)?;
+        let held = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(format!("{kind}-{volume}.lock")))
+            .map_err(Error::command)?;
+        match rustix::fs::flock(&held, rustix::fs::FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {}
+            Err(rustix::io::Errno::WOULDBLOCK) => {
+                return Err(Error::coded(
+                    RpcErrorCode::Conflict,
+                    format!("Another {what} is running. Nothing was sent."),
+                ));
+            }
+            Err(error) => return Err(Error::command(std::io::Error::from(error))),
+        }
+        Ok(Self {
+            path: dir.join(format!("{kind}-{volume}.json")),
+            _held: held,
+        })
     }
 
     fn conflict(&self, earlier: &str, finish: &str) -> Error {
@@ -625,27 +668,27 @@ impl Pending {
             RpcErrorCode::Conflict,
             format!(
                 "{earlier} Run {finish} to finish it, or delete {} to drop it. Nothing was sent.",
-                self.0.display()
+                self.path.display()
             ),
         )
     }
 
     fn step(&self) -> Option<Signed<ConfirmationStep>> {
-        let bytes = std::fs::read(&self.0).ok()?;
+        let bytes = std::fs::read(&self.path).ok()?;
         serde_json::from_slice(&bytes).ok()
     }
 
     fn keep(&self, step: &Signed<ConfirmationStep>) -> Result<(), Error> {
-        if let Some(dir) = self.0.parent() {
-            std::fs::create_dir_all(dir).map_err(Error::command)?;
-        }
         let bytes = serde_json::to_vec(step).map_err(Error::command)?;
-        crate::atomic_file::replace(&self.0, &bytes, crate::atomic_file::OWNER_ONLY)
+        crate::atomic_file::replace(&self.path, &bytes, crate::atomic_file::OWNER_ONLY)
             .map_err(|error| Error::command(std::io::Error::from(error)))
     }
 
-    fn done(&self) -> Result<(), Error> {
-        match std::fs::remove_file(&self.0) {
+    fn done(&self, sent: &Signed<ConfirmationStep>) -> Result<(), Error> {
+        if self.step().as_ref() != Some(sent) {
+            return Ok(());
+        }
+        match std::fs::remove_file(&self.path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(error) => Err(Error::command(error)),
@@ -663,15 +706,26 @@ impl Pending {
             Ok(started) => started,
             Err(error) => {
                 if !may_have_landed(&error) {
-                    self.done()?;
+                    self.done(&step)?;
                 }
                 return Err(error.into());
             }
         };
-        record(step)?;
-        self.done()?;
+        record(step.clone())?;
+        self.done(&step)?;
         Ok(started)
     }
+}
+
+fn mounts(
+    listed: &[ployz_store::VolumeListing],
+    volume: &VolumeName,
+    service: &ServiceName,
+) -> bool {
+    listed.iter().any(|listing| {
+        listing.volume.name == *volume
+            && listing.mounts.iter().any(|mount| mount.service == *service)
+    })
 }
 
 fn resumes(body: &ConfirmationStep, service: &ServiceName, target: Option<MachineId>) -> bool {
