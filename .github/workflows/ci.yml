@@ -183,7 +183,7 @@ jobs:
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            # The model checks run in their own job, below.
+            # The model checks run each night in main.yml.
             packages: --workspace --exclude ployzd --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
             node: true
           - group: daemon
@@ -276,58 +276,6 @@ jobs:
         if: always()
         run: df -h /
 
-  # The Stateright models in ployz-verify explore hundreds of thousands of states, so they gate only a change to what
-  # they call (MODEL_INPUTS in scripts/ci.py) and run in full each night on main. Two shards, each on 4 cores.
-  models:
-    name: models (${{ matrix.half }})
-    defaults:
-      run:
-        working-directory: core
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'models')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    permissions:
-      contents: read
-      actions: write
-    strategy:
-      fail-fast: false
-      matrix:
-        half: [1, 2]
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: models
-      - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
-        with:
-          tool: cargo-nextest@0.9.143
-      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' -p ployz-verify --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
-
-  # Trial of the models' path selection: a full run on every change that left them out, outside CI ready. A failure
-  # here is a change MODEL_INPUTS missed.
-  models-shadow:
-    name: models (shadow, not required)
-    defaults:
-      run:
-        working-directory: core
-    needs: changes
-    if: contains(fromJSON(needs.changes.outputs.jobs), 'rust-tests') && !contains(fromJSON(needs.changes.outputs.jobs), 'models')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      actions: write
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: models
-      - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
-        with:
-          tool: cargo-nextest@0.9.143
-      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' -p ployz-verify --all-features --locked --no-fail-fast
-
   uptime:
     defaults:
       run:
@@ -405,7 +353,7 @@ jobs:
     # Skipped only on a draft. Branch protection counts a skipped required check as passing, so every other run
     # must reach the step below, whatever its checks did: a draft can't merge, and the queue runs this job again.
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [changes, contracts, rust-lint, rust-tests, models, uptime, minter, cloud, release-contracts]
+    needs: [changes, contracts, rust-lint, rust-tests, uptime, minter, cloud, release-contracts]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
