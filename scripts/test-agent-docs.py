@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+import runpy
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+docs = runpy.run_path(str(Path(__file__).with_name("agent-docs.py")))
+
+
+def repo(files: dict[str, str]) -> Path:
+    root = Path(tempfile.mkdtemp())
+    for rel, text in files.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    return root
+
+
+SKILL = "---\nname: {name}\ndescription: {description}\n---\nbody\n"
+
+
+class AgentDocsTest(unittest.TestCase):
+    def test_a_doc_naming_a_moved_file_or_a_gone_symbol_fails(self):
+        root = repo({
+            "core/src/lib.rs": "pub fn plan_one_service() {}\n",
+            "core/CODING_STANDARDS.md": "See `core/src/lib.rs`, `core/src/gone.rs`, `plan_one_service`, `scratch_rows` and `drop_live`.\n",
+        })
+        self.assertEqual(docs["check"](root), [
+            "core/CODING_STANDARDS.md: `core/src/gone.rs` does not exist",
+            "core/CODING_STANDARDS.md: `drop_live` names no symbol in code",
+        ])
+
+    def test_a_link_to_a_deleted_doc_fails(self):
+        root = repo({".agents/skills/soak/SKILL.md": SKILL.format(name="soak", description="Use when soaking.") +
+                     "See [the map](../../feature-map/README.md).\n"})
+        self.assertEqual(docs["check"](root), [".agents/skills/soak/SKILL.md: `../../feature-map/README.md` does not exist"])
+
+    def test_runtime_artifacts_and_foreign_paths_are_not_repo_references(self):
+        root = repo({
+            ".gitignore": "dashboard/.verify/\n",
+            "dashboard/x.ts": "",
+            "AGENTS.md": "Logs land in `dashboard/.verify/run/vite.log`; mount `conf.d/app.conf` in your image.\n",
+        })
+        self.assertEqual(docs["check"](root), [])
+
+    def test_root_instructions_and_skill_descriptions_have_a_budget(self):
+        root = repo({
+            "AGENTS.md": "x" * 5001,
+            ".agents/skills/fine/SKILL.md": SKILL.format(name="fine", description="Use when deploying."),
+            ".agents/skills/long/SKILL.md": SKILL.format(name="long", description="y" * 1025),
+            ".agents/skills/renamed/SKILL.md": SKILL.format(name="old-name", description="Use when renaming."),
+            ".agents/skills/folded/SKILL.md": SKILL.format(name="folded", description=">-\n  " + "z" * 1025),
+            ".agents/skills/wrapped/SKILL.md": SKILL.format(name="wrapped", description='"' + "w" * 600 + "\n  " + "w" * 424 + '"'),
+        })
+        self.assertEqual(docs["check"](root), [
+            "AGENTS.md: 5001 bytes, over the 5000-byte budget for always-loaded text",
+            ".agents/skills/folded/SKILL.md: description is 1025 chars, over 1024; it loads into every session",
+            ".agents/skills/long/SKILL.md: description is 1025 chars, over 1024; it loads into every session",
+            ".agents/skills/renamed/SKILL.md: name 'old-name' differs from its folder",
+            ".agents/skills/wrapped/SKILL.md: description is 1025 chars, over 1024; it loads into every session",
+        ])
+
+
+if __name__ == "__main__":
+    unittest.main()

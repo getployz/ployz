@@ -85,7 +85,8 @@
     "typescript/no-useless-default-assignment": "off",
     "typescript/restrict-template-expressions": "off",
     "typescript/unbound-method": "off",
-    "design/type-scale": "error"
+    "design/type-scale": "error",
+    "design/no-link-preload": "error"
   },
   "overrides": [
     {

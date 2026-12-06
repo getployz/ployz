@@ -63,7 +63,7 @@ When a change alters the producer, the route or the hub's fold:
 
 ## Bounds and blind spots
 
-Bounds: one row kind (certificates), two or three keys, two decodable values, two or three writes, one subscription drop, one or two reader drops, one subscriber, one snapshot op per message. Out of scope: other row kinds, the Machine view and its telemetry, batching at 1 MiB, several subscribers, an entry restart or a reader switching entries, the `at` timestamps, Corrosion's matcher (covered by the parity test against base tables), and decoding itself. The property test `a_reader_converges_on_the_source_through_any_walk` in `runtime_rows_tests.rs` covers longer random walks of the fold alone.
+Bounds: one row kind (certificates), two or three keys, two decodable values, two or three writes, one subscription drop, one or two reader drops, one subscriber, one snapshot op per message. Out of scope: other row kinds, the Machine view and its telemetry, batching at 1 MiB, several subscribers, an entry restart or a reader switching entries, the `at` timestamps, Corrosion's matcher (covered by the parity test against base tables), and decoding itself. The property test `a_reader_converges_on_the_entry_through_any_walk` in `runtime_rows_tests.rs` covers longer random walks of the fold alone.
 
 ## Coverage
 
