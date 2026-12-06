@@ -27,6 +27,7 @@ import { makeInngestEffectRunner } from "#/modules/inngest/run.server";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { withRows } from "#/test/organization-runtime";
+import { sealedSecret } from "#/test/sealed-secret";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000f001";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000f003";
@@ -159,6 +160,9 @@ it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server
     expect(yield* Effect.promise(() => store.read(ORGANIZATION, { query: "deployment", id: QUEUED }))).toMatchObject({ status: "cancelled" });
 
     // A new token's first Server founds a new Cluster, under a new pairing secret, seeded with the Organization's key.
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "edit", environment: here, expect: null, changes: [
+      { op: "set", path: "web.env.SECRET_KEY", value: sealedSecret({ environment: ENVIRONMENT, service: "00000000-0000-4000-8000-00000000f004" }, "SECRET_KEY") },
+    ] }));
     yield* drizzle.insert(machineEnrollmentToken).values({
       organizationId: ORGANIZATION, createdByUserId: userId, tokenHash: hashEnrollmentToken(`${TOKEN}_2`), expiresAt: new Date(Date.now() + 3_600_000),
     });
