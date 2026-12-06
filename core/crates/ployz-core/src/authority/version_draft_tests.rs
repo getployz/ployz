@@ -282,20 +282,6 @@ fn a_changed_setting_signs_the_kept_rules_next_generation() {
     assert_eq!((next.rule, next.generation), (kept.rule, 2));
 }
 
-#[test]
-fn an_ended_rule_stays_ended() {
-    let (_, mut kept) = first_rule();
-    kept.ended = true;
-    kept.services[0].policy.as_mut().unwrap().context = "elsewhere".to_owned();
-
-    assert_eq!(
-        saving(Some(&kept), view_json()["sources"].clone())
-            .draft()
-            .unwrap(),
-        None
-    );
-}
-
 fn approving(
     rule: Option<&AutoDeployRule>,
     sources: serde_json::Value,

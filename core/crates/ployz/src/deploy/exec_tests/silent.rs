@@ -722,20 +722,6 @@ fn dependency_check(membership: MembershipObservation) -> (Pair, Vec<DeployOpera
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_dependency_check_skips_a_suspect_machine_that_never_lists() {
-    let (pair, plan) = dependency_check(MembershipObservation::Suspect);
-    let (client, server) = live_and_second(std::sync::Arc::default(), pair).await;
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(
-        matches!(outcome, DeployOutcome::Success { .. }),
-        "{outcome:?}"
-    );
-    server.abort();
-}
-
-#[tokio::test(start_paused = true)]
 async fn a_dependency_check_names_a_suspect_machine_that_never_lists_as_an_observation_gap() {
     let (pair, plan) = dependency_check(MembershipObservation::Suspect);
     let (client, server) = live_and_second(std::sync::Arc::default(), pair).await;

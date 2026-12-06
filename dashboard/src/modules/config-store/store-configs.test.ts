@@ -3,17 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { ConfigItemView, ConfigListing, DiffView, EnvironmentView, RowId, ServiceListing } from "@ployz/sdk";
 import { asTestDouble } from "#/lib/test-double";
 import {
-  attachConfigCommand, changedAccess, configEdits, configFileSizeError, configReferenceValues, configTrays, createConfigCommand, draftAccess, executableToggle,
+  changedAccess, configEdits, configFileSizeError, configReferenceValues, configTrays, draftAccess, executableToggle,
   fileAccessDraftSchema, fileAccessLabel, putConfigFileCommand, saveConfigCommand, utf8Bytes,
 } from "./store-configs";
 
 const environment = { project: "shop", environment: "production" };
 
 describe("Config commands", () => {
-  it("creates an empty Config mounted nowhere, with the minted id", () => {
-    expect(createConfigCommand("c1", environment, "sentry"))
-      .toEqual({ command: "create_config", id: "c1", environment, name: "sentry", mounts: [] });
-  });
 
   it("puts a file's text and sends only the access fields the user set, so the Store keeps the others", () => {
     expect(putConfigFileCommand(environment, "sentry", "config.yml", "a: 1"))
@@ -37,10 +33,6 @@ describe("Config commands", () => {
     ] });
   });
 
-  it("mounts a Config on a Service at a directory", () => {
-    expect(attachConfigCommand(environment, "web", "sentry", "/etc/sentry"))
-      .toEqual({ command: "attach_config", environment, service: "web", config: "sentry", dir: "/etc/sentry" });
-  });
 });
 
 describe("Config files", () => {

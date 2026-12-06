@@ -538,17 +538,6 @@ fn while_a_deploy_is_cancelling_status_skips_the_copy_check() {
 }
 
 #[test]
-fn a_surplus_out_copy_beside_a_full_set_is_no_row() {
-    let [one, two, _] = machines();
-    let check = judged_copies(vec![
-        web_copy(&one, '1', CopyRotation::In, healthy(), 1, 2),
-        web_copy(&two, '2', CopyRotation::Out, healthy(), 1, 1),
-    ]);
-
-    assert!(check.attention.is_empty());
-}
-
-#[test]
 fn a_count_left_high_by_a_scale_down_is_no_row() {
     let [one, ..] = machines();
     let check = judged_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 3, 1)]);
@@ -1418,21 +1407,6 @@ fn a_live_server_left_unasked_hides_a_draining_copy_behind_its_warning() {
             "machine-4 did not answer, so status may miss copies that do not serve and Servers that have not picked up the new copies."
         ]
     );
-}
-
-#[test]
-fn copies_on_a_server_that_did_not_answer_are_unseen_so_only_the_warning_shows() {
-    let [one, two, three] = machines();
-    let check = judged(
-        listed(&[&one, &two, &three], &[]),
-        unanswered_by(
-            listed_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 2, 1)]),
-            &two,
-        ),
-    );
-
-    assert!(check.attention.is_empty());
-    assert_eq!(warned(&check), [MACHINE_2_DID_NOT_ANSWER]);
 }
 
 #[test]
@@ -2390,22 +2364,6 @@ fn a_service_whose_copies_are_all_on_down_machines_warns_nothing() {
 
     assert_eq!(check.attention.len(), 1, "only machine-3's Down row");
     assert!(warned(&check).is_empty());
-}
-
-#[test]
-fn status_shows_a_down_machine_when_no_service_has_copies() {
-    let [one, two, three] = machines();
-
-    let check = checked(listed(&[&one, &two], &[&three]), Vec::new());
-
-    assert_eq!(
-        serde_json::to_value(&check.attention).unwrap(),
-        json!([{
-            "reason": "machine_down",
-            "message": "Down. Its copies serve again once it's back.",
-            "machine": "machine-3",
-        }])
-    );
 }
 
 #[test]

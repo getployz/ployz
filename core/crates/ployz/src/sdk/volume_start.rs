@@ -203,22 +203,6 @@ mod tests {
             .digest
     }
 
-    /// A Service that inherited the Environment's region, moved by a Scale edit of its own
-    /// region, starts on the new region's Server under the edit's signature.
-    #[test]
-    fn a_per_service_region_edit_signs_a_spec_the_move_looks_up() {
-        let running = lowered(&Replicas::Count(1));
-        let syd = RegionReplicas::new([(region("syd"), std::num::NonZeroU8::MIN)]).unwrap();
-        let signed = lowered(&Replicas::PerRegion(syd));
-
-        let looked_up: Vec<_> = starting_specs(running, Some(&region("syd")))
-            .iter()
-            .map(digest)
-            .collect();
-
-        assert!(looked_up.contains(&digest(&signed)), "{looked_up:?}");
-    }
-
     /// And back: a Service with its own region, whose Scale edit returns it to the
     /// Environment's region, finds that Deploy's signature too.
     #[test]

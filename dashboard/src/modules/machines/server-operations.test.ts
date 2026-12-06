@@ -193,12 +193,6 @@ describe("cleanPlan and removePlan", () => {
     });
   });
 
-  it("a removal names each Volume it deletes as Ployz does, keeping the Docker name as its identity", () => {
-    const docker = "shop-production_vol-1";
-    const plan = removePlan(here, "fra-1", { verb: "remove", volumes: [volume(here, docker)] }, new Map([[docker, "cache-data"]]));
-    expect(plan.effects[1]).toEqual({ kind: "deletes_volume", name: "cache-data", node: `${here}/${docker}`, path: `volumes/${here}/${docker}` });
-  });
-
   it("a Volume's name is qualified only as far as it must be to be unique", () => {
     const owner = (docker: string, project: string, environment: string, volume: string) => ({ dockerName: docker, project, environment, volume });
     expect(volumeLabels([

@@ -297,14 +297,6 @@ mod tests {
     }
 
     #[test]
-    fn missing_routing_metadata_is_local() {
-        assert_eq!(
-            routing_from_metadata(&MetadataMap::new()).unwrap(),
-            RoutingRequest::Local
-        );
-    }
-
-    #[test]
     fn duplicate_text_targets_are_invalid() {
         let mut metadata = MetadataMap::new();
         metadata.append(

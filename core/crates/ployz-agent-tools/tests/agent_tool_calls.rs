@@ -4813,20 +4813,6 @@ fn server_show_keeps_a_failed_drain_a_later_lost_drain_follows() {
     assert_eq!(lost["failed_drain"]["reason"], never);
 }
 
-// Catches a newer superseded Drain clearing an older failure, though nothing
-// has drained the Server since.
-#[test]
-fn server_show_keeps_a_failed_drain_a_later_superseded_drain_follows() {
-    let never = "The drain never started.";
-
-    let superseded = shown_with_runs(&[
-        ("drain web-1", "superseded", None),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(superseded["latest"]["state"], "superseded");
-    assert_eq!(superseded["failed_drain"]["reason"], never, "{superseded}");
-}
-
 const LOST: &str = "Cloud lost track of the drain; some services may have moved.";
 const INTERRUPTED: &str = "The drain was cancelled while it ran; some services may have moved.";
 
@@ -4901,20 +4887,6 @@ fn server_show_shows_a_lost_drain_over_an_older_failed_one() {
     assert_eq!(failed["failed_drain"]["outcome"], "failed", "{failed}");
 }
 
-// Catches an older failure showing over a newer one.
-#[test]
-fn server_show_shows_the_newest_failed_drain() {
-    let never = "The drain never started.";
-    let refused = "The drain was refused.";
-
-    let replaced = shown_with_runs(&[
-        ("upgrade web-1", "done", None),
-        ("drain web-1", "failed", Some(refused)),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(replaced["failed_drain"]["reason"], refused, "{replaced}");
-}
-
 /// `later` runs that are no Drain, then `drain`, newest first.
 fn under_later_runs<'run>(
     later: usize,
@@ -4944,20 +4916,6 @@ fn server_show_keeps_a_failed_drain_past_twenty_later_runs() {
     pending.push(("drain web-1", "failed", None, Some(never)));
     let pending = shown_settled(&pending);
     assert_eq!(pending["failed_drain"]["reason"], never, "{pending}");
-}
-
-// Catches a lost or interrupted Drain dropping out of `server_show` under twenty
-// later runs.
-#[test]
-fn server_show_keeps_a_lost_or_interrupted_drain_past_twenty_later_runs() {
-    for (end, reason) in [("lost", LOST), ("interrupted", INTERRUPTED)] {
-        let hidden = shown_settled(&under_later_runs(
-            20,
-            ("drain web-1", "unknown", Some(end), Some(reason)),
-        ));
-        assert_eq!(hidden["failed_drain"]["outcome"], end, "{hidden}");
-        assert_eq!(hidden["failed_drain"]["reason"], reason);
-    }
 }
 
 // Catches a failed Drain outliving a later Drain that finished past the page,

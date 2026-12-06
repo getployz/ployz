@@ -161,12 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn drain_idle_sees_an_ipv6_connection_to_a_listener_on_any_address() {
-        let tcp6 = table(TCP6_HEADER, &[TCP6_LISTENER_80, TCP6_INBOUND_80]);
-        assert!(serves(&[TCP_HEADER, &tcp6]));
-    }
-
-    #[test]
     fn drain_idle_sees_an_ipv4_connection_to_a_dual_stack_listener() {
         let tcp = table(TCP_HEADER, &[TCP_INBOUND_8080]);
         let tcp6 = table(

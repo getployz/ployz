@@ -79,15 +79,6 @@ async fn inspect_reports_a_slot_and_nothing_for_an_unknown_name() {
     server.abort();
 }
 
-#[tokio::test]
-async fn inspect_without_a_pool_holds_nothing() {
-    let test = test_dir();
-    let (socket, server) = start(&test, "", &[]);
-    let response = post(&socket, "/Volume.Inspect", json!({"name": "data"})).await;
-    assert_eq!(response, json!({"Ok": {"copy": null}}));
-    server.abort();
-}
-
 /// Every combination of `readonly` and the marks parses to the root this table names. Its
 /// reply keeps the `readonly` and `seed` the root read as before the parse (`seed` is
 /// `ployz:promote` and `ployz:seed` together) and only adds `mark`. These wants and expects

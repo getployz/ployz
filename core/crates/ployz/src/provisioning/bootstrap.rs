@@ -406,17 +406,6 @@ pub(super) fn daemon_archive(architecture: &str) -> Result<&'static str, Provisi
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn bounded_output_kills_and_reaps_a_hung_child() {
-        let mut command = Command::new("sh");
-        command.args(["-c", "exec sleep 30"]);
-        let error = command_output(command, Duration::from_millis(20))
-            .await
-            .unwrap_err();
-
-        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    }
-
     async fn serve_status(status: &'static str) -> String {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

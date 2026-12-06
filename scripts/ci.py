@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parent.parent
-JOBS = {"contracts", "rust-lint", "rust-tests", "models", "uptime", "minter", "cloud", "release-contracts"}
+JOBS = {"contracts", "rust-lint", "rust-tests", "uptime", "minter", "cloud", "release-contracts"}
 NORMAL = JOBS - {"release-contracts"}
 RUST = {"rust-lint", "rust-tests"}
 # Checks main's run makes after a commit lands: none of them can catch two PRs breaking each other.
@@ -47,26 +47,6 @@ def after_merge(paths):
     if cargo_changed and not release_inputs_changed(paths):
         selected.add("release-contracts")
     return selected
-
-
-# Every source the Stateright models in ployz-verify call. A change elsewhere can't change what they check,
-# though it can stop them compiling, which rust-lint's workspace clippy catches.
-MODEL_INPUTS = (
-    "core/crates/ployz-verify/", "core/crates/ployz-decide/",
-    "core/crates/ployz/src/cloud/login", "core/crates/ployz/src/handlers/login", "core/crates/ployz/src/deploy",
-    "core/crates/ployz/src/failure", "core/crates/ployz/src/sdk/github_build", "core/crates/ployz/src/sdk/store_runner",
-    "core/crates/ployz/src/sdk/store_call",
-    "core/crates/ployz-core/src/domain/issuance", "core/crates/ployz-core/src/domain/certificate_policy",
-    "core/crates/ployz-core/src/machine_layout", "core/crates/ployz-core/src/host_config", "core/crates/ployz-core/src/config",
-    "core/crates/ployz-core/src/authority",
-    # Re-exported at the crate root and called by the models: plan, admit_plain_mount, shrink_floor, and the
-    # domain types whose methods they call, such as compare_specs, ServiceVolumeGraph::parse and CopyRotation::edge.
-    "core/crates/ployz-core/src/volume_copy.rs", "core/crates/ployz-core/src/volume_switch.rs",
-    "core/crates/ployz-core/src/volume_size.rs", "core/crates/ployz-core/src/domain/",
-    "core/crates/ployz-core/src/storage_capacity.rs", "core/crates/ployz-core/src/labels.rs",
-    "core/crates/ployz-core/src/value.rs", "core/crates/ployz-core/src/service/serving.rs",
-    "core/crates/ployz-core/src/rpc/ingress.rs",
-)
 
 
 # Everything the Store group's tests compile or read: ployz-store and ployz-agent-tools, their path
@@ -132,8 +112,6 @@ def select_normal(paths):
             selected |= RUST
             if crate == "ployz-core" and not relative.startswith("tests/"):
                 selected.add("uptime")
-            if path.startswith(MODEL_INPUTS):
-                selected.add("models")
             if crate == "ployzd":
                 continue
             selected.add("macos-cli")

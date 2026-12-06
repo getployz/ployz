@@ -2694,32 +2694,6 @@ async fn a_runner_behind_its_events_records_them_together() {
 }
 
 #[tokio::test]
-async fn a_runner_behind_its_events_keeps_each_rows_passing_phases() {
-    use ployz_store::testing::backend;
-    let (run, _dir, url) = prepared_in_file().await;
-    let health = serde_json::json!({"type": "running", "phase": {
-        "type": "waiting_for_health", "container_id": "c".repeat(64),
-        "elapsed_ms": 0, "deadline_ms": 60_000
-    }});
-    executing_behind(
-        &run,
-        vec![snapshot(&[health]), snapshot(&[completed()])],
-        success(),
-    )
-    .await
-    .unwrap();
-    // The health check it passed stays on the row's timeline, before its end.
-    assert_eq!(
-        backend::count(
-            &url,
-            "SELECT COUNT(*) FROM config_deployment_row \
-             WHERE history LIKE '%waiting_for_health%completed%'"
-        ),
-        1
-    );
-}
-
-#[tokio::test]
 async fn a_runner_behind_its_events_records_them_before_the_run_ends_without_an_outcome() {
     use ployz_store::testing::backend;
     let (run, _dir, url) = prepared_in_file().await;

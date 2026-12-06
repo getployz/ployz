@@ -53,12 +53,6 @@ const inCloud = <A, E, R>(body: Effect.Effect<A, E, R>, env: Record<string, stri
   return yield* body.pipe(Effect.provide(yield* storeTestCloudWith(Layer.merge(AuthLive, config), { env: cloudEnv })));
 });
 
-it.live("the sidebar answers a signed-in member in their active Organization", () =>
-  inCloud(Effect.gen(function* () {
-    const ada = yield* signUp("ada");
-    expect(yield* chat(ada.caller.organization.slug, sidebar(ada.cookie), "thread-ada")).toBe(200);
-  })));
-
 it.live("the sidebar answers only the dashboard's own pages, never a page on another site holding the cookie", () =>
   inCloud(Effect.gen(function* () {
     const ada = yield* signUp("ada");

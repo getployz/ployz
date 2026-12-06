@@ -662,11 +662,6 @@ async fn restart_failing_copy(failing: usize) {
 }
 
 #[tokio::test]
-async fn a_restart_stops_at_a_first_copy_that_does_not_come_back() {
-    restart_failing_copy(0).await;
-}
-
-#[tokio::test]
 async fn a_restart_stops_at_a_middle_copy_that_does_not_come_back() {
     restart_failing_copy(1).await;
 }

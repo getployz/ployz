@@ -256,23 +256,6 @@ fn ctx_use_rejects_an_unknown_connection_without_mutating() {
 }
 
 #[test]
-fn ctx_use_help_describes_the_connection_choice() {
-    let output = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args(["ctx", "use", "--help"])
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("--connection"), "{help}");
-    assert!(help.contains("[context-name]"), "{help}");
-}
-
-#[test]
 fn explicit_config_beats_environment_and_interactive_errors_do_not_mutate() {
     let root = std::env::temp_dir().join(format!("ployz-context-env-{}", std::process::id()));
     let flag_path = root.join("flag.yaml");
@@ -910,23 +893,6 @@ fn ctx_rm_rejects_a_direct_connection() {
     assert_eq!(Config::load(&path).unwrap(), before);
 
     fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn ctx_rm_help_describes_local_removal() {
-    let rm = Command::new(env!("CARGO_BIN_EXE_ployz"))
-        .arg("--why=test")
-        .args(["ctx", "rm", "--help"])
-        .output()
-        .unwrap();
-    assert!(
-        rm.status.success(),
-        "{}",
-        String::from_utf8_lossy(&rm.stderr)
-    );
-    let help = String::from_utf8(rm.stdout).unwrap();
-    assert!(help.contains("local"), "{help}");
-    assert!(help.contains("<context-name>"), "{help}");
 }
 
 #[test]

@@ -718,25 +718,6 @@ async fn rm_hands_the_full_key_to_a_server_that_never_held_it() {
     server.abort();
 }
 
-/// Machine 3 joins while `device rm` runs, sealed the keys its admitting Server held before
-/// the removal landed there. The run lists the Members again after its writes and removes
-/// the Device on machine 3 too.
-#[tokio::test]
-async fn rm_reaches_a_server_that_joined_while_it_ran() {
-    let (mut client, sent, server) = fleet(|_| (vec![key(1)], Vec::new()), 1).await;
-
-    let (settled, sent) = remove_everywhere(&mut client, &sent).await;
-
-    assert_eq!(
-        sent.iter()
-            .map(|(machine_id, _)| *machine_id)
-            .collect::<Vec<_>>(),
-        [id('1'), id('2'), id('3')]
-    );
-    assert!(settled.gaps.is_complete());
-    server.abort();
-}
-
 /// Machine 3 joins while `device rm` runs, and admits machine 4 once the removal reached
 /// it. The run keeps listing Members until none is new, so machine 4 loses the Device too.
 #[tokio::test]

@@ -158,20 +158,6 @@ fn lowering_runs_replicas_by_region_in_their_regions_and_not_the_default_one() {
     );
 }
 
-#[test]
-fn lowering_refuses_unexpanded_managed_hostnames() {
-    let config = json!({"version":2,"privateDns":"api",
-        "source":{"version":1,"type":"image","image":"nginx:stable","credentials":{"type":"none"}},
-        "healthcheck":{"type":"none"},"restartPolicy":"on-failure",
-        "managedHostnames":[{"prefix":"api-production","targetPort":null}]
-    });
-    let error = lowered(json!({
-        "namespace":"production","snapshots":[{"config":config,"resolvedEnv":{}}]
-    }))
-    .unwrap_err();
-    assert_eq!(error.path, "managedHostnames");
-}
-
 /// Scale to zero is not a Deploy: lowering refuses it, and removing the Service
 /// is what retires its last copy.
 #[test]

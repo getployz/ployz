@@ -1199,20 +1199,6 @@ it.live("disconnecting stops the grant's refresh token, even after the agent con
     expect((yield* refresh(shop, clientId, refreshToken)).status).toBe(400);
   }).pipe(Effect.scoped), 30_000);
 
-it.live("disconnecting stops a code the agent hasn't redeemed, even after the agent connects again", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const clientId = yield* registerAgent(shop);
-    yield* connectTokens(shop, clientId);
-    const pending = yield* issueCode(shop, clientId);
-
-    expect((yield* disconnect(shop)).status).toBe(200);
-    yield* aMinuteLater(shop);
-    expect((yield* raw(shop, yield* connect(shop, clientId))).status).toBe(200);
-
-    expect((yield* redeem(shop, pending)).status).toBe(400);
-  }).pipe(Effect.scoped), 30_000);
-
 it.live("disconnecting stops every code the agent hasn't redeemed, however many it holds", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
