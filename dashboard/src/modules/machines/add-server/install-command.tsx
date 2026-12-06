@@ -69,7 +69,7 @@ export function InstallCommand({ organizationSlug, cluster }: {
       </div>
     );
   }
-  if (minted === undefined) {
+  if (minted === undefined || mint.isError) {
     return mint.isError ? <Button variant="outline" className="w-fit" onClick={() => remint(servers)}>Try again</Button> : <Skeleton className="h-11 w-full" />;
   }
   if (minted.kind !== "code") return <MissingKey organizationSlug={organizationSlug} installKey={minted} />;
