@@ -4474,6 +4474,10 @@ impl crate::volume_send::Recipients for SendsToAll {
     ) -> std::result::Result<bool, crate::machine::LocalMachineError> {
         Ok(true)
     }
+
+    fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
+        true
+    }
 }
 
 /// A born Volume's origin, as a writer's send names it.

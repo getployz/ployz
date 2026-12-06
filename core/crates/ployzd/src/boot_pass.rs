@@ -43,13 +43,16 @@ impl Drop for BootPassGuard {
 }
 
 impl BootPassWait {
-    pub(crate) async fn until_passed(mut self, bound: Duration) {
-        if tokio::time::timeout(bound, self.0.wait_for(|passed| *passed))
+    pub(crate) async fn until_passed(&self, bound: Duration) -> bool {
+        let mut passed = self.0.clone();
+        if tokio::time::timeout(bound, passed.wait_for(|passed| *passed))
             .await
             .is_err()
         {
-            tracing::warn!("the Baton's reconcile stopped waiting for the boot pass");
+            tracing::warn!("the Baton's supervisor stopped waiting for the boot pass");
+            return false;
         }
+        true
     }
 }
 const PEER_TIMEOUT: Duration = Duration::from_secs(2);

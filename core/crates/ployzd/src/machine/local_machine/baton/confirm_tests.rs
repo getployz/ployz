@@ -55,7 +55,7 @@ fn body() -> ConfirmationStep {
             name: DockerVolumeName::parse("app_vol-data-db-2").unwrap(),
             origin: origin(),
             point: SnapshotGuid::new(42),
-            taken_at: Timestamp::from_millis(2).unwrap(),
+            taken_at: Timestamp::from_millis(2000).unwrap(),
             mirror: Some(ConfirmedMirror {
                 of: source(),
                 slot: SlotId::new(9),
@@ -86,10 +86,30 @@ fn baton() -> MirrorBaton {
     }
 }
 
+fn newest(guid: u64, created_unix_seconds: i64) -> ployz_core::Snapshot {
+    ployz_core::Snapshot {
+        name: "w-0-1796528514".parse().unwrap(),
+        guid: SnapshotGuid::new(guid),
+        created_unix_seconds,
+    }
+}
+
 fn mirrored(key: &SealingKey, baton: MirrorBaton) -> MirroredBaton {
     MirroredBaton {
-        newest: None,
+        newest: Some(newest(42, 2)),
         stamped: key.stamp(baton).unwrap(),
+    }
+}
+
+#[test]
+fn a_landing_needs_the_mirror_at_the_point_and_time_the_person_confirmed() {
+    let key = SealingKey::generate();
+    for wrong in [Some(newest(43, 2)), Some(newest(42, 3)), None] {
+        let behind = MirroredBaton {
+            newest: wrong,
+            ..mirrored(&key, baton())
+        };
+        assert!(stamp_names(&key, &body(), &landing(), &behind).is_err());
     }
 }
 
@@ -184,4 +204,82 @@ fn start_anyway_needs_the_pass_this_server_made_to_the_one_it_goes_past() {
         volume.point = SnapshotGuid::new(43);
     }
     assert!(gave_to_skipped(Some(&passed_to(machine('b'), 7)), &later).is_err());
+}
+
+fn start_anyway() -> ConfirmationStep {
+    let mut anyway = body();
+    anyway.target = machine('a');
+    anyway.skipped = SkippedHolder {
+        machine: machine('b'),
+        number: 8,
+    };
+    if let Some(volume) = anyway.volumes.first_mut() {
+        volume.mirror = None;
+    }
+    anyway
+}
+
+#[test]
+fn a_resent_start_anyway_answers_once_this_server_took_it() {
+    let anyway = start_anyway();
+    let digest = ployz_core::authority::StepDigest::of("anyway");
+    let passed = passed_to(machine('b'), 7);
+    assert!(start_anyway_past(Some(&passed), &anyway, &digest, false).is_ok());
+    let held = take(
+        Some(&passed),
+        &Take {
+            proof: Proof::Confirmation(anyway.baton(digest)),
+            run: confirm_run(&digest),
+            me: machine('a'),
+            service: None,
+        },
+    )
+    .unwrap();
+    let took = Record::Held(held);
+    assert!(start_anyway_past(Some(&took), &anyway, &digest, false).is_ok());
+    let other = ployz_core::authority::StepDigest::of("another");
+    assert!(start_anyway_past(Some(&took), &anyway, &other, false).is_err());
+}
+
+#[test]
+fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
+    let anyway = start_anyway();
+    let digest = ployz_core::authority::StepDigest::of("anyway");
+    let passed = passed_to(machine('b'), 7);
+    assert!(start_anyway_past(Some(&passed), &anyway, &digest, true).is_err());
+}
+
+#[test]
+fn a_retired_baton_still_names_its_volumes_so_nothing_new_starts_on_them() {
+    let held = ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+        number: Number(3),
+        branch: None,
+        owner: DeploymentLogId::parse("r3").unwrap(),
+        volumes: vec![ployz_core::baton::Mount {
+            volume: origin(),
+            point: None,
+        }],
+        started: Vec::new(),
+        skipped: Vec::new(),
+        fault: None,
+        served: true,
+        service: None,
+        moved: false,
+    };
+    let passing = Passing {
+        held,
+        pass: Pass {
+            number: Number(3),
+            to: To::Nobody,
+            run: retire_run(Number(3)),
+            volumes: Vec::new(),
+            signed: false,
+        },
+    };
+    let kept = [KeptBaton {
+        birth: birth(),
+        record: retired(&passing, &Steps::Done { newest: Vec::new() }),
+    }];
+    let named = crate::docker::baton_gate::naming(&kept, &[origin()]);
+    assert!(named.is_some_and(|kept| kept.record.held().is_none()));
 }

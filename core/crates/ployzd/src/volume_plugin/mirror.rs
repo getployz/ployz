@@ -696,7 +696,16 @@ fn replaces(
     stamp: &ployz_core::baton::StampedBaton,
 ) -> bool {
     kept.is_none_or(|kept| {
-        kept.baton.birth != stamp.baton.birth || kept.baton.number <= stamp.baton.number
+        if kept.baton.birth != stamp.baton.birth {
+            return stamp.baton.birth.made_at > kept.baton.birth.made_at;
+        }
+        match kept.baton.number.cmp(&stamp.baton.number) {
+            std::cmp::Ordering::Less => true,
+            std::cmp::Ordering::Equal => {
+                kept.baton.passed.is_none() || stamp.baton.passed.is_some()
+            }
+            std::cmp::Ordering::Greater => false,
+        }
     })
 }
 
@@ -711,6 +720,10 @@ mod tests {
     use super::replaces;
 
     fn stamp(nonce: u8, number: u64) -> StampedBaton {
+        stamp_at(nonce, number, 1)
+    }
+
+    fn stamp_at(nonce: u8, number: u64, made_at: u64) -> StampedBaton {
         StampedBaton {
             baton: MirrorBaton {
                 home: MachineId::parse("a".repeat(32)).unwrap(),
@@ -718,7 +731,7 @@ mod tests {
                 slot: SlotId::new(9),
                 birth: ServiceBirth {
                     namespace: Namespace::parse("app").unwrap(),
-                    made_at: Timestamp::from_millis(1).unwrap(),
+                    made_at: Timestamp::from_millis(made_at).unwrap(),
                     nonce: BirthNonce::from_bytes([nonce; 16]),
                 },
                 number: Number(number),
@@ -733,7 +746,23 @@ mod tests {
     fn a_replayed_older_pull_never_lowers_a_slots_baton_number() {
         assert!(!replaces(Some(&stamp(4, 7)), &stamp(4, 6)));
         assert!(replaces(Some(&stamp(4, 7)), &stamp(4, 8)));
-        assert!(replaces(Some(&stamp(4, 7)), &stamp(5, 1)));
+        assert!(replaces(Some(&stamp(4, 7)), &stamp_at(5, 1, 2)));
         assert!(replaces(None, &stamp(4, 1)));
+    }
+
+    #[test]
+    fn a_replayed_stamp_never_undoes_a_pass_or_goes_back_to_an_older_birth() {
+        let passed = StampedBaton {
+            baton: MirrorBaton {
+                passed: Some(ployz_core::baton::To::Machine(
+                    MachineId::parse("b".repeat(32)).unwrap(),
+                )),
+                ..stamp(4, 7).baton
+            },
+            ..stamp(4, 7)
+        };
+        assert!(!replaces(Some(&passed), &stamp(4, 7)));
+        assert!(replaces(Some(&stamp(4, 7)), &passed));
+        assert!(!replaces(Some(&stamp_at(5, 1, 2)), &stamp(4, 9)));
     }
 }

@@ -210,7 +210,10 @@ ployz volume start-anyway data --on web-1
 ```
 
 It asks first, names the point it starts from, and says that anything the silent server wrote
-after it may be lost. Deploy next.
+after it may be lost. It refuses while the server it moved to still answers. Deploy next.
+
+A failover and Start anyway take a service that mounts one managed volume. A service on two or
+more is refused before anything is signed.
 
 ### What Ployz can't cover
 
