@@ -273,6 +273,17 @@ impl LocalMachine {
                 stopped = false;
             }
         }
+        for (name, managed) in containers.volumes().in_namespace(&birth.namespace).await? {
+            if managed
+                && !names.contains(&name)
+                && self
+                    .root_origin(&name)
+                    .await
+                    .is_some_and(|origin| origins.contains(&origin))
+            {
+                names.push(name);
+            }
+        }
         let steps = match lifecycle.active_on(&names, None).await {
             Ok(active) if active.is_empty() && stopped => {
                 let mut steps = Steps::Done { newest: Vec::new() };
