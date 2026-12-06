@@ -246,6 +246,11 @@ pub(super) fn ls_command(command: Command) -> Command {
                 .help("At most this many, 1-100 [default: 20]"),
         )
         .arg(value("cursor", None).help("The next_cursor of the previous page"))
+        .arg(
+            value("service", None)
+                .value_name("SERVICE")
+                .help("Only Deployments that ship this Service"),
+        )
 }
 
 pub(super) fn show_command(command: Command) -> Command {
@@ -1665,6 +1670,7 @@ fn deployments_of(environment: &EnvironmentSummary) -> DeploymentsQuery {
         environment: EnvironmentRef::of(environment),
         limit: None,
         cursor: None,
+        service: None,
     }
 }
 
@@ -2213,16 +2219,25 @@ fn uploaded_source(
 
 pub(super) fn ls(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let matches = leaf_matches(root);
+    let service = matches
+        .get_one::<String>("service")
+        .map(|name| ServiceName::parse(name.as_str()))
+        .transpose()
+        .map_err(|refused| Error::usage(refused.to_string()))?;
     let page = store(root)?.read(&DeploymentsQuery {
         environment: environment(matches)?,
         limit: matches.get_one::<usize>("limit").copied(),
         cursor: matches.get_one::<String>("cursor").cloned(),
+        service: service.clone(),
     })?;
     let hint = page.next_cursor.as_ref().map(|cursor| {
         let mut words = vec!["deployment", "ls", "--cursor", cursor.as_str()];
         let limit = matches.get_one::<usize>("limit").map(ToString::to_string);
         if let Some(limit) = &limit {
             words.extend(["--limit", limit.as_str()]);
+        }
+        if let Some(service) = &service {
+            words.extend(["--service", service.as_str()]);
         }
         next(matches, &words)
     });
@@ -2576,6 +2591,7 @@ fn wait_for_push_deployment(
         environment: environment(matches)?,
         limit: None,
         cursor: None,
+        service: None,
     };
     let wait = runtime()?;
     let signal = crate::cancellation::interrupted()?;

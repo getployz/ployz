@@ -268,6 +268,13 @@ pub struct DeploymentSummary {
 }
 
 impl DeploymentSummary {
+    /// Whether it ships Service `name`: a full Deploy ships every one, a narrowed one
+    /// those it names and those they reference.
+    #[must_use]
+    pub fn ships_service(&self, name: &ServiceName) -> bool {
+        self.services.is_empty() || self.services.contains(name) || self.ships.contains(name)
+    }
+
     /// How a list names it: `#N` once numbered, else the short commit of the push
     /// it holds.
     #[must_use]

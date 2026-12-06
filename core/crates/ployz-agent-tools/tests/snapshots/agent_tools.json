@@ -1827,8 +1827,17 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "description": "List Activity instead (Deployments, crashes, health): this `environment`'s, or the `organization`'s with Server joins and leaves.",
+            "enum": [
+              "environment",
+              "organization",
+              null
+            ],
+            "type": "string"
+          },
           "cursor": {
-            "description": "The `next_cursor` from the previous page, to read the next one.",
+            "description": "The previous page's `next_cursor`.",
             "type": "string"
           },
           "environment": {
@@ -1844,6 +1853,11 @@
           },
           "project": {
             "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "service": {
+            "description": "Only Deployments shipping this Service. With `activity`, its crashes and healthchecks with all Deployments.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },

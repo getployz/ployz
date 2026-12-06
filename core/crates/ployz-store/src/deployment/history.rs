@@ -883,30 +883,46 @@ pub(crate) fn page(
     environment: &EnvironmentId,
     limit: usize,
     after: Option<&Cursor>,
+    ships: Option<&ServiceName>,
 ) -> Result<(Vec<DeploymentSummary>, Option<Cursor>), RpcError> {
     let columns = columns(tx);
-    let mut params: Vec<crate::storage::Param<'_>> = vec![
-        environment.as_str().into(),
-        i64::try_from(limit + 1).unwrap_or(i64::MAX).into(),
-    ];
-    let mut after_sql = "";
-    if let Some(after) = after {
-        params.push(after.0.into());
-        after_sql = " AND listed < ?3";
+    let batch = match ships {
+        Some(_) => (limit + 1).max(100),
+        None => limit + 1,
+    };
+    let mut page = Vec::new();
+    let mut after = after.cloned();
+    loop {
+        let mut params: Vec<crate::storage::Param<'_>> = vec![
+            environment.as_str().into(),
+            i64::try_from(batch).unwrap_or(i64::MAX).into(),
+        ];
+        let mut after_sql = "";
+        if let Some(after) = &after {
+            params.push(after.0.into());
+            after_sql = " AND listed < ?3";
+        }
+        let rows = tx.query(
+            &format!(
+                "SELECT {columns} FROM config_deployment \
+                 WHERE environment_id = ?1 AND {listed}{after_sql} \
+                 ORDER BY listed DESC LIMIT ?2",
+                listed = LISTED.as_str()
+            ),
+            &params,
+        )?;
+        let fetched = rows.len();
+        for row in &rows {
+            let stored = stored(tx, row)?;
+            after = Some(Cursor(stored.listed));
+            if ships.is_none_or(|service| stored.summary.ships_service(service)) {
+                page.push((stored.summary, Cursor(stored.listed)));
+            }
+        }
+        if page.len() > limit || fetched < batch {
+            break;
+        }
     }
-    let rows = tx.query(
-        &format!(
-            "SELECT {columns} FROM config_deployment \
-             WHERE environment_id = ?1 AND {listed}{after_sql} \
-             ORDER BY listed DESC LIMIT ?2",
-            listed = LISTED.as_str()
-        ),
-        &params,
-    )?;
-    let mut page = rows
-        .iter()
-        .map(|row| stored(tx, row).map(|stored| (stored.summary, Cursor(stored.listed))))
-        .collect::<Result<Vec<_>, _>>()?;
     let next = (page.len() > limit).then(|| {
         page.truncate(limit);
         page.last().map(|(_, cursor)| cursor.clone())

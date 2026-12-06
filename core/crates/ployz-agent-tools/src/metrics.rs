@@ -119,6 +119,7 @@ impl Tool for ServiceMetrics {
                 environment: scope.clone(),
                 limit: Some(20),
                 cursor: None,
+                service: None,
             })?,
         ];
         let numbered = self.deployment.map(|number| NumberedDeploymentQuery {

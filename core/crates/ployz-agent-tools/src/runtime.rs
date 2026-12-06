@@ -101,6 +101,7 @@ impl Tool for ServiceShow {
                 environment: scope.clone(),
                 limit: Some(20),
                 cursor: None,
+                service: None,
             })?,
         ];
         if let Some(service) = &self.service {
