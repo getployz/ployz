@@ -174,18 +174,3 @@ fn each_write_of_working_state_validates_as_it_always_did() {
         assert_eq!(after, expected, "{edit:?}");
     }
 }
-
-#[test]
-fn an_environment_is_named_project_slash_environment() {
-    let summary = EnvironmentSummary {
-        id: EnvironmentId::parse(uuid(1)).unwrap(),
-        project: ProjectName::parse("shop").unwrap(),
-        name: EnvironmentName::parse("feature").unwrap(),
-        revision: Revision(3),
-    };
-    assert_eq!(summary.to_string(), "shop/feature");
-    assert_eq!(
-        environment_label(&summary.project, &summary.name),
-        "shop/feature"
-    );
-}

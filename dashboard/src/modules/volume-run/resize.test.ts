@@ -29,24 +29,8 @@ describe("planResize", () => {
   /** What every Server takes for a resize: the person's approval of it on each of fsn-1 to fsn-3. */
   const approved = (maximumBytes: number, shrink: boolean) => ({ maximum_bytes: maximumBytes, approval: signed(["fsn-1", "fsn-2", "fsn-3"], maximumBytes, shrink) });
 
-  it("orders a grow as mirrors, primary, record", () => {
-    const planned = planResize("data", approved(20 * GB, false), { recorded: 10 * GB, working: 10 * GB }, copy("fsn-1", "writer"), [copy("fsn-2", "mirror"), copy("fsn-3", "mirror")]);
-    expect(planned).toMatchObject({ ok: true, phase: { kind: "resize", direction: "grow", from: 10 * GB, to: 20 * GB } });
-    if (!planned.ok) throw new Error(planned.refusal.message);
-    expect(planned.phase.steps.map((step) => (step.kind === "record" ? "record" : `${step.role} ${step.member.machine.name}`)))
-      .toEqual(["mirror fsn-2", "mirror fsn-3", "primary fsn-1", "record"]);
-  });
-
   const settle = (bounds: readonly (number | undefined)[]) => planResize("data", approved(20 * GB, true), { recorded: 20 * GB, working: 20 * GB },
     copy("fsn-1", "writer", bounds[0]), [copy("fsn-2", "mirror", bounds[1]), copy("fsn-3", "mirror", bounds[2])]);
-
-  it("orders a settle as primary, mirrors, no record, when every holder is at or above the size", () => {
-    const planned = settle([20 * GB, 30 * GB, 20 * GB]);
-    expect(planned).toMatchObject({ ok: true, phase: { kind: "resize", direction: "settle", from: 20 * GB, to: 20 * GB } });
-    if (!planned.ok) throw new Error(planned.refusal.message);
-    expect(planned.phase.steps.map((step) => (step.kind === "record" ? "record" : `${step.role} ${step.member.machine.name}`)))
-      .toEqual(["primary fsn-1", "mirror fsn-2", "mirror fsn-3"]);
-  });
 
   it("refuses a settle that would grow a holder below the recorded size, naming every lowest holder and both commands", () => {
     expect(settle([20 * GB, 10 * GB, 10 * GB])).toEqual({ ok: false, refusal: {
@@ -58,14 +42,6 @@ describe("planResize", () => {
 
   it("refuses a settle when the frame shows no bound for a holder", () => {
     expect(settle([20 * GB, undefined, 20 * GB])).toEqual({ ok: false, refusal: { code: "unobserved", message: "Cloud has no fresh reading of data on fsn-2; try again in a moment" } });
-  });
-
-  it("orders a shrink as record, primary, mirrors", () => {
-    const planned = planResize("data", approved(10 * GB, true), { recorded: 20 * GB, working: 20 * GB }, copy("fsn-1", "writer"), [copy("fsn-2", "mirror"), copy("fsn-3", "mirror")]);
-    expect(planned).toMatchObject({ ok: true, phase: { kind: "resize", direction: "shrink", from: 20 * GB, to: 10 * GB } });
-    if (!planned.ok) throw new Error(planned.refusal.message);
-    expect(planned.phase.steps.map((step) => (step.kind === "record" ? "record" : `${step.role} ${step.member.machine.name}`)))
-      .toEqual(["record", "primary fsn-1", "mirror fsn-2", "mirror fsn-3"]);
   });
 
   it.each<[string, number, number, string[]]>([

@@ -24,8 +24,11 @@ use ployz_core::{
     release_channel_url, release_mirrors, verify_release_checksums,
 };
 
-/// Channels are scoped to this daemon's release line, so a breaking release never reaches it.
-const RELEASE_LINE: &str = concat!("v", env!("CARGO_PKG_VERSION_MAJOR"));
+fn release_line() -> String {
+    MachineVersion::parse(env!("CARGO_PKG_VERSION"))
+        .expect("the workspace version is a release version")
+        .line()
+}
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Where releases come from.
@@ -42,7 +45,7 @@ pub(super) enum ReleaseSource {
 
 impl ReleaseSource {
     async fn channel(&self, name: &str) -> Result<String, Error> {
-        let pointer = format!("{RELEASE_LINE}/{name}");
+        let pointer = format!("{}/{name}", release_line());
         let bytes = match self {
             Self::Published => {
                 fetch(
@@ -134,14 +137,21 @@ pub(super) async fn resolve_release(
         && !on_release_line(installed)
     {
         return Err(Error::ReleaseSelection(format!(
-            "installed daemon {installed} is not on release line {RELEASE_LINE}; \
-             install an exact version to cross release lines"
+            "installed daemon {installed} is not on release line {}; \
+             install an exact version to cross release lines",
+            release_line()
         )));
     }
-    let pointer = parse_channel_version(&source.channel(channel).await?)?;
+    let Ok(pointer) = parse_channel_version(&source.channel(channel).await?) else {
+        return Err(Error::ReleaseSelection(format!(
+            "release line {} has no {channel} release yet",
+            release_line()
+        )));
+    };
     if !on_release_line(&pointer) {
         return Err(Error::ReleaseSelection(format!(
-            "{RELEASE_LINE} {channel} channel points at {pointer} on another release line"
+            "{} {channel} channel points at {pointer} on another release line",
+            release_line()
         )));
     }
     if pointer.is_prerelease() && !allows_prerelease {
@@ -155,8 +165,17 @@ pub(super) async fn resolve_release(
         .unwrap_or(pointer))
 }
 
+#[cfg(test)]
+pub(super) fn on_this_line(patch: &str) -> String {
+    format!(
+        "{}.{}.{patch}",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR")
+    )
+}
+
 fn on_release_line(version: &MachineVersion) -> bool {
-    format!("v{}", version.major()) == RELEASE_LINE
+    version.line() == release_line()
 }
 
 fn parse_channel_version(value: &str) -> Result<MachineVersion, Error> {
@@ -608,30 +627,30 @@ mod tests {
 
     #[tokio::test]
     async fn channels_follow_this_line_and_never_downgrade() {
-        let version = |rest: &str| format!("{}.{rest}", &RELEASE_LINE[1..]);
+        let version = on_this_line;
         let root = tempfile::tempdir().unwrap();
         let source = ReleaseSource::Local(root.path().to_owned());
-        let line = root.path().join(RELEASE_LINE);
+        let line = root.path().join(release_line());
         fs::create_dir_all(&line).unwrap();
         // The unscoped pointer belongs to the live installer and may name a newer line.
         fs::write(root.path().join("stable"), "v99.0.0\n").unwrap();
-        fs::write(line.join("stable"), format!("v{}\n", version("2.3"))).unwrap();
-        fs::write(line.join("beta"), format!("v{}\n", version("3.0-beta.2"))).unwrap();
+        fs::write(line.join("stable"), format!("v{}\n", version("3"))).unwrap();
+        fs::write(line.join("beta"), format!("v{}\n", version("5-beta.2"))).unwrap();
         let resolve = async |request: &MachineRelease, installed: Option<&str>| {
             let installed = installed.map(|version| MachineVersion::parse(version).unwrap());
             resolve_release(request, &source, installed.as_ref())
                 .await
                 .map(|version| version.to_string())
         };
-        let installed = version("2.10");
+        let installed = version("4");
 
         assert_eq!(
             resolve(&MachineRelease::Stable, None).await.unwrap(),
-            version("2.3")
+            version("3")
         );
         assert_eq!(
             resolve(&MachineRelease::Beta, None).await.unwrap(),
-            version("3.0-beta.2")
+            version("5-beta.2")
         );
         assert_eq!(
             resolve(&MachineRelease::Stable, Some(&installed))
@@ -643,25 +662,35 @@ mod tests {
             resolve(&MachineRelease::Beta, Some(&installed))
                 .await
                 .unwrap(),
-            version("3.0-beta.2")
+            version("5-beta.2")
         );
-        let older = MachineRelease::Exact(MachineVersion::parse(version("0.0")).unwrap());
+        let older = MachineRelease::Exact(MachineVersion::parse(version("0")).unwrap());
         assert_eq!(
             resolve(&older, Some(&installed)).await.unwrap(),
-            version("0.0")
+            version("0")
         );
 
-        fs::write(line.join("stable"), format!("v{}\n", version("4.0-beta.1"))).unwrap();
+        fs::write(line.join("stable"), format!("v{}\n", version("6-beta.1"))).unwrap();
         assert!(matches!(
             resolve(&MachineRelease::Stable, None).await,
             Err(Error::ReleaseSelection(message)) if message.contains("prerelease")
         ));
 
         // A daemon installed on another line is never crossed through a channel.
-        let other_line = format!("{}.0.0", RELEASE_LINE[1..].parse::<u64>().unwrap() + 1);
+        let other_line = format!(
+            "{}.{}.0",
+            env!("CARGO_PKG_VERSION_MAJOR"),
+            env!("CARGO_PKG_VERSION_MINOR").parse::<u64>().unwrap() + 1
+        );
         assert!(matches!(
             resolve(&MachineRelease::Stable, Some(&other_line)).await,
             Err(Error::ReleaseSelection(message)) if message.contains("not on release line")
+        ));
+
+        fs::write(line.join("stable"), "#!/bin/sh\nset -eu\n").unwrap();
+        assert!(matches!(
+            resolve(&MachineRelease::Stable, None).await,
+            Err(Error::ReleaseSelection(message)) if message.contains("has no stable release")
         ));
 
         // A pointer misfiled under this line never moves a Machine onto another line.

@@ -130,11 +130,18 @@ project works the same way. Deploy staging to run what you brought in.
 ### Change the default environment
 
 The default environment is where the project opens, for everyone in your organization. Pick
-another under **Default environment** in **Settings → Project**.
+another under **Default environment** in **Settings → General**.
+
+### Open an environment's settings
+
+**Settings** is one page for the project, whichever environment you open it from. Under
+**Environments**, each row shows an environment, what it was copied from and what agents ask
+first. Click a row to open that environment's settings: Approvals, Region, Automatic deploys and
+Delete this environment.
 
 ### Choose what asks first
 
-Under **Settings → Environment → Approvals**, two rows decide what an agent does here without a
+In an environment's settings, under **Approvals**, two rows decide what an agent does here without a
 person:
 
 - **Agent deploys**: **Ask first** holds an agent's deploy until a person approves it. **Allow**
@@ -151,18 +158,18 @@ key's never ask. Only an owner or admin can change these. From the CLI, run
 
 ### Choose where an environment runs
 
-Under **Settings → Environment → Region**, **Runs in** picks the [region](../services/regions.md)
+In an environment's settings, under **Region**, **Runs in** picks the [region](../services/regions.md)
 whose servers run the environment's services, `default` until you pick another. It is a
 staged change that waits for your next deploy. A service with its own counts for each region keeps
 them.
 
 ### Delete an environment
 
-1. Open the environment's **Settings → Environment**.
+1. Open **Settings** and click the environment under **Environments**.
 2. Click **Delete environment**. Ployz lists what goes, data included.
 3. Type `my-app/staging` and click **Delete**.
 
-![Settings → Environment: Delete environment](../images/environment-settings.png)
+![An environment's settings: Delete environment](../images/environment-settings.png)
 
 You can't delete the default environment until you make another one the default.
 
@@ -177,8 +184,8 @@ goes too.
 
 ### Delete a project
 
-1. Open **Settings → Project**.
-2. Click **Delete project**. Ployz lists what goes: every environment, with its services and data.
+1. Open **Settings**.
+2. Under **Danger**, click **Delete project**. Ployz lists what goes: every environment, with its services and data.
 3. Type `my-app` and click **Delete**.
 
 Only an owner or admin can delete a project. Like an environment, it goes to Trash with its

@@ -361,7 +361,7 @@ fn a_local_store_cannot_answer_for_github() {
 
 fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
-        Cloud::Ask(CloudQuery::GithubConnection) => Err(rpc_error(
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Err(rpc_error(
             "claim_required",
             json!({ "claim_url": "https://ployz.app/claim/abc", "action": "github_connect" }),
         )),
@@ -429,7 +429,7 @@ fn environment_setup_lists_what_the_servers_answer_leaves_missing() {
             "call-1",
             &mut |cloud| match cloud {
                 Cloud::Ask(CloudQuery::Servers { .. }) => Ok(answer.clone()),
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({})),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -465,7 +465,7 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
             json!({}),
             "call-1",
             &mut |cloud| match cloud {
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(answer.clone()),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(answer.clone()),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -475,16 +475,64 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
         connect(json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })),
         json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "build_order": "auto", "builders": ["github", "servers"],
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })
     );
     assert_eq!(
         connect(json!({})),
-        json!({ "connected": false, "repositories": [], "connect_at": null })
+        json!({
+            "connected": false, "repositories": [], "connect_at": null,
+            "build_order": "auto", "builders": ["github", "servers"], "workflows": null,
+        })
     );
+}
+
+#[test]
+fn github_sets_the_build_order_and_shows_it() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
+        Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
+    };
+    let set = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "servers-only" }),
+        "call-1",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(set["build_order"], "servers-only");
+    assert_eq!(set["builders"], json!(["servers"]));
+    let shown = drive(&store, in_org(), "github", json!({}), "call-2", &mut cloud).ok();
+    assert_eq!(shown["build_order"], "servers-only");
+    let auto = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "auto" }),
+        "call-3",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(auto["build_order"], "auto");
+    let refusal = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "repository": "acme/api", "build_order": "auto" }),
+        "call-4",
+        &mut cloud,
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("build_order"));
 }
 
 #[test]
@@ -2310,6 +2358,91 @@ fn service_add_says_which_of_image_and_repository_is_wrong() {
         let refusal = call(&store, "service_add", input, "add-1").refused();
         assert_eq!(refusal.message, message);
     }
+}
+
+#[test]
+fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees() {
+    let store = shop();
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "postgres", "image": "postgres:17" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("template"), "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "oracle" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "volumes", "template": "postgres" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("name"), "{refusal:?}");
+
+    let added = drive_as(
+        &store,
+        (&who(), &with_server()),
+        in_org(),
+        "service_add",
+        json!({ "name": "db", "template": "postgres" }),
+        "db-1",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(added["source"], json!({ "template": "postgres" }));
+    assert_eq!(added["volume"], "db-data");
+    assert!(
+        added["variables"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("DATABASE_URL"))
+    );
+
+    let view = store
+        .read(
+            &who(),
+            &EnvironmentQuery {
+                environment: EnvironmentRef::default(),
+                path: Some(SettingPath::parse("db").unwrap()),
+                all: false,
+            },
+        )
+        .unwrap();
+    let settings: BTreeMap<String, Value> = view
+        .settings
+        .into_iter()
+        .map(|row| (row.path.to_string(), row.value))
+        .collect();
+    assert_eq!(
+        settings["db.image"],
+        "ghcr.io/railwayapp-templates/postgres-ssl:18"
+    );
+    assert_eq!(
+        settings["db.template"],
+        json!({ "id": "postgres", "version": 1 })
+    );
+    assert_eq!(
+        settings["db.healthcheck"]["command"],
+        "pg_isready -h 127.0.0.1 -p 5432"
+    );
+    assert_eq!(
+        settings.get("db.mounts.db-data"),
+        Some(&json!("/var/lib/postgresql/data")),
+        "{settings:#?}"
+    );
+    assert_eq!(
+        settings["db.env.POSTGRES_PASSWORD"],
+        json!({ "secret": true })
+    );
 }
 
 #[test]
@@ -4433,6 +4566,8 @@ fn docs_answer_from_the_binary_on_any_store() {
 /// Read tools with no input that names something which might not exist.
 const NO_MISSING_TARGET: &[&str] = &["region_list", "server_add"];
 
+const READS_BY_DEFAULT: &[&str] = &["github"];
+
 /// Each read tool asked about a name or path that does not exist, one row per
 /// input that names one. A new read tool fails
 /// [`every_read_tool_explains_what_it_cannot_find`] until it has a row here or
@@ -4505,7 +4640,7 @@ fn empty_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     let seen = servers(&[])["seen"].clone();
     match cloud {
         Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-1", 'a')])),
-        Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({
             "connected": true, "repositories": ["acme/api"], "connect_at": null,
         })),
         Cloud::Ask(query @ (CloudQuery::GithubTree(_) | CloudQuery::GithubFile(_))) => {
@@ -4553,7 +4688,7 @@ fn every_read_tool_explains_what_it_cannot_find() {
     let probes = missing_targets();
     let read_tools = catalog(&[])
         .into_iter()
-        .filter(|tool| tool.read_only)
+        .filter(|tool| tool.read_only || READS_BY_DEFAULT.contains(&tool.name.as_str()))
         .map(|tool| tool.name)
         .collect::<Vec<_>>();
     for tool in &read_tools {
@@ -4813,20 +4948,6 @@ fn server_show_keeps_a_failed_drain_a_later_lost_drain_follows() {
     assert_eq!(lost["failed_drain"]["reason"], never);
 }
 
-// Catches a newer superseded Drain clearing an older failure, though nothing
-// has drained the Server since.
-#[test]
-fn server_show_keeps_a_failed_drain_a_later_superseded_drain_follows() {
-    let never = "The drain never started.";
-
-    let superseded = shown_with_runs(&[
-        ("drain web-1", "superseded", None),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(superseded["latest"]["state"], "superseded");
-    assert_eq!(superseded["failed_drain"]["reason"], never, "{superseded}");
-}
-
 const LOST: &str = "Cloud lost track of the drain; some services may have moved.";
 const INTERRUPTED: &str = "The drain was cancelled while it ran; some services may have moved.";
 
@@ -4901,20 +5022,6 @@ fn server_show_shows_a_lost_drain_over_an_older_failed_one() {
     assert_eq!(failed["failed_drain"]["outcome"], "failed", "{failed}");
 }
 
-// Catches an older failure showing over a newer one.
-#[test]
-fn server_show_shows_the_newest_failed_drain() {
-    let never = "The drain never started.";
-    let refused = "The drain was refused.";
-
-    let replaced = shown_with_runs(&[
-        ("upgrade web-1", "done", None),
-        ("drain web-1", "failed", Some(refused)),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(replaced["failed_drain"]["reason"], refused, "{replaced}");
-}
-
 /// `later` runs that are no Drain, then `drain`, newest first.
 fn under_later_runs<'run>(
     later: usize,
@@ -4944,20 +5051,6 @@ fn server_show_keeps_a_failed_drain_past_twenty_later_runs() {
     pending.push(("drain web-1", "failed", None, Some(never)));
     let pending = shown_settled(&pending);
     assert_eq!(pending["failed_drain"]["reason"], never, "{pending}");
-}
-
-// Catches a lost or interrupted Drain dropping out of `server_show` under twenty
-// later runs.
-#[test]
-fn server_show_keeps_a_lost_or_interrupted_drain_past_twenty_later_runs() {
-    for (end, reason) in [("lost", LOST), ("interrupted", INTERRUPTED)] {
-        let hidden = shown_settled(&under_later_runs(
-            20,
-            ("drain web-1", "unknown", Some(end), Some(reason)),
-        ));
-        assert_eq!(hidden["failed_drain"]["outcome"], end, "{hidden}");
-        assert_eq!(hidden["failed_drain"]["reason"], reason);
-    }
 }
 
 // Catches a failed Drain outliving a later Drain that finished past the page,

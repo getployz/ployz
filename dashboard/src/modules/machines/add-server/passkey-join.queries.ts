@@ -1,8 +1,7 @@
-/** @data-source remote: Servers waiting for a passkey to approve their join, read when the Servers page opens or its window regains focus, and polled every 5s only while a Server holds a claimed enrollment token it hasn't joined with or a join is shown; until when such a token lives, read once and again when the change stream names a token or pairing change; and the passkey an install line carries, read fresh each time an install command is shown */
+/** @data-source remote: Servers waiting for a passkey to approve their join, read when the Servers page opens or its window regains focus, and polled every 5s only while a Server holds a claimed enrollment token it hasn't joined with or a join is shown; until when such a token lives, read once and again when the change stream names a token or pairing change */
 import { queryOptions } from "@tanstack/react-query";
 import { defineChange } from "#/collections/change-log/declare";
 import { claimsLiveUntilServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
-import { installKeyServerFn } from "#/modules/passkeys/passkeys.functions";
 
 const PENDING_POLL_MS = 5_000;
 
@@ -34,13 +33,5 @@ export function pendingJoinsQueryOptions(organizationSlug: string, claimsLiveUnt
     queryFn: () => pendingPasskeyJoinsServerFn({ data: { organizationSlug } }),
     staleTime: PENDING_POLL_MS,
     refetchInterval: (query) => (joinMayWait(query.state.data?.length ?? 0, claimsLiveUntil) ? PENDING_POLL_MS : false),
-  });
-}
-
-export function installKeyQueryOptions(organizationSlug: string) {
-  return queryOptions({
-    queryKey: ["install-key", organizationSlug] as const,
-    queryFn: () => installKeyServerFn({ data: { organizationSlug } }),
-    staleTime: 0,
   });
 }

@@ -3,10 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
+import { cn } from "#/lib/utils";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
+import { Spinner } from "#/components/ui/spinner";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { approvedRemoval } from "#/modules/machines/removal-approval";
 import { isCall, isDeploy, removedServer, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
@@ -85,7 +89,8 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
                 <span className="flex min-w-0 flex-col">
                   <span>{stepTitle(step)}</span>
                   {state !== null && (
-                    <span className={state === "failed" || state === "unknown" ? "text-destructive" : "text-muted-foreground"}>
+                    <span className={cn("inline-flex items-center gap-1", state === "failed" || state === "unknown" ? "text-destructive" : "text-muted-foreground")}>
+                      {state === "running" ? <Spinner className="size-3" /> : null}
                       {PROGRESS[state]}{run?.reason && (state === "failed" || state === "unknown") ? `: ${run.reason}` : ""}
                     </span>
                   )}
@@ -104,7 +109,8 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [clicked, setClicked] = useState<"approve" | "deny" | null>(null);
+  const [refused, setRefused] = useState<Problem | null>(null);
   const call = onlyCall(proposal);
   const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
@@ -113,18 +119,18 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
     const answer = await decideProposal(organizationSlug, proposal.id, decision);
     setSending(false);
     if (answer.ok) return landProposal(queryClient, organizationSlug, proposal.id, answer.decided);
-    setRefused(answer.message);
+    setRefused(answer);
     return refetchProposals(queryClient, organizationSlug);
   };
-  const begin = () => {
+  const begin = (which: "approve" | "deny") => {
     if (sending) return false;
     setSending(true);
+    setClicked(which);
     setRefused(null);
     return true;
   };
   const approve = async () => {
-    if (!begin()) return;
-    // A Server's removal is signed for the Servers, which take it from Cloud no other way; it carries the proposal as its operation.
+    if (!begin("approve")) return;
     const removes = removedServer(proposal.steps);
     const signed = await askPasskey(async () => removes === null ? signProposal(proposal)
       : { removal: await approvedRemoval(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal))) });
@@ -132,7 +138,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
     setSending(false);
     setRefused(signed.problem);
   };
-  const deny = () => begin() && decide(denial(reason));
+  const deny = () => begin("deny") && decide(denial(reason));
 
   return (
     <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal)} need approval`}>
@@ -169,7 +175,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         {reason !== null && (
           <DenyReason value={reason} onChange={setReason} />
         )}
-        {refused && <p role="alert" className="text-xs text-destructive">{refused}</p>}
+        {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
       <CardFooter className="gap-1.5">
         {proposal.steps.some(isDeploy) ? (
@@ -178,10 +184,12 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
           </Button>
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
+            {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
             {call === null ? "Approve all" : "Approve"}
           </Button>
         )}
         <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>
+          {sending && clicked === "deny" ? <Spinner data-icon="inline-start" /> : null}
           Deny
         </Button>
         {reason === null && <DenyWithReasonButton onClick={() => setReason("")} />}

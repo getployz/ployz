@@ -45,7 +45,12 @@ it("copies the Environment it opened from, which takes its source's region, and 
     copied_from: "dev", staged: ["api"],
     not_set: [{ service: "api", key: "SECRET_KEY" }, { service: "worker", key: "SECRET_KEY" }, { service: "api", key: "STRIPE_KEY" }],
   });
-  fireEvent.change(screen.getByRole("combobox", { name: "Environment to copy" }), { target: { value: "dev" } });
+  fireEvent.click(screen.getByRole("combobox", { name: "Environment to copy" }));
+  const dev = await screen.findByRole("option", { name: "dev" });
+  fireEvent.pointerEnter(dev, { pointerType: "mouse" });
+  fireEvent.pointerMove(dev, { pointerType: "mouse" });
+  fireEvent.mouseMove(dev);
+  fireEvent.click(dev);
   fireEvent.click(add());
   await waitFor(() => expect(commands).toHaveLength(1));
   expect(commands[0]).toMatchObject({ command: "create_environment", project: "shop", name: "staging", from: "dev" });

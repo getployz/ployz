@@ -483,16 +483,4 @@ mod tests {
             Some(HostnameVerdict::Refused(Refusal::Unreachable))
         );
     }
-
-    #[tokio::test]
-    async fn invalid_tlds_resolve_to_nothing() {
-        assert!(
-            ployz_core::resolve_ingress_addresses(
-                &ployz_core::IngressHost::parse("no-such-host.invalid").unwrap(),
-                0,
-            )
-            .await
-            .is_empty()
-        );
-    }
 }

@@ -201,6 +201,7 @@ pub(crate) struct EnrollPlan {
     destination: Option<Destination>,
     no_install: bool,
     show_recovery_code: bool,
+    waits_for_approval: bool,
     reach: Reach,
 }
 
@@ -237,8 +238,13 @@ impl EnrollPlan {
             }),
             no_install: flag("no-install"),
             show_recovery_code: flag("show-recovery-code"),
+            waits_for_approval: text("code").is_some(),
             reach: Reach(root.clone()),
         }
+    }
+
+    pub(crate) fn waits_for_approval(&self) -> bool {
+        self.waits_for_approval
     }
 
     pub(crate) fn shaping(&self) -> &Shaping {

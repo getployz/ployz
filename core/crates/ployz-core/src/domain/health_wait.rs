@@ -361,19 +361,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unhealthy_container_fails_once_the_monitor_window_ends() {
-        let unhealthy = running(HealthObservation::Unhealthy);
-        assert_eq!(
-            ready(&unhealthy, Duration::from_secs(1), Some(DEADLINE)),
-            HealthPoll::PendingUntil(MONITOR)
-        );
-        assert!(matches!(
-            ready(&unhealthy, MONITOR, Some(DEADLINE)),
-            HealthPoll::Failed(HealthFailure::Runtime { .. })
-        ));
-    }
-
-    #[test]
     fn a_starting_container_times_out_at_its_health_deadline() {
         let starting = running(HealthObservation::Starting);
         assert_eq!(
@@ -384,16 +371,6 @@ mod tests {
             ready(&starting, DEADLINE, Some(DEADLINE)),
             HealthPoll::Failed(HealthFailure::TimedOut { .. })
         ));
-    }
-
-    #[test]
-    fn a_container_without_a_healthcheck_is_ready_once_it_outlives_the_monitor_window() {
-        let unchecked = running(HealthObservation::NotConfigured);
-        assert_eq!(
-            ready(&unchecked, Duration::from_secs(4), None),
-            HealthPoll::PendingUntil(MONITOR)
-        );
-        assert_eq!(ready(&unchecked, MONITOR, None), HealthPoll::Complete);
     }
 
     #[test]

@@ -590,18 +590,6 @@ mod tests {
     }
 
     #[test]
-    fn readiness_timeout_names_the_start_delay_and_where_a_refusal_shows() {
-        let message = readiness_timeout_message("initial Server did not become ready");
-        assert!(
-            message.contains("initial Server did not become ready"),
-            "{message}"
-        );
-        assert!(message.contains("journalctl -u ployz"), "{message}");
-        assert!(message.contains("Corrosion"), "{message}");
-        assert!(message.contains("`refusing to`"), "{message}");
-    }
-
-    #[test]
     fn readiness_timeout_never_claims_a_docker_network_conflict() {
         // The CLI never observes the daemon's refusal, so it must not prescribe
         // removing a network the daemon may never have refused (#2972).

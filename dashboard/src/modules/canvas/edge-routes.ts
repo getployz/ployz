@@ -17,7 +17,6 @@ const SHARED_COST = 2;
 const CROWDED_COST = 6;
 const PORT_SPACING = 24;
 const LANE_SPACING = 6;
-const CORNER_RADIUS = 8;
 
 const NORMAL = {
   top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y: 1 }, left: { x: -1, y: 0 },
@@ -194,23 +193,10 @@ function spreadLanes(routes: Point[][]) {
   }
 }
 
-/** The line through `points` as an SVG path, each turn rounded. */
-function roundedPath(points: Point[]): string {
-  const [first] = points;
-  const last = points.at(-1);
-  if (!first || !last) return "";
-  const turns = pairs(pairs(points)).map(([[before, at], [, after]]) => {
-    const radius = Math.min(CORNER_RADIUS, distance(before, at) / 2, distance(at, after) / 2);
-    const toward = (point: Point) => {
-      const length = distance(at, point) || 1;
-      return `${at.x + ((point.x - at.x) / length) * radius},${at.y + ((point.y - at.y) / length) * radius}`;
-    };
-    return `L${toward(before)} Q${at.x},${at.y} ${toward(after)}`;
-  });
-  return [`M${first.x},${first.y}`, ...turns, `L${last.x},${last.y}`].join(" ");
+function squarePath(points: Point[]): string {
+  return points.map(({ x, y }, index) => `${index ? "L" : "M"}${x},${y}`).join(" ");
 }
 
-/** Halfway along the line. */
 function midpoint(points: Point[]): Point {
   const stretches = pairs(points);
   let left = stretches.reduce((sum, [a, b]) => sum + distance(a, b), 0) / 2;
@@ -227,7 +213,7 @@ function midpoint(points: Point[]): Point {
 
 /**
  * Routes each line between its cards: it leaves the side of its source that faces its target and enters the side of
- * its target that faces back, turns only at right angles with rounded corners, and keeps clear of every card and every
+ * its target that faces back, turns only at square right angles, and keeps clear of every card and every
  * `keepOut` rectangle (floating bars over the canvas). Lines sharing a side spread along it, and lines sharing a
  * stretch take lanes of their own. A line whose card isn't in `boxes`, or that links a card to itself, gets no route.
  */
@@ -362,6 +348,6 @@ export function routeEdges({ boxes, edges, keepOut = [] }: {
   spreadLanes(routed);
   return new Map(lines.map(({ id }, index) => {
     const points = routed[index] ?? [];
-    return [id, { path: roundedPath(points), labelAt: midpoint(points), points }];
+    return [id, { path: squarePath(points), labelAt: midpoint(points), points }];
   }));
 }

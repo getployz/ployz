@@ -46,9 +46,8 @@ const STORAGE = {
 const SEALING = {
   held: null,
   needs_access: <Badge variant="warning">Needs access</Badge>,
-  awaits_recovery: <Badge variant="warning">Needs recovery</Badge>,
+  awaits_recovery: null,
 };
-
 
 /** The list's column template, shared by its rows and its skeleton so both line up. */
 export const SERVER_ROW_GRID = cn(

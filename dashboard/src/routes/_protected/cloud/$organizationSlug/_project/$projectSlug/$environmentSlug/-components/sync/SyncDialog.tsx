@@ -7,7 +7,7 @@ import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Input } from "#/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { plural } from "#/lib/plural";
 import { cn } from "#/lib/utils";
@@ -94,12 +94,19 @@ export function SyncDialog({ organizationSlug, into, from: first, places, onClos
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             Sync from {places.length > 1 ? (
-              <NativeSelect size="sm" aria-label="Environment to sync from" value={from} disabled={pending} onChange={(event) => {
-                const picked = event.target.value;
+              <Select value={from} disabled={pending} onValueChange={(picked) => {
+                if (!picked || picked === from) return;
                 startTransition(() => { setFrom(picked); setUnticked(new Set()); setValues({}); setClashed(new Set()); });
               }}>
-                {places.map((place) => <NativeSelectOption key={place} value={place}>{place}</NativeSelectOption>)}
-              </NativeSelect>
+                <SelectTrigger size="sm" aria-label="Environment to sync from">
+                  <SelectValue>{from}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectGroup>
+                    {places.map((place) => <SelectItem key={place} value={place} label={place}>{place}</SelectItem>)}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
             ) : from}
           </DialogTitle>
           <DialogDescription>

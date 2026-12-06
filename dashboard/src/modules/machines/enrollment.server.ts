@@ -127,6 +127,7 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
     readonly userId: string;
     /** The first Server it enrolls founds the Cluster with ports 80 and 443 closed. */
     readonly ingressClosed?: boolean;
+    readonly installCodeId?: string;
   }) {
     const { drizzle } = yield* Database;
     const token = yield* Effect.sync(() => randomSecret(TOKEN_PREFIX));
@@ -136,6 +137,7 @@ export const insertEnrollmentToken = Effect.fn("MachineEnrollment.insertToken")(
       tokenHash: hashEnrollmentToken(token),
       expiresAt: sql`now() + make_interval(secs => ${ENROLLMENT_TOKEN_TTL_MS / 1000})`,
       ingressClosed: input.ingressClosed ?? false,
+      installCodeId: input.installCodeId ?? null,
     }).returning({ id: schemaMachineEnrollmentToken.id, expiresAt: schemaMachineEnrollmentToken.expiresAt });
     if (!issued) return yield* Effect.die("Enrollment token insert returned no row");
     return { id: issued.id, token, expiresAt: issued.expiresAt };

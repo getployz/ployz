@@ -30,10 +30,6 @@ describe("protected", () => {
     ]);
   });
 
-  it("keeps the tray silent", () => {
-    expect(traySpeech(copies)).toBeNull();
-  });
-
   it("shows a mirror Deploy has yet to add without an age", () => {
     const added = mirror(today("14:00"), { staged: "new", refreshedAt: null });
     expect(cardLine(added, now)).toEqual({ spin: false, words: "Mirror", age: null, stale: false });
@@ -47,10 +43,6 @@ describe("protected", () => {
     expect(cardLine(mirror(today("14:00"), { staged: "removing" }), now).words).toBe("");
   });
 
-  it("speaks a staged move on the tray", () => {
-    expect(traySpeech(pgData([mirror(today("14:00"), { staged: "primary" })], { moveTo: server("web-2") })))
-      .toEqual({ tone: "staged", words: "Moving to web-2" });
-  });
 });
 
 describe("stale mirror", () => {
@@ -86,10 +78,6 @@ describe("failed migration", () => {
   it("shows a fresh mirror as a minute old", () => {
     expect(cardLine(mirror(today("14:00")), now).age).toBe("1 minute ago");
     expect(cardLine(mirror(now), now).age).toBe("just now");
-  });
-
-  it("says Snapshotting on the tray while the deploy snapshots the volume", () => {
-    expect(traySpeech(pgData([mirror(today("14:00"))], { busy: "Snapshotting" }))).toEqual({ tone: "busy", words: "Snapshotting" });
   });
 
   it("speaks the restore staged after the failure, ahead of anything else staged", () => {

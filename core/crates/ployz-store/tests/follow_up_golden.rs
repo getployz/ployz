@@ -9,8 +9,8 @@
 use ployz_core::ServiceName;
 use ployz_store::{
     Actor, Change, ConfigStore, CreateProject, CreateService, Edit, EnvironmentId, EnvironmentName,
-    EnvironmentQuery, EnvironmentRef, NumberedDeploymentQuery, OrganizationId, ProjectId,
-    ProjectName, Remove, ServiceLineageId, SetGeneratedDomain, SettingPath, Trusted,
+    EnvironmentRef, NumberedDeploymentQuery, OrganizationId, ProjectId, ProjectName, Remove,
+    ServiceLineageId, SetGeneratedDomain, SettingPath, Trusted,
 };
 use serde_json::{Value, json};
 
@@ -69,22 +69,6 @@ fn set(path: &str, value: Value) -> Edit {
             value,
         }],
     }
-}
-
-#[test]
-fn an_organization_without_a_project_says_to_make_one() {
-    let (store, who) = (backend::open(), who());
-    let refused = store
-        .read(
-            &who,
-            &EnvironmentQuery {
-                environment: EnvironmentRef::default(),
-                path: None,
-                all: false,
-            },
-        )
-        .unwrap_err();
-    assert_eq!(refused.details["next"], "ployz project new NAME");
 }
 
 #[test]

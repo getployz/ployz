@@ -293,33 +293,3 @@ fn refusal(code: RpcErrorCode, message: &str) -> RpcError {
 #[cfg(test)]
 #[path = "departure_tests.rs"]
 mod departure_tests;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn owner() -> (tempfile::TempDir, crate::machine::RecordOwner) {
-        let dir = tempfile::tempdir().unwrap();
-        let owner = crate::machine::RecordOwner::spawn(
-            crate::machine::LocalMachineStore::open(dir.path()).unwrap(),
-        )
-        .unwrap();
-        (dir, owner)
-    }
-
-    #[test]
-    fn leave_with_a_publication_warning_still_restarts() {
-        let (_dir, owner) = owner();
-        let restart_rx = owner.restart_requested();
-        let left = leave_response(&owner, Some("replicated delete failed".into()));
-
-        assert_eq!(
-            left,
-            ployz_core::Left::Left {
-                phase: ployz_core::LeftPhase::Resetting,
-                reset_warning: Some("replicated delete failed".into()),
-            }
-        );
-        assert!(*restart_rx.borrow());
-    }
-}

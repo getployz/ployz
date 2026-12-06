@@ -2,6 +2,7 @@ import type { NamedRegion, OwnedNamespace } from "@ployz/sdk";
 import { useEffect, useState } from "react";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
+import { Spinner } from "#/components/ui/spinner";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { leavingServer, placedServices, unreadEnvironments } from "#/modules/machines/server-move";
 import { useServerPolicy } from "#/modules/machines/server-policy.hooks";
@@ -13,6 +14,7 @@ import { needsAttention, serverStatus } from "#/modules/machines/server-status";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { MoveServerDialog } from "./move-server-dialog";
+import { PolicyStalled } from "./policy-stalled";
 import { ServerPoolRow } from "./server-pool-row";
 
 const NEW_REGION = "new region";
@@ -109,7 +111,7 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
     <SettingsSection id="server-region" title="Placement">
       <SettingsRow
         label="Region"
-        hint={held ?? (refused ? "What runs here was being read. Pick the region again." : policy.regionQueued ? "Queued" : undefined)}
+        hint={held ?? (refused ? "What runs here was being read. Pick the region again." : undefined)}
         commit={naming ? "confirm" : "change"}
         control={naming ? (
           <ConfirmableInput
@@ -129,9 +131,10 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
             onBlur={() => { if (draft === "") stopNaming(); }}
           />
         ) : (
-          <Select disabled={!gate.allowed || held !== null} value={regionOf(label, choices)?.key ?? label} onValueChange={choose}>
+          <Select disabled={!gate.allowed || held !== null || policy.applying} value={regionOf(label, choices)?.key ?? label} onValueChange={choose}>
             <SelectTrigger aria-label="Region" title={gate.reason}>
               <SelectValue>{regionName(label, regions)}</SelectValue>
+              {policy.applying ? <Spinner className="ml-auto" /> : null}
             </SelectTrigger>
             <SelectContent>
               <SelectGroup>
@@ -144,7 +147,9 @@ export function ServerRegionSection({ machine, machines, services, regions, orga
             </SelectContent>
           </Select>
         )}
-      />
+      >
+        {policy.stalled ? <PolicyStalled machine={machine} onRetry={policy.retry} /> : null}
+      </SettingsRow>
       <ServerPoolRow machine={machine} machines={machines} organizationSlug={organizationSlug} gate={gate} />
       <MoveServerDialog
         serverName={machine.name}

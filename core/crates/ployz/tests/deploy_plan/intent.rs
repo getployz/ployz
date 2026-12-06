@@ -52,20 +52,6 @@ fn apply_web_plans_web_and_db_not_worker() {
 }
 
 #[test]
-fn one_spec_intent_plans_that_name() {
-    let plan = preview_deploy(
-        &DeployIntent::apply_one(
-            Namespace::parse("app").unwrap(),
-            spec("caddy"),
-            PlanOptions::default(),
-        ),
-        &snapshot(),
-    )
-    .unwrap();
-    assert_eq!(run_names(&plan), ["caddy"]);
-}
-
-#[test]
 fn cyclic_apply_dependencies_are_a_plan_error() {
     let db = spec("db");
     let web = spec("web");
@@ -97,29 +83,6 @@ fn cyclic_apply_dependencies_are_a_plan_error() {
     assert!(matches!(
         preview_deploy(&intent, &snapshot()),
         Err(PlanError::DependencyCycle { service }) if service == "db"
-    ));
-}
-
-#[test]
-fn skip_health_on_options_is_set_on_planned_operations() {
-    let plan = preview_deploy(
-        &DeployIntent::apply_one(
-            Namespace::parse("app").unwrap(),
-            spec("api"),
-            PlanOptions {
-                skip_health_monitor: true,
-                ..Default::default()
-            },
-        ),
-        &snapshot(),
-    )
-    .unwrap();
-    assert!(matches!(
-        operations(&plan).as_slice(),
-        [DeployOperation::RunContainer {
-            skip_health_monitor: true,
-            ..
-        }]
     ));
 }
 

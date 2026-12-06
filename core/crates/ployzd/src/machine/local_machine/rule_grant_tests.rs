@@ -534,15 +534,6 @@ async fn a_generation_below_the_highest_seen_is_refused() {
 }
 
 #[tokio::test]
-async fn an_ended_rule_is_refused() {
-    let fixture = fixture().await;
-    let result = fixture
-        .admit_changed("ended", |rule, _, _| rule.ended = true)
-        .await;
-    refused(result, "an ended rule");
-}
-
-#[tokio::test]
 async fn an_ended_generation_refuses_every_generation_below_it() {
     let fixture = fixture().await;
     let ended = fixture

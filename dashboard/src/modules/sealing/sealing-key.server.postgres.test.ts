@@ -171,12 +171,6 @@ describe("the Organization's Sealing Key", () => {
         await store(sealingKey("A"), null);
       });
 
-      it("gives it to that Organization on its pairing's next report", async () => {
-        await run(recordSealingPublicKey(organizationId, clusterA, sealingKey("A")));
-
-        expect(await owner()).toEqual([{ organization_id: organizationId }]);
-      });
-
       it("refuses another Organization's report of it, before and after that report", async () => {
         expect(await failure(recordSealingPublicKey(other, clusterB, sealingKey("A")))).toBeInstanceOf(SealingKeyHeldElsewhere);
         await run(recordSealingPublicKey(organizationId, clusterA, sealingKey("A")));

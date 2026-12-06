@@ -22,7 +22,7 @@ import {
   unknownHostnames,
   unservedMoves,
 } from "#/modules/ingress/doors";
-import { redeployMoved, type RedeployPorts, runSwitch, switchSteps, type SwitchPorts } from "#/modules/ingress/doors.run";
+import { redeployMoved, type RedeployPorts, runSwitch, type SwitchPorts } from "#/modules/ingress/doors.run";
 import { asTestDouble } from "#/lib/test-double";
 
 const answer = (...perServer: ReadonlyArray<readonly string[]>) => ({
@@ -63,13 +63,6 @@ describe("the two-step door switch", () => {
     const end = await Effect.runPromise(runSwitch("tunnel", ports((doors) => answer(doors, doors), log), true));
     expect(end).toEqual({ ok: true });
     expect(log).toEqual(["at opening", "open tunnel", "at moving", "moving", "flip", "redeploy web-prod.example.com", "at closing", "open tunnel"]);
-  });
-
-  it("goes back the same way, ending on public ports", async () => {
-    const log: string[] = [];
-    await Effect.runPromise(runSwitch("public", ports((doors) => answer(doors), log)));
-    expect(log.filter((line) => line.startsWith("open"))).toEqual(["open public+tunnel", "open public"]);
-    expect(switchSteps("public")).toEqual([["public", "tunnel"], ["public"]]);
   });
 
   it("ends before opening any Door when the switch is already known to fail", async () => {
@@ -306,7 +299,6 @@ describe("redeploying what moves", () => {
 
 describe("when the Cluster can switch", () => {
   const setup = (state: "set_up" | "active" | "left"): CloudflareSetup => ({ zone: "example.com", tunnelName: "ployz-acme", tunnelId: "t1", state });
-  const settingUp: CloudflareSetup = { zone: "example.com", tunnelName: "ployz-acme", tunnelId: null, state: "setting_up" };
 
   it("goes to Cloudflare only once it is set up and not yet in use", () => {
     expect(switchProblem(null, "tunnel")).toBe("Set up Cloudflare first, then switch to it.");
@@ -320,13 +312,8 @@ describe("when the Cluster can switch", () => {
     expect(switchProblem(setup("left"), "public")).toBe("Your servers already use public ports.");
   });
 
-  it("refuses both ways while a setup holds the Cluster", () => {
-    expect(switchProblem(settingUp, "tunnel")).toBe("Cloudflare is being set up. Wait for it to finish, then switch.");
-    expect(switchProblem(settingUp, "public")).toBe("Cloudflare is being set up. Wait for it to finish, then switch.");
-  });
-
   const ended = (want: "tunnel" | "public", state: "failed" | "finished"): LatestDoorsChange => state === "failed"
-    ? { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z", failure: "s1 didn't switch." }
+    ? { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z", failure: "s1 didn't switch.", stage: "closing" }
     : { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z" };
 
   it("lets a switch whose source moved but whose last step failed be asked again, and only that one", () => {

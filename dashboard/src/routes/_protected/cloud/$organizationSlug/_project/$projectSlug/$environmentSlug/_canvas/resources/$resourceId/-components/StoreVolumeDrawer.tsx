@@ -1,24 +1,23 @@
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreVolumeMounts } from "./StoreMounts";
-import { useState } from "react";
 import { Schema } from "effect";
 import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
 import type { DiffView, EnvironmentRef, EnvironmentView, MachineId, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import { Empty, EmptyDescription } from "#/components/ui/empty";
-import { FieldError } from "#/components/ui/field";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { diffQuery, environmentSettingsQuery, requireView, servicesQuery, useStoreViews, volumesQuery } from "#/modules/config-store/store-view.queries";
-import { useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { DEFAULT_VOLUME_GB, effectiveVolumes, gigabytes, volumeStorage, volumeStorageText } from "#/modules/config-store/store-volumes";
 import { CanvasInspectorHeader } from "#/routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/CanvasInspectorHeader";
 import { mountSplit } from "#/modules/config-store/deploy-waits";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
-import { StoreRefused } from "#/lib/refusal";
 import { InfoHint } from "#/components/info-hint";
 import { Switch } from "#/components/ui/switch";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
+import { CommitRefusal, CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { serviceSettingRows } from "#/modules/config-store/store-services";
 import { SHARED_VOLUME_WHY } from "#/modules/volume-placement/volume-placement";
 import { SettingsEmpty } from "#/components/settings/settings-list";
@@ -162,10 +161,15 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
 function StoreVolumeStorage({ state, removing, copies }: { state: StoreVolume; removing: boolean; copies: Pick<VolumeCopiesData, "holders" | "running"> }) {
   const writer = useStoreWriter(state.organizationSlug);
   const { storage, storage_locked, recorded_storage, deployed } = state.volume;
-  const [managed, holdManaged] = useCommitHold(storage.kind === "provisioned");
+  const [managed, holdManaged, storageCommit] = useCommitHold(storage.kind === "provisioned");
   const sizeGB = managed && storage.kind === "provisioned" ? gigabytes(storage.maximumBytes) : DEFAULT_VOLUME_GB;
   const save = (next: NonNullable<ReturnType<typeof volumeStorage>>) =>
     writer.commit({ command: "set_volume_storage", environment: state.environment, volume: state.volume.name, storage: next });
+  const setManaged = (next: boolean) => {
+    const write = save(next ? { kind: "provisioned", maximumBytes: Number(DEFAULT_VOLUME_GB) * 1e9 } : { kind: "docker" });
+    showRefusalInline(write);
+    holdManaged(next, write);
+  };
 
   const growable = storage_locked && deployed && !removing && storage.kind === "provisioned" && recorded_storage !== undefined;
   if (growable) {
@@ -197,8 +201,10 @@ function StoreVolumeStorage({ state, removing, copies }: { state: StoreVolume; r
         )} />
       ) : null}
       <SettingsRow label="Plain Docker volume" hint={managed ? "Not recommended." : "No size limit. Not recommended."} commit="change"
-        control={<Switch aria-label="Use a plain Docker volume (not recommended)" checked={!managed}
-          onCheckedChange={(docker) => holdManaged(!docker, save(docker ? { kind: "docker" } : { kind: "provisioned", maximumBytes: Number(DEFAULT_VOLUME_GB) * 1e9 }))} />} />
+        control={<Switch aria-label="Use a plain Docker volume (not recommended)" checked={!managed} pending={storageCommit.phase === "saving"}
+          onCheckedChange={(docker) => setManaged(!docker)} />}>
+        <CommitRefusal commit={storageCommit} onRetry={setManaged} />
+      </SettingsRow>
       <StoreSharedWrites state={state} />
     </>
   );
@@ -241,7 +247,7 @@ function StoreVolumeDanger({ state, params, version, environmentId, volumes }: {
               <Button variant="outline" onClick={() => actions.discard(volumeNodePath(volume.name))}>Keep volume</Button>
               {volume.deployed ? (
                 <Button variant="destructive" disabled={actions.admitting} onClick={() => actions.deploy(null)}>
-                  <Trash2Icon data-icon="inline-start" />
+                  {actions.preparingDeploy ? <Spinner data-icon="inline-start" /> : <Trash2Icon data-icon="inline-start" />}
                   Delete data
                 </Button>
               ) : null}
@@ -258,31 +264,15 @@ function StoreVolumeDanger({ state, params, version, environmentId, volumes }: {
   );
 }
 
-/**
- * Whether more than one container may write this volume. Off by default, and the Store then refuses a second writer.
- * Applies at once, not staged; each Server takes it with the next deploy. Turning it off with several writers is
- * refused; the reason shows here.
- */
 function StoreSharedWrites({ state }: { state: StoreVolume }) {
   const writer = useStoreWriter(state.organizationSlug);
-  const [refusal, setRefusal] = useState<string | null>(null);
-  const [shared, holdShared] = useCommitHold(state.volume.shared_writes);
   return (
-    <SettingsRow label="Allow shared writes" commit="change"
+    <CommitSwitchRow id="volume-shared-writes" label="Allow shared writes" ariaLabel="Allow shared writes"
       hint={<>
         Lets more than one container write here. Servers pick it up at the next deploy.{" "}
         <span className="inline-flex align-middle"><InfoHint>{SHARED_VOLUME_WHY}</InfoHint></span>
       </>}
-      control={(
-        <Switch id="volume-shared-writes" aria-label="Allow shared writes" checked={shared}
-          onCheckedChange={(sharedWrites) => {
-            setRefusal(null);
-            const write = writer.commit({ command: "set_volume_shared_writes", environment: state.environment, volume: state.volume.name, shared_writes: sharedWrites });
-            holdShared(sharedWrites, write);
-            write.catch((error: Error) => { if (error instanceof StoreRefused) setRefusal(error.message); });
-          }} />
-      )}>
-      {refusal ? <FieldError>{refusal}</FieldError> : null}
-    </SettingsRow>
+      checked={state.volume.shared_writes}
+      onCommit={(sharedWrites) => writer.commit({ command: "set_volume_shared_writes", environment: state.environment, volume: state.volume.name, shared_writes: sharedWrites })} />
   );
 }

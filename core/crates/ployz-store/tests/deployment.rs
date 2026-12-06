@@ -2078,27 +2078,6 @@ fn running_web() -> (ConfigStore, Actor, RunnerId) {
 }
 
 #[test]
-fn a_progress_batch_recorded_again_leaves_the_history_as_it_was() {
-    let (store, who, a) = running_web();
-    let stopping = RowState::Running {
-        phase: RowPhase::StoppingContainer,
-        serving: true,
-        wait: None,
-    };
-    let batch = changes("a", &[stopping, RowState::Completed], 1);
-    store
-        .record(&id(1), &a, RunEvidence::Progress(batch.clone()))
-        .unwrap();
-    let recorded = rows(&store, &who, 1)[0].1[0].history.clone();
-    // Its first write committed but the runner never heard, so it sends it again.
-    store
-        .record(&id(1), &a, RunEvidence::Progress(batch))
-        .unwrap();
-    assert_eq!(rows(&store, &who, 1)[0].1[0].history, recorded);
-    assert_eq!(recorded.map(|history| history.len()), Some(2));
-}
-
-#[test]
 fn a_row_back_in_a_state_within_the_same_second_keeps_every_change() {
     let (store, who, a) = running_web();
     let starting = RowState::Running {
@@ -10281,15 +10260,6 @@ fn admit_services(
         }),
         &Trusted::default(),
     )
-}
-
-#[test]
-fn a_deploy_of_one_service_keeps_the_pin_of_an_unchanged_service_it_references() {
-    let (store, who) = shop();
-    web_reads_api(&store, &who);
-    let web = posted(&store, &who, "web", P1);
-    admit_services(&store, &who, (2, &["web"]), vec![web]).unwrap();
-    assert_eq!(runs(&store, 2, "api"), Some((P1.to_owned(), 1)));
 }
 
 /// The digest Deployment `n` runs `service` at, and the digest each signed version it

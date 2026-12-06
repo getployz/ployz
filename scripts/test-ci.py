@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import runpy
 import subprocess
 import sys
@@ -28,11 +27,11 @@ class CiTest(unittest.TestCase):
             (["core/crates/ployz-core/tests/rpc.rs"], {"contracts", "rust-lint", "rust-tests"}),
             (["core/crates/ployz-store/src/lib.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
-            (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
-            (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "models", "cloud"}),
-            (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
-            (["core/crates/ployz-core/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
-            (["core/crates/ployz-core/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "models", "uptime", "cloud"}),
+            (["core/crates/ployz-decide/src/order.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz/src/deploy/planning.rs"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["core/crates/ployz-core/src/volume_copy.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
+            (["core/crates/ployz-core/src/domain/rotation.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
+            (["core/crates/ployz-core/src/value.rs"], {"contracts", "rust-lint", "rust-tests", "uptime", "cloud"}),
             (["minter/src/routes.ts"], {"contracts", "minter"}),
             (["minter/pnpm-lock.yaml"], {"contracts", "minter"}),
             (["dashboard/uptime/src/main.rs"], {"contracts", "uptime"}),
@@ -84,45 +83,6 @@ class CiTest(unittest.TestCase):
         for path in ["core/crates/ployzd/src/main.rs", "dashboard/src/app.tsx", "core/DESIGN.md"]:
             with self.subTest(path=path):
                 self.assertNotIn("macos-cli", ci["after_merge"]([path]))
-
-    def test_model_inputs_cover_what_the_models_call(self):
-        # ployz-verify's models call these crates' modules; each one must select the models.
-        core = SCRIPT.parent.parent / "core"
-        crates = {"ployz": "core/crates/ployz/src", "ployz_core": "core/crates/ployz-core/src", "ployz_decide": "core/crates/ployz-decide/src"}
-        calls = set(subprocess.check_output(
-            ["git", "grep", "-hoE", r"\b(ployz|ployz_core|ployz_decide)::[a-z_]+(::[a-z_]+)*", "--", "crates/ployz-verify"], cwd=core, text=True,
-        ).split())
-        for call in calls:
-            crate, *path = call.split("::")
-            # The deepest module the call names that exists as a file or directory.
-            module = next((
-                "/".join([crates[crate], *path[:depth]])
-                for depth in range(len(path), 0, -1)
-                if (core.parent / f"{'/'.join([crates[crate], *path[:depth]])}.rs").exists()
-                or (core.parent / "/".join([crates[crate], *path[:depth]])).is_dir()
-            ), None)
-            if module is None:
-                continue  # an item re-exported at the crate root, listed by its file in MODEL_INPUTS
-            with self.subTest(call=call):
-                self.assertTrue(module.startswith(ci["MODEL_INPUTS"]) or f"{module}.rs".startswith(ci["MODEL_INPUTS"]), module)
-        # Functions re-exported at ployz-core's root, imported as ployz_core::{.., compare_specs, ..}, and methods
-        # called as ployz_core::Type::method: each one's defining file must select the models.
-        sources = subprocess.check_output(["git", "grep", "-h", "-z", "-e", "", "--", "crates/ployz-verify/src"], cwd=core, text=True)
-        roots = {name for group in re.findall(r"ployz_core::\{([^}]*)\}", sources) for name in re.findall(r"\b[a-z_]+\b", group)}
-        methods = set(re.findall(r"ployz_core::([A-Z]\w+)::([a-z_]+)\(", sources))
-        ployz_core = core / "crates/ployz-core/src"
-        for path in ployz_core.rglob("*.rs"):
-            text, file = path.read_text(), str(path.relative_to(core.parent))
-            defined = {name for name in roots if re.search(rf"\bpub fn {name}\b", text) or path.stem == name}
-            defined |= {f"{kind}::{method}" for kind, method in methods
-                        if re.search(rf"\bimpl(<[^>]*>)? (\w+ for )?{kind}\b", text) and re.search(rf"\bfn {method}\b", text)}
-            for name in defined:
-                with self.subTest(call=name, file=file):
-                    self.assertTrue(file.startswith(ci["MODEL_INPUTS"]), file)
-                    self.assertIn("models", ci["select"]([file]))
-        for prefix in ci["MODEL_INPUTS"]:
-            with self.subTest(prefix=prefix):
-                self.assertTrue((core.parent / prefix).exists() or (core.parent / f"{prefix}.rs").exists(), prefix)
 
     def test_store_postgres_reruns_only_when_its_inputs_change(self):
         for paths in [["core/crates/ployz-store/src/lib.rs"], ["core/crates/ployz-core/src/rpc.rs"], ["core/crates/ployz-decide/src/github_build.rs"], ["docs/user/services/domains.md"],

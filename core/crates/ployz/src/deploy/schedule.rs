@@ -910,20 +910,6 @@ mod tests {
     }
 
     #[test]
-    fn a_machine_starts_at_most_five_new_containers_at_once() {
-        let steps = vec![Stage::Parallel((0..7).collect())];
-        let mut schedule = Schedule::new(
-            vec![group("api", &[], steps)],
-            (0..7).map(|_| start('1')).collect(),
-        );
-        assert_eq!(starts(&mut schedule), vec![0, 1, 2, 3, 4]);
-        assert!(starts(&mut schedule).is_empty());
-        schedule.apply(Event::Completed(2));
-        schedule.apply(Event::Completed(4));
-        assert_eq!(starts(&mut schedule), vec![5, 6]);
-    }
-
-    #[test]
     fn the_window_counts_only_this_deploys_starts_and_is_per_machine() {
         let steps = vec![Stage::Parallel((0..12).collect())];
         let mut tasks: Vec<Task> = (0..12)

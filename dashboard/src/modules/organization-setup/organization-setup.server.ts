@@ -30,12 +30,12 @@ export const readTrafficPlan = Effect.fn("OrganizationSetup.readTrafficPlan")(fu
 
 /**
  * Save how the first Server takes web traffic. Once a Server exists the Cluster's doors are chosen, and a switch is
- * Organization, Network's, so the plan is refused.
+ * Public networking's, so the plan is refused.
  */
 export const chooseTraffic = Effect.fn("OrganizationSetup.chooseTraffic")(function* (actor: Actor, organizationSlug: string, plan: TrafficPlan) {
   const { organization } = yield* requireAccess(actor, organizationSlug, "servers:operate");
   if (yield* hasFirstServer(organization.id)) {
-    return yield* new Conflict({ message: "Your servers already chose. Switch under Organization, Network.", userFacing: true });
+    return yield* new Conflict({ message: "Your servers already chose. Switch under Servers, Public networking.", userFacing: true });
   }
   const values = { traffic: plan.kind, tunnelZone: plan.kind === "tunnel" ? plan.zone : null };
   const { drizzle } = yield* Database;

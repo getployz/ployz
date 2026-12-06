@@ -1,5 +1,5 @@
 import type { AutoDeployRule, RuleDraft, RuleView, Signed } from "@ployz/sdk";
-import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 
 export class RuleRefused extends Error {}
 
@@ -20,8 +20,6 @@ export async function answerRule(draft: RuleDraft): Promise<Signed> {
   try {
     return await signWithPasskey(draft.body, "rule");
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new RuleRefused(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new RuleRefused("Your passkey didn't answer. Try again.");
-    throw new RuleRefused("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }

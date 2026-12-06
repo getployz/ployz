@@ -4,9 +4,11 @@ import type { PasskeyAssertion } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Context, Effect, Option, Schema } from "effect";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
+import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
 export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
@@ -57,9 +59,12 @@ export function answers(key: PasskeyKey, assertion: PasskeyAssertion, challenge:
   }
 }
 
-export const NOT_YOUR_PASSKEY = "Use one of your own passkeys, from Account, Passkeys.";
+export const NOT_YOUR_PASSKEY = "Use one of your own passkeys, from Security.";
 export const UNTRUSTED_PASSKEY = "Your servers don't trust that passkey. Use one they trust.";
 export const UNREACHED_PASSKEY = "Couldn't reach your servers to check your passkey. Try again.";
+
+const UNTRUSTED = (message: string): Problem => ({ message, passkey: "untrusted" });
+const UNREACHED: Problem = { message: UNREACHED_PASSKEY };
 
 /**
  * Why `assertion` isn't `userId`'s answer to `challenge` in the Organization, or null when it is: it must come from a
@@ -78,17 +83,38 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
     .from(passkey)
     .where(and(eq(passkey.userId, userId), eq(passkey.credentialId, assertion.credential_id)))
     .limit(1);
-  if (row === undefined) return NOT_YOUR_PASSKEY;
+  if (row === undefined) return UNTRUSTED(NOT_YOUR_PASSKEY);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   // SAFETY: the passkey_algorithm check admits only these two names.
-  if (!answers({ algorithm: row.algorithm, key: row.publicKey }, assertion, challenge, rp)) return mismatch;
+  if (!answers({ algorithm: row.algorithm, key: row.publicKey }, assertion, challenge, rp)) return { message: mismatch };
   const trust = yield* PasskeyTrust;
   const entry = yield* trust.entry(organizationId);
   if (entry?.passkeys.includes(row.code) === true) return null;
   const servers = yield* trust.trusted(organizationId);
-  if (servers === null) return UNREACHED_PASSKEY;
+  if (servers === null) return UNREACHED;
   if (servers.length === 0) return null;
   const answered = servers.flatMap(({ passkeys }) => passkeys ?? []);
-  if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED_PASSKEY;
-  return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED_PASSKEY;
+  if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED;
+  return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED(UNTRUSTED_PASSKEY);
+});
+
+export function deviceAnswers(answer: DeviceAnswer, input: Uint8Array) {
+  try {
+    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
+    return verify(null, input, key, Buffer.from(answer.signature, "hex"));
+  } catch {
+    return false;
+  }
+}
+
+export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz login and approve it with your passkey.";
+export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";
+
+export const deviceRefusal = Effect.fn("Passkeys.deviceRefusal")(function* (organizationId: string, key: string) {
+  const trust = yield* PasskeyTrust;
+  const entry = yield* trust.entry(organizationId);
+  if (entry?.deviceKeys.includes(key) === true) return null;
+  const servers = yield* trust.trusted(organizationId);
+  if (servers === null || (servers.length > 0 && servers.every(({ keys }) => keys === null))) return UNREACHED_DEVICE;
+  return servers.some(({ keys }) => keys?.devices.includes(key) === true) ? null : UNTRUSTED_DEVICE;
 });

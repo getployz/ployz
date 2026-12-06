@@ -42,7 +42,7 @@ function OrganizationNameRow({ organizationSlug, name }: { organizationSlug: str
   return (
     <SettingsRow
       label="Display name"
-      hint={`The URL stays the same.${gate.reason ? ` ${gate.reason}` : ""}`}
+      hint={`Shown in the account menu, invites and alert emails.${gate.reason ? ` ${gate.reason}` : ""}`}
       commit="confirm"
       control={(
         <ConfirmableInput id="organization-name" aria-label="Display name" value={draft} onValueChange={edit} error={error}

@@ -7,7 +7,7 @@ import { type RoleGate, useRoleGate } from "#/modules/organization/members.queri
 import {
   NEWEST_RELEASE,
   newestAttempt,
-  newMajorLine,
+  newerReleaseLine,
   releaseLine,
   serversUpgradeLine,
   serverUpgradeLines,
@@ -17,7 +17,7 @@ import { UPGRADE_REFUSED, useNow, useRequestUpgrade, useServerUpgradeSettings } 
 import { useChannelRelease, useServerUpgrades } from "#/modules/server-upgrade/server-upgrade.queries";
 import { ServerUpgradesDialog } from "./server-upgrades-dialog";
 
-/** What the Servers page shows about upgrades: the top bar's line, a newer major line, and each row's line by Machine ID. */
+/** What the Servers page shows about upgrades: the top bar's line, a newer release line, and each row's line by Machine ID. */
 export function useServersUpgrade(organizationSlug: string, list: readonly ServerListItem[]) {
   const upgrades = useServerUpgrades(organizationSlug);
   const { automatic, channel } = useServerUpgradeSettings(organizationSlug);
@@ -35,7 +35,7 @@ export function useServersUpgrade(organizationSlug: string, list: readonly Serve
   return {
     line: serversUpgradeLine({ servers, release: known, latest, pendingFrom, now, automatic }),
     rows: serverUpgradeLines({ servers, release: known, latest: upgrades.servers, pendingFrom, now, automatic }),
-    major: newMajorLine(serversLine, newest.isSuccess ? newest.data : null),
+    newer: newerReleaseLine(serversLine, newest.isSuccess ? newest.data : null),
     upgrade,
   };
 }
@@ -56,10 +56,10 @@ export function ServersUpgradeBar({ organizationSlug, upgrade }: { organizationS
 
 const mono = (version: string) => <span className="font-mono">{version}</span>;
 
-/** A newer major line's release notes, a rollout's progress or Upgrade, and the upgrade settings. */
-export function ServersUpgradeActions({ line, major, gate, upgrade, onSettings }: {
+/** A newer release line's release notes, a rollout's progress or Upgrade, and the upgrade settings. */
+export function ServersUpgradeActions({ line, newer, gate, upgrade, onSettings }: {
   line: ServersUpgradeLine;
-  major: ReturnType<typeof newMajorLine>;
+  newer: ReturnType<typeof newerReleaseLine>;
   /** Whether your role may upgrade. */
   gate: RoleGate;
   upgrade: () => void;
@@ -67,14 +67,14 @@ export function ServersUpgradeActions({ line, major, gate, upgrade, onSettings }
 }) {
   return (
     <>
-      {major === null ? null : (
+      {newer === null ? null : (
         <a
-          href={`https://github.com/getployz/ployz/releases/tag/v${major.release}`}
+          href={`https://github.com/getployz/ployz/releases/tag/v${newer.release}`}
           target="_blank"
           rel="noreferrer"
           className={buttonVariants({ variant: "link" })}
         >
-          Ployz {major.name} is out
+          Ployz {newer.name} is out
         </a>
       )}
       {line?.kind === "upgrading" ? (

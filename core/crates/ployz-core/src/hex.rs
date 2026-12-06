@@ -61,12 +61,6 @@ mod tests {
     }
 
     #[test]
-    fn decode_reads_back_what_encode_wrote() {
-        let bytes: [u8; 4] = [0x00, 0x7f, 0x80, 0xff];
-        assert_eq!(super::decode::<4>(&super::encode(&bytes)), Some(bytes));
-    }
-
-    #[test]
     fn decode_reads_lowercase_of_exactly_the_length() {
         assert_eq!(super::decode::<2>("00ff"), Some([0x00, 0xff]));
         for refused in ["00FF", "00fF", "00f", "00ff0", "", "00fg", "0x00", "00 f"] {

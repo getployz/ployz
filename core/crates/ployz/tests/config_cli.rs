@@ -18,7 +18,7 @@ use ployz_core::{Keypair, RpcError, RpcErrorCode, SealedIdentity, SealedLogin};
 use ployz_store::{
     Actor, AuthorizedRepository, ClusterDomain, ClusterDomainStatus, Command as StoreCommand,
     ConfigStore, DomainEvidence, Hostname, OrganizationId, Permission, Principal, Removal,
-    RunnerId, SealingKey, Trusted, Written,
+    RunnerId, SealingKey, SealingRecipient, Trusted, Written,
 };
 use serde_json::{Value, json};
 
@@ -426,6 +426,17 @@ fn serve(
                 }),
             )
         }
+        (Some(_), "/api/cli/github/builds") => (
+            200,
+            json!({
+                "path": ".github/workflows/ployz-build.yml",
+                "templates": { "build": "name: Ployz build\n", "rule": "name: Ployz build\non:\n  push:\n" },
+                "repositories": [{
+                    "repository": "acme/web", "default_branch": "main", "workflow": "setup_needed",
+                    "template": "rule", "rule_branch": "main",
+                }],
+            }),
+        ),
         (Some(_), "/api/cli/github/branches?repository=acme%2Fweb") => (
             200,
             json!({ "repository": "acme/web", "access": "connected", "default_branch": "main", "branches": ["dev", "main"] }),
@@ -1173,6 +1184,61 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
         assert_eq!(setting(store, "web.stopSignal"), Value::Null);
         assert_eq!(setting(store, "web.stopGracePeriod"), json!(30));
     }
+}
+
+fn cloud_with_a_server() -> Target {
+    let observe: Observe = |_| Trusted {
+        sealing: Some(SealingRecipient {
+            public_key: KEYPAIR.public(),
+        }),
+        ..evidence()
+    };
+    Target::Cloud {
+        url: cloud(dispatch, std::sync::Arc::default(), observe, None),
+        who: "alice",
+    }
+}
+
+#[test]
+fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
+    let local = &Target::Local(tempfile::tempdir().unwrap());
+    ok(local, &["project", "new", "shop"]);
+    let refused = error(local, &["service", "add", "db", "--template", "postgres"]);
+    assert_eq!(
+        refused["message"], "Add a server to set sealed values.",
+        "{refused}"
+    );
+
+    let cloud = &cloud_with_a_server();
+    ok(cloud, &["project", "new", "shop"]);
+    ok(cloud, &["volume", "add", "db-data"]);
+    let added = ok(cloud, &["service", "add", "db", "--template", "postgres"]);
+    assert_eq!(added.pointer("/service/name"), Some(&json!("db")));
+    assert_eq!(
+        setting(cloud, "db.env.POSTGRES_PASSWORD"),
+        json!({ "secret": true })
+    );
+    assert_eq!(
+        setting(cloud, "db.env.DATABASE_URL"),
+        json!(
+            "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        )
+    );
+    assert_eq!(
+        setting(cloud, "db.template"),
+        json!({ "id": "postgres", "version": 1 })
+    );
+    assert_eq!(
+        setting(cloud, "db.mounts.db-data-2"),
+        json!("/var/lib/postgresql/data")
+    );
+    let writes = requests_to(cloud, "/api/config/write");
+    let batch = writes.last().unwrap();
+    assert_eq!(batch["command"], "batch", "{batch}");
+    assert_eq!(
+        batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"],
+        json!({ "value": { "secret": { "generate": true } }, "exported": true })
+    );
 }
 
 fn shop_with_web(store: &Target) {
@@ -1974,30 +2040,6 @@ fn server_access(
         }
     });
     (cloud, asked)
-}
-
-#[test]
-fn status_asks_cloud_for_server_access_once() {
-    let access = json!({ "connections": [{ "tcp": engine() }], "unreachable": [] });
-    // A returning credential, then a first use that waits on Cloud's holder setup.
-    for delay in [0, 7].map(std::time::Duration::from_secs) {
-        let (store, home) = no_server_answering();
-        std::fs::remove_file(home.path().join("config.yaml")).unwrap();
-        let (cloud, asked) = server_access(access.clone(), delay);
-        let output = store
-            .command(home.path())
-            .env("PLOYZ_KEY", ci_key::key("alice"))
-            .env("PLOYZ_CLOUD_URL", &cloud)
-            .args(["--json", "status"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{delay:?}: {output:?}");
-        assert_eq!(
-            asked.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "{delay:?}: {output:?}"
-        );
-    }
 }
 
 #[test]
@@ -5489,7 +5531,13 @@ fn github_lists_branches_reads_files_and_disconnects_in_cloud() {
     let [_, cloud] = targets();
     let listed = ok(&cloud, &["github", "ls"]);
     assert_eq!(listed["repositories"][0]["repository"], "acme/web");
-    assert!(listed.get("next").is_none(), "{listed}");
+    assert_eq!(listed["workflows"][0]["workflow"], "setup_needed");
+    assert_eq!(listed["next"], "ployz github workflow acme/web");
+    let workflow = ok(&cloud, &["github", "workflow", "acme/web"]);
+    assert_eq!(workflow["template"], "rule");
+    assert_eq!(workflow["content"], "name: Ployz build\non:\n  push:\n");
+    let unbuilt = ok(&cloud, &["github", "workflow", "acme/api"]);
+    assert_eq!(unbuilt["template"], "build");
     let branches = ok(&cloud, &["github", "ls", "acme/web"]);
     assert_eq!(branches["branches"], json!(["dev", "main"]));
     let missing = error(&cloud, &["github", "ls", "acme/nope"]);
@@ -7006,21 +7054,6 @@ fn a_save_that_removes_a_service_saves_in_one_request() {
     assert_eq!(seen.writes(before).len(), 1, "{saved}");
     assert_eq!(seen.carried(), Vec::<String>::new());
     assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
-}
-
-/// Catches a person's `set --patch` waiting on a yes Cloud no longer asks for.
-#[test]
-fn a_persons_patch_saves_at_once() {
-    let (target, seen) = serving(Seen::default());
-    let before = seen.writes(0).len();
-    ok(&target, &["set", "web", "--patch", r#"{"replicas":3}"#]);
-    let sent = seen.writes(before);
-    assert_eq!(
-        sent.iter().filter(|sent| sent["command"] == "edit").count(),
-        1,
-        "{sent:?}"
-    );
-    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 /// Catches a save without a terminal refusing with "Saying yes needs a terminal" for a

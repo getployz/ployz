@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as storeFunctions from "#/modules/config-store/store.functions";
@@ -37,12 +37,17 @@ function dialog(allowed = true) {
 it("opens on the default region, says nothing restarts and shows its key for the CLI", async () => {
   dialog();
   fireEvent.click(screen.getByRole("button", { name: "Rename region" }));
-  expect((await screen.findByRole("combobox", { name: "Region" }) as HTMLSelectElement).value).toBe("default");
+  expect(within(await screen.findByRole("combobox", { name: "Region" })).getByText("Default")).toBeTruthy();
   expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Default");
   expect(screen.getByText("Nothing restarts.")).toBeTruthy();
   expect(screen.getByText("--region default")).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("combobox", { name: "Region" }), { target: { value: "syd" } });
+  fireEvent.click(screen.getByRole("combobox", { name: "Region" }));
+  const sydney = await screen.findByRole("option", { name: "Sydney" });
+  fireEvent.pointerEnter(sydney, { pointerType: "mouse" });
+  fireEvent.pointerMove(sydney, { pointerType: "mouse" });
+  fireEvent.mouseMove(sydney);
+  fireEvent.click(sydney);
   expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("Sydney");
   expect(screen.getByText("--region syd")).toBeTruthy();
 });

@@ -143,7 +143,7 @@ it.live("an anonymous Organization's agent asking for GitHub gets the claim URL,
   Effect.gen(function* () {
     const { provided, caller } = yield* shop(true);
     const claimUrl = yield* provided(claimUrlFor(ORGANIZATION));
-    expect(yield* provided(callCloud({ ...caller, via: "agent" }, { ask: { query: "github_connection" } }))).toMatchObject({
+    expect(yield* provided(callCloud({ ...caller, via: "agent" }, { ask: { query: "github_connection", workflows: false } }))).toMatchObject({
       ok: false,
       refusal: { code: "claim_required", details: { claim_url: claimUrl, action: "github_connect" } },
     });

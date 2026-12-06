@@ -81,7 +81,7 @@ approval page itself. Otherwise the agent gets a link to the deploy and passes i
 1. Open the link.
 2. Read what the deploy does, and approve it with your passkey, or deny it.
 3. The agent picks up where the deploy stands and carries on. An agent app that doesn't open the
-   page for you follows the deploy with its `proposal_status` tool. Once you approve, that answers
+   page for you follows the deploy with its `approvals` tool. Once you approve, that answers
    with the deployment's number and how it went. Once you deny, it answers with your reason.
    Calling the deploy again with the same `request_key` answers the same way.
 
@@ -111,14 +111,14 @@ the browser never reaches it.
 
 ## Disconnect
 
-To disconnect one agent, click **Disconnect** on its row under **Account → Connected agents**, or
+To disconnect one agent, click **Disconnect** on its row under **Security → Connected agents**, or
 run `ployz account agent rm ID` with its ID from `ployz account agent ls`. Each
 agent you connected that can still use Ployz is listed there with its name, the organization and when
 you allowed it. It stops at once. The next time it needs Ployz, it asks you to connect again.
 
 Any active sign-out or session revoke disconnects your agents that no remaining signed-in browser
 connected. That includes logging out of Ployz Cloud, clicking **Sign out** on a browser under
-**Account**, and signing a computer's CLI out with `ployz logout` or under **Account**. So signing out of the browser you connected an agent from disconnects
+**Security**, and signing a computer's CLI out with `ployz logout` or under **Security**. So signing out of the browser you connected an agent from disconnects
 that agent, even if you connected the same app from another browser too. Leaving the organization
 disconnects your agents in it. The next time the agent needs Ployz, it asks you to connect again.
 

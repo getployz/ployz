@@ -25,10 +25,9 @@ export function RoutedEdge({ id, path, labelAt, label, style, markerEnd }: {
   );
 }
 
-/** The route an edge was given; until its cards are measured, a smooth step between its handles. */
 export function edgeRoute({ data, sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition }: EdgeProps<Edge<RoutedData>>) {
   if (data?.route) return data.route;
-  const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  const [path, x, y] = getSmoothStepPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition, borderRadius: 0 });
   return { path, labelAt: { x, y } };
 }
 

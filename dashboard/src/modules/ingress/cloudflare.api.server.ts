@@ -31,7 +31,13 @@ const Envelope = Schema.Struct({
 });
 
 type Payload = Schema.Json | undefined;
-type Answer = { readonly status: number; readonly success: boolean; readonly result: Payload; readonly detail: string };
+type Answer = {
+  readonly status: number;
+  readonly success: boolean;
+  readonly result: Payload;
+  readonly detail: string;
+  readonly codes: readonly number[];
+};
 
 const call = (
   http: CloudflareHttp,
@@ -59,14 +65,18 @@ const call = (
         success: response.ok && envelope.success,
         result: envelope.result,
         detail: (envelope.errors ?? []).map((error) => error.message).join("; "),
+        codes: (envelope.errors ?? []).map((error) => error.code),
       };
     },
     catch: () => new CloudflareError({ kind: "unreachable", operation }),
   });
 
-/** A refusal read from the status: a rejected token or one missing `permission`. */
+const TOKEN_REJECTED_CODES = { invalidToken: 1000, malformedHeader: 6003, invalidOrExpiredToken: 9109 };
+const tokenRejected = (answer: Answer) =>
+  answer.status === 401 || answer.codes.some((code) => Object.values(TOKEN_REJECTED_CODES).includes(code));
+
 const refusal = (answer: Answer, operation: string, permission: PermissionKey) => {
-  if (answer.status === 401) return new CloudflareError({ kind: "token_rejected", operation });
+  if (tokenRejected(answer)) return new CloudflareError({ kind: "token_rejected", operation });
   if (answer.status === 403) return new CloudflareError({ kind: "missing_permission", operation, permission });
   return new CloudflareError({ kind: "refused", operation, detail: answer.detail });
 };
@@ -193,7 +203,7 @@ export const deleteRecord = (http: CloudflareHttp, token: Redacted.Redacted<stri
 /** Cloudflare's refusal in words, for the message a user reads. What it left behind is the caller's to say. */
 export const refusalWords = (error: CloudflareError) => {
   switch (error.kind) {
-    case "token_rejected": return "Cloudflare didn't accept that token. Copy it again from your Cloudflare profile.";
+    case "token_rejected": return "That token didn't work. Check it in Cloudflare → My Profile → API Tokens.";
     case "missing_permission": return `That token is missing ${PERMISSIONS[error.permission ?? "zones"]}. Add the permission and paste the token again.`;
     case "unreachable": return "Cloudflare didn't answer. Try again in a moment.";
     case "refused": return `Cloudflare refused a request (${error.operation})${error.detail ? `: ${error.detail}` : ""}.`;

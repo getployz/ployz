@@ -50,7 +50,7 @@ const pages = {
   // The Service drawer's Scale.
   service: { path: `ssr-project/ssr-production/services/${SSR_SERVICE}`, shows: 'aria-label="Replicas' },
   // The Environment's region.
-  settings: { path: "ssr-project/ssr-production/settings", shows: `id="settings-region"` },
+  settings: { path: "ssr-project/ssr-production/settings", shows: `id="settings-environments"` },
 };
 
 /**

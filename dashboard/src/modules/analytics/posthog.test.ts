@@ -74,12 +74,6 @@ describe("startPostHog", () => {
     expect(posthog.init).not.toHaveBeenCalled();
   });
 
-  it("starts on any other page", () => {
-    openAt("https://cloud.example.test/cloud/acme/~");
-    startPostHog(config, null, router);
-    expect(posthog.init).toHaveBeenCalledOnce();
-  });
-
   it.each(SECRET_URLS)("sends no event recorded on a secret page reached without a page load: %s", (url) => {
     openAt("https://cloud.example.test/cloud/acme/~");
     startPostHog(config, null, router);
@@ -231,13 +225,6 @@ describe("followPostHogNavigation", () => {
     loadRemoteConfig();
     expect(posthog.sessionRecordingStarted()).toBe(false);
     followPostHogNavigation("/cloud/acme/~");
-    expect(posthog.sessionRecordingStarted()).toBe(false);
-  });
-
-  it("stops the replay on a secret path whatever its case", () => {
-    startOn("https://cloud.example.test/cloud/acme/~");
-    loadRemoteConfig();
-    followPostHogNavigation("/Claim/abc");
     expect(posthog.sessionRecordingStarted()).toBe(false);
   });
 

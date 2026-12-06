@@ -6,13 +6,13 @@ import { Effect, Schema } from "effect";
 import { callStoreAsMember } from "#/modules/config-store/config-store.server";
 import { keptRules } from "#/modules/deploy-approval/source-step";
 import { stopGithubInstallationBuilds } from "#/modules/config-store/store-github-builds.server";
-import { GITHUB_BUILD_WORKFLOW_PATH, type GithubBuildReadiness, type GithubBuildRepository, type GithubWorkflowTemplate } from "#/modules/github/github-build-workflow";
+import { GITHUB_BUILD_WORKFLOW_PATH, GITHUB_WORKFLOW_TEMPLATES, type GithubBuildReadiness, type GithubBuildRepository, type GithubWorkflowTemplate } from "#/modules/github/github-build-workflow";
 import { organizationAccess, type GithubAccess } from "#/modules/github/github-access";
 import { checkGithubBuildWorkflow } from "#/modules/github/github-build.server";
 import { GithubApi } from "#/modules/github/github-observation.api";
 import { listGithubInstallationsForOrganization, unlinkGithubInstallation } from "#/modules/github/github.repository";
 import { githubRepositoryCache, organizationGithubInstallation } from "#/modules/github/tables";
-import type { Actor } from "#/modules/identity/actor";
+import type { Actor, Caller } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -96,7 +96,6 @@ const offeredTemplate = Effect.fn("Github.offeredTemplate")(function* (
 
 const disconnected = { fullName: null, defaultBranch: null, readiness: "no_permission" as const, template: null, dispatchable: false };
 
-/** One repository's row on Organization → Builds: the file Ployz offers it, and whether it holds that file. */
 export const checkGithubBuildRepository = Effect.fn("Github.checkBuildRepository")(function* (organizationId: string, repository: StoreRepository) {
   const access = organizationAccess(organizationId, repository.installationId);
   const checked = yield* checkGithubBuildWorkflow(access, repository.repositoryId).pipe(
@@ -122,6 +121,21 @@ export const listGithubBuildRepositories = Effect.fn("Github.listBuildRepositori
     return yield* Effect.forEach(repositories, (repository) => checkGithubBuildRepository(organization.id, repository), { concurrency: 4 });
   },
 );
+
+export const githubBuilds = Effect.fn("GithubCli.builds")(function* (caller: Caller) {
+  const repositories = yield* listGithubBuildRepositories(caller, { organizationSlug: caller.organization.slug });
+  return {
+    path: GITHUB_BUILD_WORKFLOW_PATH,
+    templates: GITHUB_WORKFLOW_TEMPLATES,
+    repositories: repositories.map((repository) => ({
+      repository: repository.fullName,
+      default_branch: repository.defaultBranch,
+      workflow: repository.readiness,
+      template: repository.template,
+      rule_branch: repository.ruleBranch,
+    })),
+  };
+});
 
 /**
  * Disconnect, from Organization › GitHub or `ployz github disconnect LOGIN`: the Organization lets go of the GitHub

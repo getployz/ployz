@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { EventType, type ModelMessage } from "@tanstack/ai";
 import { Option, Result, Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { chunksOf, ClaudeLine, CodexLine, codexSettled, parseClaude, parseCodex, render, stripServer } from "./cli";
+import { chunksOf, ClaudeLine, CodexLine, codexSettled, parseClaude, parseCodex, render } from "./cli";
 
 const recorded = <Event>(name: string, line: Schema.Codec<Event, string>): ReadonlyArray<Event> =>
   readFileSync(new URL(`./cli-fixtures/${name}.jsonl`, import.meta.url), "utf8")
@@ -73,13 +73,6 @@ describe("codexSettled", () => {
   it("waits for a text reply to finish", () => {
     const lines = recorded("codex-text", CodexLine);
     expect(lines.map((_, index) => codexSettled(lines.slice(0, index + 1)))).toEqual(["no", "no", "now"]);
-  });
-});
-
-describe("stripServer", () => {
-  it("removes only the MCP server prefix", () => {
-    expect(stripServer("mcp__ployz__service_ls")).toBe("service_ls");
-    expect(stripServer("service_ls")).toBe("service_ls");
   });
 });
 

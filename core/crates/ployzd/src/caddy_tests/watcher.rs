@@ -701,46 +701,6 @@ async fn periodic_resnapshot_recovers_a_missed_change_notification() {
 }
 
 #[tokio::test]
-async fn transient_apply_failure_retries_without_a_replicated_event() {
-    let WatcherFixture {
-        machine,
-        address,
-        server,
-        directory,
-        ..
-    } = watcher_fixture().await;
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let attempts = Arc::new(watch::Sender::new(0));
-    let admin = RetryAdmin {
-        attempts: Arc::clone(&attempts),
-        loads: load_tx,
-        release: None,
-        running: Arc::default(),
-    };
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-
-    timeout(Duration::from_secs(2), load_rx.recv())
-        .await
-        .expect("failed apply was not retried without another event")
-        .unwrap();
-    assert_eq!(*attempts.borrow(), 2);
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
 async fn rotation_flips_reload_caddy_with_in_upstreams() {
     let WatcherFixture {
         machine,

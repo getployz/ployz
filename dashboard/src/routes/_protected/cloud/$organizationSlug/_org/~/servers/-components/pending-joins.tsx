@@ -3,7 +3,8 @@ import { passkeyJoinStep } from "@ployz/sdk/authority";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { Button } from "#/components/ui/button";
-import { type OnlyPasskey, PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { type OnlyPasskey, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { useRoleGate } from "#/modules/organization/members.queries";
 import { approvePasskeyJoinServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
 import { claimsLiveQueryOptions, pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
@@ -23,9 +24,7 @@ export async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = D
   try {
     return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow", only && [only]) };
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw error;
-    if (error instanceof Error && error.name === "NotAllowedError") throw new PasskeyDeclined("Your passkey didn't answer. Try again.");
-    throw new PasskeyDeclined("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }
 
@@ -98,7 +97,7 @@ function PendingJoin({ organizationSlug, pending }: { organizationSlug: string; 
       <span className="ml-auto flex items-center gap-3">
         {refused === null ? null : <span className="text-muted-foreground">{refused}</span>}
         {approve.isSuccess ? <span className="text-muted-foreground">Approved. Enroll it again.</span> : null}
-        {approve.isError ? <span role="alert" className="text-destructive">{approve.error.message}</span> : null}
+        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => error.message)} organizationSlug={organizationSlug} from="join" /> : null}
         {approve.isSuccess || refused !== null ? null : (
           <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
             {approve.isPending ? "Authenticating…" : "Approve"}

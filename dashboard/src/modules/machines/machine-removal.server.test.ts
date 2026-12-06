@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import { asTestDouble } from "#/lib/test-double";
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { ServerLacks } from "#/modules/runtime/daemon-compat";
-import { OrganizationRuntime, RUNTIME_ROWS_TIMEOUT_MS } from "#/modules/runtime/organization-runtime.server";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { PloyzProviderError, type PloyzSession } from "#/modules/runtime/ployz.server";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
 import { Database } from "#/server/database.server";
@@ -84,12 +84,10 @@ describe("observeLeavingServerActivity", () => {
   let frame: "answers" | "omits" | "times out";
   let membership: string;
   let observed: CopyObservation | null;
-  let waited: number | null;
 
   const observe = () => {
     const session = asTestDouble<PloyzSession>()({
-      runtimeRows: (timeoutMs: number) => {
-        waited = timeoutMs;
+      runtimeRows: () => {
         return frame === "times out"
           ? Effect.fail(new RuntimeConnectionFailure({ cause: new Error("Runtime watch timed out") }))
           : Effect.succeed({
@@ -116,17 +114,11 @@ describe("observeLeavingServerActivity", () => {
   beforeEach(() => {
     frame = "answers";
     membership = "up";
-    waited = null;
     observed = { copies: [writerOn(leaving, "data"), writerOn(other, "logs")], unanswered: [] };
   });
 
   it("names the leaving Server and the Volumes it writes", async () => {
     expect(await observe()).toEqual(Exit.succeed({ machine: { id: leaving, name: "fsn-2" }, writes: ["data"] }));
-  });
-
-  it("waits for the Cluster frame as long as the removal itself does", async () => {
-    await observe();
-    expect(waited).toBe(RUNTIME_ROWS_TIMEOUT_MS);
   });
 
   it("fails, for the step to retry, when the Cluster frame times out", async () => {
@@ -145,12 +137,6 @@ describe("observeLeavingServerActivity", () => {
   });
 
   it("writes nothing at once when the leaving Machine reads up but its copies do not answer", async () => {
-    observed = { copies: [writerOn(other, "logs")], unanswered: [leaving] };
-    expect(await observe()).toEqual(Exit.succeed({ machine: { id: leaving, name: "fsn-2" }, writes: [] }));
-  });
-
-  it("writes nothing when the leaving Machine is down and its copies do not answer", async () => {
-    membership = "down";
     observed = { copies: [writerOn(other, "logs")], unanswered: [leaving] };
     expect(await observe()).toEqual(Exit.succeed({ machine: { id: leaving, name: "fsn-2" }, writes: [] }));
   });

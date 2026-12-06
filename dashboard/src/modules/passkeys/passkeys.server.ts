@@ -6,7 +6,7 @@ import {
   type RegistrationResponseJSON,
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
-import { and, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
 import { Data, Effect, Schema } from "effect";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { session, user, verification } from "#/modules/identity/tables";
@@ -156,18 +156,41 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const answering = servers.flatMap(({ keys }) => keys === null ? [] : [keys.devices.map(deviceCode)]);
   const devices = (answering[0] ?? []).filter((device) => answering.every((held) => held.includes(device)));
   const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const ownDevices = yield* signedInDevices(actor.userId);
+  const devicesOf = ownDevices.length === 0 ? [] : servers;
   return {
     observed: servers.some((server) => server.passkeys !== null),
     approveFrom: yield* approvingDevice(actor.userId, devices),
     passkeys: rows.map((row) => ({
       code: row.code,
       checkCode: passkeyCheckCode(filedPasskey(row, rp).public_key),
+      installLine: installKey(filedPasskey(row, rp)),
       account: row.account,
       createdAt: row.createdAt.toISOString(),
       servers: servers.map(({ server, passkeys }): ServerTrust =>
         ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
     })),
+    devices: ownDevices.map((device) => ({
+      ...device,
+      servers: devicesOf.map(({ server, keys }): DeviceTrust =>
+        ({ server, trusted: keys === null ? "unanswered" : keys.devices.some((key) => deviceCode(key) === device.shortCode) })),
+    })),
   };
+});
+
+type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };
+
+const signedInDevices = Effect.fn("Passkeys.signedInDevices")(function* (userId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ shortCode: session.deviceCode, userAgent: session.userAgent, lastActiveAt: session.updatedAt }).from(session)
+    .where(and(eq(session.userId, userId), isNotNull(session.deviceCode), gt(session.expiresAt, checkedNow())))
+    .orderBy(desc(session.updatedAt));
+  const newest = new Map<string, { shortCode: string; userAgent: string | null; lastActiveAt: string }>();
+  for (const { shortCode, userAgent, lastActiveAt } of rows) {
+    if (shortCode === null || newest.has(shortCode)) continue;
+    newest.set(shortCode, { shortCode, userAgent, lastActiveAt: lastActiveAt.toISOString() });
+  }
+  return [...newest.values()];
 });
 
 const approvingDevice = Effect.fn("Passkeys.approvingDevice")(function* (userId: string, trusted: readonly string[]) {
@@ -271,6 +294,7 @@ export const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizati
     return {
       passkeys: (details.passkeys ?? []).map((trusted) => passkeyCode(trusted.passkey.public_key)),
       devices: details.devices.map(deviceCode),
+      deviceKeys: details.devices,
     };
   })).pipe(clusterRead, Effect.orElseSucceed(() => null));
 });

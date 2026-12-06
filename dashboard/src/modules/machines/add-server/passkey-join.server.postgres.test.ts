@@ -82,7 +82,7 @@ describe("claims live until", () => {
 
   it("ignores joined and expired tokens", async () => {
     await token(ACME, HOUR, "joined");
-    await token(ACME, -1, "claimed");
+    await token(ACME, -HOUR, "claimed");
     expect(await until()).toBeNull();
   });
 

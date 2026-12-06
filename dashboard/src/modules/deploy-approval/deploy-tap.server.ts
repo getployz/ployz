@@ -1,7 +1,7 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
 import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
-import { Effect } from "effect";
+import { Effect, Fiber } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import type { Actor } from "#/modules/identity/actor";
@@ -11,10 +11,11 @@ import { sourcesQuery } from "#/modules/config-store/store-freshness";
 import { listGithubCommits } from "#/modules/github/github.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
-import { pinImageDigests } from "#/modules/runtime/ployz.server";
+import { pinImageDigests, type PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { type PlannedPick, picksToSign, underRule } from "#/modules/deploy-approval/deploy-tap";
 import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
@@ -37,6 +38,19 @@ export function outdated(servers: readonly { readonly name: string; readonly run
 
 const UNREACHED = "Couldn't reach your servers. Try again.";
 
+function lacksKey(servers: readonly { readonly name: string; readonly runtime: { readonly sealing?: { readonly kind: string } | null } }[]): DeployTap {
+  const awaiting = servers.filter(({ runtime }) => runtime.sealing?.kind === "awaits_recovery");
+  if (awaiting.length > 0) {
+    const [only] = awaiting;
+    const message = awaiting.length === 1 && only !== undefined ? `${only.name} needs your recovery code.` : "Your servers need your recovery code.";
+    return { kind: "refused", message, recover: true };
+  }
+  if (servers.some(({ runtime }) => runtime.sealing?.kind === "needs_access")) {
+    return { kind: "refused", message: "Your servers are still getting the cluster's key. Try again in a minute." };
+  }
+  return { kind: "refused", message: "Couldn't read the cluster's key from your servers. Try again." };
+}
+
 /**
  * What a person's Deploy needs before it asks for their passkey: nothing when no Server is paired yet or the person
  * only asks for it, else the Cluster's key, the person's passkeys every Server trusts, the digest each
@@ -45,7 +59,7 @@ const UNREACHED = "Couldn't reach your servers. Try again.";
  */
 export type DeployTap =
   | { readonly kind: "off" }
-  | { readonly kind: "refused"; readonly message: string }
+  | ({ readonly kind: "refused" } & Problem)
   | {
     readonly kind: "ready";
     readonly cluster: string;
@@ -100,20 +114,22 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
   const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
+  const signer = input.classify === true ? null : actor.userId;
+  const pins = signer === null || tags.length === 0 ? Effect.succeed([])
+    : Fiber.join(yield* Effect.forkScoped(pinImageDigests([...new Set(tags)])));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
   // can't say leaves each Service with nothing to compare with, so every mount of existing data asks.
   const parents = signs.size === 0 || access.kind === "support" ? Effect.succeed({}) : callStore(access.organization.id, actor.userId, {
     operation: "read", query: { query: "parent", environment: input.environment, services: [...signs] },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment })
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
-  const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
   let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, picks);
   const versions = unsigned.length + built.length === 0 && picks.length === 0 ? Effect.succeed<DeployTap>({ kind: "off" })
-    : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: picks.length > 0 ? SIGNS_PICK : SIGNS });
+    : gate(signer, access.organization.id, pins, { namespace: plan.namespace, parents, needs: picks.length > 0 ? SIGNS_PICK : SIGNS });
   let tap: DeployTap;
   if (source?.kind === "sign" && picks.length === 0) {
-    const ruled = yield* gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS_RULE });
+    const ruled = yield* gate(signer, access.organization.id, pins, { namespace: plan.namespace, parents, needs: SIGNS_RULE });
     // A Deploy that can't sign the rule still deploys what it can.
     if (ruled.kind === "refused") source = { kind: "held", reason: ruled.message, unchecked: source.unchecked };
     if (ruled.kind === "off") source = null;
@@ -132,7 +148,7 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     : yield* commitsOf(access, actor, input, built);
   const planned: DeployPlan = { kind: "plan", plan, tap, commits };
   return source === null ? planned : { ...planned, source };
-});
+}, Effect.scoped);
 
 const commitsOf = Effect.fn("DeployTap.commits")(function* (
   access: Access, actor: Actor, input: Pick<TapInput, "organizationSlug" | "environment">, services: readonly string[],
@@ -227,7 +243,7 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   const view = read.value;
   if (view.sources.length === 0 && (view.images ?? []).length === 0) return { kind: "off" } satisfies SaveTap;
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;
-  const tap = input.gate ? yield* gate(actor.userId, access.organization.id, [], { namespace: view.namespace, parents: Effect.succeed({}), needs: SIGNS_RULE }) : null;
+  const tap = input.gate ? yield* gate(actor.userId, access.organization.id, Effect.succeed([]), { namespace: view.namespace, parents: Effect.succeed({}), needs: SIGNS_RULE }) : null;
   return { kind: "view", view, tap } satisfies SaveTap;
 });
 
@@ -245,7 +261,8 @@ const cannotCheckPicks = Effect.fn("DeployTap.cannotCheckPicks")(function* (orga
   return older === null ? null : `Upgrade ${older} first. Its ployz can't check your passkey.`;
 });
 
-export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string | null, organizationId: string, tags: readonly string[], asked: {
+export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string | null, organizationId: string,
+  pins: Effect.Effect<readonly { readonly tag: string; readonly image: string }[], PloyzProviderError>, asked: {
   readonly namespace: string;
   /** Read only once the gate would ask. */
   readonly parents: Effect.Effect<Readonly<Record<string, Parent>>, E, R>;
@@ -256,6 +273,8 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   // With no Server paired nothing checks; the first one deploys what is saved.
   const paired = yield* listOrganizationServers(organizationId);
   if (paired.length === 0) return { kind: "off" } satisfies DeployTap;
+  const pinned = userId === null ? null : yield* Effect.forkScoped(pins);
+  const reads = yield* Effect.forkScoped(Effect.all([trustedPasskeys(organizationId), listContainers(organizationId, asked.namespace)], { concurrency: 2 }));
   const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed(() => null));
   // A Server the frame couldn't read is unknown: its key and passkeys are unread.
   if (frame === null || incompleteKeys(frame, "machine").length > 0) return refused(UNREACHED);
@@ -267,9 +286,9 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   const older = outdated(servers, asked.needs);
   if (older !== null) return refused(`Upgrade ${older} first. Its ployz can't check your passkey.`);
   const keyed = servers.flatMap(({ id, runtime }) => runtime.sealing?.kind === "held" ? [{ id, cluster: runtime.sealing.public_key }] : [])[0];
-  if (keyed === undefined) return refused("Your servers didn't report the cluster's key. Try again.");
+  if (keyed === undefined) return lacksKey(servers);
   const { cluster } = keyed;
-  const [found, listed] = yield* Effect.all([trustedPasskeys(organizationId), listContainers(organizationId, asked.namespace)], { concurrency: 2 });
+  const [found, listed] = yield* Fiber.join(reads);
   const answers = found ?? [];
   if (answers.length === 0) return refused(UNREACHED);
   const lists: (typeof answers)[number]["passkeys"][] = [];
@@ -282,7 +301,9 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   const trusted = answers.find(({ id }) => id === keyed.id)?.keys;
   if (trusted === null || trusted === undefined) return refused(UNREACHED);
   const passkeys = (own ?? []).filter((row) => lists.every((held) => held?.some(({ trusted }) => passkeyCode(trusted.passkey.public_key) === row.code)));
-  if (own !== null && passkeys.length === 0) return refused("Your servers don't trust your passkey. Add it under Account, Passkeys, or run ployz deploy.");
+  if (own !== null && passkeys.length === 0) {
+    return { kind: "refused", message: "Your servers don't trust your passkey yet.", passkey: "untrusted" } satisfies DeployTap;
+  }
   // Every paired Server, and any the frame, the trust read or the listing knew of, by name, that didn't list its own
   // Containers. A later source's name wins; a paired Server no source named reads as its ID.
   const answered = new Set(listed?.answered);
@@ -298,12 +319,12 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   };
   const members = frame.machines.filter(({ machine }) => machine.runtime.sealing?.kind === "held" && machine.runtime.sealing.public_key === cluster)
     .map(({ machine }) => machine.id).sort();
-  if (userId === null) return { kind: "ready", cluster, passkeys, pins: {}, against, members } satisfies DeployTap;
-  return yield* pinImageDigests([...new Set(tags)]).pipe(
+  if (pinned === null) return { kind: "ready", cluster, passkeys, pins: {}, against, members } satisfies DeployTap;
+  return yield* Fiber.join(pinned).pipe(
     Effect.map((images): DeployTap => ({ kind: "ready", cluster, passkeys, pins: Object.fromEntries(images.map(({ tag, image }) => [tag, image])), against, members })),
     Effect.catch((error) => Effect.succeed(refused(error.cause instanceof Error ? error.cause.message : "Couldn't look up an image's digest. Try again."))),
   );
-});
+}, Effect.scoped);
 
 /** The Containers of `namespace` that each Server lists itself, or null when Cloud reached none of them. */
 const listContainers = (organizationId: string, namespace: string) => Effect.gen(function* () {

@@ -131,14 +131,14 @@ it("shows a region named like a menu entry as that region, and does not clear it
   expect(requestChange).not.toHaveBeenCalled();
 });
 
-it("sends the picked region's key as a change and shows its name queued until the Server reports it", async () => {
+it("sends the picked region's key as a change and shows its name, held, until the Server reports it", async () => {
   section(bare);
   await pick("Sydney");
   expect(requestChange).toHaveBeenCalledWith({
     data: { organizationSlug: "acme", machineId: "4".repeat(32), change: { region: "syd" } },
   });
-  expect(screen.getByText("Queued")).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Sydney");
+  expect(screen.getByRole("combobox", { name: "Region" }).hasAttribute("data-disabled")).toBe(true);
 });
 
 it("makes a new region from a typed name: the Server moves to its key and the region keeps the name", async () => {
@@ -420,18 +420,6 @@ it("changes nothing from a Move dialog confirmed over an answer newer than the o
   expect(requestChange).not.toHaveBeenCalled();
   await waitFor(() => expect(within(dialog).getAllByRole("listitem")).toHaveLength(3));
 
-  fireEvent.click(within(dialog).getByRole("button", { name: "Move server" }));
-  await waitFor(() => expect(requestChange).toHaveBeenCalledWith({
-    data: { organizationSlug: "acme", machineId: "3".repeat(32), change: { region: "syd" } },
-  }));
-});
-
-it("sends a Move dialog confirmed over a newer answer that says the same", async () => {
-  const page = section(vm3, { services: RUNNING, owned: { kind: "read", namespaces: [SHOP] }, machines: withDefaultPeer });
-  await pick("Sydney");
-  const dialog = await screen.findByRole("dialog");
-
-  page.answerBeforeRender([{ ...SHOP }]);
   fireEvent.click(within(dialog).getByRole("button", { name: "Move server" }));
   await waitFor(() => expect(requestChange).toHaveBeenCalledWith({
     data: { organizationSlug: "acme", machineId: "3".repeat(32), change: { region: "syd" } },

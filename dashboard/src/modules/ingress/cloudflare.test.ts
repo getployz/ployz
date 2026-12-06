@@ -1,8 +1,8 @@
 import { Effect, Redacted, type Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { checkEditPermissions, CloudflareError, CloudflareHttp, createRecord, createTunnel, deleteTunnel, listZones, refusalWords, tunnelToken } from "#/modules/ingress/cloudflare.api.server";
+import { checkEditPermissions, CloudflareError, CloudflareHttp, createTunnel, deleteTunnel, listZones, refusalWords, tunnelToken } from "#/modules/ingress/cloudflare.api.server";
 import { isTunnelToken } from "#/modules/ingress/cloudflare.tunnel-token";
-import { normalizeZone, wildcardRecord, zoneProblem } from "#/modules/ingress/cloudflare.zone";
+import { normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
 
 /** A token shaped as Cloudflare mints them: base64 JSON naming the account, the tunnel and the connector's secret. */
 const tunnelTokenOf = (claims: { readonly a?: string; readonly t?: string; readonly s?: string }) => Buffer.from(JSON.stringify(claims)).toString("base64");
@@ -33,12 +33,6 @@ describe("the zone rule", () => {
     expect(zoneProblem("Example.com", ZONES)).toBeNull();
   });
 
-  it("refuses a subdomain of a listed zone and explains the one-level rule", () => {
-    expect(zoneProblem("apps.example.com", ZONES)).toBe(
-      "Use example.com, the zone apps.example.com belongs to.",
-    );
-  });
-
   it("refuses what isn't a zone of this account or isn't a domain at all", () => {
     expect(zoneProblem("other.org", ZONES)).toBe("This token can't see other.org. Pick one of its zones.");
     expect(zoneProblem("localhost", ZONES)).toBe("Use a domain name such as example.com.");
@@ -46,14 +40,8 @@ describe("the zone rule", () => {
   });
 });
 
-describe("the records setup writes", () => {
-  it("is one proxied wildcard CNAME to the tunnel, never the apex", () => {
-    expect(wildcardRecord("example.com", "t1")).toEqual({ type: "CNAME", name: "*.example.com", content: "t1.cfargotunnel.com", proxied: true, ttl: 1 });
-  });
-});
-
 type Seen = { readonly method: string; readonly path: string; readonly body: Schema.Json | undefined; readonly authorization: string | null };
-type Answer = { readonly status: number; readonly result?: Schema.Json };
+type Answer = { readonly status: number; readonly code?: number; readonly result?: Schema.Json };
 
 /** A Cloudflare that answers from `answers`, keyed `METHOD path`, and records every call. */
 function cloudflare(answers: Record<string, Answer>) {
@@ -66,7 +54,7 @@ function cloudflare(answers: Record<string, Answer>) {
     seen.push({ method, path, body, authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers[`${method} ${path}`] ?? { status: 404 };
     const ok = answer.status < 300;
-    return Promise.resolve(new Response(JSON.stringify({ success: ok, errors: ok ? [] : [{ code: 1, message: "no" }], result: answer.result }), { status: answer.status }));
+    return Promise.resolve(new Response(JSON.stringify({ success: ok, errors: ok ? [] : [{ code: answer.code ?? 1, message: "no" }], result: answer.result }), { status: answer.status }));
   };
   return { http: new CloudflareHttp({ fetch }), seen };
 }
@@ -97,8 +85,14 @@ describe("the Cloudflare API calls", () => {
   it("says a rejected token needs copying again, without echoing it", async () => {
     const { http } = cloudflare({ "GET /zones?per_page=50&status=active": { status: 401 } });
     const failure = await Effect.runPromise(listZones(http, token).pipe(Effect.flip));
-    expect(refusalWords(failure)).toBe("Cloudflare didn't accept that token. Copy it again from your Cloudflare profile.");
+    expect(refusalWords(failure)).toBe("That token didn't work. Check it in Cloudflare → My Profile → API Tokens.");
     expect(JSON.stringify(failure)).not.toContain("secret-api-token");
+  });
+
+  it("reads Cloudflare's 403 for an invalid token as a rejected token, not a missing permission", async () => {
+    const { http } = cloudflare({ "GET /zones?per_page=50&status=active": { status: 403, code: 9109 } });
+    const failure = await Effect.runPromise(listZones(http, token).pipe(Effect.flip));
+    expect(failure.kind).toBe("token_rejected");
   });
 
   it("hands back the tunnel without a token when Cloudflare sends none, and reads it on request", async () => {
@@ -128,9 +122,4 @@ describe("the Cloudflare API calls", () => {
     expect(await Effect.runPromise(deleteTunnel(http, token, "a1", "t2"))).toBe(false);
   });
 
-  it("creates the one record it is given", async () => {
-    const { http, seen } = cloudflare({ "POST /zones/z1/dns_records": { status: 200, result: { id: "r1" } } });
-    await Effect.runPromise(createRecord(http, token, "z1", wildcardRecord("example.com", "t1")));
-    expect(seen.map(({ body }) => body)).toEqual([wildcardRecord("example.com", "t1")]);
-  });
 });

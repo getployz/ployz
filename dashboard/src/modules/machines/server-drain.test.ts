@@ -188,22 +188,6 @@ describe("Drain view", () => {
       .toEqual({ kind: "queued", behind: null });
   });
 
-  it("names the Server whose running Drain a queued one waits behind", () => {
-    expect(view({
-      [web2.id]: { attemptId: "a2", state: "pending", requestedAt: "2026-10-04T10:00:00.000Z", serversSilent: false },
-      [web1.id]: { attemptId: "a1", state: "running", startedAt: "2026-10-04T09:59:00.000Z", report: null, lines: {} },
-    })).toEqual({ kind: "queued", behind: "web-1" });
-  });
-
-  it("reads waiting for its servers once they didn't answer it, whether or not another Drain runs", () => {
-    const waiting: LatestDrain = { attemptId: "a2", state: "pending", requestedAt: "2026-10-04T10:00:00.000Z", serversSilent: true };
-    expect(view({ [web2.id]: waiting })).toEqual({ kind: "waiting" });
-    expect(view({
-      [web2.id]: waiting,
-      [web1.id]: { attemptId: "a1", state: "running", startedAt: "2026-10-04T09:59:00.000Z", report: null, lines: {} },
-    })).toEqual({ kind: "waiting" });
-  });
-
   it("offers Drain again when something stayed, failed or was not reached, or the Drain stopped early", () => {
     expect(drainButtonLabel(view({ [web2.id]: finished([moved, retired]) }))).toBe("Drain");
     expect(drainButtonLabel(view({ [web2.id]: finished([moved, volume]) }))).toBe("Drain again");

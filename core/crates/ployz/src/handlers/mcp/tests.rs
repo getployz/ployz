@@ -1158,7 +1158,7 @@ async fn a_deploy_called_again_after_its_approval_answers_the_deployment_it_star
     let held = at_once(client.call(2, "deploy", deploy.input.clone())).await;
     assert_eq!(held["result"]["isError"], true, "{held}");
     assert_eq!(
-        held["result"]["structuredContent"]["next"][0]["tool"], "proposal_status",
+        held["result"]["structuredContent"]["next"][0]["tool"], "approvals",
         "{held}"
     );
     let done = at_once(client.call(3, "deploy", deploy.input.clone())).await;
@@ -1178,7 +1178,7 @@ async fn a_deploy_called_again_after_its_approval_answers_the_deployment_it_star
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn proposal_status_answers_a_cancelled_deployment_with_its_result() {
+async fn approvals_answers_a_cancelled_deployment_with_its_result() {
     let fake = fake_cloud(
         vec![standing_read("approved"), deployment_read_as(true)],
         None,
@@ -1190,7 +1190,7 @@ async fn proposal_status_answers_a_cancelled_deployment_with_its_result() {
         &fake.url,
     );
     let mut client = Client::initialized(server, json!({})).await;
-    let done = at_once(client.call(2, "proposal_status", json!({ "proposal": PROPOSAL }))).await;
+    let done = at_once(client.call(2, "approvals", json!({ "proposal": PROPOSAL }))).await;
     assert_eq!(done["result"]["isError"], false, "{done}");
     let shown = &done["result"]["structuredContent"];
     assert_eq!(shown["status"], "approved", "{done}");
@@ -1199,7 +1199,31 @@ async fn proposal_status_answers_a_cancelled_deployment_with_its_result() {
 
 #[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
 #[tokio::test]
-async fn proposal_status_answers_a_denied_proposal_with_why_as_a_result() {
+async fn approvals_without_a_proposal_lists_what_waits() {
+    let waiting = json!({ "waiting": [{ "id": PROPOSAL, "at": "shop/production", "steps": ["Deploy"], "yours": true }] });
+    let fake = fake_cloud(
+        vec![Scripted {
+            path: "/api/cli/proposals".to_owned(),
+            body: Value::Null,
+            answer: Answered::Value(waiting.clone()),
+        }],
+        None,
+    );
+    let home = signed_in_home(&fake, true);
+    let server = in_home(
+        on_cloud(&fake, transcript("deploy", in_org()).place),
+        &home,
+        &fake.url,
+    );
+    let mut client = Client::initialized(server, json!({})).await;
+    let done = at_once(client.call(2, "approvals", json!({}))).await;
+    assert_eq!(done["result"]["isError"], false, "{done}");
+    assert_eq!(done["result"]["structuredContent"], waiting, "{done}");
+}
+
+#[expect(clippy::indexing_slicing, reason = "JSON fixture assertions")]
+#[tokio::test]
+async fn approvals_answers_a_denied_proposal_with_why_as_a_result() {
     let fake = fake_cloud(
         vec![Scripted {
             path: format!("/api/cli/proposals/{PROPOSAL}"),
@@ -1219,7 +1243,7 @@ async fn proposal_status_answers_a_denied_proposal_with_why_as_a_result() {
         &fake.url,
     );
     let mut client = Client::initialized(server, json!({})).await;
-    let done = at_once(client.call(2, "proposal_status", json!({ "proposal": PROPOSAL }))).await;
+    let done = at_once(client.call(2, "approvals", json!({ "proposal": PROPOSAL }))).await;
     assert_eq!(done["result"]["isError"], false, "{done}");
     let shown = &done["result"]["structuredContent"];
     assert_eq!(shown["status"], "denied", "{done}");
@@ -1338,7 +1362,7 @@ async fn a_deploy_held_in_a_proposal_names_its_link_and_offers_no_retry() {
     assert!(held.get("retry").is_none(), "{done}");
     assert_eq!(
         held["next"],
-        json!([{ "tool": "proposal_status", "input": { "proposal": "p-1", "wait_seconds": 120 } }]),
+        json!([{ "tool": "approvals", "input": { "proposal": "p-1", "wait_seconds": 120 } }]),
         "{done}"
     );
     wrote_once(&fake.requests());
@@ -2649,20 +2673,6 @@ mod tool_facts {
         "project_remove",
     ];
 
-    fn status_of(tool: &str) -> &'static str {
-        let family = [
-            (SERVER, "server_show"),
-            (REGION, "region_list"),
-            (VOLUME, "volume_show"),
-            (SERVICE, "service_show"),
-            (DEPLOYMENT, "deployment_show"),
-        ];
-        family
-            .into_iter()
-            .find_map(|(tools, status)| tools.contains(&tool).then_some(status))
-            .unwrap_or_else(|| panic!("{tool} is in no family"))
-    }
-
     #[test]
     fn the_table_names_every_tool_once() {
         let named = [SERVER, REGION, VOLUME, SERVICE, DEPLOYMENT].concat();
@@ -2672,23 +2682,6 @@ mod tool_facts {
         catalogued.sort_unstable();
         named_sorted.sort_unstable();
         assert_eq!(named_sorted, catalogued);
-    }
-
-    #[test]
-    fn a_stopped_call_names_the_read_that_shows_what_it_started() {
-        for def in tools::catalog(&[]) {
-            assert_eq!(
-                overdue(&def.name, Duration::from_secs(90)),
-                format!(
-                    "ployz mcp stopped `{}` after 90 seconds. What it started may still be \
-                     running; check with `{}`.",
-                    def.name,
-                    status_of(&def.name),
-                ),
-                "{}",
-                def.name
-            );
-        }
     }
 }
 

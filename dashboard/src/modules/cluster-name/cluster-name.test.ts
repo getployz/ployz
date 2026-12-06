@@ -12,12 +12,13 @@ it("accepts one DNS label and refuses anything else", () => {
   for (const bad of ["a".repeat(64), "Acme", "-acme", "acme-", "a_b", ""]) expect(clusterNameProblem(bad)).not.toBeNull();
 });
 
-it("shows a name pending until a Server confirms it, and the default before founding", () => {
+it("shows a saved name applying while a Server is online, waiting while none is, and the default before founding", () => {
   const row = { id: "o", name: "acme", appliedName: null, refusal: null };
-  expect(clusterNameView(undefined, "shop", false)).toMatchObject({ state: "current", name: "shop" });
-  expect(clusterNameView(undefined, "shop", true)).toMatchObject({ state: "unset", name: null });
-  expect(clusterNameView(row, "shop", false)).toMatchObject({ state: "current", name: "acme" });
-  expect(clusterNameView(row, "shop", true)).toMatchObject({ state: "pending", name: "acme" });
-  expect(clusterNameView({ ...row, appliedName: "acme" }, "shop", true)).toMatchObject({ state: "current" });
-  expect(clusterNameView({ ...row, refusal: "Needs a newer Ployz on your servers." }, "shop", true)).toMatchObject({ state: "refused", refusal: "Needs a newer Ployz on your servers." });
+  expect(clusterNameView(undefined, "shop", "unfounded")).toMatchObject({ state: "current", name: "shop" });
+  expect(clusterNameView(undefined, "shop", "online")).toMatchObject({ state: "unset", name: null });
+  expect(clusterNameView(row, "shop", "unfounded")).toMatchObject({ state: "current", name: "acme" });
+  expect(clusterNameView(row, "shop", "online")).toMatchObject({ state: "applying", name: "acme" });
+  expect(clusterNameView(row, "shop", "offline")).toMatchObject({ state: "waiting", name: "acme" });
+  expect(clusterNameView({ ...row, appliedName: "acme" }, "shop", "offline")).toMatchObject({ state: "current" });
+  expect(clusterNameView({ ...row, refusal: "Needs a newer Ployz on your servers." }, "shop", "online")).toMatchObject({ state: "refused", refusal: "Needs a newer Ployz on your servers." });
 });

@@ -18,7 +18,7 @@ import { Button } from "#/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Field, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { useExclusiveMutation } from "#/hooks/use-exclusive-mutation";
 import { distinctNames } from "#/lib/distinct-names";
@@ -64,18 +64,22 @@ export function MembersSettings({ organizationSlug }: { organizationSlug: string
                 actions={(
                   <>
                     {editable ? (
-                      <NativeSelect
-                        size="sm"
-                        className="w-32"
-                        aria-label={`Role of ${name}`}
+                      <Select
                         value={row.role}
-                        onChange={(event) => {
-                          const role = roles.find((candidate) => candidate === event.target.value);
-                          if (role) setRole.mutate({ member: row.email, role });
+                        onValueChange={(next) => {
+                          const role = roles.find((candidate) => candidate === next);
+                          if (role && role !== row.role) setRole.mutate({ member: row.email, role });
                         }}
                       >
-                        {roles.map((role) => <NativeSelectOption key={role} value={role}>{ROLE_LABELS[role]}</NativeSelectOption>)}
-                      </NativeSelect>
+                        <SelectTrigger size="sm" className="w-32" aria-label={`Role of ${name}`}>
+                          <SelectValue>{ROLE_LABELS[row.role]}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {roles.map((role) => <SelectItem key={role} value={role} label={ROLE_LABELS[role]}>{ROLE_LABELS[role]}</SelectItem>)}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                     ) : <span className="text-sm text-muted-foreground">{ROLE_LABELS[row.role]}</span>}
                     {row.you ? (
                       <Button variant="ghost" size="sm" onClick={() => setConfirming({ kind: "leave" })}>Leave</Button>
@@ -243,10 +247,17 @@ export function InviteDialog({ organizationName, mail, invite: send, onInvited, 
               </Field>
               <Field>
                 <FieldLabel htmlFor="invite-role">Role</FieldLabel>
-                <NativeSelect id="invite-role" value={role} onChange={(event) => setRole(event.target.value === "admin" ? "admin" : "member")}>
-                  <NativeSelectOption value="member">Member</NativeSelectOption>
-                  <NativeSelectOption value="admin">Admin</NativeSelectOption>
-                </NativeSelect>
+                <Select value={role} onValueChange={(next) => setRole(next === "admin" ? "admin" : "member")}>
+                  <SelectTrigger id="invite-role" className="w-full">
+                    <SelectValue>{role === "admin" ? "Admin" : "Member"}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      <SelectItem value="member" label="Member">Member</SelectItem>
+                      <SelectItem value="admin" label="Admin">Admin</SelectItem>
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </Field>
               {invite.error ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(invite.error, "Couldn't make the invite.")}</p> : null}
             </FieldGroup>

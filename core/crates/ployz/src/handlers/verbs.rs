@@ -8,10 +8,10 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, build, catalog, cloud, cluster, completion, config, config_item, context,
-    deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
-    metrics, operator, permissions, preview, private_access, project, recovery, region, review,
-    server, service, up, volume,
+    Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
+    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
+    login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
+    review, server, service, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -176,6 +176,14 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
+pub(crate) const APPROVAL_APPROVE: Verb = Verb::cloud(
+    "approval approve",
+    Depends,
+    approval::approve_command,
+    Run::Result(approval::approve),
+)
+.docs("account/organizations.md")
+.needs(Permission::ApprovalsAnswer);
 pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
     "approval wait",
     Never,
@@ -562,6 +570,13 @@ pub(crate) const GITHUB_LS: Verb = Verb::cloud(
     Run::Result(github::list),
 )
 .docs("deploy/github.md");
+pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
+    "github workflow",
+    Never,
+    github::workflow_command,
+    Run::Result(github::workflow),
+)
+.docs("builds/where-builds-run.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,
@@ -713,14 +728,14 @@ pub(crate) const LOGIN: Verb = Verb::local(
     login::login_command,
     Run::Events(login::login),
 )
-.docs("account/account.md");
+.docs("account/security.md");
 pub(crate) const LOGOUT: Verb = Verb::local(
     "logout",
     Never,
     login::logout_command,
     Run::Result(login::logout),
 )
-.docs("account/account.md");
+.docs("account/security.md");
 pub(crate) const LOGS: Verb = Verb::cloud(
     "logs",
     Never,
@@ -752,7 +767,8 @@ pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     account::org_build_order_command,
     Run::Result(account::org_build_order),
 )
-.needs(Permission::OrgSettings);
+.needs(Permission::OrgSettings)
+.docs("builds/where-builds-run.md");
 pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
     "org leave",
     Always,
@@ -906,6 +922,14 @@ pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
     Run::Result(server::forget::forget),
 )
 .docs("servers/manage-servers.md");
+pub(crate) const SERVER_JOINS: Verb = Verb::cloud(
+    "server joins",
+    Never,
+    server::joins::command,
+    Run::Result(server::joins::joins),
+)
+.docs("servers/add-a-server.md")
+.needs(Permission::ServersAdd);
 pub(crate) const SERVER_LOGS: Verb = Verb::cloud(
     "server logs",
     Never,
@@ -1189,6 +1213,7 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPROVAL_APPROVE,
     APPROVAL_WAIT,
     BUILD,
     CLOUD_RESET,
@@ -1254,6 +1279,7 @@ pub(crate) const VERBS: &[Verb] = &[
     GITHUB_RULE_END,
     GITHUB_RULE_LS,
     GITHUB_TREE,
+    GITHUB_WORKFLOW,
     HISTORY,
     HISTORY_RESTORE,
     INGRESS,
@@ -1302,6 +1328,7 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVER_CLEAN,
     SERVER_DRAIN,
     SERVER_FORGET,
+    SERVER_JOINS,
     SERVER_LOGS,
     SERVER_LS,
     SERVER_RM,

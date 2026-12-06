@@ -75,7 +75,8 @@ New to Ployz? Follow these steps from a first deploy to real users.
 
 ## Account
 
-- [Your account](account/account.md): your profile, where you're signed in, signing a browser out
+- [Your account](account/account.md): your profile and which emails you get
+- [Security](account/security.md): your passkeys and devices, which servers trust them, sessions and connected agents
 - [Organizations and billing](account/organizations.md): your organization, deleting it, billing
 - [Permissions](account/permissions.md): roles, tokens, and what asks a person first, in one place
 - [Try Ployz without an account](account/try-without-an-account.md): let an agent start in a sandbox, then claim it

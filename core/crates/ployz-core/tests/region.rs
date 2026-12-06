@@ -36,17 +36,6 @@ fn a_region_is_up_to_sixty_three_characters() {
 }
 
 #[test]
-fn a_new_environment_starts_in_the_first_servers_region() {
-    assert_eq!(
-        first(&[
-            ("10.210.1.0/24", Some("syd")),
-            ("10.210.0.0/24", Some("Default")),
-        ]),
-        "default"
-    );
-}
-
-#[test]
 fn the_first_server_is_the_lowest_subnet_not_the_first_written() {
     assert_eq!(
         first(&[

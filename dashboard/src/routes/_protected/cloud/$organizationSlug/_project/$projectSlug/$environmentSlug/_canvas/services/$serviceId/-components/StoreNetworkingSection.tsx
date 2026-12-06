@@ -19,7 +19,7 @@ import { domainsQuery, requireView, useStoreView } from "#/modules/config-store/
 import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { failureReason } from "#/components/store-write/use-commit-hold";
 import { CustomDomainDialog, type CustomDomain } from "./CustomDomainDialog";
-import { DomainTitle, PendingLabel, PublicDomainRow, storeStatusView } from "./domain-row";
+import { DomainTitle, PendingActions, PublicDomainRow, storeStatusView } from "./domain-row";
 import { ManagedDomainDialog } from "./ManagedDomain";
 
 type Editor =
@@ -197,7 +197,7 @@ function NetworkingDomains({ state }: { state: StoreService }) {
           {adding.map((name, index) => (
             <SettingsListItem key={`adding:${name ?? index}`} media={<ZapIcon className="opacity-50" />}
               label={<span aria-busy className="font-mono opacity-60">{name ?? "New domain"}</span>}
-              commit="none" actions={<PendingLabel>Adding…</PendingLabel>} />
+              commit="none" actions={<PendingActions label="Adding" />} />
           ))}
         </SettingsList>
       )}

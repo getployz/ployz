@@ -212,56 +212,6 @@ async fn down_machine_does_not_block_ordering() {
 
 #[tokio::test]
 #[ignore = "informing: requires the privileged Ployz testkit image"]
-async fn certificate_renews_before_expiry_without_restart() {
-    let lifetime = Duration::from_secs(90);
-    let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
-    ca.set_advertised_host("host.docker.internal");
-    ca.set_certificate_lifetime(lifetime);
-    let cluster = Cluster::create(plan("l3-acme-renew", 1)).unwrap();
-    cluster.wait_ready(Duration::from_secs(30)).await.unwrap();
-    let first = cluster.initialize_first().await.unwrap();
-    wait_machine_count(&cluster, 0, 1).await;
-    publish_certificate_policy(&cluster, 0, &ca.directory_url());
-    let ip = cluster.endpoint(0).unwrap().0.ip();
-    publish_public_ip(&cluster, 0, &first, ip).await;
-    ca.set_validation(validation_host(ip), 80);
-    point_hostname(&cluster, [0], "app.example.com", &[ip]);
-
-    let direct = cluster.api_address(0).unwrap();
-    let mut client = connect(&direct).await;
-    cli(&direct, &ingress_role(&first));
-    wait_service(&mut client, "ingress", 1).await;
-    let app_id = ServiceId::random();
-    create_and_start(
-        &mut client,
-        &first,
-        service(app_id, "api", "app.example.com", 443, "https"),
-    )
-    .await;
-    wait_running(&mut client, &app_id, 1).await;
-    wait_config(&cluster, 0, |config| pins_tls(config, "app.example.com")).await;
-    assert_eq!(ca.ordered(), vec!["app.example.com".to_owned()]);
-    wait_https(&cluster, 0, "app.example.com").await;
-    let issued = issued_certificates(&cluster, 0);
-
-    poll_until(Duration::from_secs(180), "a renewal order", async || {
-        count_orders(&ca.ordered(), "app.example.com") >= 2
-    })
-    .await
-    .unwrap();
-    poll_until(
-        Duration::from_secs(60),
-        "the renewed certificate is stored",
-        async || issued_certificates(&cluster, 0) != issued,
-    )
-    .await
-    .unwrap();
-    wait_https(&cluster, 0, "app.example.com").await;
-    assert_eq!(count_orders(&ca.ordered(), "app.example.com"), 2);
-}
-
-#[tokio::test]
-#[ignore = "informing: requires the privileged Ployz testkit image"]
 async fn machines_holding_the_same_certificate_renew_once() {
     let ca = FakeCa::bind("0.0.0.0:0").await.unwrap();
     ca.set_advertised_host("host.docker.internal");

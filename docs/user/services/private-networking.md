@@ -9,7 +9,7 @@ give it a [domain](domains.md).
 
 ## How it works
 
-Your organization's servers are joined into one private network, like a small cloud of your
+Your servers are joined into one private network, like a small cloud of your
 own. Every pair of servers is linked by an encrypted WireGuard tunnel, over their private LAN
 when they share one and over the internet when they don't. Every container gets a private
 address on that network.
@@ -102,7 +102,7 @@ WEB_URL=http://${{ web.PLOYZ_PRIVATE_DOMAIN }}:${{ web.PORT }}
 
 A reference tells Ployz the two services are linked: `worker` starts after `web` on every
 deploy, and in a [copy](../environments/environments.md) it reaches the copy's own `web`. The
-canvas draws the link as an arrow from `web` into `worker`. Hover or click it to
+canvas draws the link as an arrow from `worker` to `web`. Hover or click it to
 see which of `web`'s variables `worker` reads. A typed `web.internal` reaches the same place, but
 Ployz can't see the link. The databases Ployz creates connect this way. See
 [Variables](variables.md).
@@ -112,6 +112,8 @@ Ployz can't see the link. The databases Ployz creates connect this way. See
 - `localhost` is the service's own container, never another service.
 
 A service's private name is in its **Settings → Networking**, in the **Private address** row.
+**Servers → Private networking** lists every deployed service's short name and full address, with
+a copy button beside each.
 If a connection fails, see
 [One service can't reach another](../troubleshooting/app-not-reachable.md#one-service-cant-reach-another).
 
@@ -136,9 +138,9 @@ The namespace is the project and environment, joined by a hyphen. It answers the
 `postgres.internal`, so the long name still works when a lookup reaches the cluster from outside it.
 
 A cluster you add through Ployz Cloud is named after your organization's slug, cut to 63
-characters. To rename it, owners and admins open **Organization → Network**, click **Edit**
-beside **Cluster name**, and click **Save**. The name shows **Pending** until a server is online
-to take it. `ployz cluster name acme` shows the addresses your servers answer now and asks
+characters. To rename it, owners and admins open **Servers → Private networking**, click **Edit**
+beside the cluster's **Name**, click **Save**, and confirm. A spinner shows while your servers take
+the new name. If none is online, it applies when one is back. `ployz cluster name acme` shows the addresses your servers answer now and asks
 [yes or no](../account/organizations.md#destructive-actions-ask-first) first, since every
 service's long address changes. An agent can't rename the cluster.
 
@@ -168,7 +170,7 @@ your services at their private addresses, on any port and protocol.
 
 1. In the Tailscale admin console, open **Settings → Keys** and create a reusable auth key
    tagged `tag:ployz`.
-2. In Ployz Cloud, open **Organization → Integrations**, click **Connect** under **Tailscale**
+2. In Ployz Cloud, open **Servers → Private networking**, click **Connect** under **Tailscale**
    and paste the key. Or run `ployz private-access on` and paste the key, or pipe it:
 
    ```sh
@@ -188,12 +190,12 @@ your services at their private addresses, on any port and protocol.
 4. On a Linux device, run `tailscale up --accept-routes`. Other systems accept the route on
    their own.
 
-**Integrations** lists each server's router. **Approve routes** links to the Tailscale admin
+**Private networking** lists each server's router. **Approve routes** links to the Tailscale admin
 console, and the Linux command is there to copy. If Tailscale refuses the key, try another key,
-or turn Private Access off, in **Integrations**.
+or turn Private Access off, in **Private networking**.
 
 `ployz cluster private-access off` turns Private Access off once you say
-[yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Integrations** or
+[yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Private networking** or
 `ployz private-access on`. `ployz cluster show`, which agents can run too, says whether Private
 Access is on and lists each server's router.
 
@@ -202,7 +204,7 @@ tailnet. A router Tailscale refused the key for isn't one, though its container 
 restarting. A router placed before this check existed counts while its container runs, until
 you run `on` again. A server added later runs one too,
 and joins with the key, so keep the key reusable. If Tailscale refuses the key,
-`ployz private-access on` names the server. Run it again with a new key. **Integrations**
+`ployz private-access on` names the server. Run it again with a new key. **Private networking**
 marks that server **Key refused** and offers **Try another key**. A router that stopped
 shows as **Stopped** until you try another key or turn Private Access off. A server that
 didn't answer shows **No router**, and the card reads **Partly connected**. Click **Connect**
@@ -222,7 +224,7 @@ a TCP connection to its port instead.
 
 Ployz doesn't set up Tailscale DNS, so use a service's private address.
 
-To remove the routers and the key, click **Turn off** in **Integrations**, or run
+To remove the routers and the key, click **Turn off** in **Private networking**, or run
 `ployz private-access off`. Each server forgets its
 router's identity too, so a later `on` registers new routers whose routes need approving
 again. Remove the old routers from the Tailscale admin console. If a server couldn't remove

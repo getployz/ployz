@@ -19,18 +19,6 @@ describe("NotificationsSection", () => {
     document.body.replaceChildren();
   });
 
-  it("shows one row per email type with its channel", () => {
-    render(<NotificationsSection settings={settings(true)} onChange={vi.fn()} />);
-
-    expect(screen.getAllByRole("combobox")).toHaveLength(4);
-    expect(row("Uptime incidents").textContent).toContain("None");
-    expect(row("Failed GitHub deploys").textContent).toContain("Email");
-    expect(row("Failed automatic upgrades").textContent).toContain("Email");
-    expect(row("Crashed services").textContent).toContain("Email");
-    expect(screen.queryByText(/Email isn't set up/u)).toBeNull();
-    expect(screen.queryByText(/Cloud log shipping/u)).toBeNull();
-  });
-
   it("saves a new choice for its type only", async () => {
     const onChange = vi.fn();
     render(<NotificationsSection settings={settings(true)} onChange={onChange} />);

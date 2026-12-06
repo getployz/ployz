@@ -20,8 +20,12 @@ export const requirements = {
   buildGrantInspect: { capability: "ployz.build.grant.inspect.v1", feature: "GitHub builds", plural: true },
   forget: { capability: "ployz.machine.forget.v1", feature: "Server removal" },
   ensureContainer: { capability: "ployz.container.ensure.v1", feature: "Deploys", plural: true },
+  liveRoutes: { capability: "ployz.serving.routes.live.v1", feature: "Deploys", plural: true },
   runtimeChanges: { capability: "ployz.runtime.changes.v1", feature: "Live runtime" },
 } as const satisfies Record<string, Requirement>;
+
+/** What a Server must list for Cloud's runner to deploy to it: it creates the copies, then asks the proxies whether they route them. */
+export const deploys: readonly Requirement[] = [requirements.ensureContainer, requirements.liveRoutes];
 
 /**
  * What a Server must list to take a Writer Create, a Move's or a Release's: it starts the Service from its approval's
@@ -55,7 +59,8 @@ export const viewServers = (view: Pick<RuntimeView, "machines"> | null | undefin
   (view?.machines ?? []).filter(({ machine }) => include(machine))
     .map(({ machine }) => ({ id: machine.id, name: machine.name, capabilities: machine.runtime.capabilities ?? [] }));
 
-/** The Servers whose records say they lack the capability. A Server whose record lists none is not named: the call is attempted. */
-export function serversLacking<T extends { readonly name: string; readonly capabilities: readonly string[] }>(machines: readonly T[], requirement: Requirement) {
-  return machines.filter((machine) => serverSupports(machine, requirement) === false).map((machine) => machine.name);
+/** The Servers whose records say they lack any of the capabilities. A Server whose record lists none is not named: the call is attempted. */
+export function serversLacking<T extends { readonly name: string; readonly capabilities: readonly string[] }>(machines: readonly T[], needs: Requirement | readonly Requirement[]) {
+  const all = Array.isArray(needs) ? needs : [needs];
+  return machines.filter((machine) => all.some((requirement) => serverSupports(machine, requirement) === false)).map((machine) => machine.name);
 }

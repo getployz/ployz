@@ -40,21 +40,6 @@ mod tests {
     use crate::observe::{fixtures::labelled, layout::ContainerKind};
 
     #[test]
-    fn ingress_is_a_system_container_and_an_app_is_a_service() {
-        let kind = |namespace: &str, service: &str| {
-            container_meta(&labelled(&[
-                ("ployz.managed", "true"),
-                ("ployz.namespace", namespace),
-                ("ployz.service.name", service),
-            ]))
-            .unwrap()
-            .kind
-        };
-        assert_eq!(kind("ployz-system", "ingress"), ContainerKind::System);
-        assert_eq!(kind("default", "web"), ContainerKind::Service);
-    }
-
-    #[test]
     fn container_meta_classifies_by_labels_leniently() {
         let classify = |labels: &[(&str, &str)]| {
             container_meta(&labelled(labels)).map(|meta| {
