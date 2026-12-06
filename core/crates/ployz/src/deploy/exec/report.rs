@@ -57,6 +57,7 @@ pub(super) fn left_by(error: ExecutionError) -> Left {
         | ExecutionError::NewerServing { .. }
         | ExecutionError::StoppedPartway { .. }
         | ExecutionError::TakenBack { .. }
+        | ExecutionError::Move { .. }
         | ExecutionError::Cancelled
         | ExecutionError::Unrecognized) => {
             Left::Failed(RpcError::caused(RpcErrorCode::Internal, &error))

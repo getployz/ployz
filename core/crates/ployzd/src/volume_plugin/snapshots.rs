@@ -23,6 +23,18 @@ pub(super) async fn take(
     )
 }
 
+pub(super) async fn list(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<ployz_core::baton::ListSnapshotsRequest>,
+) -> Json<std::result::Result<ployz_core::baton::VolumeSnapshots, RpcError>> {
+    Json(
+        storage
+            .snapshot_list(&request)
+            .await
+            .map_err(RpcError::from),
+    )
+}
+
 pub(super) async fn tick(
     State(storage): State<VolumeStorage>,
     Json(request): Json<SnapshotTickRequest>,
@@ -88,14 +100,87 @@ impl VolumeStorage {
             taken = self.take_named(&root, kind, snapshot).await?;
         }
         self.prune_root(&root, &request.keep).await?;
+        let listed = self.listed(&root.dataset.name).await?;
+        let mut unwritten = None;
+        for kept in listed.iter().filter(|s| request.keep.contains(&s.point)) {
+            if !self
+                .written_since_name(&root.dataset.name, &kept.name)
+                .await?
+            {
+                unwritten = Some(kept.point);
+                break;
+            }
+        }
+        let newest = unwritten.or_else(|| listed.first().map(|s| s.point));
         Ok(TakenSnapshot {
             taken,
-            newest: self
-                .listed(&root.dataset.name)
-                .await?
-                .first()
-                .map(|s| s.point),
+            newest,
+            unwritten,
         })
+    }
+
+    async fn snapshot_list(
+        &self,
+        request: &ployz_core::baton::ListSnapshotsRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshots> {
+        use ployz_core::baton::{ListedSnapshot, SnapshotKind};
+        let name = VolumeName::try_from(&request.name).map_err(PluginError::from)?;
+        let pool = self
+            .pool
+            .one_usable()
+            .await?
+            .ok_or_else(|| PluginError::from("this Server has no Machine Pool".to_owned()))?;
+        let datasets = self.datasets(&pool).await?;
+        let dataset = VolumeStorage::dataset(&datasets, &pool, &name)?.ok_or_else(|| {
+            PluginError::from(format!("Volume {name} has no writer root on this Server"))
+        })?;
+        let output = self
+            .zfs(&[
+                "list",
+                "-Hp",
+                "-t",
+                "snapshot",
+                "-o",
+                "name,guid,creation,used",
+                "-S",
+                "createtxg",
+                "-d",
+                "1",
+                &dataset.name,
+            ])
+            .await?;
+        let mut snapshots = Vec::new();
+        for line in output.lines().filter(|line| !line.trim().is_empty()) {
+            let invalid = || PluginError::from(format!("invalid ZFS snapshot output: {line}"));
+            let mut fields = line.split('\t');
+            let (Some(full), Some(guid), Some(created), Some(used), None) = (
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+                fields.next(),
+            ) else {
+                return Err(invalid());
+            };
+            let Some((_, snapshot)) = full.split_once('@') else {
+                return Err(invalid());
+            };
+            let kind = match Kind::of(snapshot) {
+                Some(Kind::Hourly) => SnapshotKind::Hourly,
+                Some(Kind::Pass) => SnapshotKind::BeforeDeploy,
+                Some(Kind::Asked) => SnapshotKind::Asked,
+                Some(Kind::Manual) => SnapshotKind::Manual,
+                None => continue,
+            };
+            snapshots.push(ListedSnapshot {
+                snapshot: snapshot.to_owned(),
+                guid: SnapshotGuid::new(guid.parse().map_err(|_| invalid())?),
+                kind,
+                created_unix_seconds: created.parse().map_err(|_| invalid())?,
+                used_bytes: used.parse().map_err(|_| invalid())?,
+            });
+        }
+        Ok(ployz_core::baton::VolumeSnapshots { snapshots })
     }
 
     async fn take_named(

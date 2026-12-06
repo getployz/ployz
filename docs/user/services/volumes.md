@@ -218,21 +218,26 @@ volume's newest and yours. Over 95%, it takes only the one before a deploy, and
 limit, the hourly ones go first, then those before a deploy, then those before another service
 starts. Snapshots live on the volume's own server, so they are lost with it.
 
-### Roll back to a snapshot
-
-Stop the services that mount the volume, roll it back, then start them again:
+To see a volume's snapshots, newest first, with what took each, when and its size:
 
 ```bash
-ployz service stop db
-ployz volume rollback data --to manual-0193f0c2…
-ployz service start db
+ployz volume snapshots data
 ```
 
-The volume's data before the rollback goes to its server's [trash](#get-deleted-data-back),
-with the snapshots taken after the one you picked, so you can get it back for 7 days. A name the
-volume has no snapshot of is refused with the snapshots it has. Ployz refuses while anything
-still runs on the volume, and when the server has no room for the volume's storage limit beside
-what it holds.
+### Roll back to a snapshot
+
+Roll back restores a snapshot into a new volume on the same server, in an instant, and mounts it
+where the old one was. Deploy to start on it:
+
+```bash
+ployz volume rollback data --to manual-0193f0c2…
+ployz deploy
+```
+
+The new volume is named like `data-2`. The old volume stays, not in use, with all its data
+and snapshots, until you delete it. A name the volume has no snapshot of is refused; see them with
+`ployz volume snapshots data`. A deploy started before the restore finished is refused. A volume
+more than one container writes can't be rolled back.
 
 ## Copies
 

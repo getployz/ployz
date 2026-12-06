@@ -10723,12 +10723,22 @@ fn data_birth(spec: &ployz_core::RequestedServiceSpec) -> Option<ployz_core::Vol
 
 /// `web` signed as the plan lowers it now, minting every Volume the plan lists as unborn.
 fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
+    signed_web_moving(store, who, true)
+}
+
+/// [`signed_web`], minting a Volume a staged move fills as an ordinary new one unless
+/// `moving`.
+fn signed_web_moving(store: &ConfigStore, who: &Actor, moving: bool) -> ployz_store::PostedVersion {
     use ployz_core::BirthNonce;
     use ployz_core::authority::{PayloadDigest, Timestamp, birth};
     let plan = plan_at(store, who, EnvironmentRef::default());
     let mut target = plan.target.unwrap();
+    let mut volumes = plan.volumes;
+    for planned in volumes.values_mut() {
+        planned.moved &= moving;
+    }
     let now = Timestamp::now();
-    let minted = birth::mint(&mut target, (&plan.namespace, &plan.volumes), now, |_| {
+    let minted = birth::mint(&mut target, (&plan.namespace, &volumes, None), now, |_| {
         BirthNonce::from_bytes([4; 16])
     })
     .unwrap();
@@ -11275,6 +11285,8 @@ fn stage_restore(store: &ConfigStore, who: &Actor, at: u64) {
                 restored_from: Some(ployz_core::config::RestoredFrom {
                     volume: DATA.to_owned(),
                     at,
+                    moved: None,
+                    birth: None,
                 }),
                 mounts: Vec::new(),
             },
@@ -11655,4 +11667,61 @@ fn a_deploy_restarts_only_the_services_it_changes() {
         rollouts(&store, &who)[1],
         ("web".to_owned(), true, Some((Running, Restarts)))
     );
+}
+
+/// A staged move whose approval made its new Volume an ordinary new one can't move. Discarding
+/// the staged move and staging it again gives a Volume no birth was recorded for, so the
+/// next approval signs it as the move.
+#[test]
+fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again() {
+    const FIRST: &str = "00000000-0000-4000-8000-000000000019";
+    const AGAIN: &str = "00000000-0000-4000-8000-000000000029";
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let stage = |id: &str| {
+        store
+            .write(
+                &who,
+                &ployz_store::StageMove {
+                    id: ployz_store::VolumeId::parse(id).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    service: ServiceName::parse("web").unwrap(),
+                    volume: None,
+                    to: ployz_core::MachineId::parse("b".repeat(32)).unwrap(),
+                    name: None,
+                    max_downtime_secs: None,
+                    keep_mirror: true,
+                },
+            )
+            .unwrap();
+    };
+    let planned = |id: &str| {
+        let declared = ployz_core::DockerVolumeName::for_resource(id).unwrap();
+        plan_at(&store, &who, EnvironmentRef::default()).volumes[&declared].clone()
+    };
+    stage(FIRST);
+    admit_signed(
+        &store,
+        &who,
+        2,
+        vec![signed_web_moving(&store, &who, false)],
+    );
+    assert!(!planned(FIRST).unborn, "the approval recorded its birth");
+
+    store
+        .write(
+            &who,
+            &Discard {
+                environment: EnvironmentRef::default(),
+                target: Some(ployz_store::DiscardTarget::Head),
+                path: None,
+                version: None,
+            },
+        )
+        .unwrap();
+    stage(AGAIN);
+    let again = planned(AGAIN);
+    assert!(again.unborn && again.moved, "{again:?}");
 }

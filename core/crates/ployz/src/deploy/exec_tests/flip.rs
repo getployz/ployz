@@ -490,6 +490,7 @@ async fn a_flip_retires_the_replaced_copy_and_removes_a_draining_one_after_the_s
             old_container_id: replaced,
             spec: service,
             skip_health_monitor: true,
+            hand_over: None,
         }),
         DeployOperation::RemoveContainer {
             machine_id: machine,
@@ -839,6 +840,7 @@ async fn a_rollout_removal_waits_until_every_machine_lists_the_new_copy() {
             old_container_id: replaced,
             spec: spec(None, None, None),
             skip_health_monitor: true,
+            hand_over: None,
         }),
         DeployOperation::RemoveContainer {
             machine_id: machine,
@@ -1200,6 +1202,7 @@ fn global_replacement(
         old_container_id: *old,
         spec: service,
         skip_health_monitor: true,
+        hand_over: None,
     })
 }
 

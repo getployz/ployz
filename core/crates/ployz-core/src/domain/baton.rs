@@ -17,6 +17,8 @@ pub trait Ids: Clone + Debug + Eq + Hash + 'static {
     type Run: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
     /// The digest of the Data Loss Confirmation a branch began from.
     type Branch: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
+    /// A Service as its signed versions name it.
+    type Service: Clone + Debug + Eq + Hash + Ord + Serialize + DeserializeOwned;
 }
 
 /// A Baton's number. Each pass moves it on by one.
@@ -77,6 +79,16 @@ pub struct Held<I: Ids> {
     pub skipped: Vec<Skipped<I>>,
     /// Why the pass that made this number failed.
     pub fault: Option<Fault>,
+    /// A Container went In on these Volumes since this Server took the Baton.
+    #[serde(default)]
+    pub served: bool,
+    /// The Service whose Container last started under the Baton.
+    #[serde(default)]
+    pub service: Option<I::Service>,
+    /// The Baton came from another Server and nothing started here since, so the first
+    /// start must be `service`'s.
+    #[serde(default)]
+    pub moved: bool,
 }
 
 impl<I: Ids> Held<I> {
@@ -156,6 +168,8 @@ pub struct Pass<I: Ids> {
     /// isn't this Server's own, as a go-back names the old Volume at its point; `None`
     /// takes the point this pass fixes, or for a pass to another Server, the one it holds.
     pub volumes: Vec<Mount<I>>,
+    #[serde(default)]
+    pub signed: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -179,6 +193,12 @@ pub struct Passed<I: Ids> {
     /// The successor's Volumes, at the points it starts from.
     pub volumes: Vec<Mount<I>>,
     pub skipped: Vec<Skipped<I>>,
+    #[serde(default)]
+    pub gave: Vec<I::Volume>,
+    #[serde(default)]
+    pub service: Option<I::Service>,
+    #[serde(default)]
+    pub signed: bool,
 }
 
 impl<I: Ids> Passed<I> {
@@ -192,6 +212,8 @@ impl<I: Ids> Passed<I> {
             successor: self.successor.clone()?,
             volumes: self.volumes.clone(),
             skipped: self.skipped.clone(),
+            service: self.service.clone(),
+            signed: self.signed,
         })
     }
 }
@@ -206,6 +228,13 @@ pub struct Receipt<I: Ids> {
     pub successor: I::Machine,
     pub volumes: Vec<Mount<I>>,
     pub skipped: Vec<Skipped<I>>,
+    /// Only this Service's Container may make the first start on `volumes`.
+    #[serde(default)]
+    pub service: Option<I::Service>,
+    /// A person signed the version that starts on `volumes`. Without it the successor
+    /// takes back only the exact hand-over it made to the giver, and lands no Mirror.
+    #[serde(default)]
+    pub signed: bool,
 }
 
 /// A person's signed yes to go past a holder that can't answer, as the target reads it once
@@ -261,6 +290,87 @@ impl Ids for MachineIds {
     type Container = crate::ContainerId;
     type Run = crate::DeploymentLogId;
     type Branch = crate::authority::StepDigest;
+    type Service = crate::QualifiedService;
+}
+
+/// A Receipt as the runner carries it from the giver to the successor: the giver MACs the
+/// Service birth and the receipt with a key derived from the Cluster's Sealing Key, which
+/// only the Cluster's Servers hold.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatonReceipt {
+    pub birth: ServiceBirth,
+    pub receipt: Receipt<MachineIds>,
+    /// HMAC-SHA256, 64 lowercase hex digits.
+    pub mac: String,
+}
+
+impl BatonReceipt {
+    /// What the MAC covers.
+    /// The birth or receipt doesn't serialize.
+    pub fn input(
+        birth: &ServiceBirth,
+        receipt: &Receipt<MachineIds>,
+    ) -> Result<Vec<u8>, serde_json::Error> {
+        let mut input = crate::separation::BATON_RECEIPT.to_vec();
+        input.extend(serde_json::to_vec(birth)?);
+        input.push(b'\n');
+        input.extend(serde_json::to_vec(receipt)?);
+        Ok(input)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BatonHandRequest {
+    pub ask: BatonAsk,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum BatonAsk {
+    /// To the giver: pass `number`, which `run` holds after the stop, of the Baton naming
+    /// `volume` to `to`, whose Volumes start at the points `successor` names. Answers the
+    /// receipt; a resend answers the same one.
+    Pass {
+        volume: crate::VolumeOrigin,
+        number: Number,
+        to: crate::MachineId,
+        run: crate::DeploymentLogId,
+        successor: Vec<Mount<MachineIds>>,
+        /// A go-back: `to` still holds the Volumes `successor` names, at their points, so
+        /// no point is this Server's own newest.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        back: bool,
+        /// The successor's new Container as its create carries it, signed version or rule
+        /// included. A pass to another Server that isn't a go-back needs it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        signed: Option<Box<crate::EnsureContainerRequest>>,
+    },
+    /// To the successor: take with `receipt`, then land each Volume the receipt names from
+    /// this Server's Mirror slot. A resend answers what the first did.
+    Take {
+        receipt: BatonReceipt,
+        lands: Vec<Landing>,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Landing {
+    /// The giver's Volume, whose Mirror slot is here.
+    pub source: crate::DockerVolumeName,
+    pub slot: crate::SlotId,
+    pub into: crate::DockerVolumeName,
+    pub origin: crate::VolumeOrigin,
+    pub point: crate::SnapshotGuid,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum BatonHanded {
+    Passed { receipt: BatonReceipt },
+    Taken { number: Number },
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
@@ -279,7 +389,7 @@ pub struct KeptBaton {
     pub record: Record<MachineIds>,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct SnapshotVolumeRequest {
     pub name: crate::DockerVolumeName,
@@ -287,7 +397,7 @@ pub struct SnapshotVolumeRequest {
 }
 
 /// Who asks for a snapshot. Each names its snapshot, so a resend answers the one taken.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum SnapshotAsk {
     /// A person, under a request id the client mints once.
@@ -300,29 +410,11 @@ pub enum SnapshotAsk {
 }
 
 /// The snapshot a Server took, or found already taken under the same name.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct VolumeSnapshotTaken {
     /// The part after `@`: `manual-<request>` or `asked-<deployment>-<service>`.
     pub snapshot: String,
     pub guid: crate::SnapshotGuid,
-}
-
-/// A person's rollback of a Volume to one of its snapshots on the Server that writes it.
-/// Nothing may run on the Volume.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct RollbackVolumeRequest {
-    pub name: crate::DockerVolumeName,
-    /// The part after `@`, as `ployz volume snapshot` prints it.
-    pub snapshot: String,
-}
-
-/// The data a rollback replaced, kept in the Server's Trash.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct VolumeRolledBack {
-    pub snapshot: String,
-    /// None when a rollback run again found it already done.
-    pub trash: Option<crate::TrashId>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -330,6 +422,10 @@ pub struct VolumeRolledBack {
 pub struct MirrorVolumeRequest {
     pub name: crate::DockerVolumeName,
     pub ask: MirrorAsk,
+    /// A person's approval of removing the Mirror, which an Operator's stop or forget
+    /// needs and a Full caller's doesn't.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approval: Option<crate::authority::Signed<crate::authority::MirrorStopStep>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -374,12 +470,15 @@ pub enum VolumeMirrors {
     },
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct VolumeUsage {
     /// The data, as its size limit counts it.
     pub used_bytes: u64,
     /// What its snapshots hold on top.
     pub snapshot_bytes: u64,
+    /// What was written since its newest snapshot.
+    #[serde(default)]
+    pub written_bytes: u64,
     pub limit_bytes: Option<u64>,
     #[serde(default)]
     pub running: Option<String>,
@@ -392,6 +491,8 @@ pub struct VolumeMirror {
     /// The newest whole point the Mirror holds; none until its first pull lands.
     pub newest: Option<crate::Snapshot>,
     pub copying: Option<MirrorCopying>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pulling: Option<crate::SnapshotName>,
     /// Why its last pull failed, until one lands.
     pub failure: Option<String>,
     /// Why the Mirror's Server didn't answer.
@@ -404,4 +505,39 @@ pub struct VolumeMirror {
 pub struct MirrorCopying {
     pub sent: u64,
     pub total: Option<u64>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(deny_unknown_fields)]
+pub struct ListSnapshotsRequest {
+    pub name: crate::DockerVolumeName,
+}
+
+/// A Volume's snapshots on the Server that writes it, newest first.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct VolumeSnapshots {
+    pub snapshots: Vec<ListedSnapshot>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct ListedSnapshot {
+    /// The part after `@`, as `volume rollback` takes it.
+    pub snapshot: String,
+    pub guid: crate::SnapshotGuid,
+    pub kind: SnapshotKind,
+    pub created_unix_seconds: i64,
+    /// What deleting it would free.
+    pub used_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SnapshotKind {
+    /// Once an hour, when the Volume was written since its newest.
+    Hourly,
+    /// When its Service stopped for a Deploy or a move.
+    BeforeDeploy,
+    /// Asked for by its Service before a Deploy started new Containers.
+    Asked,
+    Manual,
 }

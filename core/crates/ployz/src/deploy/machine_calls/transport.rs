@@ -259,6 +259,9 @@ restart_policy! {
         wait fn update_container_placement(&self, machine_id: &MachineId, container_id: &ContainerId, spec: &ResolvedServiceSpec) -> Result<ContainerPlacementUpdated, RpcError>;
         wait fn runs_global(&self, machine_id: &MachineId, slot: &SlotKey, spec: &ResolvedServiceSpec) -> Result<bool, RpcError>;
         wait fn ensure_image(&self, machine_id: &MachineId, spec: &ResolvedServiceSpec, auth: Option<SealedLogin>, holders: &ImageHolders) -> Result<ImagePulled, RpcError>;
+        wait fn baton_status(&self, machine_id: &MachineId) -> Result<ployz_core::baton::BatonStatus, RpcError>;
+        wait fn mirror_volume(&self, machine_id: &MachineId, request: ployz_core::baton::MirrorVolumeRequest) -> Result<ployz_core::baton::VolumeMirrors, RpcError>;
+        wait fn baton_hand(&self, machine_id: &MachineId, request: ployz_core::baton::BatonHandRequest) -> Result<ployz_core::baton::BatonHanded, RpcError>;
         once("a missed snapshot only warns, so it never holds the Deploy") fn snapshot_volume(&self, machine_id: &MachineId, request: ployz_core::baton::SnapshotVolumeRequest) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
     }
     ProxyPlacement {

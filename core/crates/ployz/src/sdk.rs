@@ -147,6 +147,33 @@ impl<T> Dialed<T> {
     }
 }
 
+pub use crate::handlers::volume::mirror::{HandedTo, Kept, Placed, Places};
+
+/// A Volume as `volume_places` and the Mirror calls take it: the name the Config Store
+/// gives it and its Docker Volume.
+#[derive(Clone, Debug, Eq, PartialEq, serde::Deserialize, Serialize, TS)]
+pub struct PlacesQuery {
+    pub name: ployz_store::VolumeName,
+    pub docker_volume: ployz_core::DockerVolumeName,
+    /// For a moved Volume, the Docker Volume of the one it moved from, whose Server's
+    /// Baton record names where it was handed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub moved_from: Option<ployz_core::DockerVolumeName>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct MirrorAdded {
+    pub slot: ployz_core::SlotId,
+}
+
+/// Whether the Volume's Server let go at once of the points it kept for a stopped Mirror;
+/// otherwise it does within 15 minutes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
+pub struct MirrorRemoved {
+    pub released: bool,
+}
+
 /// Every copy of every Volume a Cluster's Machines hold, by role. Machines that did
 /// not answer are named in `unanswered`, never assumed to hold nothing.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
@@ -1169,6 +1196,144 @@ impl Session {
     pub async fn observe_copies(&self) -> Result<CopyObservation, RpcError> {
         let mut client = self.client()?;
         self.until_closed(client.observe_copies()).await
+    }
+
+    /// Where each of `volumes` lives, exactly as `ployz volume ls --json` says it: the
+    /// Server that writes it, what runs on it, its space, its Mirrors and the copies no
+    /// Server writes, naming the Servers that didn't answer.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed or the Cluster's rows
+    /// can't be read.
+    pub async fn volume_places(&self, volumes: Vec<PlacesQuery>) -> Result<Vec<Places>, RpcError> {
+        let client = self.client()?;
+        self.until_closed(async {
+            let rows = client.runtime_rows().await?;
+            let mut places = Vec::with_capacity(volumes.len());
+            for volume in &volumes {
+                places.push(
+                    crate::handlers::volume::mirror::places(
+                        &client,
+                        &rows,
+                        &volume.name,
+                        (&volume.docker_volume, volume.moved_from.as_ref()),
+                    )
+                    .await,
+                );
+            }
+            Ok(places)
+        })
+        .await
+    }
+
+    /// Start a Mirror of `volume` on the Server `to` (a Machine ID, else a name), as
+    /// `ployz volume mirror` does, and answer its slot. The first copy goes on in the
+    /// background.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `to` names no Server
+    /// or the one that writes the Volume, or either Server refuses.
+    pub async fn add_mirror(&self, volume: PlacesQuery, to: &str) -> Result<MirrorAdded, RpcError> {
+        let to = resolve_target(to)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            crate::handlers::volume::mirror::add_on(
+                client,
+                &volume.name,
+                &volume.docker_volume,
+                &to,
+            )
+            .await
+            .map(|started| MirrorAdded { slot: started.slot })
+            .map_err(|failure| failure.report())
+        })
+        .await
+    }
+
+    /// Stop the Mirror of `volume` on the Server `server` (a Machine ID, else a name), as
+    /// `ployz volume mirror rm` does; its copy goes to that Server's Trash.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `server` holds no
+    /// Mirror of the Volume, or it refuses.
+    pub async fn remove_mirror(
+        &self,
+        volume: PlacesQuery,
+        server: &str,
+        approval: Option<ployz_core::authority::Signed<ployz_core::authority::MirrorStopStep>>,
+    ) -> Result<MirrorRemoved, RpcError> {
+        let server = resolve_target(server)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            crate::handlers::volume::mirror::remove_on(
+                client,
+                &volume.name,
+                &volume.docker_volume,
+                &server,
+                approval.as_ref(),
+            )
+            .await
+            .map(|released| MirrorRemoved { released })
+            .map_err(|failure| failure.report())
+        })
+        .await
+    }
+
+    /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn snapshot_volume(
+        &self,
+        machine: &str,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::SnapshotVolume>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
+    /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
+    /// Machine Target, or the Server refuses.
+    pub async fn list_snapshots(
+        &self,
+        machine: &str,
+        name: ployz_core::DockerVolumeName,
+    ) -> Result<ployz_core::baton::VolumeSnapshots, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::ListSnapshots>(
+                    ployz_core::baton::ListSnapshotsRequest { name },
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
     }
 
     /// Send one Volume switch request (`{command, payload}`) to `machine` and answer the

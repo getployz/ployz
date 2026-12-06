@@ -879,18 +879,21 @@ impl<'a> StopFirstSteps<'a> {
                             Some(operation.old_container_id),
                         ),
                     );
-                    let observed =
-                        match inspect(client, &operation.machine_id, &operation.old_container_id)
-                            .await
+                    let observed = match inspect(
+                        client,
+                        &operation.old_machine(),
+                        &operation.old_container_id,
+                    )
+                    .await
+                    {
+                        Ok(details) => Ok(Some(details.container)),
+                        Err(ExecutionError::Machine { error, .. })
+                            if error.code == RpcErrorCode::NotFound =>
                         {
-                            Ok(details) => Ok(Some(details.container)),
-                            Err(ExecutionError::Machine { error, .. })
-                                if error.code == RpcErrorCode::NotFound =>
-                            {
-                                Ok(None)
-                            }
-                            Err(error) => Err(error),
-                        };
+                            Ok(None)
+                        }
+                        Err(error) => Err(error),
+                    };
                     old.insert(*task, observed);
                 }
                 if let Some(refused) =

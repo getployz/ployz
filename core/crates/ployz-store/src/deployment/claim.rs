@@ -171,6 +171,26 @@ fn take(tx: &mut dyn Tx, mut stored: Stored, runner: &RunnerId) -> Result<Taken,
         }
         return refuse(tx, stored, Refusal::Fails(refused));
     }
+    let ships = stored
+        .nodes
+        .iter()
+        .filter_map(|node| match node {
+            TargetNode::Service { id, .. } => Some(id.as_str().to_owned()),
+            TargetNode::Retire { .. } | TargetNode::Volume { .. } | TargetNode::Config { .. } => {
+                None
+            }
+        })
+        .collect::<BTreeSet<_>>();
+    if let Err(refused) =
+        crate::volume::check_restored(tx, &stored.summary.environment_id, &saved, |service| {
+            ships.contains(service)
+        })
+    {
+        if refused.code != ployz_core::RpcErrorCode::Conflict {
+            return Err(refused);
+        }
+        return refuse(tx, stored, Refusal::Fails(refused));
+    }
     let Lowered {
         input,
         mut intent,

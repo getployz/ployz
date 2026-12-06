@@ -322,7 +322,10 @@ fn lost_after(
     source: &str,
 ) -> Option<LostAfter> {
     target.volumes.iter().find_map(|restored| {
-        let from = restored.restored_from.as_ref()?;
+        let from = restored
+            .restored_from
+            .as_ref()
+            .filter(|from| from.moved.is_none())?;
         let new = running
             .volumes
             .iter()

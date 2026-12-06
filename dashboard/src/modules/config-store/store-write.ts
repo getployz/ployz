@@ -36,6 +36,9 @@ const SPANS = {
   rename_service: false,
   remove_service: false,
   create_volume: false,
+  stage_move: false,
+  restore_volume: false,
+  record_restore: false,
   set_volume_storage: false,
   set_volume_shared_writes: false,
   remove_volume: false,
@@ -85,6 +88,7 @@ function writtenRevision(written: ConfigWritten): number | null {
     case "edited":
     case "discarded":
     case "history_staged":
+    case "restored":
       return written.environment.revision;
     case "project":
     case "project_renamed":

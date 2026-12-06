@@ -31,6 +31,27 @@ pub struct VolumeBirth {
     pub nonce: BirthNonce,
 }
 
+impl VolumeBirth {
+    /// The nonce of a Volume a move fills with `source`'s data, so the birth a person
+    /// signs says which data the Volume continues. A new Volume's random nonce never is.
+    #[must_use]
+    pub fn moved_nonce(source: &VolumeOrigin) -> BirthNonce {
+        let digest: [u8; 32] = Sha256::new()
+            .chain_update(b"ployz.volume.moved.v1\0")
+            .chain_update(source.0)
+            .finalize()
+            .into();
+        let (nonce, _) = digest.split_first_chunk().expect("a digest holds 16 bytes");
+        BirthNonce::from_bytes(*nonce)
+    }
+
+    /// Whether a move to this Volume is what a person signed for the data of `source`.
+    #[must_use]
+    pub fn continues(&self, source: &VolumeOrigin) -> bool {
+        self.nonce == Self::moved_nonce(source)
+    }
+}
+
 hex_newtype!(
     /// The 16 random bytes that set one birth apart from every other.
     BirthNonce, "birth nonce", 16, "", "32 lowercase hex digits"

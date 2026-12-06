@@ -53,8 +53,68 @@ pub(in crate::handlers) fn move_copy(
     })?;
     match moved {
         Ok(report) => render(&report, out),
+        Err(MoveRefusal::Volume {
+            service,
+            volume,
+            to: Some(to),
+            to_id,
+        }) if let Some(name) = volume_named(root, &volume) => {
+            stage_move(root, out, &service, &name, (*to_id, &to))
+        }
         Err(refusal) => Err(refused(root, refusal)),
     }
+}
+
+fn stage_move(
+    root: &ArgMatches,
+    out: crate::ui::Answer,
+    service: &ployz_core::QualifiedService,
+    old: &VolumeName,
+    (to, to_name): (ployz_core::MachineId, &MachineName),
+) -> Result<crate::ui::Done, Error> {
+    let leaf = leaf_matches(root);
+    let store = store::store(root)?;
+    let environment = store::environment(leaf)?;
+    let max_downtime_secs = match leaf.get_one::<String>("max-downtime") {
+        Some(text) => parse_seconds(text)?,
+        None => ployz_store::DEFAULT_MOVE_DOWNTIME_SECS,
+    };
+    let keep_mirror = leaf.get_one::<bool>("no-keep-mirror") != Some(&true);
+    let new = store
+        .write(&ployz_store::StageMove {
+            id: VolumeId::parse(store::mint())?,
+            environment,
+            service: service.name.clone(),
+            volume: Some(old.clone()),
+            to,
+            name: None,
+            max_downtime_secs: Some(max_downtime_secs),
+            keep_mirror,
+        })?
+        .volume
+        .name;
+    let service = &service.name;
+    out.reply(&serde_json::json!({ "service": service, "to": to_name, "volume": new }), || {
+        crate::ui::stream(format!(
+            "{service}  staged to move to {to_name} with its data in new volume {new}; {old} stays Not in use"
+        ));
+        crate::ui::note(format!(
+            "Deploy to move it. It stops for about the time of one mirror pull, up to {max_downtime_secs} s."
+        ));
+    })
+}
+
+fn parse_seconds(text: &str) -> Result<u32, Error> {
+    let digits = text.trim().trim_end_matches('s');
+    digits
+        .parse::<u32>()
+        .ok()
+        .filter(|secs| *secs > 0)
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "--max-downtime takes seconds, like 60s, not {text:?}"
+            ))
+        })
 }
 
 fn volume_named(root: &ArgMatches, reference: &ServiceVolumeReference) -> Option<VolumeName> {
@@ -123,6 +183,7 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
             service,
             volume,
             to,
+            to_id,
         } => match volume_named(root, &volume) {
             Some(name) => {
                 let refused = Error::from(RpcError::new(
@@ -140,6 +201,7 @@ fn refused(root: &ArgMatches, refusal: MoveRefusal) -> Error {
                 service,
                 volume,
                 to,
+                to_id,
             })
             .into(),
         },
@@ -244,4 +306,11 @@ pub(in crate::handlers) fn move_command(command: Command) -> Command {
     .arg(positional("service", true).help("Service name"))
     .arg(value("to", None).required(true).help("Server to move the copy to"))
     .arg(value("from", None).help("Server to take the copy from, when the Service runs on several"))
+    .arg(value("max-downtime", None).help("For a Service with a volume: the longest it may be down, like 60s (20s by default)"))
+    .arg(
+        clap::Arg::new("no-keep-mirror")
+            .long("no-keep-mirror")
+            .action(clap::ArgAction::SetTrue)
+            .help("For a Service with a volume: don't keep a mirror of it on the old Server"),
+    )
 }

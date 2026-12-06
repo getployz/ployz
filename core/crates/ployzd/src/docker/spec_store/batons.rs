@@ -158,6 +158,9 @@ mod tests {
             started: Vec::new(),
             skipped: Vec::new(),
             fault: None,
+            served: false,
+            service: None,
+            moved: false,
         });
         store.keep_baton(&birth, &record).await.unwrap();
         drop(store);

@@ -206,6 +206,7 @@ pub fn project_runtime_outcome(
                 ExecutionError::StoppedPartway { .. } => RuntimeFailureKind::StoppedPartway,
                 ExecutionError::TakenBack { .. } => RuntimeFailureKind::TakenBack,
                 ExecutionError::Cancelled => RuntimeFailureKind::Cancelled,
+                ExecutionError::Move { .. } => RuntimeFailureKind::Machine,
                 ExecutionError::Unrecognized => RuntimeFailureKind::Unrecognized,
             };
             let summary = RuntimeOutcomeSummary::Failed {

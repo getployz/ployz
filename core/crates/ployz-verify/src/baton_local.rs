@@ -55,6 +55,7 @@ type Point = u8;
 enum Local {}
 
 impl Ids for Local {
+    type Service = ();
     type Machine = Machine;
     type Volume = Vol;
     type Point = Point;
@@ -230,6 +231,7 @@ impl BatonLocal {
     fn gate(self, state: &State, by: Starter<Local>, container: Container) -> Start<Local> {
         Start {
             by,
+            service: (),
             container,
             kind: container.kind(),
             volumes: vec![(Vol::V, state.newest)],
@@ -310,6 +312,9 @@ impl Model for BatonLocal {
                 }],
                 skipped: Vec::new(),
                 fault: None,
+                served: true,
+                service: Some(()),
+                moved: false,
             }),
             pass: None,
             boxes: [
@@ -413,6 +418,7 @@ impl Model for BatonLocal {
             Action::Pass { run, number, to_b } => {
                 state.passes += 1;
                 let pass = Pass {
+                    signed: to_b,
                     number: Number(number),
                     to: if to_b {
                         To::Machine(Machine::B)

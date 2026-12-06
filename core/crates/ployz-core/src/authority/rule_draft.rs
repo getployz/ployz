@@ -500,7 +500,7 @@ impl AutoDeployRule {
             basis.target.iter_mut().filter(|spec| {
                 names.contains(&spec.name) || sharing.iter().any(|(shared, _)| *shared == spec.name)
             }),
-            (&basis.namespace, &basis.volumes),
+            (&basis.namespace, &basis.volumes, None),
             terms.issued_at,
             |name| birth::nonce(terms.new_rule.as_bytes(), name),
         )?;
@@ -594,7 +594,7 @@ impl AutoDeployRule {
                 .target
                 .iter_mut()
                 .filter(|spec| names.contains(&spec.name)),
-            (&basis.namespace, &basis.volumes),
+            (&basis.namespace, &basis.volumes, None),
             terms.issued_at,
             |name| birth::nonce(terms.new_rule.as_bytes(), name),
         )?;
