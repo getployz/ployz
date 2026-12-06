@@ -290,7 +290,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         number: row.number,
         head: head.clone(),
         approval: None,
-        keep_failed: None,
+        refuse_failed: false,
     })?;
     let follow = store::next(
         matches,

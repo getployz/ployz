@@ -256,7 +256,7 @@ fn asked(number: u64) -> DeployPullRequestPreview {
         number: backend::pr_number(number),
         head: backend::sha("1111111111111111111111111111111111111111"),
         approval: None,
-        keep_failed: None,
+        refuse_failed: false,
     }
 }
 

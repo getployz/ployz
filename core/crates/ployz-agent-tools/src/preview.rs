@@ -86,7 +86,7 @@ impl Tool for Preview {
             number,
             head: head.clone(),
             approval: None,
-            keep_failed: Some(true),
+            refuse_failed: true,
         })?;
         Ok(json!({
             "repository": view.repository,

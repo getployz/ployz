@@ -899,13 +899,13 @@ pub(crate) fn deploy_preview(
     let mut automated = Automated::default();
     preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
     let asked_for = (&event, asked.approval.as_ref());
-    let keep_failed = asked.keep_failed == Some(true);
+    let refuse_failed = asked.refuse_failed;
     preview::deploy(
         tx,
         who,
         &previews,
         asked_for,
-        keep_failed,
+        refuse_failed,
         trusted,
         &mut automated,
     )?;

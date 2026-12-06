@@ -331,7 +331,7 @@ fn deploy(
         number: backend::pr_number(number),
         head: backend::sha(HEAD),
         approval: None,
-        keep_failed: None,
+        refuse_failed: false,
     };
     store.write_trusted(who, &asked, trusted)
 }
@@ -1757,7 +1757,7 @@ fn a_preview_whose_deploy_failed_deploys_again_as_a_new_one() {
         number: backend::pr_number(5),
         head: backend::sha(HEAD),
         approval: None,
-        keep_failed: Some(true),
+        refuse_failed: true,
     };
 
     let kept = store.write_trusted(&who, &agents, &trusted).unwrap_err();
@@ -1823,7 +1823,7 @@ fn deploy_approved(
         number: backend::pr_number(number),
         head: backend::sha(head),
         approval,
-        keep_failed: None,
+        refuse_failed: false,
     };
     store.write_trusted(who, &asked, trusted)
 }
