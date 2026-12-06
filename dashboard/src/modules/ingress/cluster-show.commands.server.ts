@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
+import { ClusterDomainShown, showClusterDomain } from "#/modules/cluster-domain/cluster-domain.shown.server";
 import { clusterNameView } from "#/modules/cluster-name/cluster-name";
 import { readClusterName } from "#/modules/cluster-name/cluster-name.server";
 import { defineCommand } from "#/modules/commands/define";
@@ -12,6 +13,7 @@ const WebTraffic = Schema.Literals(["public", "cloudflare"]);
 
 const Shown = Schema.Struct({
   name: Schema.NullOr(Schema.String),
+  domain: ClusterDomainShown,
   web_traffic: Schema.Literals(["public", "cloudflare", "closed"]),
   cloudflare: Schema.NullOr(Schema.Struct({ state: Schema.Literals(CLOUDFLARE_SETUP_STATES), zone: Schema.String, tunnel: Schema.String })),
   switch: Schema.NullOr(Schema.Struct({
@@ -33,20 +35,23 @@ export const clusterShow = defineCommand({
   name: "cluster_show",
   requires: "servers:read",
   path: ["cluster", "show"],
-  about: "Show the Cluster's name, where web traffic goes and any switch under way, which Doors each Server opens, and Private Access.",
+  about: "Show the Cluster's name; its Cluster Domain and why it isn't ready (no Server takes web traffic, no public IP, port 80 closed or taken, or Ingress not running); where web traffic goes and any switch under way; which Doors each Server opens; and Private Access. With check true, checks the Cluster Domain again first, as the dashboard's Check again does, and waits up to about ten seconds; if domain.checking is still true, the check hasn't landed yet. Changes no setting",
   title: "Show the Cluster",
-  examples: ["ployz cluster show"],
+  examples: ["ployz cluster show", "ployz cluster show --check true"],
   kind: "read",
   agents: true,
-  openWorld: false,
+  openWorld: true,
   positional: [],
-  input: Schema.Struct({}),
+  input: Schema.Struct({
+    check: Schema.optionalKey(Schema.Boolean.annotate({ description: "true checks the Cluster Domain again first, as the dashboard's Check again does" })),
+  }),
   output: Shown,
   render: "record",
-  run: (caller) => Effect.gen(function* () {
+  run: (caller, input) => Effect.gen(function* () {
     const organizationId = caller.organization.id;
-    const [row, ingress, observed, access] = yield* Effect.all([
+    const [row, domain, ingress, observed, access] = yield* Effect.all([
       readClusterName(organizationId),
+      showClusterDomain(caller, input.check === true),
       readClusterIngress(organizationId),
       observeClusterIngress(organizationId),
       observePrivateAccess(organizationId),
@@ -58,6 +63,7 @@ export const clusterShow = defineCommand({
       : holdingCount(seen, "public") > 0 ? "public" : holdingCount(seen, "tunnel") > 0 ? "cloudflare" : "closed";
     const output: typeof Shown.Type = {
       name: clusterNameView(row, caller.organization.slug, hasFirstServer).name,
+      domain,
       web_traffic: setup?.state === "active" ? "cloudflare" : held,
       cloudflare: setup === null ? null : { state: setup.state, zone: setup.zone, tunnel: setup.tunnelName },
       switch: change === null ? null : {
@@ -70,6 +76,7 @@ export const clusterShow = defineCommand({
       servers: (access?.servers ?? []).map((server) => ({ name: server.name, doors: doors.get(server.id) ?? [], router: server.router })),
       partial: observed === null || access === null || observed.partial || access.partial,
     };
-    return { ok: true, output } as const;
+    if (!domain.checking) return { ok: true, output } as const;
+    return { ok: true, output, message: "The check hasn't landed yet. Run ployz cluster show to see it." } as const;
   }),
 });
