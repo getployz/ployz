@@ -11,36 +11,47 @@ minor_of() {
     printf '%s\n' "${rest%%.*}"
 }
 
+# release_line <tag>: the pointer directory daemons and Cloud on that release read: v1 from 1.0 on,
+# v0.4 for each 0.x minor from 0.4, whose minors break, and v0 for 0.3 and older.
+release_line() {
+    local major=${1#v} minor
+    major=${major%%.*}
+    minor=$(minor_of "$1")
+    if [ "$major" != 0 ]; then
+        printf 'v%s\n' "$major"
+    elif [ "$minor" -ge 4 ]; then
+        printf 'v0.%s\n' "$minor"
+    else
+        printf 'v0\n'
+    fi
+}
+
 # advance_pointer <dest_dir> <tag> <channel> [line]: moves the channel's pointer (the line's
 # pointer when a line is given) to the tag only when the tag is higher, so an older-line fix never
 # moves a channel backwards. A corrupt pointer (not a tag, a prerelease on stable, or another
-# line's tag) stops the release rather than being kept or overwritten. The v0 pointers stay on
-# the minor they hold.
+# line's tag) stops the release rather than being kept or overwritten.
 advance_pointer() {
     local dest_dir=$1 tag=$2 channel=$3 line=${4:-} current='' valid=release_tag
     local file=$dest_dir/${line:+$line/}$channel
     [ "$channel" = stable ] && valid=stable_release_tag
     if [ -f "$file" ]; then
         current=$(< "$file")
-        if ! "$valid" "$current" || { [ -n "$line" ] && [ "${current%%.*}" != "$line" ]; }; then
+        if ! "$valid" "$current" || { [ -n "$line" ] && [ "$(release_line "$current")" != "$line" ]; }; then
             echo "channel pointer $file holds '$current', not a ${line:+$line }$channel tag" >&2
             return 1
         fi
         release_tag_higher "$tag" "$current" || return 0
-        # Under 0.x a minor is a breaking line, but daemons and Cloud read the major's pointer
-        # (v0/beta), so a 0.4 tag left 0.3 Servers upgrading into a release their Cloud can't drive.
-        [ "$line" = v0 ] && [ "$(minor_of "$tag")" != "$(minor_of "$current")" ] && return 0
     fi
     mkdir -p "$(dirname "$file")"
     printf '%s\n' "$tag" > "$file"
 }
 
-# Daemons read their line's pointer (v0/stable); only install.sh reads the unscoped one.
+# Daemons and Cloud read their line's pointer (v0.4/stable); only install.sh reads the unscoped one.
 # beta is the highest release, so a stable tag advances it too.
 write_channel_files() {
     local dest_dir=$1 tag=$2 line pointer pointers=beta channel
     channel=$(channel_name_for_tag "$tag")
-    line=${tag%%.*}
+    line=$(release_line "$tag")
     [ "$channel" = beta ] || pointers="stable beta"
     for pointer in $pointers; do
         advance_pointer "$dest_dir" "$tag" "$pointer" "$line"

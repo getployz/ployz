@@ -37,10 +37,14 @@ describe("Release Channel pointers", () => {
     expect(releaseFromPointer("v0.2.2\n")).toBe("0.2.2");
     expect(releaseFromPointer("v1.0.0-beta.3\n")).toBe("1.0.0-beta.3");
     expect(releaseFromPointer("<html>")).toBeNull();
+    expect(releaseFromPointer("#!/bin/sh\n\nset -eu\n")).toBeNull();
   });
 
   it("are scoped to the Server's release line", () => {
     expect(releaseLine("0.2.1")).toBe("v0");
+    expect(releaseLine("0.3.19")).toBe("v0");
+    expect(releaseLine("0.4.0-beta.5")).toBe("v0.4");
+    expect(releaseLine("0.5.2")).toBe("v0.5");
     expect(releaseLine("12.0.0-beta.1")).toBe("v12");
     expect(releaseLine("")).toBeNull();
   });
@@ -199,6 +203,9 @@ describe("newMajorLine", () => {
     expect(newMajorLine("v0", "1.0.0")).toEqual({ release: "1.0.0", name: "1.0", running: "0.x" });
     expect(newMajorLine("v1", "3.2.0")).toEqual({ release: "3.2.0", name: "3.2", running: "1.x" });
     expect(newMajorLine("v0", "0.3.0")).toBeNull();
+    expect(newMajorLine("v0.4", "0.4.2")).toBeNull();
+    expect(newMajorLine("v0.4", "0.5.0")).toEqual({ release: "0.5.0", name: "0.5", running: "0.4.x" });
+    expect(newMajorLine("v0.4", "0.3.19")).toBeNull();
     expect(newMajorLine("v1", "0.9.0")).toBeNull();
     expect(newMajorLine(null, "1.0.0")).toBeNull();
     expect(newMajorLine("v0", null)).toBeNull();

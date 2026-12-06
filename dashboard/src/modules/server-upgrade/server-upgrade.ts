@@ -56,13 +56,19 @@ export function releaseFromPointer(text: string) {
   return versionParts(version) === null ? null : version;
 }
 
-/** The release line a version belongs to, as the pointer path names it (`v0`). */
+/**
+ * The release line a version belongs to, as the pointer path names it: `v1` from 1.0 on, `v0.4` for each 0.x minor from
+ * 0.4, whose minors break, and `v0` for 0.3 and older, which read it before lines split by minor.
+ */
 export function releaseLine(version: string) {
   const parts = versionParts(version);
-  return parts === null ? null : `v${parts[0]}`;
+  if (parts === null) return null;
+  const [major, minor] = parts;
+  if (major !== 0) return `v${major}`;
+  return minor !== undefined && minor >= 4 ? `v0.${minor}` : "v0";
 }
 
-export const ReleaseLine = Schema.String.check(Schema.isPattern(/^v\d{1,4}$/u));
+export const ReleaseLine = Schema.String.check(Schema.isPattern(/^v\d{1,4}(?:\.\d{1,4})?$/u));
 
 /** A Release Channel pointer: one release line's, or the unscoped stable one the new-major-line notice reads. */
 export const ChannelPointer = Schema.Union([
@@ -75,13 +81,16 @@ export type ChannelPointer = typeof ChannelPointer.Type;
 export const NEWEST_RELEASE = { channel: "stable", line: null } as const satisfies ChannelPointer;
 
 /**
- * The new-major-line notice: the release the unscoped `stable` pointer names, when its line is newer than the Servers'
- * `line` (`v0`). `name` reads it as its line (`1.0`), `running` the Servers' line (`0.x`).
+ * The new-line notice: the release the unscoped `stable` pointer names, when its line is newer than the Servers'
+ * `line` (`v0.4`). `name` reads it as its line (`0.5`, `1.0`), `running` the Servers' line (`0.4.x`).
  */
 export function newMajorLine(line: string | null, newest: string | null) {
-  const [major, minor] = newest === null ? [] : versionParts(newest) ?? [];
-  if (line === null || newest === null || major === undefined || major <= Number(line.slice(1))) return null;
-  return { release: newest, name: `${major}.${minor}`, running: `${line.slice(1)}.x` };
+  const newestLine = newest === null ? null : releaseLine(newest);
+  if (line === null || newest === null || newestLine === null || newestLine === line) return null;
+  const [major, minor] = versionParts(newest) ?? [];
+  const running = line.slice(1).split(".").map(Number);
+  const ahead = (major ?? 0) - (running[0] ?? 0) || ((minor ?? 0) - (running[1] ?? 0));
+  return ahead > 0 ? { release: newest, name: `${major}.${minor}`, running: `${line.slice(1)}.x` } : null;
 }
 
 export const RequestServerUpgradeInput = Schema.Struct({
