@@ -92,6 +92,7 @@ mod call;
 mod departure;
 mod enroll;
 mod membership;
+mod mirror;
 mod order;
 pub(crate) use membership::RuntimeTelemetry;
 use membership::machine_rtts;

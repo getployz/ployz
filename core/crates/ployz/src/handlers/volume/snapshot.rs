@@ -38,7 +38,7 @@ struct Writer {
     name: String,
 }
 
-fn context(matches: &ArgMatches) -> Option<&str> {
+pub(super) fn context(matches: &ArgMatches) -> Option<&str> {
     matches
         .try_get_one::<String>("context")
         .ok()
@@ -77,7 +77,7 @@ async fn writer(
     })
 }
 
-fn located(
+pub(super) fn located(
     root: &ArgMatches,
 ) -> Result<(ployz_store::VolumeName, ployz_core::DockerVolumeName), Error> {
     let matches = leaf_matches(root);

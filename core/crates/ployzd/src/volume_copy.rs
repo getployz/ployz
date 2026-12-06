@@ -7,8 +7,8 @@
 //! InspectVolumeCopy reports.
 
 use ployz_core::{
-    DockerVolumeName, ExpectedCopy, ManagementAddress, SnapshotGuid, SnapshotName, VolumeGen,
-    VolumeOrigin, WriterEpoch,
+    DockerVolumeName, ExpectedCopy, ManagementAddress, SlotId, Snapshot, SnapshotGuid,
+    SnapshotName, VolumeGen, VolumeOrigin, WriterEpoch,
 };
 use serde::{Deserialize, Serialize};
 
@@ -214,6 +214,9 @@ pub struct SnapshotTickRequest {
 pub struct SnapshotTicked {
     pub taken: Vec<String>,
     pub pruned: Vec<String>,
+    /// The Volumes whose data is past 90% of their size limit.
+    #[serde(default)]
+    pub nearly_full: Vec<String>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -244,4 +247,111 @@ pub struct PullRequest {
     pub target: SnapshotName,
     #[serde(default)]
     pub r#gen: VolumeGen,
+}
+
+/// The start of every hold tag a Mirror puts on its Volume's points:
+/// `ployz-mirror:<slot id>:<Machine ID>`.
+pub const MIRROR_HOLD_PREFIX: &str = "ployz-mirror:";
+
+/// On the Server that would hold a Mirror: a slot for the Volume `home` writes, made once
+/// per request id. Answers the slot's id, or that the request's slot was stopped.
+pub const MIRROR_START_ROUTE: &str = "Ployz.Mirror.Start";
+/// On the Mirror's Server: the slot to the Trash, when it still has the id named.
+pub const MIRROR_STOP_ROUTE: &str = "Ployz.Mirror.Stop";
+/// On the Mirror's Server: what the slot holds, and with `upto` a pull of that point from
+/// the Server its start named.
+pub const MIRROR_PULL_ROUTE: &str = "Ployz.Mirror.Pull";
+/// On the Volume's own Server: a point to send, taken when the root was written since its
+/// newest run snapshot, and held for one Mirror.
+pub const MIRROR_POINT_ROUTE: &str = "Ployz.Mirror.Point";
+/// On the Volume's own Server: one Mirror's holds set to exactly the points named.
+pub const MIRROR_HOLD_ROUTE: &str = "Ployz.Mirror.Hold";
+/// On the Volume's own Server: the Mirror holds on its writer roots, which are its Mirrors.
+pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
+/// On the Volume's own Server: what its writer root takes, against its size limit.
+pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorStartRequest {
+    pub name: DockerVolumeName,
+    pub home: ManagementAddress,
+    /// Minted once by whoever asks, so a resend answers the same slot.
+    pub request: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum MirrorStarted {
+    Slot {
+        slot: SlotId,
+    },
+    /// The request's slot was stopped; a late start never makes it again.
+    Stopped,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorStopRequest {
+    pub name: DockerVolumeName,
+    pub slot: SlotId,
+}
+
+/// From the Volume's own Server at `from`: what slot `slot` holds, after asking it to pull
+/// `upto` when named.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorPullRequest {
+    pub name: DockerVolumeName,
+    pub slot: SlotId,
+    pub from: ManagementAddress,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upto: Option<SnapshotName>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case", tag = "kind")]
+pub enum MirrorSeen {
+    /// No slot of that id is here: it was stopped or never made. Only this answer lets the
+    /// Volume's Server release its holds for it.
+    Gone,
+    Here {
+        /// The newest whole point the slot holds.
+        newest: Option<Snapshot>,
+        pulling: Option<SnapshotName>,
+        /// Why the last pull failed, until one lands.
+        failure: Option<String>,
+        #[serde(default)]
+        size_bytes: Option<u64>,
+    },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorPointRequest {
+    pub name: DockerVolumeName,
+    pub tag: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorHoldRequest {
+    pub name: DockerVolumeName,
+    pub tag: String,
+    /// The run snapshots the tag holds afterwards; empty releases the Mirror.
+    pub keep: Vec<SnapshotName>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct VolumeUsageRequest {
+    pub name: DockerVolumeName,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct MirrorHoldsRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<DockerVolumeName>,
+}
+
+/// One Mirror's holds on a writer root, newest first.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+pub struct MirrorHold {
+    pub name: DockerVolumeName,
+    pub tag: String,
+    pub snapshots: Vec<Snapshot>,
 }

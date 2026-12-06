@@ -102,6 +102,17 @@ pub(super) enum Mark {
     /// promote writes it just before `ployz:epoch`, set or cleared.
     Image,
     Generation,
+    /// On a slot parent a Mirror start made, set as ZFS makes it: the request id that
+    /// started it. It goes with the slot into the Trash, where a late start finds it and
+    /// answers that the Mirror was stopped ([`super::mirror`]).
+    MirrorRequest,
+    /// On a slot parent a Mirror start made: the management address of the Server that
+    /// writes the Volume, the only one that may ask the slot to pull.
+    MirrorHome,
+    /// On a slot parent a Mirror start made: `<newest> <why>`, the point the slot held
+    /// when its last pull failed (`-` for none) and why. It stops counting once a later
+    /// point lands.
+    MirrorLag,
 }
 
 impl Mark {
@@ -131,6 +142,9 @@ impl Mark {
             Self::TrashRestored => "ployz:trash-restored",
             Self::Image => "ployz:image",
             Self::Generation => "ployz:generation",
+            Self::MirrorRequest => "ployz:mirror-request",
+            Self::MirrorHome => "ployz:mirror-home",
+            Self::MirrorLag => "ployz:mirror-lag",
         }
     }
 }

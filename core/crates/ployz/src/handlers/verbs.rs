@@ -1091,7 +1091,8 @@ pub(crate) const VOLUME_INSPECT: Verb = Verb::cloud(
     Never,
     volume::inspect_command,
     Run::Result(volume::inspect),
-);
+)
+.docs("services/volumes.md");
 pub(crate) const VOLUME_LEFTOVERS: Verb = Verb::cloud(
     "volume leftovers",
     Never,
@@ -1121,6 +1122,13 @@ pub(crate) const VOLUME_MIRROR: Verb = Verb::cloud(
     Run::Result(volume::run::mirror),
 )
 .keeps_running(KeepsRunning::With("--wait"))
+.docs("services/mirror-a-volume.md");
+pub(crate) const VOLUME_MIRROR_LS: Verb = Verb::cloud(
+    "volume mirror ls",
+    Never,
+    volume::mirror::list_command,
+    Run::Result(volume::mirror::list),
+)
 .docs("services/mirror-a-volume.md");
 pub(crate) const VOLUME_MIRROR_RM: Verb = Verb::cloud(
     "volume mirror rm",
@@ -1380,6 +1388,7 @@ pub(crate) const VERBS: &[Verb] = &[
     VOLUME_LEFTOVERS_RM,
     VOLUME_LS,
     VOLUME_MIRROR,
+    VOLUME_MIRROR_LS,
     VOLUME_MIRROR_RM,
     VOLUME_MOVE,
     VOLUME_RELEASE,

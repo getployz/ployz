@@ -169,8 +169,16 @@ impl VolumeStorage {
         snapshots: &[Snapshot],
     ) -> Result<(), RpcError> {
         for snapshot in snapshots {
-            self.zfs(&["destroy", &format!("{dataset}@{}", snapshot.name)])
-                .await?;
+            let named = format!("{dataset}@{}", snapshot.name);
+            if let Err(error) = self.zfs(&["destroy", &named]).await {
+                let held = self
+                    .property(&named, "userrefs")
+                    .await?
+                    .is_some_and(|refs| refs != "0");
+                if !held {
+                    return Err(error.into());
+                }
+            }
         }
         Ok(())
     }
