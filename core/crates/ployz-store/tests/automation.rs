@@ -1875,8 +1875,6 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
     assert!(kept.ended && kept.generation == 2, "{kept:?}");
 }
 
-// Catches `ployz github rule ls` and an agent's review calling a rule on while a changed
-// Service holds it, or on once it was revoked.
 #[test]
 fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
     let (store, who) = shop();

@@ -142,8 +142,7 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     let basis = view.basis();
     let branch = matches.get_one::<String>("branch");
     let image = matches.get_one::<String>("image");
-    let branches: Vec<AutoDeployRule> = (basis.kept().into_iter())
-        .filter(|kept| kept.preview.is_none())
+    let matching: Vec<AutoDeployRule> = (view.own().into_iter())
         .filter(|kept| match &kept.source {
             RuleSource::Github(github) => {
                 image.is_none()
@@ -160,8 +159,8 @@ pub(super) fn end(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             }
         })
         .collect();
-    let live: Vec<&AutoDeployRule> = branches.iter().filter(|kept| !kept.ended).collect();
-    let kept = match (live.as_slice(), branches.is_empty()) {
+    let live: Vec<&AutoDeployRule> = matching.iter().filter(|kept| !kept.ended).collect();
+    let kept = match (live.as_slice(), matching.is_empty()) {
         ([], false) => {
             return out.done(
                 &serde_json::json!({ "ended": true }),

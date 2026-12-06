@@ -106,7 +106,6 @@ pub struct RuleView {
     pub version: Option<String>,
 }
 
-/// One automatic deploy rule as `ployz github rule ls` and an agent's review list it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct RuleLine {
     /// `pushes to acme/web:main` or `images from ghcr.io/acme/web`.
@@ -152,12 +151,16 @@ impl RuleView {
         }
     }
 
-    /// Each automatic deploy rule this Environment keeps, previews left out, as a person
-    /// reads it.
     #[must_use]
-    pub fn listed(&self) -> Vec<RuleLine> {
+    pub fn own(&self) -> Vec<AutoDeployRule> {
         (self.basis().kept().into_iter())
             .filter(|kept| kept.preview.is_none() && kept.namespace == self.namespace)
+            .collect()
+    }
+
+    #[must_use]
+    pub fn listed(&self) -> Vec<RuleLine> {
+        (self.own().into_iter())
             .map(|kept| RuleLine {
                 from: match &kept.source {
                     RuleSource::Github(github) => {
