@@ -12,7 +12,6 @@ function staticText(node: ESTree.Node): string | null {
   return null;
 }
 
-/** Text is 12, 14, 16 or 24px, through `text-xs`, `text-sm`, `text-base` and `text-2xl`. */
 const typeScaleRule = defineRule({
   meta: {
     type: "problem",

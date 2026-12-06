@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-"""Fail when agent-facing docs point at things that don't exist or outgrow their context budget."""
 import hashlib
 import json
 import re

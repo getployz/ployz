@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-"""Fail when engine code decides on `membership == Down` instead of `invites_rpc()` or `unarrived()`.
-
-Down is one reason a Server can't be asked; Unknown (a peer the entry hasn't learned) and
-Unrecognized are others. Code that tests only for Down treats a joining Server as reachable or
-gone. Each allowed site below names the wording a Down Server gets after an `invites_rpc()` gate.
-"""
 import re
 import subprocess
 import sys
@@ -12,7 +6,7 @@ from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ALLOWED = Counter({
+ALLOWED_DOWN_SITES = Counter({
     "core/crates/ployz/src/deploy/planning/candidates.rs": 1,
     "core/crates/ployz/src/deploy/planning/volumes.rs": 1,
     "core/crates/ployz/src/handlers/status_servers.rs": 1,
@@ -36,9 +30,9 @@ def found(root: Path) -> Counter:
     return +hits
 
 
-def problems(root: Path, allowed: Counter = ALLOWED) -> list[str]:
+def problems(root: Path, allowed: Counter = ALLOWED_DOWN_SITES) -> list[str]:
     return [f"{rel}: {n} comparison(s) with MembershipObservation::Down, {allowed[rel]} allowed. "
-            "Decide with invites_rpc() or unarrived(); Down alone misses Unknown and Unrecognized Servers."
+            "Decide with invites_rpc() or unarrived(); Down alone misses Unknown (still joining) and Unrecognized Servers."
             for rel, n in sorted(found(root).items()) if n > allowed[rel]]
 
 
