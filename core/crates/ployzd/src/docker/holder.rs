@@ -1,16 +1,14 @@
 //! The one Docker start of a Container, which refuses a second running Service
 //! Container on a Provisioned Volume root, unless the Container starting may share that
 //! Volume. Every start Ployz makes goes through [`start_inspected`], bridge recovery's
-//! included. Only Docker's own
-//! restarts bypass it.
+//! included, which also refuses a Container a Baton record here governs and doesn't name.
+//! Only Docker's own restarts bypass it, and Docker never restarts a governed Container.
 
 use bollard::Docker;
 use bollard::models::{ContainerUpdateBody, RestartPolicy, RestartPolicyNameEnum};
 use bollard::query_parameters::ListContainersOptionsBuilder;
 use ployz_core::labels::{self, LabelMap, ServiceLabels};
-use ployz_core::{
-    ContainerId, ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec,
-};
+use ployz_core::{ContainerKind, PROVISIONED_VOLUME_DRIVER, QualifiedService, ResolvedServiceSpec};
 
 use super::inspect::{self, Inspected, inspect};
 use super::{Error, MachineSpecStore};
@@ -32,10 +30,11 @@ pub(crate) async fn start(
 /// Start `me` through Docker, unless it is a Service Container and another runs on a
 /// Provisioned Volume root it mounts and doesn't share. Its Volumes come from `spec`, the
 /// one this Machine kept; without one, as bridge recovery starts, from Docker's own mounts
-/// less those its [`labels::SHARED_WRITES`] names.
+/// first refuses a Container a Baton record governs and doesn't name.
 ///
 /// # Errors
-/// [`Error::VolumeHeld`] beside a running holder, the error of a read that failed,
+/// [`Error::VolumeHeld`] beside a running holder, [`Error::BatonRefused`] for a Container
+/// the Baton doesn't let start, the error of a read that failed,
 /// and Docker's own error for a start it refused.
 pub(crate) async fn start_inspected(
     client: &Docker,
@@ -44,11 +43,6 @@ pub(crate) async fn start_inspected(
     batons: Option<&MachineSpecStore>,
 ) -> Result<(), Error> {
     let id = me.id.as_deref().unwrap_or_default();
-    if let Some(batons) = batons
-        && let Ok(container) = ContainerId::parse(id)
-    {
-        super::baton_gate::observe(batons, container, me).await;
-    }
     if serving(me) {
         let volumes: Vec<String> = match spec {
             Some(spec) => exclusive(spec),
@@ -73,19 +67,21 @@ pub(crate) async fn start_inspected(
             refuse_beside(client, Some(id), name).await?;
         }
     }
+    if let Some(batons) = batons {
+        super::baton_gate::check(batons, me).await?;
+    }
     #[expect(
         clippy::disallowed_methods,
         reason = "the one Docker start of a Container, which checks its Volume's holders"
     )]
     crate::trace::docker("start", client.start_container(id, None)).await?;
-    let Some((spec, kind)) = spec.zip(
+    let Some((spec, service)) = spec.zip(
         me.labels()
-            .and_then(|labels| ServiceLabels::parse(labels).ok())
-            .map(|service| service.kind),
+            .and_then(|labels| ServiceLabels::parse(labels).ok()),
     ) else {
         return Ok(());
     };
-    let policy = super::create::docker_restart(kind, spec);
+    let policy = super::create::docker_restart(service.kind, spec, &service.identity.namespace);
     if me
         .restart_policy()
         .is_some_and(|held| Some(held) != policy.name)
@@ -221,7 +217,7 @@ pub(crate) async fn service_beside(
 /// Each Container other than `me` on Docker Volume `volume` that is running,
 /// restarting or paused, each of which can write again without a start, with its ID.
 /// A holder gone between the list and its inspect is not one.
-async fn active_beside(
+pub(super) async fn active_beside(
     client: &Docker,
     me: Option<&str>,
     volume: &str,

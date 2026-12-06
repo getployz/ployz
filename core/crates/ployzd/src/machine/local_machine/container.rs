@@ -442,7 +442,9 @@ impl LocalMachine {
             {
                 return Ok(Some(refusal));
             }
-            local.start_kept(local.docker()?, &container_id).await?;
+            local
+                .start_kept(local.docker()?, &container_id, acting.as_ref())
+                .await?;
             Ok(None)
         })
         .await
@@ -582,7 +584,7 @@ impl LocalMachine {
                 Start::Kept { container_id } => {
                     if run {
                         let turn = local.service_turn(&service).await?;
-                        turn.start_kept(containers, &container_id).await?;
+                        turn.start_kept(containers, &container_id, None).await?;
                     }
                     return Ok(Ok(()));
                 }
@@ -612,7 +614,7 @@ impl LocalMachine {
             };
             if run {
                 let turn = local.service_turn(&service).await?;
-                turn.start_checked(containers, &container_id).await?;
+                turn.start_checked(containers, &container_id, None).await?;
             }
             Ok(Ok(()))
         })
@@ -791,6 +793,8 @@ impl Installed {
         if let Some(run) = ended {
             containers.lifecycle().record_stop(container, &run).await?;
         }
+        self.pass_after_stop(containers, container, guard.baton_run())
+            .await;
         drop(turn);
         Ok(Ok(StopOutcome::Stopped(
             containers
@@ -2128,6 +2132,11 @@ impl LocalMachine {
                     Err(refusal) => return Ok(Some(refusal)),
                 };
                 containers.lifecycle().stop(&id, None, None).await?;
+                let run = match &by {
+                    StopBy::Run(run) => Some(run),
+                    StopBy::Person => None,
+                };
+                local.pass_after_stop(containers, &id, run).await;
                 drop(turn);
                 Ok(None)
             })
@@ -2499,7 +2508,7 @@ impl LocalMachine {
                     return Ok(acted(Some(refusal)));
                 }
                 local
-                    .start_checked(containers, &created.container_id)
+                    .start_checked(containers, &created.container_id, acting.as_ref())
                     .await?;
                 Ok(acted(None))
             })
@@ -2658,6 +2667,8 @@ trait StopGuard {
 
     /// Whether a stop that ended a run records it.
     fn records(&self) -> bool;
+    /// The run the stop is for, which the Baton passes to; `None` for a person.
+    fn baton_run(&self) -> Option<&DeploymentLogId>;
     fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService>;
     /// Takes the copy out of ingress, held until the stop ends.
     async fn withdraw(&self, local: &Installed)
@@ -2686,6 +2697,10 @@ impl<'a> StopGuard for Fence<'a> {
 
     fn records(&self) -> bool {
         false
+    }
+
+    fn baton_run(&self) -> Option<&DeploymentLogId> {
+        None
     }
 
     fn fenced_service(&self, _: &ContainerObservation) -> Option<&QualifiedService> {
@@ -2794,6 +2809,14 @@ impl<'a> StopGuard for Leaving<'a> {
 
     fn records(&self) -> bool {
         matches!(self.departure, Departure::Stop(_))
+    }
+
+    fn baton_run(&self) -> Option<&DeploymentLogId> {
+        match self.departure {
+            Departure::Stop(StopBy::Run(run)) => Some(run),
+            Departure::Replaced(handoff) => Some(&handoff.run),
+            Departure::Stop(StopBy::Person) | Departure::Removal => None,
+        }
     }
 
     fn fenced_service(&self, observed: &ContainerObservation) -> Option<&QualifiedService> {
@@ -3319,7 +3342,8 @@ fn create_refusal(error: Error) -> Result<ContainerRefusal, Error> {
             Docker::ExternalVolumeNotFound(_)
             | Docker::VolumeShapeMismatch { .. }
             | Docker::VolumeNotWritable(_)
-            | Docker::VolumeHeld { .. },
+            | Docker::VolumeHeld { .. }
+            | Docker::BatonRefused(_),
         ) => ContainerRefusalReason::VolumesNotPrepared,
         Error::Docker(Docker::ForeignVolume { .. }) => ContainerRefusalReason::ForeignVolume,
         Error::Docker(Docker::Sealed(open)) => match open {

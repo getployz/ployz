@@ -1544,7 +1544,7 @@ impl Lifecycle {
     }
 
     /// Stops `container_id`. A Container already stopped or gone is success.
-    async fn stop_if_running(&self, container_id: &ContainerId) -> Result<(), Error> {
+    pub(super) async fn stop_if_running(&self, container_id: &ContainerId) -> Result<(), Error> {
         let _changing = self.standing.change(*container_id);
         match self
             .docker
