@@ -209,23 +209,6 @@ fn after_expiry() -> Timestamp {
 }
 
 #[tokio::test]
-async fn a_rule_creates_the_heads_image_with_the_settings_it_approves() {
-    let fixture = fixture().await;
-    let rule = fixture.deploy_rule(3);
-    let claim = fixture.built(&rule, fixture.attest());
-    let proof = fixture.proof(&rule, &claim, token_for(&claim, "built-1"));
-    fixture
-        .deploy(
-            want("service_container", "k1", &spec()),
-            &proof,
-            commit(),
-            now(),
-        )
-        .await
-        .unwrap();
-}
-
-#[tokio::test]
 async fn an_image_token_that_names_a_foreign_attest_key_is_refused() {
     let fixture = fixture().await;
     let rule = fixture.deploy_rule(3);

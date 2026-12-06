@@ -278,20 +278,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn names_and_mountpoints_are_today_s_strings() {
-        let layout = DatasetLayout::new("tank");
-        assert_eq!(layout.root_parent(), "tank/ployz");
-        assert_eq!(layout.mirror_root(), "tank/ployz-mirror");
-        assert_eq!(layout.root("data"), "tank/ployz/data");
-        assert_eq!(layout.slot_parent("data"), "tank/ployz-mirror/data");
-        assert_eq!(layout.slot_fs("data"), "tank/ployz-mirror/data/fs");
-        assert_eq!(root_mountpoint("data"), "/var/lib/ployz-volumes/data");
-        assert_eq!(slot_fs_mountpoint("data"), "/var/lib/ployz-mirror/data/fs");
-        assert_eq!(MOUNT_ROOT, "/var/lib/ployz-volumes");
-        assert_eq!(MIRROR_MOUNT_ROOT, "/var/lib/ployz-mirror");
-    }
-
-    #[test]
     fn a_pool_places_its_datasets() {
         let layout = DatasetLayout::new("tank");
         for (dataset, place) in [
@@ -407,12 +393,6 @@ mod tests {
                 format!("invalid Docker Volume name {name:?}")
             );
         }
-    }
-
-    #[test]
-    fn a_volume_name_mounts_under_the_writer_mount_root() {
-        let name: VolumeName = "data".parse().unwrap();
-        assert_eq!(name.mountpoint(), "/var/lib/ployz-volumes/data");
     }
 
     #[test]

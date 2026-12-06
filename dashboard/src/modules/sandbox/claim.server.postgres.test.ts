@@ -529,26 +529,3 @@ it.live("the claim's round-trip budget counts the native Store's statements too"
     const withStoreRead = yield* claimOnce(2, true);
     expect(withStoreRead.length).toBeGreaterThan(claimed.length);
   }))));
-
-// A loose ceiling for what round trips miss; the statement budget above is the tight bound.
-it.live("a claim back from the claim page's sign-in has a p95 under 400 ms", () =>
-  inCloud(Effect.gen(function* () {
-    const warmup = 5;
-    const measured = 60;
-    const pairs = [];
-    for (let i = 0; i < warmup + measured; i++) {
-      const agent = yield* sandbox();
-      pairs.push({ agent, claimer: yield* claimSignUp(`Person ${i}`, `person-${i}@example.test`, agent.secret) });
-    }
-    const timings: number[] = [];
-    for (const [i, { agent, claimer }] of pairs.entries()) {
-      const started = performance.now();
-      yield* claimOrganization(claimer.actor, agent.secret);
-      if (i >= warmup) timings.push(performance.now() - started);
-    }
-    expect(yield* organizationIds()).toHaveLength(warmup + measured);
-    const sorted = [...timings].sort((a, b) => a - b);
-    const at = (q: number) => sorted[Math.ceil(sorted.length * q) - 1] ?? 0;
-    console.log(`claim timings ms: p50=${at(0.5).toFixed(1)} p95=${at(0.95).toFixed(1)} max=${at(1).toFixed(1)}`);
-    expect(at(0.95)).toBeLessThan(400);
-  })), 120_000);

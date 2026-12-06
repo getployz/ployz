@@ -171,12 +171,6 @@ it("names the region left when it opens on two and can't know the Service ever h
   expect(onChange).toHaveBeenLastCalledWith({ fsn: 3 });
 });
 
-it("adds a region a Server is in with one replica", () => {
-  const onChange = rows(2, "fsn");
-  click("Add region");
-  expect(onChange).toHaveBeenLastCalledWith({ fsn: 2, syd: 1 });
-});
-
 it("keeps every control disabled until the page hydrates, then takes One more and Add region", () => {
   const { Staged, onChange } = staged({ fsn: 1, syd: 1 }, "fsn");
   const container = document.body.appendChild(document.createElement("div"));

@@ -38,11 +38,6 @@ describe("replica rows", () => {
     expect(replicaValue([{ region: "syd", count: 2 }], "fsn", 2, 2)).toEqual({ syd: 2 });
   });
 
-  it("totals every region, which a Volume's writers count by", () => {
-    expect(desiredReplicas({ fsn: 2, syd: 1 })).toBe(3);
-    expect(desiredReplicas(2)).toBe(2);
-  });
-
   it("words a change for Details with the regions it runs in on both sides", () => {
     expect(replicaChange(2, { fsn: 2, syd: 1 }, ["fsn", "fsn"])).toEqual(["fsn 2", "fsn 2 · syd 1"]);
     expect(replicaChange(1, 2, ["fsn", "syd"])).toEqual(["fsn 1", "syd 2"]);

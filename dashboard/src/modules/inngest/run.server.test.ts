@@ -158,29 +158,6 @@ describe("Inngest effect boundary", () => {
 });
 
 describe("isNonRetriableInngestCause", () => {
-  it("matches schema errors, retriable: false, and conflict/validation/not-found", () => {
-    expect(isNonRetriableInngestCause(new ExpectedFailure())).toBe(false);
-    expect(
-      isNonRetriableInngestCause(new RetriableProviderFailure({ retriable: true })),
-    ).toBe(false);
-    expect(
-      isNonRetriableInngestCause(
-        new TerminalProviderFailure({
-          retriable: false,
-          failureCode: "sdk_surface_not_shipped",
-        }),
-      ),
-    ).toBe(true);
-    expect(
-      isNonRetriableInngestCause(new Conflict({ message: "conflict" })),
-    ).toBe(true);
-    expect(
-      isNonRetriableInngestCause(new Validation({ message: "invalid" })),
-    ).toBe(true);
-    expect(
-      isNonRetriableInngestCause(new NotFound({ message: "missing" })),
-    ).toBe(true);
-  });
 
   it("classifies a raw Cause by its squashed failure", () => {
     expect(

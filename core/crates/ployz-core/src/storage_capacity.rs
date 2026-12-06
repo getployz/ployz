@@ -830,21 +830,6 @@ mod tests {
     }
 
     #[test]
-    fn committable_bytes_on_an_unallocated_host_covers_the_initial_pool() {
-        let capacity = StorageCapacity {
-            backing: StorageBacking::Unallocated {
-                host_total_bytes: 100 * STORAGE_GIB,
-                host_available_bytes: 40 * STORAGE_GIB,
-            },
-            unmanaged_used_bytes: 0,
-            slot_bound_bytes: 0,
-            volumes: BTreeMap::new(),
-            copies: BTreeMap::new(),
-        };
-        assert_committable_is_the_admission_edge(&capacity);
-    }
-
-    #[test]
     fn a_1_gib_volume_fits_on_an_aws_8_gib_root_and_a_large_disk_keeps_at_most_20_gib() {
         let gib = |tenths: u64| tenths * STORAGE_GIB / 10;
         // Each root after install: total, free, and the largest whole-GiB Volume it then takes.

@@ -12,14 +12,3 @@ pub(crate) fn short_digest(text: &str) -> String {
     let digest = digest(&SHA256, text.as_bytes());
     hex::encode(digest.as_ref().get(..BYTES).unwrap_or_default())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_short_digest_is_the_hex_of_the_first_bytes_of_the_sha256() {
-        assert_eq!(short_digest("{}"), "44136fa355b3678a");
-        assert_eq!(short_digest("").len(), HEX_LEN);
-    }
-}

@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 #[cfg(test)]
-use std::{fs, path::Path};
+use std::fs;
 
 use ipnet::Ipv4Net;
 use ployz_core::{

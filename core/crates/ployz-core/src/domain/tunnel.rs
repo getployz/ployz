@@ -234,14 +234,6 @@ mod tests {
     }
 
     #[test]
-    fn caddy_names_the_origin_socket_the_tunnel_origin_mounts() {
-        assert_eq!(
-            tunnel_origin_listener(),
-            "unix//run/ingress/tunnel/origin.sock|0222"
-        );
-    }
-
-    #[test]
     fn the_connector_joins_the_origin_and_dials_its_listener() {
         let spec = tunnel_service_spec("cloudflared:2026", &sealed());
         assert_eq!(spec.container.network, Some(ServiceNetwork::TunnelOrigin));

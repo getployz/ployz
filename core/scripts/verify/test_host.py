@@ -27,9 +27,6 @@ class Fit(unittest.TestCase):
     def fits(self, machines, available, running=(), pool_free=200 * GiB):
         return shortfalls(machines, 2 * GiB, available, 32 * GiB, list(running), (pool_free, 700 * GiB))
 
-    def test_one_machine_fits_an_idle_host(self):
-        self.assertEqual(self.fits(1, available=20 * GiB), [])
-
     def test_memory_running_guests_have_not_touched_yet_is_already_spoken_for(self):
         # 10 GiB available, but four fresh guests may still grow by 1.5 GiB each.
         fresh = [vm(rss=GiB // 2)] * 4

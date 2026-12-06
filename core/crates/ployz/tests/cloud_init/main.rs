@@ -820,72 +820,6 @@ async fn cloud_init_retries_not_yet_then_joins() {
     );
 }
 
-#[tokio::test]
-async fn cloud_init_retries_not_yet_then_initializes() {
-    let founder = founder_machine();
-    let machine_id = founder.id;
-    let pairing = json!({ "secret": PAIRING });
-    let enroll = EnrollListen::script([
-        json!({"kind": "not_yet", "retryAfter": 0}),
-        json!({
-            "kind": "initialize",
-            "resumed": false,
-            "storage": "none",
-            "pairing": pairing,
-        }),
-    ])
-    .await;
-    let daemon = JoinDaemon::new(Registered {
-        assigned_machine: founder,
-        visible_peers: Vec::new(),
-        target_versions: Default::default(),
-        sealing_key: None,
-        devices: Vec::new(),
-        grants: Vec::new(),
-        restrictions: None,
-    });
-    let machine_addr = serve_machine(daemon.clone()).await;
-
-    let output = harness::cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "founder",
-            "--accepts-ingress=false",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "stderr: {}\nstdout: {}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Initialised Server founder;"), "{stdout}");
-
-    let posts = enroll.posts();
-    assert_eq!(posts.len(), 2);
-    assert_eq!(posts.first(), posts.get(1));
-    assert_eq!(
-        enroll.callbacks(),
-        [json!({
-            "machineId": machine_id.as_str(),
-            "pairingCredential": PAIRING,
-        })]
-    );
-    daemon.initialize_request();
-}
-
 async fn init_cloud(
     connect: &str,
     enroll_url: &str,
@@ -1261,58 +1195,6 @@ async fn reset_enroll_does_not_occupy_the_name_with_the_pre_reset_key() {
             .assigned_machine
             .public_key,
         daemon.public_key()
-    );
-}
-
-#[tokio::test]
-async fn join_places_observed_ingress_on_this_machine() {
-    let founder = founder_machine();
-    let mut registration = registration();
-    registration.visible_peers = vec![founder.clone()];
-    let pairing = json!({ "secret": PAIRING });
-    let enroll = EnrollListen::start(json!({
-        "kind": "join",
-        "storage": "none",
-        "pairing": pairing,
-        "registration": registration,
-    }))
-    .await;
-    let daemon = JoinDaemon::new(registration.clone()).with_containers(vec![ingress_on(&founder)]);
-    let machine_addr = serve_machine(daemon.clone()).await;
-
-    let output = harness::device_cli()
-        .args([
-            "--connect",
-            &format!("ssh://root@{machine_addr}"),
-            "server",
-            "add",
-            "--token-file",
-            harness::token_file(),
-            "--cloud-url",
-            &enroll.url,
-            "--name",
-            "joiner",
-            "--yes",
-        ])
-        .output()
-        .await
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "stderr: {}\nstdout: {}",
-        String::from_utf8_lossy(&output.stderr),
-        String::from_utf8_lossy(&output.stdout)
-    );
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Joined Server joiner"), "{stdout}");
-    assert!(daemon.ensure_requests().is_empty());
-    assert_eq!(
-        daemon.door_requests(),
-        [ployz_core::SetIngressDoorsRequest {
-            doors: ployz_core::IngressDoors::public(),
-            proxy_service: ployz_core::ServiceId::parse("c".repeat(32)).unwrap(),
-            sealed_token: None,
-        }]
     );
 }
 

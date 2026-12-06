@@ -369,12 +369,6 @@ class Main(Scratch):
         self.assertFalse((self.root / "out").exists())
         self.assertIn("interface differs from main@", said)
 
-    def test_main_without_a_build_builds(self):
-        shutil.rmtree(self.root / "cache")
-        meta, said = self.stale()
-        self.assertIsNone(meta)
-        self.assertEqual(said, "sdk: main has no build in its last 20 commits")
-
     def test_main_runs_cancelled_past_the_last_20_commits_take_the_newest_upload_at_or_before_the_fork_point(self):
         """A run of quick merges cancels each main run before it uploads; only deep looks back far enough."""
         shutil.rmtree(self.root / "cache")

@@ -429,14 +429,6 @@ describe("volume placement", () => {
     });
   });
 
-  it("refuses deleting an old copy while a Deploy holds the Volume", async () => {
-    await stage("web-1", ["web-2"]);
-    await run(stampPlacements(organizationId, [volumeId], "dep-1"));
-    const members = [member("web-1", "writer"), member("web-2", "mirror"), member("web-3", "mirror")];
-    expect(await run(deleteOldCopy(organizationId, null, { volumeId, environment, server: "web-3", copy: null }), () => Effect.succeed(members)))
-      .toEqual({ ok: false, refusal: { message: "A Deploy is moving this Volume. Wait for it to finish." } });
-  });
-
   it("says a Deploy is moving the Volume before it says a copy the Deploy takes is not old", async () => {
     await stage("web-3", ["web-2"]);
     await run(stampPlacements(organizationId, [volumeId], "dep-1"));

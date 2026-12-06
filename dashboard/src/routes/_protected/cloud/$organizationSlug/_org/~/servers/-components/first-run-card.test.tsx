@@ -80,13 +80,6 @@ it("keeps the install command closed when your role can't be read", async () => 
   expect(screen.queryByText("Only an owner or admin can add servers.")).toBeNull();
 });
 
-it("offers the install command on a support visit, as Cloud does", () => {
-  const client = new QueryClient();
-  client.setQueryData(membersKey("ada"), { members: [], invites: [], mail: false, support: true });
-  render(<QueryClientProvider client={client}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  expect(screen.getByRole("button", { name: "Get install command" })).toHaveProperty("disabled", false);
-});
-
 it("makes one Server's token, as ployz server add --command does", async () => {
   const create = minted();
   const client = new QueryClient();

@@ -6,7 +6,6 @@ on:
   # builds after a Cargo change. This includes commits merged around the queue.
   push:
     branches: [main]
-  # Each night: the full model checks, which PRs run only when their inputs change, and the newest Docker's log format.
   schedule:
     - cron: '17 19 * * *'
   # A manual run builds and publishes everything for its commit, to backfill a commit whose run failed. With a commit,

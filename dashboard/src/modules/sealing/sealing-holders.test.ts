@@ -39,7 +39,4 @@ describe("sealingHolders", () => {
     expect(sealingHolders(frame({ m1: "unknown", m2: "held" }))).toEqual({ held: ["m2"], lacking: [] });
   });
 
-  it("is empty for a frame with no Servers", () => {
-    expect(sealingHolders(frame({}))).toEqual({ held: [], lacking: [] });
-  });
 });

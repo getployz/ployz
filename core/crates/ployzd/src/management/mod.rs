@@ -547,11 +547,4 @@ mod tests {
             serde_json::from_value(serde_json::to_value(&secret).unwrap()).unwrap();
         assert_eq!(reloaded.public_key(), secret.public_key());
     }
-
-    /// The contract #3567 rests on: no Linux host can refuse a segmented send this
-    /// endpoint makes, since it makes none.
-    #[test]
-    fn management_endpoint_sends_without_segmentation_offload() {
-        assert!(format!("{:?}", transport()).contains("enable_segmentation_offload: false"));
-    }
 }

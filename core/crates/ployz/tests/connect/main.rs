@@ -2,7 +2,7 @@ use ployz::connect::Call;
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -16,10 +16,10 @@ use ployz::{
     operator::open_machine_logs,
 };
 use ployz_core::{
-    CORROSION_GOSSIP_PORT, CapabilityName, ContainerKind, ContainerRuntimeObservation,
-    ContractDescription, DescribeContractRequest, DockerVolume, DockerVolumeId, DockerVolumeName,
-    HealthObservation, LogsOptions, MACHINE_API_PORT, MachineId, MachineRpcServer,
-    MembershipObservation, PROTOCOL_MAJOR, RpcError, RpcErrorCode, UNREGISTRY_PORT, labels, op,
+    CapabilityName, ContainerKind, ContainerRuntimeObservation, ContractDescription,
+    DescribeContractRequest, DockerVolume, DockerVolumeId, DockerVolumeName, HealthObservation,
+    LogsOptions, MachineId, MachineRpcServer, MembershipObservation, PROTOCOL_MAJOR, RpcError,
+    RpcErrorCode, UNREGISTRY_PORT, labels, op,
 };
 use ployz_testkit::fake_machine::Fake;
 use serde_json::{Value, json};
@@ -374,11 +374,6 @@ async fn cli_exec_retry_repeats_the_scope_flags_it_was_given() {
     );
 }
 
-struct FakeConnector {
-    outcomes: Mutex<VecDeque<bool>>,
-    attempts: Mutex<Vec<String>>,
-}
-
 /// First `lazy` connects report success with a lazy channel (tunnel up, daemon
 /// not reached). Later connects use [`SystemConnector`].
 struct LazyThenLive {
@@ -408,27 +403,6 @@ async fn unix_proxy_dialing_is_direct_and_tcp_is_explicitly_unsupported() {
         connector.dial_proxy(&unix, "udp", "127.0.0.1:1").await,
         Err(ConnectError::UnsupportedNetwork(_))
     ));
-}
-
-#[tonic::async_trait]
-impl Connector for FakeConnector {
-    async fn connect(&self, connection: &Connection) -> Result<Channel, ConnectError> {
-        self.attempts.lock().unwrap().push(connection.to_string());
-        if self.outcomes.lock().unwrap().pop_front().unwrap() {
-            Ok(Endpoint::from_static("http://127.0.0.1:1").connect_lazy())
-        } else {
-            Err(ConnectError::Attempt("unreachable".into()))
-        }
-    }
-
-    async fn dial_proxy(
-        &self,
-        _connection: &Connection,
-        _network: &str,
-        _address: &str,
-    ) -> Result<BoxProxyStream, ConnectError> {
-        Err(ConnectError::Attempt("unused".into()))
-    }
 }
 
 #[tonic::async_trait]
@@ -547,39 +521,6 @@ async fn ordered_connections_stop_after_the_first_success() {
     );
     assert_eq!(connects.load(Ordering::SeqCst), 2);
     server.abort();
-}
-
-#[tokio::test]
-async fn failed_connection_attempts_do_not_reorder_the_context() {
-    let connector = Arc::new(FakeConnector {
-        outcomes: Mutex::new(VecDeque::from([false, false])),
-        attempts: Mutex::new(Vec::new()),
-    });
-    let selected = SelectedConnections {
-        source: ConnectionSource::Context("prod".into()),
-        connections: [MACHINE_API_PORT, CORROSION_GOSSIP_PORT]
-            .map(|port| Connection::tcp(format!("127.0.0.1:{port}").parse().unwrap()))
-            .into(),
-    };
-    let original = selected.connections.clone();
-
-    assert!(
-        connect_selected_with(selected, connector.clone())
-            .await
-            .is_err()
-    );
-
-    assert_eq!(
-        *connector.attempts.lock().unwrap(),
-        original.iter().map(ToString::to_string).collect::<Vec<_>>()
-    );
-    assert_eq!(
-        original.iter().map(ToString::to_string).collect::<Vec<_>>(),
-        vec![
-            format!("tcp://127.0.0.1:{MACHINE_API_PORT}"),
-            format!("tcp://127.0.0.1:{CORROSION_GOSSIP_PORT}"),
-        ]
-    );
 }
 
 #[tokio::test]

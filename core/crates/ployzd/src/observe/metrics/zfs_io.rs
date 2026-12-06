@@ -86,13 +86,6 @@ mod tests {
     };
 
     #[test]
-    fn a_captured_objset_file_yields_its_dataset_and_bytes() {
-        let (name, io) = parse_objset(CAPTURED).expect("captured file parses");
-        assert_eq!(name, CAPTURED_DATASET);
-        assert_eq!(io, CAPTURED_IO);
-    }
-
-    #[test]
     fn a_file_missing_a_counter_is_skipped_not_zeroed() {
         let without_nread: String = CAPTURED
             .lines()

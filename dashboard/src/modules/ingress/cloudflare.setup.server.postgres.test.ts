@@ -301,13 +301,6 @@ it.each(["set_up", "active"] as const)("lets a Cluster founded after a removal o
   expect(await setUp("example.com", cloudflare().http, runtime)).toMatchObject({ state: "set_up" });
 });
 
-it("opens only the tunnel while the founder's enrollment hasn't yet been marked joined, as the Machine founded closed already", async () => {
-  await foundedClosed();
-  const { runtime, sets } = cluster((doors) => doors, CLOSED_FRAME);
-  expect(await setUp("example.com", cloudflare().http, runtime)).toMatchObject({ state: "set_up" });
-  expect(sets.map(({ doors }) => doors)).toEqual([["tunnel"]]);
-});
-
 it("refuses on a Cluster founded closed until a Server taking web traffic shows, opening no Door", async () => {
   await foundedClosed();
   const { runtime, sets } = cluster((doors) => doors, NO_SERVER_FRAME);

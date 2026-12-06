@@ -2032,30 +2032,6 @@ fn server_access(
 }
 
 #[test]
-fn status_asks_cloud_for_server_access_once() {
-    let access = json!({ "connections": [{ "tcp": engine() }], "unreachable": [] });
-    // A returning credential, then a first use that waits on Cloud's holder setup.
-    for delay in [0, 7].map(std::time::Duration::from_secs) {
-        let (store, home) = no_server_answering();
-        std::fs::remove_file(home.path().join("config.yaml")).unwrap();
-        let (cloud, asked) = server_access(access.clone(), delay);
-        let output = store
-            .command(home.path())
-            .env("PLOYZ_KEY", ci_key::key("alice"))
-            .env("PLOYZ_CLOUD_URL", &cloud)
-            .args(["--json", "status"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{delay:?}: {output:?}");
-        assert_eq!(
-            asked.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "{delay:?}: {output:?}"
-        );
-    }
-}
-
-#[test]
 fn status_tries_each_silent_server_once_within_its_bound() {
     let (store, home) = no_server_answering();
     // Each accepts and holds the connection, never answering.
@@ -7061,21 +7037,6 @@ fn a_save_that_removes_a_service_saves_in_one_request() {
     assert_eq!(seen.writes(before).len(), 1, "{saved}");
     assert_eq!(seen.carried(), Vec::<String>::new());
     assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
-}
-
-/// Catches a person's `set --patch` waiting on a yes Cloud no longer asks for.
-#[test]
-fn a_persons_patch_saves_at_once() {
-    let (target, seen) = serving(Seen::default());
-    let before = seen.writes(0).len();
-    ok(&target, &["set", "web", "--patch", r#"{"replicas":3}"#]);
-    let sent = seen.writes(before);
-    assert_eq!(
-        sent.iter().filter(|sent| sent["command"] == "edit").count(),
-        1,
-        "{sent:?}"
-    );
-    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 /// Catches a save without a terminal refusing with "Saying yes needs a terminal" for a

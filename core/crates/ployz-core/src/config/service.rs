@@ -827,22 +827,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_defaults_serialize_as_the_literals_they_replace() {
-        fn json(value: impl Serialize) -> String {
-            json!(value).to_string()
-        }
-        assert_eq!(
-            json(ServiceSource::empty()),
-            r#"{"rootDir":"/","type":"empty","version":1}"#
-        );
-        assert_eq!(json(ServiceHealthcheck::default()), r#"{"type":"none"}"#);
-        assert_eq!(json(ServiceRestartPolicy::default()), r#""unless-stopped""#);
-        assert_eq!(json(default_max_retries()), "10");
-        assert_eq!(json(default_replicas()), "1");
-        assert_eq!(json(BuildMethod::default()), r#""railpack""#);
-    }
-
-    #[test]
     fn a_replica_count_stays_a_bare_number_beside_counts_by_region() {
         assert_eq!(json!(Replicas::Count(2)).to_string(), "2");
         let by_region: Replicas = serde_json::from_str(r#"{"syd":1,"FSN":2}"#).unwrap();

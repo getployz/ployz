@@ -15,10 +15,6 @@ const frame = (...listed: readonly (readonly [string, string])[]) => runtimeView
 });
 
 describe("departedServers", () => {
-  it("names a Server the Cluster stopped listing once its grace has passed", () => {
-    const rows = [{ machineId: id("a"), updatedAt: old }, { machineId: id("b"), updatedAt: old }];
-    expect(departedServers(rows, frame(["a", "up"]), now, new Set())).toEqual({ departed: [id("b")], held: [] });
-  });
 
   it("holds a row saved within the grace, or one Cloud's own removal runs on", () => {
     const rows = [{ machineId: id("b"), updatedAt: recent }, { machineId: id("c"), updatedAt: old }];

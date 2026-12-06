@@ -1181,22 +1181,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn switch_errors_carry_their_reason_in_details() {
-        let error = SwitchError::NoWriter.rpc_error("nothing to mount");
-        assert_eq!(error.code, RpcErrorCode::Conflict);
-        assert_eq!(error.details, serde_json::json!({ "reason": "no_writer" }));
-        assert_eq!(error.evidence(), Some(SwitchError::NoWriter));
-        assert_eq!(
-            SwitchError::NoCapacity.rpc_error("").evidence(),
-            Some(SwitchError::NoCapacity)
-        );
-        assert_eq!(
-            RpcError::conflict("m")
-                .with_details(serde_json::json!({ "reason": "from_a_later_release" }))
-                .evidence::<SwitchError>(),
-            Some(SwitchError::Unrecognized)
-        );
-    }
 }

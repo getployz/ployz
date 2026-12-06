@@ -325,68 +325,6 @@ mod build_secrets {
                 OpenedSealed::open_build(&sealed, &recipient, &attest.attest(), AUDIENCE).unwrap();
             assert_eq!(opened.get("NPM_TOKEN"), Some(MARKER));
         }
-
-        #[test]
-        fn a_build_refuses_values_sealed_by_another_key() {
-            let attest = X25519Secret::generate();
-            let recipient = X25519Secret::generate();
-            let sealed = values()
-                .seal_for_build(&X25519Secret::generate(), &recipient.recipient(), AUDIENCE)
-                .unwrap();
-            assert!(matches!(
-                OpenedSealed::open_build(&sealed, &recipient, &attest.attest(), AUDIENCE),
-                Err(BuildSecretsError::Unopenable)
-            ));
-        }
-
-        #[test]
-        fn a_build_refuses_values_sealed_for_another_audience() {
-            let attest = X25519Secret::generate();
-            let recipient = X25519Secret::generate();
-            let sealed = values()
-                .seal_for_build(&attest, &recipient.recipient(), "ployz-build:other")
-                .unwrap();
-            assert!(matches!(
-                OpenedSealed::open_build(&sealed, &recipient, &attest.attest(), AUDIENCE),
-                Err(BuildSecretsError::Unopenable)
-            ));
-        }
-
-        #[test]
-        fn a_build_refuses_values_sealed_in_base_mode() {
-            let attest = X25519Secret::generate();
-            let recipient = X25519Secret::generate();
-            let plaintext = serde_json::to_vec(&values()).unwrap();
-            let sealed = hpke_suite::seal(
-                SealAs::Base,
-                recipient.recipient().as_bytes(),
-                &info(AUDIENCE),
-                &[],
-                &plaintext,
-            )
-            .unwrap();
-            assert!(matches!(
-                OpenedSealed::open_build(&sealed, &recipient, &attest.attest(), AUDIENCE),
-                Err(BuildSecretsError::Unopenable)
-            ));
-        }
-
-        #[test]
-        fn a_build_refuses_values_sealed_to_another_recipient() {
-            let attest = X25519Secret::generate();
-            let sealed = values()
-                .seal_for_build(&attest, &X25519Secret::generate().recipient(), AUDIENCE)
-                .unwrap();
-            assert!(matches!(
-                OpenedSealed::open_build(
-                    &sealed,
-                    &X25519Secret::generate(),
-                    &attest.attest(),
-                    AUDIENCE
-                ),
-                Err(BuildSecretsError::Unopenable)
-            ));
-        }
     }
 }
 

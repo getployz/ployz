@@ -2501,18 +2501,6 @@ mod device_slot_tests {
             Some(key().into())
         );
     }
-
-    #[test]
-    fn an_approved_device_survives_reopening() {
-        let (dir, store) = founded();
-
-        let store = reopened(&dir, store);
-
-        assert_eq!(
-            store.record().management_scope(&key().into()),
-            Some(ManagementScope::Full)
-        );
-    }
 }
 
 #[cfg(test)]

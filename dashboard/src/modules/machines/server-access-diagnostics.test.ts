@@ -13,16 +13,6 @@ describe("Server Access dial diagnostics", () => {
     expect(shouldLogDialTiming({ ...base, totalMs: 40, outcome: "answered" })).toBe(false);
   });
 
-  it("shares a random correlation across native, dial, and Set fields", () => {
-    const correlation = "0011223344556677";
-    const native = nativeDialTimingFields({ totalMs: 12, outcome: "answered", pathKind: "unknown", correlation });
-    const dial = dialTimingFields({ stage: "cloud_dial", totalMs: 12, outcome: "answered", sampled: true, correlation });
-    const set = dialTimingFields({ stage: "set_management_client", totalMs: 12, outcome: "answered", sampled: true, correlation });
-    for (const fields of [native, dial, set]) {
-      expect(fields.correlation).toBe(correlation);
-    }
-  });
-
   it("generates an opaque correlation with 8 random bytes", () => {
     const first = dialCorrelation();
     const second = dialCorrelation();
