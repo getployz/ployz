@@ -51,7 +51,7 @@ it.live("a Deploy asks for the passkey while a Server is down, naming it, once t
       runtimeRows: () => Effect.succeed(frame),
       observeNamespace: () => Effect.succeed({ containers: [], answered: [UP], unanswered: [{ machine: DOWN, name: "machine-1" }] }),
     });
-    const tap = yield* provided(gate(userId, ORGANIZATION, [], { namespace: "shop-production", parents: Effect.succeed({}), needs: SIGNS_PICK }).pipe(
+    const tap = yield* provided(gate(userId, ORGANIZATION, Effect.succeed([]), { namespace: "shop-production", parents: Effect.succeed({}), needs: SIGNS_PICK }).pipe(
       Effect.provideService(Ployz, ployz),
       Effect.provideService(OrganizationRuntime, withRows(asTestDouble<OrganizationRuntimeService>()({
         open: () => Effect.succeed({ status: "connected" as const, connected: session }),
