@@ -855,6 +855,14 @@ pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
     Run::Result(server::forget::forget),
 )
 .docs("servers/manage-servers.md");
+pub(crate) const SERVER_JOINS: Verb = Verb::cloud(
+    "server joins",
+    Never,
+    server::joins::command,
+    Run::Result(server::joins::joins),
+)
+.docs("servers/add-a-server.md")
+.needs(Permission::ServersAdd);
 pub(crate) const SERVER_LOGS: Verb = Verb::cloud(
     "server logs",
     Never,
@@ -1245,6 +1253,7 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVER_CLEAN,
     SERVER_DRAIN,
     SERVER_FORGET,
+    SERVER_JOINS,
     SERVER_LOGS,
     SERVER_LS,
     SERVER_RM,

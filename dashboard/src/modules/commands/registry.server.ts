@@ -12,6 +12,8 @@ import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.serv
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
+import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
+import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
 export const COMMANDS = [
@@ -28,5 +30,8 @@ export const COMMANDS = [
   uptimeCommand,
 ] as const;
 
-/** What Cloud runs: every published command, plus `org_leave`, which `ployz` compiles in because leaving switches the device. */
-export const RUNNABLE = [...COMMANDS, orgLeave] as const;
+/**
+ * What Cloud runs: every published command, plus the ones `ployz` compiles in: `org_leave`, because leaving switches the
+ * device, and the Server Trash and join commands its own `volume trash --server` and `server joins` call.
+ */
+export const RUNNABLE = [...COMMANDS, orgLeave, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;

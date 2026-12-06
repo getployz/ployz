@@ -15,6 +15,8 @@ use std::{
     sync::{Arc, Mutex},
 };
 
+use ployz_core::authority::{Signed, Signer, SignerKey, TrashAction, TrashApproval};
+use ployz_core::{MachineId, SealingPublicKey, TrashId};
 use serde_json::{Value, json};
 
 const FIXTURE: &str = include_str!("fixtures/published-manifest.json");
@@ -26,6 +28,8 @@ struct Cloud {
     revision: String,
     /// The reply to the next run, as `(status, body)`.
     run: Option<(u16, Value)>,
+    /// The reply to a run of one named command, ahead of `run`.
+    runs: Vec<(String, Value)>,
     routes: Vec<String>,
     /// Request keys seen on run routes.
     keys: Vec<String>,
@@ -83,7 +87,11 @@ fn fake_cloud(cloud: Arc<Mutex<Cloud>>) -> String {
                     cloud
                         .bodies
                         .extend(serde_json::from_slice::<Value>(&body).ok());
-                    cloud.run.clone().unwrap_or((200, json!({ "output": {} })))
+                    let named = run.trim_start_matches("POST /api/cli/run/");
+                    match cloud.runs.iter().find(|(name, _)| name == named) {
+                        Some((_, output)) => (200, json!({ "output": output })),
+                        None => cloud.run.clone().unwrap_or((200, json!({ "output": {} }))),
+                    }
                 }
                 _ => (404, json!({})),
             };
@@ -751,4 +759,74 @@ fn a_ployz_project_that_is_not_utf8_is_refused_before_cloud_is_asked() {
 #[test]
 fn a_ployz_env_that_is_not_utf8_is_refused_before_cloud_is_asked() {
     refused_before_cloud_is_asked("PLOYZ_ENV", not_utf8(), "Expected an Environment name");
+}
+
+#[test]
+fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_server() {
+    let cloud = Fixture::new("one");
+    let seed = [9; 32];
+    let key = cloud.home.path().join("device.key");
+    std::fs::write(&key, seed).unwrap();
+    std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
+    let machine = MachineId::parse("ab".repeat(16)).unwrap();
+    let cluster = SealingPublicKey::from_bytes([7; 32]);
+    let entry = TrashId::parse("aeaqcaibaeaqcaibaeaqcaibae").unwrap();
+    let restored = json!({
+        "id": entry,
+        "name": "shop-production_vol-1",
+        "place": "slot",
+        "state": { "kind": "landed" },
+    });
+    cloud.cloud.lock().unwrap().runs = vec![
+        (
+            "server_trash_ls".to_owned(),
+            json!({
+                "server": "web-1",
+                "machine": machine,
+                "cluster": cluster,
+                "trash": { "entries": [], "unreadable": [] },
+            }),
+        ),
+        (
+            "server_trash_restore".to_owned(),
+            json!({ "restored": [restored], "failed": [] }),
+        ),
+    ];
+
+    let output = cloud.ployz(&[
+        "volume",
+        "trash",
+        "restore",
+        entry.as_str(),
+        "--server",
+        "web-1",
+        "--json",
+    ]);
+
+    assert!(output.status.success(), "{}", text(&output.stderr));
+    assert_eq!(stdout_json(&output)["server"], "web-1");
+    let bodies = cloud.cloud.lock().unwrap().bodies.clone();
+    assert_eq!(bodies[0]["input"], json!({ "server": "web-1" }));
+    assert_eq!(bodies[1]["input"]["machine"], json!(machine));
+    let approval: Signed<TrashApproval> =
+        serde_json::from_str(bodies[1]["input"]["approval"].as_str().unwrap()).unwrap();
+    let device = Signer::from_seed(&seed).public();
+    assert_eq!(approval.signatures[0].key, device);
+    let body = approval.open().unwrap();
+    assert_eq!(
+        (
+            body.cluster,
+            body.machine,
+            body.action,
+            body.ids,
+            body.signer
+        ),
+        (
+            cluster,
+            machine,
+            TrashAction::Restore,
+            vec![entry],
+            SignerKey::Device(device.into())
+        )
+    );
 }

@@ -34,17 +34,23 @@ export type PendingJoin = {
  */
 export const pendingPasskeyJoins = Effect.fn("PasskeyJoin.pending")(function* (actor: Actor, input: { readonly organizationSlug: string }) {
   const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:add");
+  const none: readonly PendingJoin[] = [];
+  return (yield* readPendingJoins(actor, organization.id)) ?? none;
+});
+
+/** {@link pendingPasskeyJoins} in the Organization `organizationId`, or null when no Server answers. */
+export const readPendingJoins = Effect.fn("PasskeyJoin.read")(function* (actor: Actor, organizationId: string) {
   if (import.meta.env.DEV && (yield* AppConfig).verify.runtime) {
     return (yield* Effect.promise(() => import("#/modules/machines/add-server/pending-joins.verify-fixture"))).verifyPendingJoins();
   }
-  const session = yield* (yield* OrganizationRuntime).open(organization.id);
-  const none: readonly PendingJoin[] = [];
-  if (session.status !== "connected") return none;
+  const session = yield* (yield* OrganizationRuntime).open(organizationId);
+  if (session.status !== "connected") return null;
   const pending = yield* session.connected.pendingJoins().pipe(
     Effect.map((pending): PendingJoins | null => pending),
     Effect.catch((error) => Effect.logWarning("Could not read the joins waiting for approval.", error).pipe(Effect.as(null))),
   );
-  if (pending === null || pending.joins.length === 0) return none;
+  if (pending === null) return null;
+  if (pending.joins.length === 0) return [];
   const own = new Map((yield* ownPasskeys(actor.userId)).map((row) => [row.code, row.credentialId]));
   return pending.joins.map((join): PendingJoin => {
     const expected = pending.first_keys?.[join.machine.id] ?? null;

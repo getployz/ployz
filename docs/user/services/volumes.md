@@ -346,6 +346,16 @@ From a terminal, run these on the server with `sudo`, or from your computer with
 sudo ployz volume trash ls
 ```
 
+From your computer, you can also reach a server's trash through Ployz Cloud, with no SSH: add
+`--server` and the server's name. `restore` and `empty` sign an approval of exactly the entries
+they name, on that server, with your computer's device key, so run them from a computer you
+approved with `ployz login`.
+
+```sh
+ployz volume trash ls --server web-1
+ployz volume trash restore ID --server web-1
+```
+
 Each entry names its volume by project, environment and volume ID, like
 `shop-production_vol-0500e190-…`, and says when the trash deletes it.
 

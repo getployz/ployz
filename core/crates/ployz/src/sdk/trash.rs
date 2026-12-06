@@ -1,6 +1,7 @@
 //! One Server's Trash as Ployz Cloud drives it: listed by any Operator, restored or emptied
 //! only with a person's approval of exactly those entries on that Server, which the Server
-//! checks itself. `ployz volume trash` reaches the Server's own socket instead.
+//! checks itself. `ployz volume trash --server` comes through here; without `--server` it
+//! reaches the Server's own socket instead.
 
 use ployz_core::{
     Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget, RestoreTrashRequest,

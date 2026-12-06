@@ -173,6 +173,15 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 - **Compat:** CLI→daemon: 0.4 only
 - **Docs:** services/volumes.md#get-deleted-data-back
 
+### VOL-19a A Server's trash through Ployz Cloud
+- **Surface:** CLI
+- **Reach:** signed in, on an approved computer: `ployz volume trash ls --server web-1`, `… restore <ID> --server web-1`, `… empty --server web-1`
+- **Proof:** the same lines and `--json` as on the Server, with no SSH; restore and empty go through under this computer's device approval of those entries on web-1, and the Server refuses one signed by a device it doesn't trust; a computer with no device key is refused before anything is sent; an agent token is refused (`Only a person does this`)
+- **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: local Cloud
+- **Drive:** verify-server
+- **Compat:** CLI→Cloud: 0.4 only
+- **Docs:** services/volumes.md#get-deleted-data-back
+
 ### VOL-20 When a Volume's Server goes down, its Services wait and the mirror can take over
 - **Surface:** dashboard
 - **Reach:** a Volume on web-1 with a mirror on web-2; `power off` web-1; open the Volume's **Copies**; forget web-1 (**Forget server**, or `ployz server forget web-1`); **Use mirror**; Deploy and confirm **Data loss**

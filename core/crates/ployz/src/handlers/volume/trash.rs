@@ -1,22 +1,32 @@
 //! `ployz volume trash`: list, restore and empty one Server's Trash. It reaches that Server's
-//! own socket, on the Server or over `--connect ssh://`, never Cloud, so it needs no approval:
-//! the socket is Full. Cloud restores or empties only with a person's passkey approval of the
-//! entries on that Server, which the Server checks itself (DESIGN.md bet 7).
+//! own socket, on the Server or over `--connect ssh://`, which needs no approval: the socket
+//! is Full. With `--server`, it goes through Ployz Cloud instead, and restore and empty carry
+//! this computer's Device approval of exactly those entries on that Server, which the Server
+//! checks itself (DESIGN.md bet 7), as it checks a passkey's from the dashboard.
+
+use std::path::PathBuf;
 
 use chrono::DateTime;
 use clap::{ArgAction, ArgMatches, Command};
+use ployz_core::authority::{SignerKey, Timestamp, TrashAction, TrashApproval, TrashTerms};
 use ployz_core::{
     DockerVolumeName, EmptyTrashRequest, Hint, ListTrashRequest, MachineId, MachineLayout,
-    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, TrashEmptied, TrashEntry, TrashId,
-    TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
+    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, SealingPublicKey, TrashEmptied,
+    TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored,
+    UnreadableTrash, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
+use serde::Deserialize;
 use serde_json::json;
 
 use super::restore::{Seen, answered, copies};
 use crate::cli::{Rerun, base, config_path, positional};
+use crate::cloud;
+use crate::cloud::account::Credential;
+use crate::cloud::login::CredentialStore;
 use crate::cluster::{Call, Deadline};
 use crate::connect::{Client, TARGET_RPC_TIMEOUT};
+use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, runtime};
 use crate::ui::{Cell, Table};
@@ -30,6 +40,7 @@ pub(in crate::handlers) fn list_command(command: Command) -> Command {
         command,
         "List the deleted Volume data a Server keeps for 7 days",
     )
+    .arg(server_arg())
 }
 
 pub(in crate::handlers) fn restore_command(command: Command) -> Command {
@@ -38,6 +49,7 @@ pub(in crate::handlers) fn restore_command(command: Command) -> Command {
         "Put deleted Volume data back from a Server's Trash",
     )
     .arg(id_arg(true).help("Trash entry ID, from ployz volume trash ls"))
+    .arg(server_arg())
 }
 
 pub(in crate::handlers) fn empty_command(command: Command) -> Command {
@@ -54,6 +66,15 @@ pub(in crate::handlers) fn empty_command(command: Command) -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Keep entries being restored, even when named"),
         )
+        .arg(server_arg())
+}
+
+fn server_arg() -> clap::Arg {
+    clap::Arg::new("server")
+        .long("server")
+        .value_name("NAME")
+        .conflicts_with_all(["connect", "context"])
+        .help("Reach this Server through Ployz Cloud, with no SSH")
 }
 
 fn id_arg(required: bool) -> clap::Arg {
@@ -62,11 +83,38 @@ fn id_arg(required: bool) -> clap::Arg {
         .value_parser(|id: &str| TrashId::parse(id).map_err(|error| error.to_string()))
 }
 
-/// One Server's socket and its name for every line.
+/// One Server, how this command reaches its Trash, and its name for every line.
 struct Server {
-    client: Client,
+    reach: Reach,
     id: MachineId,
     name: String,
+}
+
+enum Reach {
+    Socket(Client),
+    Cloud(Box<Cloud>),
+}
+
+/// The Trash Ployz Cloud listed for `--server`, and what an approval of its entries needs.
+struct Cloud {
+    credential: Credential,
+    config: PathBuf,
+    cluster: Option<SealingPublicKey>,
+    trash: TrashList,
+}
+
+#[derive(Deserialize)]
+struct Listed {
+    server: String,
+    machine: MachineId,
+    cluster: Option<SealingPublicKey>,
+    trash: TrashList,
+}
+
+#[derive(Deserialize)]
+struct Restores {
+    restored: Vec<TrashRestored>,
+    failed: Vec<TrashFailure>,
 }
 
 pub(in crate::handlers) fn list(
@@ -114,26 +162,9 @@ pub(in crate::handlers) fn restore(
         .ok_or_else(|| Error::usage("ID is required"))?;
     let (server, restored) = runtime()?.block_on(async {
         let server = connect(root).await?;
-        let first = restore_call(&server, id, false).await?;
-        let restored = match first.state {
-            // A deleted root waits, pinned, until every Server shows it holds no copy.
-            TrashRestore::Pinned { .. } => {
-                // The members asked are the ones after the pin: a Server that joined before
-                // it, holding its own entry, reads this pin or is read here.
-                let view = server.client.runtime_rows().await?;
-                let seen = copies(&server.client, &view, &first.name, true).await;
-                proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
-                    refused.context(format!(
-                        "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more \
-                         days.",
-                        server.name
-                    ))
-                })?;
-                restore_call(&server, id, true)
-                    .await
-                    .map_err(|error| uncertain(root, &server, id, error))?
-            }
-            TrashRestore::Landed | TrashRestore::Restored { .. } => first,
+        let restored = match &server.reach {
+            Reach::Socket(client) => restore_here(root, &server, client, id).await?,
+            Reach::Cloud(cloud) => restore_through(cloud, &server, id).await?,
         };
         Ok::<_, Error>((server, restored))
     })?;
@@ -164,9 +195,82 @@ pub(in crate::handlers) fn restore(
     )
 }
 
-async fn restore_call(server: &Server, id: TrashId, promote: bool) -> Result<TrashRestored, Error> {
-    server
-        .client
+async fn restore_here(
+    root: &ArgMatches,
+    server: &Server,
+    client: &Client,
+    id: TrashId,
+) -> Result<TrashRestored, Error> {
+    let first = restore_call(client, server, id, false).await?;
+    match first.state {
+        // A deleted root waits, pinned, until every Server shows it holds no copy.
+        TrashRestore::Pinned { .. } => {
+            // The members asked are the ones after the pin: a Server that joined before
+            // it, holding its own entry, reads this pin or is read here.
+            let view = client.runtime_rows().await?;
+            let seen = copies(client, &view, &first.name, true).await;
+            proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
+                refused.context(format!(
+                    "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
+                    server.name
+                ))
+            })?;
+            restore_call(client, server, id, true)
+                .await
+                .map_err(|error| uncertain(root, server, id, error))
+        }
+        TrashRestore::Landed | TrashRestore::Restored { .. } => Ok(first),
+    }
+}
+
+/// Restore `id` through Ployz Cloud under this computer's Device approval of it alone,
+/// pinning and promoting it there as `restore_here` does on the socket.
+async fn restore_through(
+    cloud: &Cloud,
+    server: &Server,
+    id: TrashId,
+) -> Result<TrashRestored, Error> {
+    let approval = approve(
+        cloud,
+        server,
+        TrashAction::Restore,
+        vec![id],
+        "Nothing was restored.",
+    )?;
+    let key = uuid::Uuid::new_v4().to_string();
+    let ran = crate::published::run_on(
+        &cloud.credential,
+        "server_trash_restore",
+        json!({ "machine": server.id, "approval": approval }),
+        cloud::http::Carried::key(&key),
+    )
+    .await?;
+    let restores: Restores = serde_json::from_value(ran.output).map_err(|_| unread())?;
+    if let Some(restored) = restores
+        .restored
+        .into_iter()
+        .find(|restored| restored.id == id)
+    {
+        return Ok(restored);
+    }
+    let reason = restores
+        .failed
+        .into_iter()
+        .find(|failed| failed.id == id)
+        .map_or_else(|| "it didn't answer".to_owned(), |failed| failed.reason);
+    Err(Error::unavailable(format!(
+        "Didn't restore {id} on {}: {reason}",
+        server.name
+    )))
+}
+
+async fn restore_call(
+    client: &Client,
+    server: &Server,
+    id: TrashId,
+    promote: bool,
+) -> Result<TrashRestored, Error> {
+    client
         .call_shared::<op::RestoreTrash>(
             RestoreTrashRequest {
                 id,
@@ -285,8 +389,12 @@ fn empty_request(root: &ArgMatches, ids: Vec<TrashId>) -> EmptyTrashRequest {
 /// reaches the Server.
 fn empty_retry(root: &ArgMatches, ids: &[TrashId]) -> Rerun {
     let ids: Vec<String> = ids.iter().map(ToString::to_string).collect();
+    let server = leaf_matches(root)
+        .get_one::<String>("server")
+        .map(|name| ["--server", name.as_str()]);
     let args: Vec<&str> = ["volume", "trash", "empty", "--keep-restoring"]
         .into_iter()
+        .chain(server.into_iter().flatten())
         .chain(ids.iter().map(String::as_str))
         .collect();
     Rerun::then(root, &args).sudo_as_invoked()
@@ -311,6 +419,17 @@ pub(in crate::handlers) fn empty(
                 trash.unreadable,
                 restoring.iter().map(id).collect(),
             )
+        } else if let Reach::Cloud(cloud) = &server.reach
+            && leaf_matches(root).get_flag("keep-restoring")
+        {
+            let (restoring, ids): (Vec<TrashId>, Vec<TrashId>) = named.iter().partition(|id| {
+                cloud
+                    .trash
+                    .entries
+                    .iter()
+                    .any(|entry| entry.id == **id && entry.restoring)
+            });
+            (ids, Vec::new(), restoring)
         } else {
             (named.clone(), Vec::new(), Vec::new())
         };
@@ -345,6 +464,9 @@ pub(in crate::handlers) fn empty(
         let done = nothing(out)?;
         return unread.map(|()| done);
     }
+    if let Reach::Cloud(cloud) = &server.reach {
+        cloud.signing("Nothing deleted.")?;
+    }
     if named.is_empty()
         && let Err(refused) = confirm_all(&server.name, empty_retry(root, &ids), ids.len())
     {
@@ -356,11 +478,13 @@ pub(in crate::handlers) fn empty(
         return Err(refused);
     }
     let mut emptied = runtime.block_on(async {
-        server
-            .client
-            .call_shared::<op::EmptyTrash>(empty_request(root, ids), once())
-            .await
-            .map_err(crate::connect::rpc_error)
+        match &server.reach {
+            Reach::Socket(client) => client
+                .call_shared::<op::EmptyTrash>(empty_request(root, ids), once())
+                .await
+                .map_err(|error| Error::from(crate::connect::rpc_error(error))),
+            Reach::Cloud(cloud) => empty_through(cloud, &server, ids).await,
+        }
     })?;
     // The entries left out of the request stay too, beside any the Server found pinned.
     emptied.restoring.extend(restoring);
@@ -519,11 +643,14 @@ pub(crate) fn proven(
     Ok(())
 }
 
-/// This Server's own socket: `--connect`, `--context`, the current context or the local
-/// daemon, never Cloud. A context listing several Servers is refused rather than raced,
-/// since each keeps its own Trash.
+/// The Server `--server` names through Ployz Cloud, or else its own socket: `--connect`,
+/// `--context`, the current context or the local daemon. A context listing several
+/// Servers is refused rather than raced, since each keeps its own Trash.
 async fn connect(root: &ArgMatches) -> Result<Server, Error> {
     let matches = leaf_matches(root);
+    if let Some(name) = matches.get_one::<String>("server") {
+        return through_cloud(root, name).await;
+    }
     let selected = crate::connect::resolve_connections(
         &config_path(matches)?,
         crate::cli::connection(matches),
@@ -549,12 +676,110 @@ async fn connect(root: &ArgMatches) -> Result<Server, Error> {
         .machines()
         .find(|row| row.machine.id == id)
         .map_or_else(|| id.to_string(), |row| row.machine.name.to_string());
-    Ok(Server { client, id, name })
+    Ok(Server {
+        reach: Reach::Socket(client),
+        id,
+        name,
+    })
+}
+
+/// The Server named `name` as Ployz Cloud lists it for the signed-in account, with its
+/// Trash as Cloud read it just now.
+async fn through_cloud(root: &ArgMatches, name: &str) -> Result<Server, Error> {
+    let config = config_path(leaf_matches(root))?;
+    let credential = cloud::account::from_env(&CredentialStore::beside(&config)).await?;
+    let ran = crate::published::run_on(
+        &credential,
+        "server_trash_ls",
+        json!({ "server": name }),
+        cloud::http::Carried::default(),
+    )
+    .await?;
+    let listed: Listed = serde_json::from_value(ran.output).map_err(|_| unread())?;
+    Ok(Server {
+        reach: Reach::Cloud(Box::new(Cloud {
+            credential,
+            config,
+            cluster: listed.cluster,
+            trash: listed.trash,
+        })),
+        id: listed.machine,
+        name: listed.server,
+    })
+}
+
+fn unread() -> Error {
+    Error::coded(
+        RpcErrorCode::Internal,
+        "Ployz Cloud's answer didn't read. Update ployz and try again.",
+    )
+}
+
+impl Cloud {
+    /// This computer's Device key, which signs every approval sent through Cloud.
+    fn signing(&self, nothing: &str) -> Result<DeviceSigning, Error> {
+        DeviceSigning::load(&crate::device::key::path(&self.config))?.ok_or_else(|| {
+            Error::coded(
+                RpcErrorCode::Unauthenticated,
+                format!(
+                    "This computer has no device key to approve with. Run ployz login and \
+                     approve this computer with your passkey. {nothing}"
+                ),
+            )
+        })
+    }
+}
+
+/// This computer's Device approval of `action` on exactly `ids` in `server`'s Trash, as
+/// the JSON Cloud carries to that Server.
+fn approve(
+    cloud: &Cloud,
+    server: &Server,
+    action: TrashAction,
+    ids: Vec<TrashId>,
+    nothing: &str,
+) -> Result<String, Error> {
+    let cluster = cloud.cluster.ok_or_else(|| {
+        Error::unavailable(format!(
+            "Couldn't read your cluster's key. Try again. {nothing}"
+        ))
+    })?;
+    let signing = cloud.signing(nothing)?;
+    let approval = TrashApproval::drafted(&TrashTerms {
+        cluster,
+        machine: server.id,
+        action,
+        ids,
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(signing.device_key()),
+    });
+    serde_json::to_string(&signing.sign(&approval)?).map_err(Error::command)
+}
+
+/// Empty exactly `ids` through Ployz Cloud under this computer's Device approval of them.
+async fn empty_through(
+    cloud: &Cloud,
+    server: &Server,
+    ids: Vec<TrashId>,
+) -> Result<TrashEmptied, Error> {
+    let approval = approve(cloud, server, TrashAction::Empty, ids, "Nothing deleted.")?;
+    let key = uuid::Uuid::new_v4().to_string();
+    let ran = crate::published::run_on(
+        &cloud.credential,
+        "server_trash_empty",
+        json!({ "machine": server.id, "approval": approval }),
+        cloud::http::Carried::key(&key),
+    )
+    .await?;
+    serde_json::from_value(ran.output).map_err(|_| unread())
 }
 
 async fn read(server: &Server) -> Result<TrashList, Error> {
-    server
-        .client
+    let client = match &server.reach {
+        Reach::Socket(client) => client,
+        Reach::Cloud(cloud) => return Ok(cloud.trash.clone()),
+    };
+    client
         .call_shared::<op::ListTrash>(ListTrashRequest {}, once())
         .await
         .map_err(|error| {
