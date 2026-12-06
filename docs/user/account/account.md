@@ -7,6 +7,9 @@ Your account is you, not your organization. It's the same in every organization 
 Click your avatar at the bottom of the sidebar and choose **Account** to open it. While it's
 open, the avatar stays highlighted. The page has three sections.
 
+From the CLI, `ployz account` does the same after `ployz login`. A CI key, an agent login or a
+connected agent can't use it.
+
 ## Profile
 
 Your name, email and avatar, with each way you sign in, such as **GitHub**, and when you linked
@@ -26,6 +29,9 @@ and the row goes away. A CLI signed out this way also loses its access to your s
 `ployz logout` takes it away. Your agents that no remaining signed-in browser
 [connected](connect-an-agent.md#disconnect) are disconnected too.
 
+From the CLI, `ployz account session ls` lists them, and `ployz account session rm ID` signs one
+out. To sign out the computer you're on, run `ployz logout`.
+
 ## Connected agents
 
 The agents you [connected](connect-an-agent.md) to Ployz Cloud that can still use it, newest first,
@@ -33,6 +39,7 @@ each with the organization you picked and when you allowed it. The section shows
 connected one.
 
 To disconnect an agent, click **Disconnect** on its row. It stops at once, and the row goes away.
+From the CLI, `ployz account agent ls` lists them and `ployz account agent rm ID` disconnects one.
 
 ## Notifications
 

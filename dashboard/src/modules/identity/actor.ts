@@ -84,6 +84,9 @@ type Holder = Pick<Caller, "role" | "support"> & Partial<Pick<Caller, "credentia
 export const throughAgent = (caller: Partial<Pick<Caller, "credential" | "via">>) =>
   caller.credential?.kind === "token" ? caller.credential.made === "agent" : caller.via === "agent";
 
+export const personSignedIn = (caller: Pick<Caller, "credential" | "via">) =>
+  caller.credential.kind === "session" && !throughAgent(caller);
+
 const heldBy = (caller: Holder): Permission[] => {
   const role = caller.role !== null ? permissionsOf(caller.role) : caller.support !== null ? permissionsOf("support") : [];
   const held = throughAgent(caller) || caller.credential?.kind === "token" ? role.filter((permission) => !PERSON_ONLY.includes(permission)) : role;
