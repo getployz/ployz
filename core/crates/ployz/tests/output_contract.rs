@@ -108,6 +108,11 @@ const CALLS: &[Call] = &[
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
     call("permissions check", &["permissions", "check", "deploy"]),
+    call("preview close", &["preview", "close", "42"]),
+    call("preview deploy", &["preview", "deploy", "42"]),
+    call("preview ls", &["preview", "ls"]),
+    call("preview off", &["preview", "off"]),
+    call("preview on", &["preview", "on"]),
     call("private-access", &["private-access"]),
     call("private-access off", &["private-access", "off"]),
     call(

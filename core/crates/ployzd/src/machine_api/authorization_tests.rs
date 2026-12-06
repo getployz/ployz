@@ -432,6 +432,27 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
                 "attempt_id": "a".repeat(32), "release": release,
             }))
         }
+        (
+            ployz_core::GENERATE_SEALING_KEY_CAPABILITY,
+            "the Cluster awaits recovery of the key it replaces",
+        ) => {
+            let lost = SealingKey::load(&machine.data_dir)
+                .unwrap()
+                .unwrap()
+                .public_key();
+            SealingKey::set(&machine.data_dir, None).unwrap();
+            machine
+                .replicated
+                .unpublish_sealing_public_key()
+                .await
+                .unwrap();
+            machine
+                .replicated
+                .publish_sealing_awaits_recovery(lost)
+                .await
+                .unwrap();
+            unary::<op::GenerateSealingKey>(json!({"replaces": lost}))
+        }
         (ployz_core::GENERATE_SEALING_KEY_CAPABILITY, "the Cluster already publishes one") => {
             SealingKey::set(&machine.data_dir, None).unwrap();
             unary::<op::GenerateSealingKey>(json!({}))

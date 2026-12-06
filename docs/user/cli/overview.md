@@ -260,8 +260,8 @@ who runs it gets "You can't deploy here." and exit code 5. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`, and
-the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`,
+`ployz analytics show`, `on` and `goal`, and the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches
@@ -451,8 +451,9 @@ server and revokes its Cloud token. While `PLOYZ_KEY` is set, Ployz acts with th
 `ployz login`: run `unset PLOYZ_KEY && ployz login` to act as yourself.
 
 Each CI key's and [agent login](#log-an-agent-in)'s Cloud token shows under **Organization →
-Tokens** in the dashboard. Owners and admins see and can revoke every token in the organization,
-members only theirs.
+Tokens** in the dashboard and in `ployz org token ls`. Owners and admins see and can revoke every
+token in the organization, members only theirs. `ployz org token rm ID` revokes one by its ID, such
+as another member's agent login.
 
 When a command fails, Ployz prints what went wrong, then a `cause:` line with the underlying
 error, such as the operating system's or the server's own message.

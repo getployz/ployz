@@ -69,6 +69,31 @@ A goal counts the visitors who reached a path. Under **Goals**, give it a name a
 `/signup/done`. A `*` matches any run of characters, so `/signup*` counts `/signup` and
 `/signup/done`. **Rate** is the goal's visitors over all visitors in the range.
 
+## From the CLI or an agent
+
+On a Ployz Cloud backend, `ployz analytics show` prints one view at a time: `web` (the default)
+gives visitors, pageviews and the top pages and referrers; `api` the busiest routes with their
+error rate and p50, p95 and p99; `errors` the 4xx and 5xx counts, failures by route and the
+newest failing requests; `goals` each goal's visitors, views and rate.
+
+```sh
+ployz analytics show
+ployz analytics show goals --range 7d
+ployz analytics show api --window 1h --service web
+ployz analytics show errors --project shop --env production
+```
+
+`--range` takes what **Web** takes: `today`, `7d`, `30d` or `2026-11-01..2026-11-07`. `--window`
+and `--service` take what **API** and **Errors** take. `--project` and `--env` work as they do
+for [`ployz uptime`](uptime.md#from-the-cli-or-an-agent). Each list shows up to 20 rows. The
+sidebar and `ployz mcp` offer it as `analytics`. Where the page shows a notice instead of numbers,
+the command refuses with the same words.
+
+`ployz analytics on` turns analytics on, counting days in UTC unless you pass `--timezone`, such
+as `--timezone Europe/Berlin`. `ployz analytics goal add NAME PATH` adds a goal, and
+`ployz analytics goal rm NAME` deletes one by its name or path. An agent does all three through
+the `analytics` tool's `on`, `goal_add` and `goal_rm` modes.
+
 ## Good to know
 
 - **Visitors are counted per day.** Ployz tells visitors apart by a hash that changes every day and

@@ -279,6 +279,7 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
             ("environment_remove".to_owned(), Gate::Store),
+            ("preview".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
             ("server_drain".to_owned(), Gate::Cloud),
@@ -2147,6 +2148,100 @@ fn server_set_sends_only_the_values_it_was_given() {
     };
     assert_eq!(server.name.as_str(), "db-1");
     assert_eq!(pool, "boat");
+}
+
+#[test]
+fn server_set_lists_what_a_new_region_moves_off_the_server_before_it_changes() {
+    let (store, _) = deploying();
+    let owned = store.read(&who(), &NamespacesQuery {}).unwrap();
+    let production = owned.namespaces[0].namespace.clone();
+    let mut roster = servers(&[("web-1", 'a'), ("web-2", 'b')]);
+    roster["servers"][0]["namespaces"] = json!([production]);
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(roster.clone()),
+        Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
+            "containers": [{
+                "server": "web-1", "service": "web", "state": "running", "exit_code": null,
+                "health": null, "restarts": null, "image": "nginx", "deployment": null,
+            }],
+            "servers": ["web-1", "web-2"],
+            "seen": {
+                "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                "from": "server", "unanswered": [],
+            },
+        })),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(operation(&act, "accepted"))
+        }
+    };
+
+    let input = json!({ "server": "web-1", "region": "syd" });
+    let refusal = drive(&store, in_org(), "server_set", input, "set-1", &mut cloud).refused();
+    assert_eq!(refusal.code.as_str(), "confirmation_required");
+    assert_eq!(
+        refusal.details["leaving"],
+        json!([{
+            "service": "web", "environment": "shop/production",
+            "next": "moves", "to": ["web-2"], "regions": ["default"],
+        }])
+    );
+    assert_eq!(refusal.retry.input["accept_moves"], true);
+
+    let input = json!({ "server": "web-1", "region": "syd", "accept_moves": true });
+    let set = drive(&store, in_org(), "server_set", input, "set-2", &mut cloud).ok();
+    assert_eq!(set["state"], "accepted");
+    assert!(
+        matches!(acted.as_slice(), [Action::SetServer { region: Some(LabelChange::Set(region)), .. }] if region == "syd"),
+        "{acted:?}"
+    );
+}
+
+#[test]
+fn server_upgrade_takes_one_server_or_all_of_those_behind() {
+    let store = shop();
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(query) => panic!("all asks nothing first: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(json!({
+                "attempt": act.attempt, "run": "upgrade every server behind stable",
+                "state": "accepted", "requested_at": 0, "ended_at": null, "reason": null,
+                "servers": [{ "server": "web-1", "stopped": null, "started": null, "reason": null }],
+                "kept": [], "unanswered": [],
+            }))
+        }
+    };
+
+    for input in [json!({}), json!({ "server": "web-1", "all": true })] {
+        let refusal = drive(
+            &store,
+            in_org(),
+            "server_upgrade",
+            input,
+            "up-2",
+            &mut cloud,
+        )
+        .refused();
+        assert_eq!(refusal.field.as_deref(), Some("server"));
+    }
+    let all = drive(
+        &store,
+        in_org(),
+        "server_upgrade",
+        json!({ "all": true }),
+        "up-1",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(all["servers"], json!(["web-1"]));
+    assert!(
+        matches!(acted.as_slice(), [Action::UpgradeBehind]),
+        "{acted:?}"
+    );
 }
 
 #[test]
@@ -5155,4 +5250,225 @@ fn domain_set_puts_a_domain_back_on_the_containers_port() {
         .ok();
         assert_eq!(reset["domain"]["port"], Value::Null, "{reset}");
     }
+}
+
+fn previewing() -> (ConfigStore, Trusted) {
+    use ployz_core::authority::rule_draft::RuleTerms;
+    use ployz_core::authority::{
+        AutoDeployRule, PreviewBasis, RuleId, Signed, Signer, SignerKey, rule::Builder,
+    };
+    let store = shop();
+    let who = who();
+    let at = |name: &str| EnvironmentRef {
+        project: None,
+        environment: Some(EnvironmentName::parse(name).unwrap()),
+    };
+    store
+        .write(
+            &who,
+            &CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
+                project: None,
+                name: EnvironmentName::parse("staging").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let github = Trusted {
+        repositories: vec![ployz_store::AuthorizedRepository {
+            repository: backend::repo_name("acme/web"),
+            repository_id: backend::repo_id(11),
+            access: ployz_core::config::ServiceGitAccess::GithubInstallation { installation_id: 7 },
+            default_branch: backend::git_branch("main"),
+            branches: vec![backend::git_branch("main"), backend::git_branch("staging")],
+        }],
+        ..Trusted::default()
+    };
+    for (n, environment, branch) in [(4, "production", None), (5, "staging", Some("staging"))] {
+        store
+            .write_trusted(
+                &who,
+                &ployz_store::CreateGitService {
+                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    environment: at(environment),
+                    name: ServiceName::parse("web").unwrap(),
+                    repository: backend::repo_name("acme/web"),
+                    branch: branch.map(backend::git_branch),
+                },
+                &github,
+            )
+            .unwrap();
+        store
+            .write(
+                &who,
+                &ployz_store::Command::Publish(ployz_store::Publish {
+                    id: None,
+                    environment: at(environment),
+                    version: None,
+                    message: None,
+                    accept_volume_loss: Vec::new(),
+                    rule: None,
+                }),
+            )
+            .unwrap();
+    }
+    let device = Signer::from_seed(&[7; 32]);
+    let key = ployz_core::DeviceKey::from_bytes(*device.public().as_bytes());
+    let view = store
+        .read(
+            &who,
+            &ployz_store::PreviewRuleQuery {
+                project: None,
+                repository: backend::repo_name("acme/web"),
+                start_from: EnvironmentName::parse("staging").unwrap(),
+            },
+        )
+        .unwrap();
+    let basis: PreviewBasis = serde_json::from_value(serde_json::to_value(&view).unwrap()).unwrap();
+    let rule = AutoDeployRule::draft_preview(
+        &basis,
+        RuleTerms {
+            cluster: SealingPublicKey::from_bytes([3; 32]),
+            machines: Vec::new(),
+            owner_id: 1,
+            builder: Builder::pinned(),
+            platform: "linux/amd64".to_owned(),
+            new_rule: RuleId::from_bytes([9; 16]),
+            issued_at: ployz_core::authority::Timestamp::from_millis(1_800_000_000_000).unwrap(),
+            signer: SignerKey::Device(key),
+        },
+    )
+    .unwrap();
+    let signing = Trusted {
+        signers: Some(ployz_store::Signers {
+            devices: vec![key],
+            ..ployz_store::Signers::default()
+        }),
+        sealing: Some(SealingRecipient {
+            public_key: SealingPublicKey::from_bytes([3; 32]),
+        }),
+        ..Trusted::default()
+    };
+    store
+        .write_trusted(
+            &who,
+            &ployz_store::SetPrPlan {
+                project: None,
+                repository: backend::repo_name("acme/web"),
+                start_from: Some(EnvironmentName::parse("staging").unwrap()),
+                preview_rule: Some(Box::new(Signed::sign(&rule, &device).unwrap())),
+                preview_cap: None,
+            },
+            &signing,
+        )
+        .unwrap();
+    let deploying = Trusted {
+        preview_homes: Some(vec![ployz_core::MachineId::parse("a".repeat(32)).unwrap()]),
+        sealing: signing.sealing,
+        ..backend::members()
+    };
+    for (number, fork) in [(5, false), (6, true)] {
+        let news = ployz_store::PullRequest {
+            repository_id: backend::repo_id(11),
+            number: backend::pr_number(number),
+            title: format!("Change {number}"),
+            author: "ada".into(),
+            author_id: Some(backend::ada()),
+            bot: false,
+            head_branch: backend::git_branch(&format!("change-{number}")),
+            head_repository_id: Some(backend::repo_id(if fork { 12 } else { 11 })),
+            head: backend::sha(&number.to_string().repeat(40)),
+            target_branch: backend::git_branch("main"),
+            commits: 1,
+            open: true,
+            merge_commit: None,
+            target_head: None,
+            updated: ployz_store::GithubTimestamp::parse("2026-01-01T00:00:00Z").unwrap(),
+        };
+        store
+            .system(
+                &who.organization,
+                &ployz_store::SystemEvent::PullRequest(news),
+                &deploying,
+            )
+            .unwrap();
+    }
+    (store, deploying)
+}
+
+#[test]
+fn an_agent_deploys_a_members_pull_request_as_a_preview_and_a_forks_waits_for_a_person() {
+    let (store, trusted) = previewing();
+    let drive_preview = |input: Value, key: &str| {
+        drive_as(
+            &store,
+            (&who(), &trusted),
+            in_org(),
+            "preview",
+            input,
+            key,
+            &mut no_cloud,
+        )
+    };
+    let listed = drive_preview(json!({}), "call-1").ok();
+    assert_eq!(listed["repository"], json!("acme/web"));
+    assert_eq!(listed["on"], json!(true));
+    assert_eq!(listed["start_from"], json!("staging"));
+    let numbers: Vec<_> = listed["pull_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["number"].clone(), row["state"].clone()))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            (json!(6), json!("not_deployed")),
+            (json!(5), json!("not_deployed"))
+        ]
+    );
+
+    let asking = Trusted {
+        approval: ployz_store::Approval::Required,
+        ..trusted.clone()
+    };
+    let held = drive_as(
+        &store,
+        (&who(), &asking),
+        in_org(),
+        "preview",
+        json!({ "deploy": 5 }),
+        "call-asked",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(held.code.as_str(), "forbidden", "{held:?}");
+
+    let deployed = drive_preview(json!({ "deploy": 5 }), "call-2");
+    assert_eq!(deployed.writes, 1);
+    let deployed = deployed.ok();
+    assert_eq!(
+        deployed["deployments"].as_array().unwrap().len(),
+        1,
+        "{deployed}"
+    );
+    let listed = drive_preview(json!({ "repository": "acme/web" }), "call-3").ok();
+    let five = listed["pull_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["number"] == json!(5))
+        .unwrap()
+        .clone();
+    assert_eq!(five["state"], json!("deploying"), "{five}");
+    assert_eq!(listed["live"], json!(1));
+
+    let fork = drive_preview(json!({ "deploy": 6 }), "call-4").refused();
+    assert_eq!(fork.code, RpcErrorCode::Conflict);
+    assert_eq!(
+        fork.message,
+        "Not deployed: approve ada's commit with your passkey"
+    );
 }
