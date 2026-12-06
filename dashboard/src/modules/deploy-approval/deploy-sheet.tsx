@@ -183,7 +183,7 @@ export function useDeployTap(organizationSlug: string) {
 }
 
 export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
-  ask: Pick<Ask, "draft" | "names" | "namespace" | "services" | "picks">; problem: ReactNode; busy: boolean; stuck: boolean;
+  ask: Pick<Ask, "draft" | "names" | "namespace" | "services" | "picks" | "away">; problem: ReactNode; busy: boolean; stuck: boolean;
   action: string; onApprove: () => void; onCancel: () => void;
 }) {
   const approveButton = useRef<HTMLButtonElement>(null);
@@ -197,6 +197,7 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
           <AlertDialogDescription>
             {summary === undefined ? null : `${ruleApproves(summary)}. `}
             {stops.length === 0 ? null : `Takes services off ${stops.join(", ")}. `}
+            {ask.away.length === 0 ? null : `${ask.away.join(", ")} ${ask.away.length === 1 ? "isn't" : "aren't"} answering and will check this deploy when back. `}
             You're deploying to <span className="text-foreground">{ask.namespace}</span>:
           </AlertDialogDescription>
         </AlertDialogHeader>

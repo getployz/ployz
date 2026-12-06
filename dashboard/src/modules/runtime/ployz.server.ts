@@ -1,6 +1,17 @@
 import "@tanstack/react-start/server-only";
 import type {
   AccessChanged,
+  ConfirmationTerms,
+  MachineId,
+  ConfirmedStart,
+  FailoverChoice,
+  Retired,
+  MirrorAdded,
+  MirrorRemoved,
+  Places,
+  PlacesQuery,
+  VolumeSnapshots,
+  VolumeSnapshotTaken,
   PrivateAccessOn,
   BackfillSealingKeyReport,
   BackfillSealingKeyRequest,
@@ -138,6 +149,15 @@ export interface PloyzSession {
   readonly setIngressDoors: (doors: readonly string[], token?: Redacted.Redacted<string>) => Effect.Effect<DoorsChanged, PloyzSdkError>;
   /** Turn Private Access on with `authKey`, sealed to the Cluster here and kept by it, not by Cloud, or off with null. */
   readonly setPrivateAccess: (on: PrivateAccessOn | null) => Effect.Effect<AccessChanged, PloyzSdkError>;
+  readonly volumePlaces: (volumes: readonly PlacesQuery[]) => Effect.Effect<Places[], PloyzSdkError>;
+  readonly addMirror: (volume: PlacesQuery, to: MachineTarget) => Effect.Effect<MirrorAdded, PloyzSdkError>;
+  readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
+  readonly failoverChoices: (volume: PlacesQuery) => Effect.Effect<FailoverChoice[], PloyzSdkError>;
+  readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
+  readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
+  readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
+  readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
+  readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
   readonly listTrash: (machine: MachineTarget) => Effect.Effect<TrashList, PloyzSdkError>;
   /** Restore each entry a person's passkey approved on `machine`; each refused entry is one of the result's failures. */
@@ -421,6 +441,16 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     setIngressDoors: (doors, token) =>
       sdkPromise("set ingress doors", () => client.setIngressDoors([...doors], token === undefined ? undefined : Redacted.value(token))),
     setPrivateAccess: (on) => sdkPromise("set private access", () => client.setPrivateAccess(on)),
+    volumePlaces: (volumes) => sdkPromise("volume places", () => client.volumePlaces(volumes)),
+    addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
+    removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
+    failoverChoices: (volume) => sdkPromise("failover choices", () => client.failoverChoices(volume)),
+    startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),
+    confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
+    retire: (step) => sdkPromise("retire", () => client.retire(step)),
+    snapshotVolume: (machine, name, request) =>
+      sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
+    listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),
     listTrash: (machine) => sdkPromise("list trash", () => client.listTrash(machine)),
     restoreTrash: (machine, approval) => sdkPromise("restore trash", () => client.restoreTrash(machine, approval)),
     emptyTrash: (machine, approval) => sdkPromise("empty trash", () => client.emptyTrash(machine, approval)),
