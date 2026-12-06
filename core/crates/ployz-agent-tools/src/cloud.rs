@@ -3,9 +3,12 @@
 //! these and never see a Machine directly.
 
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 use ployz_core::metrics::MarkerKind;
-use ployz_core::{MachineId, Namespace, Region, ServiceName};
+use ployz_core::{
+    BuildConcurrency, MachineId, MachineStorageObservation, Namespace, Region, ServiceName,
+};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -53,6 +56,21 @@ pub struct ServerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capabilities: Option<BTreeSet<String>>,
+    pub settings: ServerSettings,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServerSettings {
+    pub accepts_builds: bool,
+    pub accepts_services: bool,
+    pub accepts_ingress: bool,
+    pub build_concurrency: BuildConcurrency,
+    pub build_concurrency_automatic: bool,
+    pub pool: Option<String>,
+    #[ts(type = "string | null")]
+    pub public_ip: Option<IpAddr>,
+    /// What it can hold Volumes on; None when it couldn't tell.
+    pub storage: Option<MachineStorageObservation>,
 }
 
 impl ServerReport {
@@ -142,6 +160,33 @@ pub struct ServerLog {
     pub text: LogText,
 }
 
+/// The answer to `CloudQuery::StoredLogs`: stored lines, newest first.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct StoredLogsAnswer {
+    pub lines: Vec<StoredLine>,
+    pub older: OlderLines,
+}
+
+/// What Cloud holds past the oldest line it answered with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum OlderLines {
+    None,
+    Matching,
+    Unsearched { cursor: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct StoredLine {
+    pub at: Timestamp,
+    /// The Server's name, or its ID when Cloud no longer knows the name.
+    pub server: String,
+    pub service: ServiceName,
+    pub text: String,
+    /// Where a read that goes on past this line starts.
+    pub cursor: String,
+}
+
 /// The answer to `CloudQuery::Metrics`: what `ployz metrics` prints.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 pub struct MetricsAnswer {
@@ -161,6 +206,16 @@ pub struct MetricsAnswer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub services: Option<Vec<ServiceUse>>,
+    /// For a Service asked `by_server`: each Server's own rows. Absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub by_server: Option<Vec<ServerMetricRows>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct ServerMetricRows {
+    pub server: ServerName,
+    pub metrics: Vec<MetricRow>,
 }
 
 /// What one Service's containers on a Server use now, together.

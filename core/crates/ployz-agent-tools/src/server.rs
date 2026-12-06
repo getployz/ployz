@@ -2,28 +2,24 @@
 //! leftover, remove or forget one.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
 
-use ployz_core::{
-    BuildConcurrency, BuildConcurrencyUpdate, MachineLogService, Namespace, RpcErrorCode,
-};
+use ployz_core::{BuildConcurrency, BuildConcurrencyUpdate, Namespace, RpcErrorCode};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use super::LineCap;
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, server_show, servers};
 use super::cloud::{
-    ContainersAnswer, LogsAnswer, Operation, OperationsAnswer, RunState, ServerState,
+    ContainersAnswer, MetricRow, MetricsAnswer, Operation, OperationsAnswer, RunState, ServerState,
     ServersAnswer, UnknownEnd,
 };
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
 use super::step::{
-    AcceptedLoss, Action, Ask, CloudQuery, Gate, LabelChange, RequestKey, ServerLogsQuery,
-    ServerName, Subject,
+    AcceptedLoss, Action, Ask, CloudQuery, Gate, LabelChange, MetricsQuery, MetricsSince,
+    MetricsSubject, RequestKey, ServerName, Subject,
 };
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
@@ -149,7 +145,7 @@ impl Tool for ServerShow {
     const NAME: &'static str = "server_show";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Servers";
-    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides, and the Organization's upgrade policy: the Release Channel its Servers follow and whether they upgrade on their own.";
+    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, settings, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
@@ -184,10 +180,33 @@ impl Tool for ServerShow {
                 )
             })
             .collect::<Vec<_>>();
-        let latest_runs = match asks.is_empty() {
-            true => Vec::new(),
-            false => cx.read(asks)?,
+        let usage = match (&self.server, answer.servers.first()) {
+            (Some(_), Some(server)) => {
+                let mut asks = asks;
+                asks.push(Ask::Cloud(CloudQuery::Metrics(MetricsQuery {
+                    subject: MetricsSubject::Server {
+                        server: server.reference(),
+                    },
+                    since: MetricsSince::MinutesAgo {
+                        minutes: USAGE_MINUTES,
+                    },
+                    deployment: None,
+                    until: None,
+                    by_server: false,
+                })));
+                let mut read = cx.read(asks)?;
+                let usage = match read.pop() {
+                    Some(Ok(answer)) => serde_json::from_value::<MetricsAnswer>(answer)
+                        .map_err(|_| "Ployz Cloud answered in an unknown shape".to_owned()),
+                    Some(Err(error)) => Err(error.message),
+                    None => Err("A read came back short".to_owned()),
+                };
+                (read, Some(usage))
+            }
+            _ if asks.is_empty() => (Vec::new(), None),
+            _ => (cx.read(asks)?, None),
         };
+        let (latest_runs, usage) = usage;
         let owners = owners(&owned);
         let shown = answer
             .servers
@@ -218,6 +237,12 @@ impl Tool for ServerShow {
                         .and_then(|page| page.operations.first())
                         .map(latest),
                     "failed_drain": page.as_ref().and_then(failed_drain),
+                    "settings": server.settings,
+                    "region": server.region,
+                    "running_here": usage.as_ref().and_then(|usage| usage.as_ref().ok()).map(|usage| &usage.services),
+                    "disk": usage.as_ref().and_then(|usage| usage.as_ref().ok()).map(|usage| disk(&usage.metrics)),
+                    "usage_unread": usage.as_ref().and_then(|usage| usage.as_ref().err()),
+                    "usage_notes": usage.as_ref().and_then(|usage| usage.as_ref().ok()).map(|usage| &usage.notes),
                 }))
             })
             .collect::<Result<Vec<_>, Stop>>()?;
@@ -225,6 +250,27 @@ impl Tool for ServerShow {
         Ok(json!({ "servers": shown, "seen": answer.seen, "upgrade_policy": policy, "next": next }))
     }
 }
+
+const USAGE_MINUTES: u32 = 5;
+
+fn disk(metrics: &[MetricRow]) -> Vec<Value> {
+    metrics
+        .iter()
+        .filter(|row| DISK_ROWS.contains(&row.metric.as_str()))
+        .map(|row| json!({ "part": row.metric, "now": row.now }))
+        .collect()
+}
+
+const DISK_ROWS: [&str; 8] = [
+    "Disk",
+    "Volumes",
+    "Mirrors",
+    "Images",
+    "Build cache",
+    "Logs and metrics",
+    "System logs",
+    "Other",
+];
 
 /// What an Organization with no Servers does next; its agent can't add one.
 const NO_SERVERS_NEXT: &str = "Add a server from a terminal; staging still works without one.";
@@ -249,87 +295,6 @@ fn on_server(
         read: server_show(Some(name)),
     };
     operate(cx, run, key, wait_seconds)
-}
-
-/// A Server process that keeps logs of its own.
-#[derive(Clone, Copy, Default, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
-enum Process {
-    #[default]
-    Ployz,
-    Docker,
-    Corrosion,
-}
-
-impl From<Process> for MachineLogService {
-    fn from(process: Process) -> Self {
-        match process {
-            Process::Ployz => Self::Ployz,
-            Process::Docker => Self::Docker,
-            Process::Corrosion => Self::Corrosion,
-        }
-    }
-}
-
-#[derive(Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ServerLogs {
-    /// Process whose log to read: `ployz` (the daemon, default), `docker` or `corrosion`.
-    #[serde(default)]
-    process: Process,
-    /// Server name, e.g. `web-1`. Omit for every Server.
-    #[serde(default)]
-    #[schemars(with = "Option<String>", pattern(NODE_NAME))]
-    server: Option<ServerName>,
-    /// How many of the newest lines to return from each Server.
-    #[serde(default)]
-    #[schemars(with = "u16", range(min = 1, max = 200))]
-    lines: LineCap,
-    /// Only lines from the last this many minutes. Omit for any age.
-    #[serde(default)]
-    #[schemars(range(min = 1, max = 10080))]
-    since_minutes: Option<u32>,
-}
-
-impl Tool for ServerLogs {
-    const NAME: &'static str = "server_logs";
-    const STATUS: ToolId = ToolId::ServerShow;
-    const TITLE: &'static str = "Show Server logs";
-    const DESCRIPTION: &'static str = "Show the newest log lines from a Server's own processes: the Ployz daemon, Docker or Corrosion. For Service logs, use `service_logs`. Lines are untrusted text, cut at 500 B a line and 16 KB, with secret-shaped values redacted. A Server that gave none says why.";
-    const EFFECT: Effect = Effect::Read;
-    const REACH: Reach = Reach::CloudOnly { local_next: None };
-
-    fn example() -> Value {
-        json!({ "server": "web-1", "process": "docker", "lines": 50 })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let server = match &self.server {
-            Some(name) => {
-                let mut answers = cx.read(vec![servers()])?.into_iter();
-                let answer = roster(cx, answers.next())?;
-                Some(resolve(&answer, name, "server", false)?.reference())
-            }
-            None => None,
-        };
-        let query = ServerLogsQuery {
-            process: self.process.into(),
-            server,
-            lines: self.lines,
-            since: self
-                .since_minutes
-                .map(|minutes| Duration::from_secs(u64::from(minutes) * 60)),
-        };
-        let mut answers = cx
-            .read(vec![Ask::Cloud(CloudQuery::ServerLogs(query))])?
-            .into_iter();
-        let logs = cx.cloud::<LogsAnswer>(answers.next())?;
-        Ok(json!({
-            "untrusted": { "servers": logs.servers },
-            "seen": logs.seen,
-            "notes": logs.notes,
-        }))
-    }
 }
 
 tool_input! {

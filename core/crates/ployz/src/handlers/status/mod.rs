@@ -114,6 +114,7 @@ pub(super) fn status(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
             environment: scope.at(),
             limit: Some(RECENT),
             cursor: None,
+            service: None,
         })?;
         // The latest numbered one, when it ended; else, behind work queued since, the
         // first numbered one on the page that ended, as numbered ones list in number order.

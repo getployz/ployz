@@ -597,8 +597,9 @@ While a deployment runs, the bottom bar shows it. Once it ends, the bar shows **
 few seconds, or **Failed** until you dismiss it, with **Logs** to open its page. **Failed** stays
 after a reload and in other tabs, as long as the failed deployment is the newest one.
 
-**Runs**, under **Deployments** in the sidebar, lists every deployment, newest first. A
-deployment's page shows its status, who started it and, if it failed, the reason in red under the
+**Runs**, under **Deployments** in the sidebar, lists every deployment, newest first. **All
+services** narrows it to the deployments that ship one service, as `ployz deployment ls --service
+web` does, and an agent's `deployment_list` with `service`. A deployment's page shows its status, who started it and, if it failed, the reason in red under the
 header. A service that failed on its own reads Failed, and its failure is the reason, even when
 you cancelled the deployment while it ran. A cancelled deployment shows no reason when nothing in
 it failed on its own. `ployz deployment show` does the same, and `ployz deploy` then ends with

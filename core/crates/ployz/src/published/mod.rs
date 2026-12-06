@@ -90,15 +90,18 @@ pub(crate) struct PublishedArg {
     pub(crate) help: Option<String>,
 }
 
+/// Inputs whose flag is a compiled command's, not their own name.
+const FLAG_RENAMES: [(&str, &str); 1] = [("environment", "env")];
+
 impl PublishedArg {
-    /// The long flag a named argument takes. Cloud's `environment` input is `--env`,
-    /// as on every compiled command.
-    pub(crate) fn flag(&self) -> &str {
-        if self.name == "environment" {
-            "env"
-        } else {
-            &self.name
-        }
+    pub(crate) fn flag(&self) -> String {
+        FLAG_RENAMES
+            .iter()
+            .find(|(input, _)| *input == self.name)
+            .map_or_else(
+                || self.name.replace('_', "-"),
+                |(_, flag)| (*flag).to_owned(),
+            )
     }
 }
 
@@ -550,7 +553,7 @@ fn args(input: &Value, positional: &[String]) -> Option<Vec<PublishedArg>> {
     }
     let mut args = Vec::new();
     for (name, schema) in properties {
-        if !noun(name) {
+        if !tool_name(name) {
             return None;
         }
         args.push(PublishedArg {

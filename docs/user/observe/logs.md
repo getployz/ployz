@@ -86,6 +86,23 @@ CLI connects through, every server whose lines came through it is named too. `pl
 It ends once none still answers, and exits with code 3. It doesn't pick the server up again when
 it comes back; run the command again.
 
+`--level error,warn` prints only lines at those levels, as the Logs page's level buttons do, read
+from each line the same way (see [Good to know](#good-to-know)). It works live, with `--history`
+and with `--follow`. Applied after Docker's `--tail`, it can print fewer lines than you asked for.
+
+## Ask an agent
+
+The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read logs through the `logs` tool:
+
+- A service's newest lines from each server, or every service's when it names none, narrowed with
+  `server`, `deployment`, `since_minutes` and `levels`.
+- With `history`, the lines Ployz Cloud kept, up to 30 days, removed services included, searched
+  with `grep` and windowed with `since_minutes` and `until_minutes`.
+- With `build` and a `deployment`, that deployment's build output.
+- With `process`, a server's own `ployz`, `docker` or `corrosion` log.
+
+Each answer holds at most 16 KB, 500 bytes a line, with secrets replaced as below.
+
 ## Logs sent to Ployz Cloud
 
 A server connected to Ployz Cloud runs a log collector beside your services. It reads what each

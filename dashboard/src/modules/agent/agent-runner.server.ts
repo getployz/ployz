@@ -378,7 +378,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   if (!GATED.has(call.tool)) return heard(yield* finish(started, read, agentWrite(caller)));
   const paused = yield* untilWrite(started, read);
   const { step, state } = paused;
-  if (step.step !== "write" || step.write.at === "command") return heard(yield* finish(paused, read, agentWrite(caller)));
+  if (step.step !== "write" || step.write.at === "command" || (step.write.at === "store" && step.write.write.command === "cancel_removal")) return heard(yield* finish(paused, read, agentWrite(caller)));
   const { write } = step;
   if (write.at === "store") {
     const gated: Gated = yield* runGated(caller, write.write);

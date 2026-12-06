@@ -47,8 +47,13 @@ ployz env asks staging --agent-deploys allow
 ployz env asks staging --destructive-deploys organization
 ```
 
-`organization` sets a row back to following the organization's. `ployz permissions` without
-`--env` shows the organization's settings.
+`organization` sets a row back to following the organization's. `ployz org asks` shows the
+organization's three settings, and its flags change them:
+
+```sh
+ployz org asks --agent-deploys allow
+ployz org asks --server-removals ask
+```
 
 Only an owner or admin can change these, and only as themselves. An agent or a key that tries is
 refused.

@@ -204,20 +204,23 @@ name stays taken until then.
 1. Open **Settings → Trash** for your organization.
 2. Click **Restore** next to it.
 
-Or from a terminal:
+Or from a terminal, where `ployz trash ls` lists what's in Trash:
 
 ```sh
-ployz env restore staging
-ployz project restore my-app
+ployz trash ls
+ployz trash restore my-app/staging
+ployz trash restore my-app
 ```
+
+`ployz env restore staging` and `ployz project restore my-app` do the same by name.
 
 It comes back with its settings, but nothing runs until you deploy it. A volume's data waits in
 each server's own trash for 7 days: [get it back](../services/volumes.md#get-deleted-data-back)
 before you deploy.
 
-To delete one for good before then, click **Delete** next to it in Trash and type its name. Only a
-person can, in Ployz Cloud: an agent can't. A volume's data stays in its server's trash until that
-runs out.
+To delete one for good before then, click **Delete** next to it in Trash and type its name, or run
+`ployz trash rm my-app/staging`. Only a person can: Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent). A volume's data stays in its
+server's trash until that runs out.
 
 Without Ployz Cloud, and for [preview environments](preview-environments.md), deleting is for good
 at once.

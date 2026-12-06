@@ -11,7 +11,7 @@ use ts_rs::TS;
 use super::{SealedForms, SealedValues};
 
 const LINE_BYTES: usize = 500;
-const TOTAL_BYTES: usize = 16 * 1024;
+pub const TOTAL_BYTES: usize = 16 * 1024;
 const CUT_MARKER: &str = " [cut]";
 
 /// How many of the newest lines an excerpt keeps.
@@ -115,12 +115,23 @@ impl LogExcerpt {
         sealed: &SealedValues,
         cap: LineCap,
     ) -> Self {
+        Self::scrub_kept(frames, sealed, cap, |_| true)
+    }
+
+    /// As [`Self::scrub`], keeping only the scrubbed lines `keep` takes before the caps.
+    #[must_use]
+    pub fn scrub_kept(
+        frames: impl IntoIterator<Item = String>,
+        sealed: &SealedValues,
+        cap: LineCap,
+        keep: impl Fn(&str) -> bool,
+    ) -> Self {
         let text: String = frames.into_iter().collect();
         let mut redacted = 0;
         let text = SealedForms::compile(sealed).scrub(&text, &mut redacted);
         let text = scrub_patterns(&text, &mut redacted);
         let text = crate::userinfo::mask(&text);
-        let (lines, cut) = capped(&text, cap);
+        let (lines, cut) = capped(text.lines().filter(|line| keep(line)), cap);
         Self {
             lines,
             cut,
@@ -193,10 +204,9 @@ fn scrub_patterns(text: &str, redacted: &mut u32) -> String {
 
 /// The newest lines within `cap`, each at most [`LINE_BYTES`] and all at most
 /// [`TOTAL_BYTES`], and whether anything was dropped.
-fn capped(text: &str, cap: LineCap) -> (Vec<String>, bool) {
+fn capped<'a>(text: impl Iterator<Item = &'a str>, cap: LineCap) -> (Vec<String>, bool) {
     let mut cut = false;
     let mut lines: Vec<String> = text
-        .lines()
         .map(|line| {
             if line.len() <= LINE_BYTES {
                 return line.to_owned();

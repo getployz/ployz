@@ -14,12 +14,13 @@ use super::machine::{Cx, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal, Writes, from_store};
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage};
-use ployz_core::Region;
+use ployz_core::{Region, RpcErrorCode};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
     DomainsQuery, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectsQuery,
-    ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery, SyncRow, VolumesQuery,
+    ProjectsView, ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery, SyncRow,
+    TrashQuery, TrashView, VolumesQuery,
 };
 
 tool_input! {
@@ -31,7 +32,7 @@ tool_input! {
 impl Tool for EnvironmentShow {
     const NAME: &'static str = "environment_show";
     const TITLE: &'static str = "Show an Environment";
-    const DESCRIPTION: &'static str = "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments.";
+    const DESCRIPTION: &'static str = "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -62,35 +63,42 @@ impl Tool for EnvironmentShow {
                 environment,
                 limit: Some(1),
                 cursor: None,
+                service: None,
             })?,
+            store(&TrashQuery {})?,
         ];
         let mut answers = cx.read(asks)?.into_iter();
         let projects = cx.view::<ProjectsQuery>(answers.next())?;
-        // An Organization with no Project yet is an empty list, not a refusal; its scoped reads all failed for it.
-        if projects.projects.is_empty() && self.project.is_none() {
+        let trash = in_trash(&cx.view::<TrashQuery>(answers.next_back())?);
+        let services = answers.next();
+        let ambiguous =
+            matches!(&services, Some(Err(error)) if error.code == RpcErrorCode::Ambiguous);
+        // With no Project named, an Organization with none or several answers its Projects and Trash; its scoped reads failed for it.
+        if self.project.is_none() && (projects.projects.is_empty() || ambiguous) {
+            let next = projects
+                .projects
+                .is_empty()
+                .then(|| Call::to(ToolId::ProjectCreate, json!({})));
             return Ok(json!({
                 "at": null,
                 "revision": null,
-                "projects": [],
+                "projects": project_list(&projects),
                 "services": [],
                 "volumes": [],
                 "configs": [],
                 "staged": 0,
                 "latest_deployment": null,
-                "next": Call::to(ToolId::ProjectCreate, json!({})),
+                "trash": trash,
+                "next": next,
             }));
         }
-        let services = cx.view::<ServicesQuery>(answers.next())?;
+        let services = cx.view::<ServicesQuery>(services)?;
         let volumes = cx.view::<VolumesQuery>(answers.next())?;
         let configs = cx.view::<ConfigsQuery>(answers.next())?;
         let domains = cx.view::<DomainsQuery>(answers.next())?;
         let diff = cx.view::<DiffQuery>(answers.next())?;
         let deployments = cx.view::<DeploymentsQuery>(answers.next())?;
-        let projects = projects
-            .projects
-            .iter()
-            .map(|project| json!({ "name": project.name, "environments": project.environments }))
-            .collect::<Vec<_>>();
+        let projects = project_list(&projects);
         let services = services_with_domains(&services.services, &domains.domains);
         let latest = deployments.latest.as_ref().map(|deployment| {
             let mut latest = serde_json::Map::new();
@@ -109,8 +117,28 @@ impl Tool for EnvironmentShow {
             "staged": diff.review_count(),
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
             "latest_deployment": latest,
+            "trash": trash,
         }))
     }
+}
+
+fn project_list(projects: &ProjectsView) -> Vec<Value> {
+    projects
+        .projects
+        .iter()
+        .map(|project| json!({ "name": project.name, "environments": project.environments }))
+        .collect()
+}
+
+fn in_trash(trash: &TrashView) -> Vec<String> {
+    trash
+        .entries
+        .iter()
+        .map(|entry| match &entry.environment {
+            Some(environment) => format!("{}/{environment}", entry.project),
+            None => entry.project.to_string(),
+        })
+        .collect()
 }
 
 fn services_with_domains(

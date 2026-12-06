@@ -40,6 +40,12 @@ pub fn log_level(line: &[u8]) -> LogLevel {
         .unwrap_or(LogLevel::Info)
 }
 
+/// Whether `line` is at one of `levels`; every line is when `levels` is empty.
+#[must_use]
+pub fn at_levels(levels: &[LogLevel], line: &[u8]) -> bool {
+    levels.is_empty() || levels.contains(&log_level(line))
+}
+
 fn json_level(line: &[u8]) -> Option<LogLevel> {
     if line.first() != Some(&b'{') {
         return None;

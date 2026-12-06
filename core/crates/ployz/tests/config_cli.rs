@@ -620,6 +620,11 @@ fn servers_read(body: &[u8]) -> Value {
             "servers": [{
                 "machine": "1".repeat(32), "name": "web-1", "state": "online", "release": null,
                 "upgrade": null, "draining": false, "disk": null, "namespaces": [],
+                "settings": {
+                    "accepts_builds": true, "accepts_services": true, "accepts_ingress": true,
+                    "build_concurrency": 1, "build_concurrency_automatic": true, "pool": null,
+                    "public_ip": null, "storage": null,
+                },
             }],
             "seen": seen,
         }),

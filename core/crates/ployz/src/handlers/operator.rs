@@ -12,14 +12,14 @@ use clap::{ArgMatches, parser::ValueSource};
 use crossterm::terminal;
 use ployz_core::{
     ContainerId, ContainerSelector, EnvironmentValues, ExecRequestFrame, ExecResponseFrame,
-    FanoutSelector, Hint, LogBody, LogEntry, LogOrigin, LogsOptions, Namespace, RpcErrorCode,
-    ServiceSelector, log_level, select_service,
+    FanoutSelector, Hint, LogBody, LogEntry, LogLevel, LogOrigin, LogsOptions, Namespace,
+    RpcErrorCode, ServiceSelector, at_levels, log_level, select_service,
 };
 use ployz_store::{DeploymentId, NamespaceQuery};
 use tokio::io::copy_bidirectional;
 
 use crate::{
-    cli::{base, log_flags, positional, switch, trailing, value},
+    cli::{base, log_flags, many, positional, switch, trailing, value},
     cloud::account::StoreCallError,
     cloud::login::LoginError,
     context::Transport,
@@ -87,8 +87,15 @@ pub(super) fn logs_command(command: Command) -> Command {
             ),
     )
     .arg(
+        many("level", None)
+            .value_name("LEVEL")
+            .value_parser(crate::cli::choice(LEVELS))
+            .help("Only lines at these levels: error, warn, info or debug"),
+    )
+    .arg(
         switch("build", None)
             .requires("deployment")
+            .conflicts_with("level")
             .help("The Deployment's build logs instead: its Git Services' builds, or those named"),
     )
     .after_help(
@@ -542,6 +549,19 @@ impl ExecWriter {
     }
 }
 
+const LEVELS: &[(&str, LogLevel)] = &[
+    ("error", LogLevel::Error),
+    ("warn", LogLevel::Warn),
+    ("info", LogLevel::Info),
+    ("debug", LogLevel::Debug),
+];
+
+fn levels(leaf: &ArgMatches) -> Vec<LogLevel> {
+    leaf.get_many::<LogLevel>("level")
+        .map(|levels| levels.copied().collect())
+        .unwrap_or_default()
+}
+
 /// Stream Service logs; every Service of the Environment when none is named.
 pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done, Error> {
     let leaf = leaf_matches(root);
@@ -614,6 +634,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         deployment: deployment.clone(),
         tail: options.tail,
         since_nanos: options.since_nanos,
+        levels: levels(leaf),
         unservable: options.follow
             || options.until_unix_seconds.is_some()
             || !machines.is_empty()
@@ -632,6 +653,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
         .map(|()| out.end());
     }
     let (reading_read, reading_machines) = (read.clone(), machines.clone());
+    let reading_levels = levels(leaf);
     let asked_services = args
         .iter()
         .filter_map(|arg| ployz_core::QualifiedService::parse(arg.service.as_str()).ok())
@@ -650,6 +672,7 @@ pub fn logs(root: &ArgMatches, out: crate::ui::Lines) -> Result<crate::ui::Done,
                 namespace,
                 deployment,
                 utc,
+                levels: &reading_levels,
                 nothing_running: &reading_nothing,
                 out,
             };
@@ -766,6 +789,7 @@ fn history_logs(
             until: options
                 .until_unix_seconds
                 .map(|until| until.saturating_mul(NANOS)),
+            levels: &levels(leaf),
         },
     )?;
     if stored.lines.is_empty() {
@@ -815,6 +839,7 @@ fn removed_logs(
             want,
             since: options.since_nanos,
             until,
+            levels: &levels(leaf_matches(root)),
         },
     )?;
     let Some(first) = stored.missing.first() else {
@@ -863,6 +888,7 @@ fn kept_in_cloud(
             want,
             since: options.since_nanos,
             until: None,
+            levels: &levels(leaf_matches(root)),
         },
     )?;
     if stored.lines.is_empty() {
@@ -885,6 +911,7 @@ struct Reading<'a> {
     namespace: Option<&'a Namespace>,
     deployment: Option<&'a str>,
     utc: bool,
+    levels: &'a [LogLevel],
     /// Set when the first look found no container to read, so the caller may ask Cloud.
     nothing_running: &'a std::cell::Cell<bool>,
     out: crate::ui::Lines,
@@ -965,7 +992,11 @@ impl Reading<'_> {
                 self.utc,
                 &deployments,
                 &mut gaps,
-                |entry| printed.borrow_mut().skip(entry),
+                |entry| {
+                    printed.borrow_mut().skip(entry)
+                        || printable_log_bytes(&entry.body)
+                            .is_some_and(|(line, _)| !at_levels(self.levels, line))
+                },
                 usize::try_from(options.tail)
                     .ok()
                     .filter(|_| !options.follow),

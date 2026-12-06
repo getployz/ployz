@@ -190,6 +190,7 @@ fn logs_in(namespace: &str) -> LogsQuery {
         server: None,
         lines: LineCap::default(),
         since: None,
+        levels: Vec::new(),
     }
 }
 
@@ -395,6 +396,7 @@ fn logs_query(server: Option<ServerRef>, sealed: Option<&[&str]>) -> LogsAsk {
         server,
         lines: LineCap::new(3).unwrap(),
         since: Some(Duration::from_secs(600)),
+        levels: Vec::new(),
     };
     let sealed = sealed.map(|names| names.iter().map(|name| (*name).to_owned()).collect());
     (query, sealed)

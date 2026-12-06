@@ -1810,6 +1810,7 @@ fn every_caller_but_cloud_is_asked_before_a_shutdown_takes_anything_off() {
                 environment: at("production"),
                 limit: None,
                 cursor: None,
+                service: None,
             },
         )
         .unwrap();

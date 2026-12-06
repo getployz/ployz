@@ -4866,6 +4866,38 @@ fn deployments_page_newest_first_within_the_organization() {
 }
 
 #[test]
+fn a_services_deployments_fill_each_page_past_those_that_skip_it() {
+    let (store, who) = shop();
+    for (n, services) in [(1, ["web"]), (2, ["api"]), (3, ["api"]), (4, ["web"])] {
+        admit(&store, &who, n, &services, None).unwrap();
+    }
+    let page = |cursor: Option<String>| {
+        store
+            .read(
+                &who,
+                &DeploymentsQuery {
+                    limit: Some(1),
+                    cursor,
+                    service: Some(ServiceName::parse("web").unwrap()),
+                    ..DeploymentsQuery::default()
+                },
+            )
+            .unwrap()
+    };
+    let numbers = |page: &ployz_store::DeploymentsView| {
+        page.deployments
+            .iter()
+            .map(|d| d.number)
+            .collect::<Vec<_>>()
+    };
+    let first = page(None);
+    assert_eq!(numbers(&first), [Some(4)]);
+    let second = page(first.next_cursor);
+    assert_eq!(numbers(&second), [Some(1)]);
+    assert_eq!(second.next_cursor, None);
+}
+
+#[test]
 fn a_staged_removal_leaves_applied_state_until_its_deploy_confirms_it() {
     let (store, who) = shop();
     let a = runner("runner-a");

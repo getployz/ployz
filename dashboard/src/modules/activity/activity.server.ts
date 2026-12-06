@@ -47,11 +47,11 @@ const ms = (column: SQL) => sql`floor(extract(epoch from ${column}) * 1000)::big
 const fromMs = (at: number) => sql`to_timestamp(${at}::double precision / 1000)`;
 
 /** Each source as one bounded, newest-first branch over `column`, so its index answers it. */
-const branch = (select: SQL, column: SQL, where: SQL, { since, before, limit }: ActivityFilter) => sql`(${select}
+const branch = (select: SQL, column: SQL, at: SQL, key: SQL, where: SQL, { since, before, limit }: ActivityFilter) => sql`(${select}
   where ${where}
     ${since === null ? sql`` : sql`and ${column} >= ${fromMs(since)}`}
-    ${before === null ? sql`` : sql`and ${column} < ${fromMs(before.at + 1)}`}
-  order by ${column} desc limit ${limit + 1})`;
+    ${before === null ? sql`` : sql`and ${column} < ${fromMs(before.at + 1)} and (${at}, ${key}) < (${before.at}::bigint, ${before.key})`}
+  order by ${column} desc, ${key} desc limit ${limit + 1})`;
 
 /** Crash and health rows carry `namespace/service`; this keeps the ones the filter admits. */
 const runtimeScope = (column: SQL, { namespaces, namespace, service }: ActivityFilter) => {
@@ -79,15 +79,19 @@ export const activityRows = Effect.fn("Activity.rows")(function* (organizationId
       left join organization_machine m on m.organization_id = e.organization_id and m.machine_id = e.machine_id
       left join config_deployment d on d.id = e.deployment_id and d.organization_id = e.organization_id::text`,
     sql`e.occurred_at`,
+    ms(sql`e.occurred_at`),
+    sql`${`${kind}:`} || e.id`,
     sql`e.organization_id = ${organizationId} and ${runtimeScope(sql`e.service_name`, filter)}`,
     filter,
   );
   const deployment = (column: "started" | "ended", detail: SQL, statuses: SQL) => branch(
-    sql`select d.${sql.raw(column)} as at, ${`${column}:`} || d.id as key, 'deployment' as kind, ${detail} as detail,
+    sql`select d.${sql.raw(column)} * 1000 as at, ${`${column}:`} || d.id as key, 'deployment' as kind, ${detail} as detail,
       null::text as server, d.namespace, null::text as service, d.number as deployment,
       ${column === "started" ? sql`d.admitted_by` : sql`null::text`} as actor
     from config_deployment d`,
-    sql`to_timestamp(d.${sql.raw(column)}::double precision / 1000)`,
+    sql`to_timestamp(d.${sql.raw(column)})`,
+    sql`(d.${sql.raw(column)} * 1000)`,
+    sql`${`${column}:`} || d.id`,
     sql`d.organization_id = ${organizationId} and d.${sql.raw(column)} is not null and d.status in ${statuses} and ${deploymentScope(filter)}`,
     filter,
   );
@@ -103,13 +107,13 @@ export const activityRows = Effect.fn("Activity.rows")(function* (organizationId
         sql`select ${ms(sql`m.created_at`)} as at, 'joined:' || m.machine_id as key, 'server' as kind, 'joined' as detail,
           coalesce(m.machine_name, m.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
         from organization_machine m`,
-        sql`m.created_at`, sql`m.organization_id = ${organizationId}`, filter,
+        sql`m.created_at`, ms(sql`m.created_at`), sql`'joined:' || m.machine_id`, sql`m.organization_id = ${organizationId}`, filter,
       ),
       branch(
         sql`select ${ms(sql`r.terminal_at`)} as at, 'removed:' || r.id as key, 'server' as kind, 'removed' as detail,
           coalesce(r.server_name, r.machine_id) as server, null::text as namespace, null::text as service, null::bigint as deployment, null::text as actor
         from machine_remove_attempt r`,
-        sql`r.terminal_at`, sql`r.organization_id = ${organizationId} and r.state = 'succeeded'`, filter,
+        sql`r.terminal_at`, ms(sql`r.terminal_at`), sql`'removed:' || r.id`, sql`r.organization_id = ${organizationId} and r.state = 'succeeded'`, filter,
       ),
     );
   }
