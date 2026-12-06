@@ -27,8 +27,8 @@ it, or move the service there first with `ployz service move`.
 
 ## Restore a volume in place
 
-When the server that wrote a volume is gone, make a copy on another server the volume again. In
-Ployz Cloud, **Use mirror** does this for a mirror. See
+When the server that wrote a volume is gone, make a copy on another server the volume again. For a
+mirror of a service's volume, fail over with `ployz volume failover`, see
 [When its server goes down](volumes.md#when-its-server-goes-down). For any copy, run:
 
 ```sh
@@ -42,7 +42,7 @@ run says when that was: `data restored on web-2 from <time>; writes after that t
 
 Restore doesn't start your service, so deploy it next. A service whose one container writes the
 volume doesn't start on a copy made the writer this way: the deploy is refused with
-`db doesn't start on …: its data was copied to this Server outside a move.` The [agent](../account/agent-sidebar.md)
+`db doesn't start on …: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.` The [agent](../account/agent-sidebar.md)
 can run the same restore. A restore is destructive, so an
 agent's waits for a person unless the environment's
 [**Destructive deploys**](../account/permissions.md#choose-what-asks-first) is **Allow**.

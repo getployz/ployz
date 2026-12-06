@@ -926,6 +926,87 @@ impl Client {
         to_json(&removed)
     }
 
+    /// Each Server that could start `volume`'s Service from its Mirror past a Server that
+    /// isn't answering, newest point first, with what a confirmation names for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or the Servers can't be listed.
+    #[napi(ts_return_type = "Promise<FailoverChoice[]>")]
+    pub async fn failover_choices(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let choices = self
+            .inner
+            .failover_choices(volume)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&choices)
+    }
+
+    /// The terms a person signs to start a Service again on the Server that handed it to
+    /// one that went silent (`StartAnywayQuery`), on its own Volumes at the points it gave
+    /// them at, read from that Server's record of the pass. Sign them with
+    /// the config wasm's `confirmation_step`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `query` is not a
+    /// `StartAnywayQuery`, the session is closed, the Server can't be asked, or it handed no
+    /// Service on exactly these Volumes to another Server.
+    #[napi(ts_return_type = "Promise<ConfirmationTerms>")]
+    pub async fn start_anyway_terms(
+        &self,
+        #[napi(ts_arg_type = "StartAnywayQuery")] query: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let query: sdk::StartAnywayQuery = from_js(query).map_err(invalid_argument)?;
+        let terms = self
+            .inner
+            .start_anyway_terms(query)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&terms)
+    }
+
+    /// Hand a person's signed confirmation (`confirmationStep`, answered by a passkey) to
+    /// the Server it names as its target: it takes the Service past the Server that isn't
+    /// answering and lands each Volume from its Mirror. A Deploy then starts it there.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `ConfirmationStep`, the session is closed, or the target refuses it.
+    #[napi(ts_return_type = "Promise<ConfirmedStart>")]
+    pub async fn confirm_start(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let confirmed = self.inner.confirm_start(step).await.map_err(rpc_to_napi)?;
+        to_json(&confirmed)
+    }
+
+    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
+    /// past: what runs there on the Service's Volumes stops, and they stay read-only, Not
+    /// in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `RetireStep`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<Retired>")]
+    pub async fn retire(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let retired = self.inner.retire(step).await.map_err(rpc_to_napi)?;
+        to_json(&retired)
+    }
+
     /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
     ///
     /// # Errors

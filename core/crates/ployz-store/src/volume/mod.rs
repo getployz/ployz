@@ -4,6 +4,7 @@
 //! needs its destructive review (see `crate::removal`).
 
 pub(crate) mod birth;
+pub(crate) mod failover;
 pub(crate) mod first_copy;
 pub(crate) mod query;
 pub(crate) mod size;
@@ -27,6 +28,7 @@ use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::settings::{SettingPath, Target};
 use crate::storage::Tx;
 use crate::storage::json_text;
+pub use failover::{FailoverRecorded, RecordFailover, RecordStartAnyway, StartAnywayRecorded};
 pub(crate) use size::{StorageRule, check_storage};
 
 /// Create a Volume, optionally mounted into Services.
@@ -293,6 +295,8 @@ pub struct RestoreStaged {
     pub into: ployz_core::DockerVolumeName,
     /// The birth the restore's Copy step names, on every retry.
     pub birth: ployz_core::VolumeBirth,
+    /// The origin `birth` gives the new Volume, which a confirmation that lands it names.
+    pub origin: ployz_core::VolumeOrigin,
 }
 
 pub(crate) fn stage_restore(
@@ -399,6 +403,8 @@ pub(crate) fn stage_restore(
         staged,
         namespace,
         source_birth,
+        origin: ployz_core::VolumeOrigin::of(&restore_birth)
+            .map_err(|error| error::internal(error.to_string()))?,
         birth: restore_birth,
     })
 }

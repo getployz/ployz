@@ -246,6 +246,10 @@ pub struct Confirmation<I: Ids> {
     pub branch: I::Branch,
     pub target: I::Machine,
     pub skipped: Skipped<I>,
+    #[serde(default)]
+    pub before: Vec<Skipped<I>>,
+    #[serde(default)]
+    pub handing_to: Option<Skipped<I>>,
     pub volumes: Vec<Mount<I>>,
 }
 
@@ -272,7 +276,7 @@ pub enum Fresh {
 /// One stateful Service's life, which its Baton records are kept by. It names no Service
 /// and no Server, so a rename or a move keeps it; a Service removed and made again is
 /// another.
-#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, ts_rs::TS)]
 #[serde(deny_unknown_fields)]
 pub struct ServiceBirth {
     pub namespace: crate::Namespace,
@@ -353,6 +357,12 @@ pub enum BatonAsk {
         receipt: BatonReceipt,
         lands: Vec<Landing>,
     },
+    Confirm {
+        step: Box<crate::authority::Signed<crate::authority::ConfirmationStep>>,
+    },
+    Retire {
+        step: Box<crate::authority::Signed<crate::authority::RetireStep>>,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -371,16 +381,89 @@ pub struct Landing {
 pub enum BatonHanded {
     Passed { receipt: BatonReceipt },
     Taken { number: Number },
+    Retired { number: Number },
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct BatonStatusRequest {}
+pub struct BatonStatusRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<crate::DockerVolumeName>,
+}
 
 /// Every Baton record this Machine keeps, one per Service birth.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct BatonStatus {
     pub batons: Vec<KeptBaton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mirrors: Vec<MirroredBaton>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub held_back: Vec<ServiceBirth>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MirrorBaton {
+    pub home: crate::MachineId,
+    pub volume: crate::DockerVolumeName,
+    pub slot: crate::SlotId,
+    pub birth: ServiceBirth,
+    pub number: Number,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<Skipped<MachineIds>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub passed: Option<To<MachineIds>>,
+    pub point: crate::SnapshotGuid,
+    pub origin: crate::VolumeOrigin,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StampedBaton {
+    pub baton: MirrorBaton,
+    pub mac: BatonMac,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct BatonMac(pub [u8; 32]);
+
+impl Serialize for BatonMac {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{self}"))
+    }
+}
+
+impl<'de> Deserialize<'de> for BatonMac {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = String::deserialize(deserializer)?;
+        crate::hex::decode(&value)
+            .map(Self)
+            .ok_or_else(|| serde::de::Error::custom("a Baton MAC must be 64 lowercase hex digits"))
+    }
+}
+
+impl std::fmt::Display for BatonMac {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::hex::write(&self.0, formatter)
+    }
+}
+
+impl StampedBaton {
+    pub fn input(baton: &MirrorBaton) -> Result<Vec<u8>, serde_json::Error> {
+        let mut input = crate::separation::BATON_STAMP.to_vec();
+        input.extend(serde_json::to_vec(baton)?);
+        Ok(input)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct MirroredBaton {
+    pub newest: Option<crate::Snapshot>,
+    pub stamped: StampedBaton,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<StampedBaton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::VolumeOrigin>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -467,6 +550,8 @@ pub enum VolumeMirrors {
         /// The Volume on its own Server, answered to a list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<VolumeUsage>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<(crate::MachineId, crate::SlotId)>,
     },
 }
 
@@ -483,6 +568,8 @@ pub struct VolumeUsage {
     #[serde(default)]
     pub running: Option<String>,
 }
+
+pub const MIRROR_PULL_EVERY: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct VolumeMirror {

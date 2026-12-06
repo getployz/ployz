@@ -115,6 +115,8 @@ it every 15 minutes. It sends only what changed since the mirror's last point, c
 - **Not protected yet**: the first copy hasn't landed.
 - **Copying 1.2 GB of 4 GB**: a pull is under way.
 - **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago.
+- **Lagging · 52 min old**: the mirror's newest point is older than three pulls, 45 minutes,
+  whatever the reason.
 - **Lagging: no room on web-2**: the last pull failed, here because web-2 is full. It shows until
   a pull lands.
 - **Not answering**: the mirror's server didn't answer.

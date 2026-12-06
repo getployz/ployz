@@ -23,7 +23,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::{Error, LocalMachine};
 
+mod confirm;
 mod hand;
+mod held_back;
 use crate::docker::{
     ContainerRuntime,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
@@ -192,7 +194,7 @@ impl LocalMachine {
                 .await?;
             if arrived {
                 return Err(refused(format!(
-                    "{service} doesn't start on {name}: its data was copied to this Server outside a move.",
+                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
                     service = governed.service.name
                 )));
             }
@@ -675,14 +677,19 @@ impl LocalMachine {
     /// Held record names when it dies on its own, as its spec's restart policy would,
     /// and stops any other Container that starts on Volumes a record names. Reconciles
     /// again whenever Docker's events reconnect. Ends on `shutdown`.
-    pub(crate) async fn watch_batons(self, shutdown: CancellationToken) {
+    pub(crate) async fn watch_batons(
+        self,
+        shutdown: CancellationToken,
+        boot_passed: crate::boot_pass::BootPassWait,
+    ) {
         let restarts = std::sync::Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let gate = std::sync::Arc::new(held_back::BootGate::new(boot_passed));
         loop {
             let Ok(containers) = self.docker() else {
                 return;
             };
             let mut events = Box::pin(containers.lifecycle().baton_events());
-            if let Err(error) = self.reconcile_batons(containers).await {
+            if let Err(error) = self.reconcile_batons(containers, &gate).await {
                 tracing::warn!(error = %inline(&error), "the Baton's reconcile failed");
             }
             let mut killed = HashSet::new();
@@ -695,8 +702,8 @@ impl LocalMachine {
                 let event = tokio::select! {
                     () = shutdown.cancelled() => return,
                     _ = refused.tick() => {
-                        let local = self.clone();
-                        tokio::spawn(async move { local.restart_refused().await });
+                        let (local, gate) = (self.clone(), gate.clone());
+                        tokio::spawn(async move { local.restart_refused(&gate).await });
                         continue;
                     }
                     event = events.next() => event,
@@ -714,8 +721,11 @@ impl LocalMachine {
                         if killed.remove(&id) {
                             continue;
                         }
-                        let (local, restarts) = (self.clone(), restarts.clone());
-                        tokio::spawn(async move { local.supervise(id, exit, &restarts).await });
+                        let (local, restarts, gate) =
+                            (self.clone(), restarts.clone(), gate.clone());
+                        tokio::spawn(
+                            async move { local.supervise(id, exit, &restarts, &gate).await },
+                        );
                     }
                     Some(Err(error)) => {
                         tracing::warn!(error = %inline(&error), "the Baton's supervisor lost Docker's events");
@@ -766,6 +776,7 @@ impl LocalMachine {
         id: ContainerId,
         exit: i64,
         restarts: &std::sync::Mutex<HashMap<ContainerId, (u32, tokio::time::Instant)>>,
+        gate: &held_back::BootGate,
     ) {
         let supervised = async {
             let containers = self.docker()?;
@@ -796,7 +807,7 @@ impl LocalMachine {
                 return Ok(Restart::Skipped);
             };
             tokio::time::sleep(wait).await;
-            self.restart_named(&governed).await
+            self.restart_named(&governed, gate).await
         };
         match supervised.await {
             Ok(Restart::Done) => {
@@ -812,7 +823,7 @@ impl LocalMachine {
     /// Starts each Service Container a Held record here names whose last start its
     /// Volume's storage refused, an upgrade still active or the pool not back: Docker never
     /// retries such a start, and its restart policy for a governed Container is off.
-    async fn restart_refused(&self) {
+    async fn restart_refused(&self, gate: &held_back::BootGate) {
         let Ok(containers) = self.docker() else {
             return;
         };
@@ -837,7 +848,7 @@ impl LocalMachine {
             {
                 continue;
             }
-            match self.restart_named(&governed).await {
+            match self.restart_named(&governed, gate).await {
                 Ok(Restart::Done) => {
                     tracing::info!(container = %governed.container, "the Baton's supervisor started a Service Container its storage had refused")
                 }
@@ -890,7 +901,27 @@ impl LocalMachine {
             .is_some_and(|held| held.service_container() == Some(&governed.container)))
     }
 
-    async fn restart_named(&self, governed: &Governed) -> Result<Restart, Error> {
+    async fn restart_named(
+        &self,
+        governed: &Governed,
+        gate: &held_back::BootGate,
+    ) -> Result<Restart, Error> {
+        let birth = {
+            let lifecycle = self.docker()?.lifecycle();
+            let _records = RECORDS.lock().await;
+            let batons = lifecycle.batons().await?;
+            naming(&batons, &governed.origins()).map(|kept| kept.birth.clone())
+        };
+        let Some(birth) = birth else {
+            return Ok(Restart::Skipped);
+        };
+        if !gate
+            .clear_to_restart(&birth, || self.peers_on(&birth))
+            .await
+        {
+            tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
+            return Ok(Restart::Skipped);
+        }
         let governed = governed.clone();
         self.finish_service(&governed.service.clone(), move |local| async move {
             let containers = local.docker()?;
@@ -909,9 +940,12 @@ impl LocalMachine {
                 let batons = lifecycle.batons().await?;
                 naming(&batons, &now.origins()).cloned()
             };
-            let Some(KeptBaton { record, .. }) = held else {
+            let Some(KeptBaton { record, birth }) = held else {
                 return Ok(Restart::Skipped);
             };
+            if Self::held_back(&birth) {
+                return Ok(Restart::Skipped);
+            }
             let beside = lifecycle
                 .active_on(&now.names(), Some(&now.container))
                 .await?
@@ -936,10 +970,14 @@ impl LocalMachine {
         .await
     }
 
-    async fn reconcile_batons(&self, containers: &ContainerRuntime) -> Result<(), Error> {
+    async fn reconcile_batons(
+        &self,
+        containers: &ContainerRuntime,
+        gate: &held_back::BootGate,
+    ) -> Result<(), Error> {
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
-        let named: Vec<Governed> = {
+        let named: Vec<(Governed, ServiceBirth)> = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
             for KeptBaton { birth, record } in &batons {
@@ -983,19 +1021,21 @@ impl LocalMachine {
                     && held
                         .is_some_and(|held| held.service_container() == Some(&governed.container))
                 {
-                    named.push(governed.clone());
+                    named.push((governed.clone(), kept.birth.clone()));
                 }
             }
             named
         };
-        for governed in named {
-            let restarts = governed.restart.is_some_and(|policy| {
-                restart_after(policy, governed.exit.unwrap_or(0), 0).is_some()
-            });
-            if !restarts {
-                continue;
-            }
-            match self.restart_named(&governed).await {
+        let named: Vec<(Governed, ServiceBirth)> = named
+            .into_iter()
+            .filter(|(governed, _)| {
+                governed.restart.is_some_and(|policy| {
+                    restart_after(policy, governed.exit.unwrap_or(0), 0).is_some()
+                })
+            })
+            .collect();
+        for (governed, _) in named {
+            match self.restart_named(&governed, gate).await {
                 Ok(Restart::Done) => {
                     tracing::info!(container = %governed.container, "the Baton's reconcile started a Service Container")
                 }
