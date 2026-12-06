@@ -610,7 +610,10 @@ pub(crate) const INGRESS_USE: Verb = Verb::cloud(
     ingress::use_command,
     Run::Result(ingress::use_doors_on),
 )
-.stdin(&[("--token-stdin", Stdin::Only)])
+.stdin(&[
+    ("--token-stdin", Stdin::Only),
+    ("--cloudflare-token-stdin", Stdin::Only),
+])
 .docs("services/cloudflare-tunnel.md");
 pub(crate) const PERMISSIONS: Verb = Verb::cloud(
     "permissions",

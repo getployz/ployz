@@ -290,6 +290,18 @@ pub(crate) async fn refusable_operation<T: DeserializeOwned>(
     stored(credential, reply.status, &reply.body)
 }
 
+pub(crate) async fn refusable_within<T: DeserializeOwned>(
+    credential: &Credential,
+    path: &str,
+    body: &serde_json::Value,
+    within: std::time::Duration,
+) -> Result<T, StoreCallError> {
+    let url = format!("{}/api/cli/{path}", credential.cloud());
+    let request = http::request(credential, Method::POST, &url, Some(body))?.timeout(within);
+    let reply = http::exchange(credential.cloud(), request, Effect::Write).await?;
+    stored(credential, reply.status, &reply.body)
+}
+
 /// Call `/api/cli/<path>`. A 404 on a read means Cloud doesn't offer the CLI surface,
 /// unless Cloud sent its refusal envelope with it.
 pub(crate) async fn call<T: DeserializeOwned>(

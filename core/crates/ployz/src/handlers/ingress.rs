@@ -6,16 +6,19 @@ use std::io::Read;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use clap::{ArgMatches, Command};
 use ployz_core::{Hint, IngressDoors, RpcErrorCode};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use super::{Error, leaf_matches, with_client};
-use crate::cli::{base, choice, positional, switch};
+use crate::cli::{Rerun, base, choice, positional, switch, value};
+use crate::cloud::account::{Credential, StoreCallError, refusable_within};
 use crate::ingress::{Doors, MachineDoors, checked_doors, use_doors};
 use crate::ui::{self, Cell, Gaps, Table};
 
 /// The most a Cloudflare tunnel token holds on stdin. Cloudflare's run a few hundred bytes.
 const TOKEN_LIMIT: usize = 8192;
+const API_TOKEN_READ_LIMIT: usize = 1024;
 
 pub(crate) fn show_command(command: Command) -> Command {
     base(
@@ -47,7 +50,8 @@ pub(crate) fn use_command(command: Command) -> Command {
         "Examples:\n",
         "  ployz ingress use public\n",
         "  ployz ingress use tunnel\n",
-        "  ployz ingress use tunnel --token-stdin < token.txt"
+        "  ployz ingress use tunnel --token-stdin < token.txt\n",
+        "  ployz ingress use tunnel --cloudflare-token-stdin --zone example.com < api-token.txt"
     ))
     .arg(
         positional("door", true)
@@ -60,6 +64,16 @@ pub(crate) fn use_command(command: Command) -> Command {
     .arg(
         switch("token-stdin", None)
             .help("Read the Cloudflare tunnel token from stdin instead of asking for it"),
+    )
+    .arg(
+        switch("cloudflare-token-stdin", None)
+            .conflicts_with("token-stdin")
+            .help("Read a Cloudflare API token from stdin; Ployz Cloud creates the tunnel and its DNS record"),
+    )
+    .arg(
+        value("zone", None)
+            .requires("cloudflare-token-stdin")
+            .help("The Cloudflare zone generated addresses go under, such as example.com"),
     )
 }
 
@@ -101,6 +115,14 @@ pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Don
     let doors = leaf
         .get_one::<fn() -> IngressDoors>("door")
         .map_or_else(IngressDoors::public, |door| door());
+    if leaf.get_flag("cloudflare-token-stdin") {
+        if doors != IngressDoors::tunnel() {
+            return Err(Error::usage(
+                "--cloudflare-token-stdin sets up the tunnel: run ployz ingress use tunnel.",
+            ));
+        }
+        return set_up_cloudflare(root, out);
+    }
     let token = if leaf.get_flag("token-stdin") {
         Some(read_token(std::io::stdin())?)
     } else {
@@ -134,6 +156,122 @@ pub(crate) fn use_doors_on(root: &ArgMatches, out: ui::Answer) -> Result<ui::Don
             })
         })
     })
+}
+
+#[derive(Deserialize, Serialize)]
+struct CloudflareSetUp {
+    zone: String,
+    tunnel: String,
+    switch_started: bool,
+}
+
+#[derive(Serialize)]
+struct SetUp {
+    cloudflare: CloudflareSetUp,
+}
+
+fn set_up_cloudflare(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let leaf = leaf_matches(root);
+    if super::route::names_cluster(leaf) {
+        return Err(Error::usage(
+            "Ployz Cloud sets Cloudflare Tunnel up, so --cloudflare-token-stdin takes no \
+             --connect or --context. No changes made.",
+        ));
+    }
+    let token = read_api_token(std::io::stdin())?;
+    let runtime = super::runtime()?;
+    let credential = super::route::signed_in(&runtime, leaf)?.ok_or_else(|| {
+        Error::usage("Sign in first: Ployz Cloud sets Cloudflare Tunnel up. No changes made.")
+            .hint(Hint::Next("ployz login".into()))
+    })?;
+    let zone = match leaf.get_one::<String>("zone") {
+        Some(zone) => zone.clone(),
+        None => runtime.block_on(pick_zone(&credential, &token, root))?,
+    };
+    ui::note(format!(
+        "Setting up Cloudflare Tunnel on {zone}. This can take a few minutes."
+    ));
+    let set: CloudflareSetUp = runtime
+        .block_on(refusable_within(
+            &credential,
+            "cloudflare-setup",
+            &json!({ "token": token, "zone": zone }),
+            crate::cloud::http::CALL_DEADLINE,
+        ))
+        .map_err(Error::from)?;
+    let sentence = format!("Cloudflare Tunnel is set up on {}.", set.zone);
+    if set.switch_started {
+        ui::note("Your servers are switching to Cloudflare. Follow it with ployz cluster show.");
+    } else {
+        ui::hint(&Hint::Next("ployz cluster web-traffic cloudflare".into()));
+    }
+    out.done(&SetUp { cloudflare: set }, sentence)
+}
+
+async fn pick_zone(
+    credential: &Credential,
+    token: &str,
+    root: &ArgMatches,
+) -> Result<String, Error> {
+    #[derive(Deserialize)]
+    struct Zones {
+        zones: Vec<String>,
+    }
+    let Zones { zones } = refusable_within(
+        credential,
+        "cloudflare-zones",
+        &json!({ "token": token }),
+        crate::cloud::http::REQUEST_TIMEOUT,
+    )
+    .await
+    .map_err(|error: StoreCallError| Error::from(error))?;
+    if zones.is_empty() {
+        return Err(Error::usage(
+            "This token sees no zone. Give it Zone Read on the zone to use. No changes made.",
+        ));
+    }
+    let index = ui::select(
+        "Cloudflare zone",
+        &zones,
+        0,
+        |why| {
+            Error::choice_required(format!(
+                "Ployz can't ask which zone, as {why}. Pass --zone."
+            ))
+            .hint(Rerun::again(root).placeholder("zone", "ZONE"))
+            .hint(Hint::valid(zones.iter().map(String::as_str)))
+        },
+        "Cancelled. Nothing was set up.",
+    )?;
+    Ok(zones
+        .get(index)
+        .expect("the selection came from the zone list")
+        .clone())
+}
+
+fn read_api_token(stdin: impl Read) -> Result<String, Error> {
+    let bytes = super::read_bounded(stdin, API_TOKEN_READ_LIMIT)
+        .map_err(|error| {
+            Error::caused(
+                RpcErrorCode::InvalidArgument,
+                "Could not read the Cloudflare API token from stdin",
+                error,
+            )
+        })?
+        .ok_or_else(|| {
+            Error::usage(format!(
+                "The token on stdin is over {API_TOKEN_READ_LIMIT} bytes. A Cloudflare API token is 40 characters."
+            ))
+        })?;
+    let token = String::from_utf8(bytes)
+        .map_err(|_| Error::usage("The Cloudflare API token on stdin isn't UTF-8"))?;
+    let token = token.trim();
+    if token.is_empty() {
+        return Err(Error::usage(
+            "stdin holds no Cloudflare API token. Create one under My Profile, API Tokens.",
+        ));
+    }
+    Ok(token.to_owned())
 }
 
 fn names(doors: &IngressDoors) -> Vec<String> {
