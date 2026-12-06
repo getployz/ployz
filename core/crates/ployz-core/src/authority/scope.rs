@@ -231,7 +231,6 @@ pub enum Ask<'a> {
     Copy,
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
-    /// A copy of the Sealing Key to a passkey, or its recovery from one.
     Recovery,
 }
 

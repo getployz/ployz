@@ -37,13 +37,9 @@ const fromBase64url = (text: string) => {
 /** The one passkey a prompt may use: its credential, and its code to name it if another answers. */
 export type OnlyPasskey = { readonly credentialId: string; readonly code: string };
 
-/** A passkey's answer with the PRF output its authenticator gave for the salt asked, or null when it gave none. */
 export type PrfAnswer = { readonly assertion: PasskeyAssertion; readonly prf: Uint8Array<ArrayBuffer> | null };
 
-/**
- * One user-verified passkey prompt answering `challenge`, as Servers check it, offering only `only` when given. With
- * `prfSalt`, the authenticator also evaluates its PRF on that salt, and the output stays in the browser.
- */
+/** One user-verified passkey prompt answering `challenge`, as Servers check it, offering only `only` when given. */
 export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only: readonly OnlyPasskey[] | undefined, prfSalt: Uint8Array<ArrayBuffer>): Promise<PrfAnswer>;
 export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
 export async function passkeyAnswer(

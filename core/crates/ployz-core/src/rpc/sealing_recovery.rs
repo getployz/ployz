@@ -53,8 +53,6 @@ pub struct SealingKeyRecovered {
     pub public_key: SealingPublicKey,
 }
 
-/// Ask a Machine that holds the Sealing Key to copy it to the recovery key a passkey
-/// declares.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct WrapSealingKeyForPasskeyRequest {
     pub declaration: Signed<RecoveryDeclaration>,
@@ -65,7 +63,6 @@ pub struct WrapSealingKeyForPasskeyResponse {
     pub copy: PasskeyCopy,
 }
 
-/// Hand a Machine that awaits the Sealing Key the key a passkey's copy held.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct RecoverSealingKeyWithPasskeyRequest {
     pub statement: Signed<PasskeyRecover>,

@@ -1,7 +1,3 @@
-//! A Cluster's Sealing Key copied to a passkey's recovery key, and handed back by the
-//! passkey's holder to a Machine that awaits it. Both seals bind the Sealing public key as
-//! associated data.
-
 use zeroize::Zeroizing;
 
 use crate::{
@@ -10,10 +6,6 @@ use crate::{
     separation,
 };
 
-/// `secret`, the private half of `sealing`, copied to `recipient`.
-///
-/// # Errors
-/// [`SealFailed`] when `recipient` is of low order.
 pub fn copy(
     secret: &[u8; 32],
     sealing: &SealingPublicKey,
@@ -29,10 +21,6 @@ pub fn copy(
     .map(PasskeyCopy::from_bytes)
 }
 
-/// The private half of `sealing` handed to the Machine whose WireGuard key is `recipient`.
-///
-/// # Errors
-/// [`SealFailed`] when `recipient` is of low order.
 pub fn hand_off(
     secret: &[u8; 32],
     sealing: &SealingPublicKey,
@@ -48,11 +36,6 @@ pub fn hand_off(
     .map(SealedSealingKey::from_bytes)
 }
 
-/// The secret `sealed` hands to the holder of `wireguard`, sealed for `sealing`.
-///
-/// # Errors
-/// [`OpenFailed::Malformed`] for a blob that is not a sealed 32-byte secret, and
-/// [`OpenFailed::Unopenable`] for one sealed to another key or for another Sealing key.
 pub fn open_hand_off(
     sealed: &SealedSealingKey,
     sealing: &SealingPublicKey,

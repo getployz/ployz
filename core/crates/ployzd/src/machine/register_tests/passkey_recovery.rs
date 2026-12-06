@@ -1,6 +1,3 @@
-//! Copying the Sealing Key to a passkey, and recovering it from that copy onto a founder
-//! that awaits it.
-
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hpke::{Kem as _, Serializable as _, kem::X25519HkdfSha256};
 use p256::ecdsa::signature::Signer as _;

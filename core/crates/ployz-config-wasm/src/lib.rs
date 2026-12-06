@@ -219,19 +219,11 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// `declaration` in the canonical form a passkey answers and a Server checks.
-///
-/// # Errors
-/// Rejects a malformed declaration.
 #[wasm_bindgen]
 pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
     canonical_body::<RecoveryDeclaration>(declaration)
 }
 
-/// `recover` in the canonical form a passkey answers and a Server checks.
-///
-/// # Errors
-/// Rejects a malformed statement.
 #[wasm_bindgen]
 pub fn passkey_recover_body(recover: &str) -> Result<String, JsError> {
     canonical_body::<PasskeyRecover>(recover)

@@ -1,7 +1,3 @@
-//! What a passkey signs to recover the Cluster's Sealing Key: a declaration of the recovery
-//! key a Machine copies the Sealing Key to, and a recovery that hands the Sealing Key to one
-//! Machine that awaits it. Exactly one trusted passkey answers each, for at most ten minutes.
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -13,11 +9,9 @@ use super::{
 };
 use crate::{MachineId, PasskeyRecoveryKey, SealingPublicKey, WireGuardPublicKey};
 
-/// The longest a recovery statement is valid for.
 pub const MAX_LIFETIME_SECONDS: u64 = 600;
 const CLOCK_SKEW_SECONDS: u64 = 60;
 
-/// Seconds since the Unix epoch.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(transparent)]
 #[ts(type = "number")]
@@ -70,7 +64,6 @@ impl Statement for PasskeyRecover {
     const TAKES_ASSERTION: bool = true;
 }
 
-/// What a Machine knows when it checks a recovery statement.
 #[derive(Clone, Copy, Debug)]
 pub struct RecoveryFacts<'a> {
     pub trusted: &'a TrustedKeys,
@@ -78,11 +71,6 @@ pub struct RecoveryFacts<'a> {
     pub now: Timestamp,
 }
 
-/// Check `declaration` asks this Machine for a copy of the Sealing Key it holds now.
-///
-/// # Errors
-/// Returns the first [`AuthorityRefusal`] found: anything but one trusted passkey's own
-/// answer, a body naming another passkey or Sealing Key, or a window that doesn't hold.
 pub fn verify_declaration(
     declaration: &Signed<RecoveryDeclaration>,
     facts: &RecoveryFacts<'_>,
@@ -102,13 +90,6 @@ pub fn verify_declaration(
     Ok(body)
 }
 
-/// Check `recover` hands the Sealing Key this Machine awaits to `machine`, whose WireGuard
-/// key is `wireguard_key`, now.
-///
-/// # Errors
-/// Returns the first [`AuthorityRefusal`] found: anything but one trusted passkey's own
-/// answer, a body naming another Machine, WireGuard key or Sealing Key, or a window that
-/// doesn't hold.
 pub fn verify_recover(
     recover: &Signed<PasskeyRecover>,
     machine: MachineId,

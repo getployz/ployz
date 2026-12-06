@@ -29,10 +29,8 @@ pub const SEALING_KEY: &[u8] = b"ployz-sealing-key-v1";
 /// HPKE `info` for a Sealing Key one Machine shares with another.
 pub const SEALING_KEY_SHARE: &[u8] = b"ployz-sealing-key-share-v1";
 
-/// HPKE `info` for a Sealing Key copied to a passkey's recovery key.
 pub const PASSKEY_COPY: &[u8] = b"ployz-passkey-copy/v1";
 
-/// HPKE `info` for a Sealing Key a passkey's holder hands to a Machine that awaits it.
 pub const PASSKEY_RECOVER: &[u8] = b"ployz-passkey-recover/v1";
 
 /// HKDF label of the Cluster's build attest key, derived from its Sealing Key.

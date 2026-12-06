@@ -117,8 +117,6 @@ base64_newtype!(
     Fixed(32)
 );
 
-/// The Sealing Key sealed to a [`PasskeyRecoveryKey`]. Cloud stores it; only the passkey
-/// opens it.
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]

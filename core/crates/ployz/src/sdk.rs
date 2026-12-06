@@ -1610,13 +1610,6 @@ impl Session {
         .await
     }
 
-    /// Ask `machine`, which holds the Sealing Key, to copy it to the recovery key a passkey
-    /// declares.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
-    /// Machine Target, the Machine refuses the declaration, or it does not answer.
     pub async fn wrap_sealing_key_for_passkey(
         &self,
         machine: &str,
@@ -1638,12 +1631,6 @@ impl Session {
         .await
     }
 
-    /// Hand `machine`, which awaits the Sealing Key, the key a passkey's copy held.
-    ///
-    /// # Errors
-    ///
-    /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
-    /// Machine Target, the Machine refuses the statement or the key, or it does not answer.
     pub async fn recover_sealing_key_with_passkey(
         &self,
         machine: &str,

@@ -1163,12 +1163,6 @@ impl ConsumptionLog {
         .await?
     }
 
-    /// Keep `issued_at` as the newest recovery declaration `passkey` made for `sealing_key`,
-    /// refusing one older than the newest kept.
-    ///
-    /// # Errors
-    /// Returns [`super::sealing_recovery::Error::Superseded`] for an older declaration, and
-    /// [`Error::ApprovalRecord`] when the record cannot be read or written.
     pub(crate) async fn keep_newest_declaration(
         &self,
         passkey: &CredentialId,

@@ -140,14 +140,6 @@ impl LocalMachine {
         })
     }
 
-    /// Copy this Machine's Sealing Key to the recovery key a trusted passkey declares, and
-    /// keep the declaration as that passkey's newest for the key.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::NotHeld`] without a key, [`Error::Refused`] for a declaration that
-    /// isn't one trusted passkey's own for this key now, [`Error::Superseded`] for one older
-    /// than the newest kept, and [`Error::LowOrderRecipient`] for an unusable recovery key.
     pub(crate) async fn wrap_sealing_key_for_passkey(
         &self,
         WrapSealingKeyForPasskeyRequest { declaration }: WrapSealingKeyForPasskeyRequest,
@@ -181,14 +173,6 @@ impl LocalMachine {
         Ok(WrapSealingKeyForPasskeyResponse { copy })
     }
 
-    /// Keep the Sealing Key a trusted passkey's holder hands this Machine, as Recover keeps
-    /// one opened from a backup.
-    ///
-    /// # Errors
-    ///
-    /// Returns as Recover does, [`Error::Refused`] for a statement that isn't one trusted
-    /// passkey's own naming this Machine, its WireGuard key and the awaited key now, and
-    /// [`Error::HandOffUnopenable`] for a hand-off that doesn't open as the awaited key.
     pub(crate) async fn recover_sealing_key_with_passkey(
         &self,
         request: RecoverSealingKeyWithPasskeyRequest,
