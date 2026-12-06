@@ -35,8 +35,4 @@ export const COMMANDS = [
   approvalDeny,
 ] as const;
 
-/**
- * What Cloud runs: every published command, plus the ones `ployz` compiles in: `org_leave`, because leaving switches the
- * device, and `approval_approve`, because the device signs the approval.
- */
 export const RUNNABLE = [...COMMANDS, orgLeave, approvalApprove] as const;

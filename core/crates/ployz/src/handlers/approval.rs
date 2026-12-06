@@ -1,7 +1,3 @@
-//! `ployz approval approve`: this computer's Device approves a proposal. It signs Cloud's
-//! statement of the proposal and, for a Deploy, a version of each Service it ships, which
-//! the Servers check as they would a `ployz deploy` from here.
-
 use std::collections::BTreeMap;
 
 use clap::{ArgMatches, Command};
@@ -31,9 +27,18 @@ pub(super) fn approve_command(command: Command) -> Command {
     .arg(crate::cli::yes("Approve without asking"))
 }
 
+#[derive(Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Status {
+    Draft,
+    Presented,
+    Approved,
+    Denied,
+}
+
 #[derive(Deserialize)]
 struct Shown {
-    status: String,
+    status: Status,
     place: String,
     steps: Vec<Step>,
     deploy: Option<Shipped>,
@@ -73,18 +78,18 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             "Ployz Cloud's proposal didn't read. Nothing was approved.",
         )
     })?;
-    if shown.status != "presented" {
+    if shown.status != Status::Presented {
         return Err(Error::coded(
             RpcErrorCode::Conflict,
-            format!("This proposal was already decided ({}).", shown.status),
+            "This proposal isn't waiting for approval. Nothing was approved.",
         ));
     }
-    let Ok(Some(signing)) = DeviceSigning::load(&crate::device::key::path(&config)) else {
-        return Err(Error::usage(
+    let signing = DeviceSigning::load(&crate::device::key::path(&config))?.ok_or_else(|| {
+        Error::usage(
             "This computer has no device key to approve with. Approve it in Ployz Cloud. \
              Nothing was approved.",
-        ));
-    };
+        )
+    })?;
     if !crate::yes::said(matches) {
         crate::ui::confirm(
             &asking(&id, &shown),

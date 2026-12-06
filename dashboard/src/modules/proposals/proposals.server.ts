@@ -54,6 +54,7 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Forbidden, NotFound } from "#/server/public-error";
+import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { checkedNow } from "#/db/tables";
 
 type ProposalRow = typeof operationProposals.$inferSelect;
@@ -372,7 +373,6 @@ const shippedNumber = Effect.fn("Proposals.shippedNumber")(function* (row: Propo
   return deployment?.number ?? null;
 });
 
-/** What waits on a person in the Organization, newest first, as an agent may read it: never anything it could approve with. */
 export const waitingProposals = Effect.fn("Proposals.waiting")(function* (caller: Pick<Caller, "organization" | "userId">) {
   const waiting = yield* pendingProposals(caller.organization.id);
   return waiting.map((proposal) => ({
@@ -644,22 +644,14 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  * Source step, for the Services that build from source with no rule that covers them; their bundle carries the
  * statement as its operation, so it stands for `passkey`.
  */
+type Carried = { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] };
 export type ProposalDecision =
-  | { readonly approve: {
-    readonly passkey?: PasskeyAssertion; readonly device?: DeviceAnswer; readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule;
-    readonly selected?: readonly SignedPick[];
-  } }
+  | { readonly approve: Carried & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
 export const MISMATCHED_DEVICE = "This device didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
-
-/**
- * `ployz approval approve`'s answer: this computer's Device key signing the proposal's statement under the `proposal`
- * purpose. A Deploy's versions and rule it carries are each signed by that Device for the Servers, with no bundle.
- */
-export type DeviceAnswer = { readonly key: string; readonly signature: string };
 
 const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String })));
 
@@ -671,10 +663,10 @@ const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
  */
 const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider: Decider, row: ProposalRow, approve: Extract<ProposalDecision, { approve: unknown }>["approve"]) {
   const statement = yield* Effect.promise(() => proposalStatement(row));
-  if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve);
   const carried = [
     ...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule]), ...approve.selected ?? [],
   ];
+  if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried);
   const bundle = carried[0]?.proposal;
   if (carried.length > 0) {
     if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
@@ -691,16 +683,10 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   return refusal === null ? { ok: true as const, bundle: { statement, ...signed } } : { ok: false as const, refusal };
 });
 
-/**
- * A Device's approval of `statement`: its signature checks out, nothing it carries is bound to a passkey's bundle, and a
- * Server that answers trusts the Device. No passkey answers with it.
- */
 const deviceSigned = Effect.fn("Proposals.deviceSigned")(function* (
-  organizationId: string, statement: string, approve: Extract<ProposalDecision, { approve: unknown }>["approve"],
+  organizationId: string, statement: string, device: DeviceAnswer, carried: ReadonlyArray<{ readonly proposal?: unknown }>,
 ) {
-  const device = approve.device;
-  const carried = [...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule]), ...approve.selected ?? []];
-  if (device === undefined || approve.passkey !== undefined || carried.some((signed) => signed.proposal !== undefined)) return { ok: false as const, refusal: MISMATCHED_DEVICE };
+  if (carried.some((signed) => signed.proposal !== undefined)) return { ok: false as const, refusal: MISMATCHED_DEVICE };
   if (!deviceAnswers(device, signingInput(statement, "proposal"))) return { ok: false as const, refusal: MISMATCHED_DEVICE };
   const refusal = yield* deviceRefusal(organizationId, device.key);
   return refusal === null ? { ok: true as const, bundle: { statement, purpose: "proposal" as const, device } } : { ok: false as const, refusal };
@@ -761,8 +747,6 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
     const [denied] = yield* deny(decision.reject.reason?.trim() || null, withdraws);
     return denied === undefined ? settled((yield* readRow(decider.organization.id, id)) ?? row) : { ok: true, proposal: proposalView(denied) } satisfies Decided;
   }
-  // Only the decider's own passkey, or a Device the Servers trust, approves, over exactly the steps they saw: a session
-  // or token alone runs nothing.
   const signature = yield* approvalSigned(decider, row, decision.approve);
   if (!signature.ok) return { ok: false, message: signature.refusal } satisfies Decided;
   const [first] = row.steps;

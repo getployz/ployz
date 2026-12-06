@@ -8,6 +8,7 @@ import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
+import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
 export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
@@ -94,14 +95,9 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED_PASSKEY;
 });
 
-const DEVICE_KEY = /^[0-9a-f]{64}$/u;
-const DEVICE_SIGNATURE = /^[0-9a-f]{128}$/u;
-
-/** Whether `answer` is the Ed25519 signature of its own Device key over `input`, both as lowercase hex. */
-export function deviceAnswers(answer: { readonly key: string; readonly signature: string }, input: Uint8Array) {
-  if (!DEVICE_KEY.test(answer.key) || !DEVICE_SIGNATURE.test(answer.signature)) return false;
-  const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
+export function deviceAnswers(answer: DeviceAnswer, input: Uint8Array) {
   try {
+    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
     return verify(null, input, key, Buffer.from(answer.signature, "hex"));
   } catch {
     return false;
@@ -111,7 +107,6 @@ export function deviceAnswers(answer: { readonly key: string; readonly signature
 export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz login and approve it with your passkey.";
 export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";
 
-/** Why Device `key` can't approve in the Organization, or null when a Server that answers trusts it. */
 export const deviceRefusal = Effect.fn("Passkeys.deviceRefusal")(function* (organizationId: string, key: string) {
   const code = deviceCode(key);
   const trust = yield* PasskeyTrust;

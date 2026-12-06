@@ -10,7 +10,7 @@ import type { GithubAuthority } from "#/modules/github/github-authority.server";
 import type { Polar } from "#/modules/billing/polar-provider.server";
 import type { Ployz } from "#/modules/runtime/ployz.server";
 import type { Caller } from "#/modules/identity/actor";
-import { isDeploy, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { isDeploy, PROPOSAL_STATUSES, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { DeviceApproval } from "#/modules/proposals/proposal-decision";
 import { proposalStatement } from "#/modules/proposals/proposal-statement";
 import { askerNames, decideProposal, getProposal, pendingProposals, type ProposalDecision, type ProposalView } from "#/modules/proposals/proposals.server";
@@ -64,7 +64,6 @@ export const approvalLs = defineCommand({
 });
 
 const Step = Schema.Struct({ title: Schema.String, destroys: Schema.Array(Schema.String) });
-/** What a Deploy step ships, for the Device that signs its versions. */
 const Shipped = Schema.Struct({
   project: Schema.NullOr(Schema.String),
   environment: Schema.NullOr(Schema.String),
@@ -75,14 +74,13 @@ const Shipped = Schema.Struct({
 
 const Shown = Schema.Struct({
   id: Schema.String,
-  status: Schema.String,
+  status: Schema.Literals(PROPOSAL_STATUSES),
   place: Schema.String,
   asked_by: Schema.NullOr(Schema.String),
   asked_at: Schema.String,
   steps: Schema.Array(Step),
   reason: Schema.NullOr(Schema.String),
   deploy: Schema.NullOr(Shipped),
-  /** The statement a Device signs to approve it as it stands. */
   statement: Schema.String,
 });
 
@@ -135,10 +133,6 @@ const Decided = Schema.Struct({ id: Schema.String, status: Schema.String });
 
 type Deciding = ConfigStoreOpenFailure | EffectDrizzleQueryError | Forbidden | GithubDisconnected | NotFound | PairingSecretDecryptFailure;
 
-/**
- * A decision's answer. Its type is written out: a decision can run a published command, so inferring it would make the
- * registry's type refer to itself.
- */
 const decided = (
   caller: Caller, id: string, decision: ProposalDecision, said: (status: string) => string,
 ): Effect.Effect<Ran<typeof Decided.Type>, Deciding, GithubAuthority | Ployz | Polar | CloudServices> =>
@@ -157,7 +151,6 @@ export const approvalApprove = defineCommand({
   examples: ["ployz approval approve 0b6f…"],
   kind: "write",
   removes: false,
-  // Once approved, the same call finds it decided and is refused.
   idempotent: true,
   gate: "never",
   agents: false,
@@ -186,7 +179,6 @@ export const approvalDeny = defineCommand({
   examples: ["ployz approval deny 0b6f…", "ployz approval deny 0b6f… --reason \"Deploy staging first\""],
   kind: "write",
   removes: false,
-  // Once denied, the same call finds it decided and is refused.
   idempotent: true,
   gate: "never",
   agents: false,

@@ -46,7 +46,6 @@ impl DeviceSigning {
         Signed::sign(body, &self.signer).map_err(Error::command)
     }
 
-    /// Approve a Proposal whose statement Cloud wrote as `statement`.
     pub(crate) fn sign_proposal(&self, statement: &str) -> KeySignature {
         self.signer.sign_proposal(statement)
     }

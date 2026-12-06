@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "26d421deddc6",
+  "revision": "79e02017d80a",
   "permissions": [
     "org:read",
     "org:settings",
@@ -1227,7 +1227,13 @@
             "type": "string"
           },
           "status": {
-            "type": "string"
+            "type": "string",
+            "enum": [
+              "draft",
+              "presented",
+              "approved",
+              "denied"
+            ]
           },
           "place": {
             "type": "string"
