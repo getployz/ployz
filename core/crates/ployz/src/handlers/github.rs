@@ -89,8 +89,6 @@ struct Connection {
     repositories: Vec<Repository>,
 }
 
-/// Cloud's `GET github/builds`: the workflow files Ployz offers, and whether each repository
-/// it builds holds the one it needs on its default branch.
 #[derive(Debug, Deserialize, Serialize)]
 struct Builds {
     path: String,
@@ -127,7 +125,6 @@ impl Workflow {
     }
 }
 
-/// `github ls` without a repository: the connection, and each built repository's workflow.
 #[derive(Serialize)]
 struct Listed<'a> {
     #[serde(flatten)]
@@ -250,9 +247,9 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
     let Some(repository) = leaf_matches(root).get_one::<String>("repository") else {
         let (listed, builds) = in_cloud(root, async |_, credential| {
             let listed = connection(credential).await?;
-            let builds = found(builds(credential).await)?;
-            Ok((listed, builds))
+            Ok((listed, builds(credential).await))
         })?;
+        let checked = builds.is_ok();
         let workflows = builds.map(|builds| builds.repositories).unwrap_or_default();
         let unbuilt: Vec<&str> = workflows
             .iter()
@@ -272,9 +269,11 @@ pub(super) fn list(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::u
         };
         let followed = Next::new(&shown, next);
         let done = repositories(&followed, &listed, &workflows, out)?;
-        if !unbuilt.is_empty() {
+        if !checked {
+            crate::ui::note("Couldn't check the repositories' workflows on GitHub.");
+        } else if !unbuilt.is_empty() {
             crate::ui::note(format_args!(
-                "GitHub skips builds of {} until it holds Ployz's current workflow.",
+                "Not set up for GitHub builds: {}.",
                 unbuilt.join(", ")
             ));
         }
@@ -398,14 +397,7 @@ pub(super) fn cat(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     };
     let file: GithubFileView = read_repository(root, "file", &query)?;
     out.reply(&file, || match &file.body {
-        GithubFileBody::Text { content } => {
-            #[expect(
-                clippy::disallowed_methods,
-                reason = "a file's bytes, printed exactly so a redirect keeps the file"
-            )]
-            let mut stdout = crate::ui::relayed_stdout();
-            let _ = std::io::Write::write_all(&mut stdout, content.as_bytes());
-        }
+        GithubFileBody::Text { content } => print_file(content),
         GithubFileBody::Withheld { note } => crate::ui::note(note),
     })
 }
@@ -454,13 +446,17 @@ pub(super) fn workflow(
                 builds.path
             )),
         }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the file's bytes, printed exactly so a redirect keeps the file"
-        )]
-        let mut stdout = crate::ui::relayed_stdout();
-        let _ = std::io::Write::write_all(&mut stdout, content.as_bytes());
+        print_file(content);
     })
+}
+
+fn print_file(content: &str) {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a file's bytes, printed exactly so a redirect keeps the file"
+    )]
+    let mut stdout = crate::ui::relayed_stdout();
+    let _ = std::io::Write::write_all(&mut stdout, content.as_bytes());
 }
 
 fn required_repository(matches: &ArgMatches) -> Result<RepositoryName, Error> {

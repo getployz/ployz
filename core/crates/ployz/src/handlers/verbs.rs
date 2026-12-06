@@ -567,7 +567,7 @@ pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
     github::workflow_command,
     Run::Result(github::workflow),
 )
-.docs("deploy/github.md");
+.docs("builds/where-builds-run.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,

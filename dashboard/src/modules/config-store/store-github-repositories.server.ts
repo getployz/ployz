@@ -123,7 +123,6 @@ export const listGithubBuildRepositories = Effect.fn("Github.listBuildRepositori
   },
 );
 
-/** `ployz github ls` and `ployz github workflow`: whether each repository Ployz builds holds the workflow it offers, and those files. */
 export const githubBuilds = Effect.fn("GithubCli.builds")(function* (caller: Caller) {
   const repositories = yield* listGithubBuildRepositories(caller, { organizationSlug: caller.organization.slug });
   return {
