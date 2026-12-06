@@ -158,7 +158,6 @@ describe("invite links", () => {
     expect(await pendingIds()).not.toContain(revoked.id);
   });
 
-  // Catches a person asked to approve revoking an invite named only by an id they can't place, or an agent revoking one alone.
   it("holds an agent's revoke of a link invite for a person, and asks a person's ployz naming it by its role, not its id", async () => {
     const { id } = await invite("ada", { role: "admin" });
     expect(await as("carol", "org_member_remove", { invite: id }, "agent")).toMatchObject({ ok: false, refusal: { code: "conflict", details: { status: "presented" } } });
