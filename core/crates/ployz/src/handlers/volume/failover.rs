@@ -467,16 +467,19 @@ fn old_copy(
     server: MachineId,
     service: &ServiceName,
 ) -> Option<(ployz_core::baton::ServiceBirth, u64, bool)> {
-    warnings.into_iter().find_map(|warning| match warning {
-        DeployWarning::OldCopy {
+    warnings.into_iter().find_map(|warning| {
+        let DeployWarning::OldCopy {
             service: named,
             machine_id,
             birth,
             number,
             unanswered,
             ..
-        } if machine_id == server && named == *service => Some((birth, number, unanswered)),
-        _ => None,
+        } = warning
+        else {
+            return None;
+        };
+        (machine_id == server && named == *service).then_some((birth, number, unanswered))
     })
 }
 
