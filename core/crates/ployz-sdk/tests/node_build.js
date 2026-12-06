@@ -8,7 +8,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ployz-sdk-build-"));
 fs.copyFileSync(path.join(process.env.PLOYZ_SDK_PACKAGE, "index.js"), path.join(dir, "index.js"));
 fs.copyFileSync(path.join(process.env.PLOYZ_SDK_PACKAGE, "runtime-logs.js"), path.join(dir, "runtime-logs.js"));
 fs.copyFileSync(path.join(process.env.PLOYZ_SDK_PACKAGE, "wrap.js"), path.join(dir, "wrap.js"));
-fs.copyFileSync(process.env.PLOYZ_SDK_ADDON, path.join(dir, "ployz-sdk.node"));
+require("./place-addon.js")(process.env.PLOYZ_SDK_ADDON, dir);
 const sdk = require(dir);
 
 (async () => {
