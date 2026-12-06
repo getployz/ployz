@@ -233,9 +233,7 @@ pub enum Ask<'a> {
     Trash,
     Removal,
     MirrorStop,
-    /// A start past a Server that holds a Service's Baton and can't answer.
     Confirmation,
-    /// A Server's Baton for one Service passed to nobody, past which it never starts.
     Retire,
 }
 

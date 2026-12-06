@@ -26,6 +26,32 @@ use crate::{
 };
 
 pub(crate) const BOOT_PASS_WAIT: Duration = ployz_core::ACK_WAIT;
+
+pub(crate) struct BootPassGuard(watch::Sender<bool>);
+
+pub(crate) struct BootPassWait(watch::Receiver<bool>);
+
+pub(crate) fn boot_pass_signal() -> (BootPassGuard, BootPassWait) {
+    let (sender, receiver) = watch::channel(false);
+    (BootPassGuard(sender), BootPassWait(receiver))
+}
+
+impl Drop for BootPassGuard {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
+impl BootPassWait {
+    pub(crate) async fn until_passed(mut self, bound: Duration) {
+        if tokio::time::timeout(bound, self.0.wait_for(|passed| *passed))
+            .await
+            .is_err()
+        {
+            tracing::warn!("the Baton's reconcile stopped waiting for the boot pass");
+        }
+    }
+}
 const PEER_TIMEOUT: Duration = Duration::from_secs(2);
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_RETRY: Duration = Duration::from_secs(1);

@@ -6,7 +6,7 @@ use ployz_core::{
 };
 use ployz_store::VolumeName;
 
-use super::{old_copy, only_service, pick};
+use super::{OldCopy, old_copy, only_service, pick};
 use crate::failover::FailoverChoice;
 
 fn machine(fill: char) -> MachineId {
@@ -76,7 +76,11 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
     ];
     assert_eq!(
         old_copy(warnings.clone(), machine('a'), &db),
-        Some((birth(4), 7, false))
+        Some(OldCopy {
+            birth: birth(4),
+            number: 7,
+            unanswered: false,
+        })
     );
     assert_eq!(old_copy(warnings, machine('c'), &db), None);
 }

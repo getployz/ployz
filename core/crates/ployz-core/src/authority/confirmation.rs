@@ -1,13 +1,3 @@
-//! A person's signed yes to start a stateful Service past a Server that holds its Baton and
-//! can't answer: a failover onto a Mirror's data, or Start anyway on a Server whose
-//! successor went silent.
-//!
-//! It lowers protection, so only a passkey or a full CLI key signs it, and only as a step
-//! of a bundle, inside the bundle's window. It names the Cluster, the Service birth, the
-//! Server it goes past and the last Baton number seen there, the Server that starts, and
-//! that Server's Volumes at their points. The step's digest names the branch it begins, so
-//! a Server takes it once.
-
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
@@ -35,10 +25,8 @@ pub struct ConfirmationStep {
     pub namespace: Namespace,
     pub proposal: ProposalRef,
     pub signer: SignerKey,
-    /// The Service that starts on `target`, as its signed versions name it.
     pub service: ServiceName,
     pub birth: ServiceBirth,
-    /// The Server the person goes past, and the last Baton number seen there.
     pub skipped: SkippedHolder,
     /// Servers earlier confirmations went past, which the new holder keeps listing.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -49,12 +37,10 @@ pub struct ConfirmationStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub handing_to: Option<SkippedHolder>,
-    /// The Server that starts the Service.
     pub target: MachineId,
     pub volumes: Vec<ConfirmedVolume>,
 }
 
-/// A Server a confirmation goes past.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct SkippedHolder {
@@ -68,7 +54,6 @@ pub struct SkippedHolder {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmedVolume {
-    /// The Volume's physical name on the target.
     pub name: DockerVolumeName,
     pub origin: VolumeOrigin,
     pub point: SnapshotGuid,
@@ -114,8 +99,6 @@ impl StepBody for ConfirmationStep {
     }
 }
 
-/// What a client knows when it drafts a confirmation: the Service and its birth, the
-/// holder it goes past, from the Mirror or the earlier pass, and the target's Volumes.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ConfirmationTerms {
@@ -145,10 +128,6 @@ pub struct ConfirmationDraft {
 }
 
 impl ConfirmationStep {
-    /// The confirmation `terms` names as step 0 of a bundle `signer` signs.
-    ///
-    /// # Errors
-    /// Returns a body that has no canonical form.
     pub fn drafted(
         terms: &ConfirmationTerms,
         signer: SignerKey,
@@ -185,10 +164,6 @@ impl ConfirmationStep {
         Ok((body, bundle))
     }
 
-    /// The confirmation `terms` names as step 0 of a bundle a passkey answers.
-    ///
-    /// # Errors
-    /// Returns a body that has no canonical form.
     pub fn passkey_step(
         terms: &ConfirmationTerms,
     ) -> Result<ConfirmationDraft, super::canonical::CanonicalError> {
@@ -199,7 +174,6 @@ impl ConfirmationStep {
         })
     }
 
-    /// The Baton's view of this confirmation, under `branch`, its digest.
     #[must_use]
     pub fn baton(&self, branch: StepDigest) -> crate::baton::Confirmation<MachineIds> {
         let skipped = |holder: &SkippedHolder| Skipped {
@@ -224,21 +198,16 @@ impl ConfirmationStep {
     }
 }
 
-/// Whether a confirmation's bundle window holds on this Machine's floored clock. A Server
-/// takes a confirmation for the first time only while it is open, and answers a resend of
-/// one it took whatever the window.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfirmationWindow {
     Open,
     Closed,
 }
 
-/// A confirmation a person's key signed, as the target reads it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfirmationVerified {
     pub step: ConfirmationStep,
     pub by: Approver,
-    /// The digest the bundle lists for the step: the branch it begins.
     pub digest: StepDigest,
     pub window: ConfirmationWindow,
 }
@@ -246,23 +215,11 @@ pub struct ConfirmationVerified {
 #[derive(Clone, Copy, Debug)]
 pub struct ConfirmationFacts<'a> {
     pub trusted: &'a TrustedKeys,
-    /// The Sealing public key this Machine holds, or `None` while it holds none.
     pub cluster: Option<SealingPublicKey>,
     pub machine: MachineId,
-    /// This Machine's floored clock.
     pub now: Timestamp,
 }
 
-/// Check a confirmation on the Machine `facts` describes. It opens as a step of a bundle
-/// a passkey or a full CLI key signed, never alone and never by a CI or agent key, names
-/// this Cluster and this Machine as the target, goes past another Server, and names each
-/// Volume once, in the step's Namespace, as the birth's. The window is reported, not
-/// refused: whether a closed window still answers is the Machine's record to say.
-///
-/// # Errors
-/// Returns the opening's refusal, a bundle window that is malformed or not yet open, or a
-/// mismatch naming the proposal, the Cluster, this Machine, the Namespace or the
-/// confirmation's Servers and Volumes.
 pub fn verify(
     step: &Signed<ConfirmationStep>,
     facts: &ConfirmationFacts<'_>,
@@ -324,11 +281,6 @@ pub fn verify(
     })
 }
 
-/// The confirmation `step` carries, as the bundle it rides in lists it, for a reader that
-/// records what a Server already checked: the signature itself is the target's to verify.
-///
-/// # Errors
-/// Returns a step that rides in no signed bundle, or one the bundle doesn't list.
 pub fn open_listed(step: &Signed<ConfirmationStep>) -> Result<ConfirmationStep, AuthorityRefusal> {
     let Some(bundle) = step.proposal.as_deref() else {
         return Err(AuthorityRefusal::Mismatch {

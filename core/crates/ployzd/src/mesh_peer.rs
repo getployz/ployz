@@ -100,8 +100,6 @@ async fn inspect_on(
         .decode::<op::InspectContainer>()?)
 }
 
-/// The Baton records the Machine at `address` keeps, asked over the mesh within `bound`.
-/// `None` when it didn't answer.
 pub(crate) async fn baton_status(
     address: ManagementAddress,
     bound: Duration,

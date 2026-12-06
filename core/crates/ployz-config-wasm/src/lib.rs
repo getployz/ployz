@@ -247,12 +247,6 @@ pub fn mirror_stop_step(input: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A start past a Server that holds a Service's Baton and can't answer, as step 0 of a
-/// bundle a passkey answers, as [`ConfirmationStep::passkey_step`] builds it: the step body
-/// and the bundle, each canonical.
-///
-/// # Errors
-/// Rejects malformed terms.
 #[wasm_bindgen]
 pub fn confirmation_step(input: &str) -> Result<String, JsError> {
     let terms: ConfirmationTerms =
@@ -262,11 +256,6 @@ pub fn confirmation_step(input: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
-/// A Retire of a Server a confirmation went past, as step 0 of a bundle a passkey answers,
-/// as [`RetireStep::passkey_step`] builds it: the step body and the bundle, each canonical.
-///
-/// # Errors
-/// Rejects malformed terms.
 #[wasm_bindgen]
 pub fn retire_step(input: &str) -> Result<String, JsError> {
     let terms: RetireTerms =

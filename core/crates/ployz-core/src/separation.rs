@@ -53,12 +53,10 @@ pub const SOURCE_BUILD_KEY: &[u8] = b"ployz-source-build-key-v1";
 /// What the MAC input of a Server's answer for a source it built starts with.
 pub const SOURCE_BUILD: &[u8] = b"ployz-source-build/v1\n";
 
-/// HKDF label of the key a Baton receipt is a MAC under.
-pub const BATON_RECEIPT_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
+/// HKDF label of the key Baton receipts and stamps are MACs under.
+pub const BATON_MAC_KEY: &[u8] = b"ployz-baton-receipt-key-v1";
 /// What a Baton receipt's MAC input starts with.
 pub const BATON_RECEIPT: &[u8] = b"ployz-baton-receipt/v1\n";
-/// What the MAC input of the Baton a Mirror pull stamps starts with, under the receipt's
-/// key.
 pub const BATON_STAMP: &[u8] = b"ployz-baton-stamp/v1\n";
 
 /// Digest prefix of the code that names a joining Machine.
@@ -133,7 +131,7 @@ mod tests {
         ("AUTHORITY_SIGNING", AUTHORITY_SIGNING),
         ("PREVIEW_HOME", PREVIEW_HOME),
         ("PREVIEW_BIRTH", PREVIEW_BIRTH),
-        ("BATON_RECEIPT_KEY", BATON_RECEIPT_KEY),
+        ("BATON_MAC_KEY", BATON_MAC_KEY),
         ("BATON_RECEIPT", BATON_RECEIPT),
         ("BATON_STAMP", BATON_STAMP),
     ];

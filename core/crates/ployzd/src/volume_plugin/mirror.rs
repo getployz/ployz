@@ -691,8 +691,6 @@ impl VolumeStorage {
     }
 }
 
-/// Whether `stamp` replaces the stamp `kept` on a slot: never with a lower number for the
-/// same birth, so a replayed older pull can't roll the slot's record back.
 fn replaces(
     kept: Option<&ployz_core::baton::StampedBaton>,
     stamp: &ployz_core::baton::StampedBaton,
@@ -727,7 +725,7 @@ mod tests {
                 skipped: Vec::new(),
                 passed: None,
             },
-            mac: String::new(),
+            mac: ployz_core::baton::BatonMac([0; 32]),
         }
     }
 

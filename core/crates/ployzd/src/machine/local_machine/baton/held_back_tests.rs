@@ -6,7 +6,8 @@ use ployz_core::{
     baton::{BatonStatus, Held, KeptBaton, Number, Record, ServiceBirth, Skipped},
 };
 
-use super::{lists, until_boot_passed};
+use super::lists;
+use crate::boot_pass::boot_pass_signal;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -56,13 +57,13 @@ fn a_returning_server_stays_stopped_only_when_a_branch_holder_lists_it() {
 
 #[tokio::test(start_paused = true)]
 async fn a_restart_at_daemon_start_waits_for_the_boot_pass() {
-    let (passed, boot) = tokio::sync::watch::channel(false);
-    let waiting = tokio::spawn(until_boot_passed(boot, Duration::from_secs(300)));
+    let (passed, boot) = boot_pass_signal();
+    let waiting = tokio::spawn(boot.until_passed(Duration::from_secs(300)));
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert!(!waiting.is_finished());
-    passed.send_replace(true);
+    drop(passed);
     waiting.await.unwrap();
-    let (gone, boot) = tokio::sync::watch::channel(false);
+    let (gone, boot) = boot_pass_signal();
     drop(gone);
-    until_boot_passed(boot, Duration::from_secs(300)).await;
+    boot.until_passed(Duration::from_secs(300)).await;
 }

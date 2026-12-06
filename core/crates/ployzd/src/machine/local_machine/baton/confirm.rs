@@ -15,18 +15,12 @@ use ployz_decide::baton::{Begin, Steps, Take, TakeRefused, begin_pass, end_pass,
 use super::{RECORDS, refused};
 use crate::{
     docker::baton_gate::named_volumes,
-    machine::local_machine::{Error, LocalMachine},
+    machine::local_machine::{Error, LocalMachine, consumption::ConfirmationTake},
     sealing_key::SealingKey,
     volume_copy::{MIRROR_BATON_ROUTE, MIRROR_LAND_ROUTE, MirrorBatonRequest},
 };
 
 impl LocalMachine {
-    /// Every Baton record this Machine keeps, and the Baton the last pull stamped on each
-    /// Mirror here that `request` names, its MAC checked.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable or the Machine store can't be read.
     pub(crate) async fn baton_status(
         &self,
         request: BatonStatusRequest,
@@ -62,10 +56,6 @@ impl LocalMachine {
             .await?)
     }
 
-    /// Take on the branch a person's confirmation begins, past the Server it names, then
-    /// land each Volume it names from its Mirror here. The Service birth and the last
-    /// number seen on the Server it goes past come from what this Server holds: the Baton
-    /// its Mirror's home MACed at its last pull, or the pass this Server made to it.
     pub(super) async fn hand_confirm(
         &self,
         key: &SealingKey,
@@ -154,11 +144,13 @@ impl LocalMachine {
                     )));
                 }
             };
-            let taken_before = self
+            let take = self
                 .approvals
                 .take_confirmation(verified.digest, verified.window)
                 .await?;
-            if taken_before && kept.as_ref().and_then(Record::held) != Some(&held) {
+            if take == ConfirmationTake::Resend
+                && kept.as_ref().and_then(Record::held) != Some(&held)
+            {
                 return Err(refused(
                     "that confirmation was already used on this Server".to_owned(),
                 ));
@@ -181,8 +173,6 @@ impl LocalMachine {
         Ok(BatonHanded::Taken { number })
     }
 
-    /// Refuses unless the Mirror `landing` names holds a Baton its home MACed, for the
-    /// confirmation's birth, as its home held it at the number the confirmation names.
     async fn stamped_past(
         &self,
         key: &SealingKey,
@@ -198,9 +188,6 @@ impl LocalMachine {
         stamp_names(key, body, landing, &mirrored)
     }
 
-    /// Pass `number` of `birth`'s Baton here to nobody: stop whatever runs on its Volumes
-    /// and keep them read-only, Not in use. Nothing starts or routes. A resend answers the
-    /// same.
     pub(super) async fn hand_retire(
         &self,
         step: &Signed<RetireStep>,
@@ -315,9 +302,6 @@ impl LocalMachine {
     }
 }
 
-/// Refuses unless `mirrored`'s stamp is one this Cluster's key made, for the Mirror
-/// `landing` names, of the confirmation's birth as its home held it at the number and
-/// skipped holders the confirmation names, and its home hadn't handed it on.
 fn stamp_names(
     key: &SealingKey,
     body: &ConfirmationStep,
@@ -369,9 +353,6 @@ fn stamp_names(
     Ok(())
 }
 
-/// Refuses a start on Volumes this Server holds unless they are the ones its pass to the
-/// confirmation's skipped Server gave, at the points that pass fixed, and the skipped
-/// number is the one that Server would hold.
 fn gave_to_skipped(
     kept: Option<&Record<ployz_core::baton::MachineIds>>,
     body: &ConfirmationStep,

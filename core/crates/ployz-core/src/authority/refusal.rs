@@ -195,7 +195,6 @@ pub enum MismatchField {
     TrashAction,
     /// The Volume, slot and Servers a Mirror's removal names.
     Mirror,
-    /// The Servers and Volumes a confirmation names.
     Confirmation,
 }
 
