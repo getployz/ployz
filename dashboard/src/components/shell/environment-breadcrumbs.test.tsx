@@ -117,8 +117,11 @@ it("opens New environment as a Copy of the current Environment, offering none be
   fireEvent.click(screen.getByRole("button", { name: "Environment: staging" }));
   fireEvent.click(await screen.findByRole("option", { name: "New environment" }));
   const dialog = within(await screen.findByRole("dialog", { name: "New environment" }));
-  expect(dialog.getByRole<HTMLSelectElement>("combobox", { name: "Environment to copy" }).value).toBe("staging");
-  expect(dialog.getAllByRole("option").map((option) => option.textContent)).toEqual(["fix-web", "pr-146", "production", "staging"]);
+  const picker = dialog.getByRole("combobox", { name: "Environment to copy" });
+  expect(picker.textContent).toContain("staging");
+  fireEvent.click(picker);
+  await screen.findByRole("option", { name: "fix-web" });
+  expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual(["fix-web", "pr-146", "production", "staging"]);
 });
 
 it("keeps every crumb but the last two in a More menu", async () => {
