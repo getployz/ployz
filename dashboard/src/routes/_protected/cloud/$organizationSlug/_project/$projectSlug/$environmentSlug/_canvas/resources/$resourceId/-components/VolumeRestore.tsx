@@ -38,7 +38,8 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes }
       <AlertDescription>A deploy waits until it lands.</AlertDescription>
     </Alert>;
   }
-  const point = snapshots?.kind === "read" ? snapshots.snapshots.find((snapshot) => snapshot.created_unix_seconds === restore.at) ?? null : null;
+  const taken = snapshots?.kind === "read" ? snapshots.snapshots.filter((snapshot) => snapshot.created_unix_seconds === restore.at) : [];
+  const point = taken.length === 1 ? taken[0] ?? null : null;
   const names = restore.source !== undefined && restore.into !== undefined && restore.birth !== undefined
     ? { source: restore.source, into: restore.into, birth: restore.birth } : null;
   const ready = names !== null && namespace !== null && machine !== null && point !== null;

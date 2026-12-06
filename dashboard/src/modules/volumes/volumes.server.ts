@@ -159,8 +159,8 @@ export const readStartAnywayTerms = Effect.fn("Volumes.startAnywayTerms")(functi
   const { volumes } = yield* managedVolumes(organization.id, input.environment);
   const volume = volumes.find((candidate) => candidate.id === input.volumeId);
   if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
-  const given = volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))
-    .map((other) => other.movedFrom ?? other.dockerVolume);
+  const given = [...new Set([volume, ...volumes.filter((other) => other.services.some((service) => volume.services.includes(service)))]
+    .map((other) => other.movedFrom ?? other.dockerVolume))];
   const verify = yield* verifying;
   if (verify !== null) return verify.fixture.verifyStartAnywayTerms(input.server, given, yield* verify.cluster(organization.id));
   return yield* withSession(organization.id, (session) => session.startAnywayTerms(input.server, given));

@@ -5,8 +5,11 @@ import type { RestoreTerms } from "./restore";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
+import { environmentKey } from "#/modules/config-store/environment-ref";
+import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import type { FailoverChoice, MachineId, RestoreStaged } from "@ployz/sdk";
 import { approvedConfirmation } from "./confirmation";
+import { confirmThenRecord, type StartProgress } from "./start-progress";
 import { approvedRetire } from "./retire";
 import {
   addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, recordStartServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
@@ -42,35 +45,27 @@ export const startAnywayTermsQuery = (organizationSlug: string, environment: Env
   staleTime: 10_000,
 });
 
-export type StartProgress = { approval: string | null; taken: boolean };
-
 export function useConfirmStart(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
   const settled = () => queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) });
-  const run = async (progress: StartProgress, failover: boolean, read: () => Promise<Parameters<typeof approvedConfirmation>>) => {
-    progress.approval ??= await approvedConfirmation(...await read());
-    if (!progress.taken) {
-      await confirmStartServerFn({ data: { organizationSlug, approval: progress.approval } }).catch((refused: Error) => {
-        progress.approval = null;
-        throw refused;
-      });
-      progress.taken = true;
-    }
-    return recordStartServerFn({ data: { organizationSlug, environment, failover, approval: progress.approval } });
-  };
+  const run = (progress: StartProgress, failover: boolean, read: () => Promise<Parameters<typeof approvedConfirmation>>) => confirmThenRecord(progress, {
+    sign: async () => approvedConfirmation(...await read()),
+    confirm: (approval) => confirmStartServerFn({ data: { organizationSlug, approval } }).then(() => undefined),
+    record: (approval) => recordStartServerFn({ data: { organizationSlug, environment, failover, approval } }),
+  });
   return {
     failover: useMutation({
       mutationFn: ({ progress, choice, service, staged }: { progress: StartProgress; choice: FailoverChoice; service: string; staged: RestoreStaged }) =>
         run(progress, true, async () => [
           await readFailoverTermsServerFn({ data: {
             organizationSlug, environment, volumeId, service, choice: JSON.stringify(choice), staged: JSON.stringify(staged) } }),
-          { target: choice.server, lossSeconds: Math.floor(choice.taken_at / 1000) },
+          { service, target: choice.server, lossSeconds: Math.floor(choice.taken_at / 1000) },
         ]),
       onSettled: settled,
     }),
     startAnyway: useMutation({
-      mutationFn: ({ progress, server, lossSeconds }: { progress: StartProgress; server: MachineId; lossSeconds: number }) =>
-        run(progress, false, async () => [await readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }), { target: server, lossSeconds }]),
+      mutationFn: ({ progress, service, server, lossSeconds }: { progress: StartProgress; service: string; server: MachineId; lossSeconds: number }) =>
+        run(progress, false, async () => [await readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }), { service, target: server, lossSeconds }]),
       onSettled: settled,
     }),
   };
@@ -134,7 +129,10 @@ export function useRestoreRun(organizationSlug: string, environment: Environment
       const { copy } = await runRestoreServerFn({ data: { organizationSlug, environment, volumeId, server: terms.machine, guid: terms.point.guid, approval: JSON.stringify(step) } });
       if (copy !== "landed") throw new Error("The copy is still running on its server. Restore again to finish it.");
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) }),
+    onSettled: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) }),
+      invalidateViews(queryClient, organizationSlug, new Set([environmentKey(environment)])),
+    ]),
   });
 }
 

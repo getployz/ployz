@@ -29,6 +29,13 @@ export function placeLook({ state, tone }: Placed): PlaceLook {
 
 export const unprotected = ({ mirrors }: Places) => mirrors.every((mirror) => mirror.state.startsWith("Not protected"));
 
+export function recoveryService(volume: VolumeListing, volumes: readonly VolumeListing[]) {
+  const mounted = volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null;
+  if (mounted !== null) return mounted;
+  const moved = volumes.find((other) => other.restore?.moved === true && other.restore.from === volume.name);
+  return moved?.mounts.length === 1 ? moved.mounts[0]?.service ?? null : null;
+}
+
 export const notInUseOn = (places: Places) =>
   places.server === null && places.silent.length === 0 ? places.not_in_use[0]?.server ?? null : null;
 
