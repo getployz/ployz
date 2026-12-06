@@ -812,18 +812,15 @@ fn only_a_direct_connection_downgrades() {
 
 #[tokio::test]
 async fn an_operator_names_only_a_release_a_channel_resolves_to() {
-    let version = |rest: &str| {
-        MachineVersion::parse(format!("{}.{rest}", env!("CARGO_PKG_VERSION_MAJOR"))).unwrap()
-    };
+    let version =
+        |patch: &str| MachineVersion::parse(super::super::release::on_this_line(patch)).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let line = root
-        .path()
-        .join(concat!("v", env!("CARGO_PKG_VERSION_MAJOR")));
+    let line = root.path().join(version("0").line());
     fs::create_dir_all(&line).unwrap();
-    fs::write(line.join("stable"), format!("v{}\n", version("3.16"))).unwrap();
-    fs::write(line.join("beta"), format!("v{}\n", version("3.17-beta.2"))).unwrap();
+    fs::write(line.join("stable"), format!("v{}\n", version("16"))).unwrap();
+    fs::write(line.join("beta"), format!("v{}\n", version("17-beta.2"))).unwrap();
     let source = ReleaseSource::Local(root.path().to_owned());
-    let installed = version("3.15");
+    let installed = version("15");
     let admit = async |choice: ReleaseChoice, requested: &MachineRelease, target: &str| {
         choice
             .admit(requested, &version(target), &source, Some(&installed))
@@ -832,10 +829,10 @@ async fn an_operator_names_only_a_release_a_channel_resolves_to() {
     let exact = |rest: &str| MachineRelease::Exact(version(rest));
 
     for (requested, target) in [
-        (MachineRelease::Stable, "3.16"),
-        (MachineRelease::Beta, "3.17-beta.2"),
-        (exact("3.16"), "3.16"),
-        (exact("3.17-beta.2"), "3.17-beta.2"),
+        (MachineRelease::Stable, "16"),
+        (MachineRelease::Beta, "17-beta.2"),
+        (exact("16"), "16"),
+        (exact("17-beta.2"), "17-beta.2"),
     ] {
         assert!(
             admit(ReleaseChoice::ChannelResolved, &requested, target)
@@ -844,7 +841,7 @@ async fn an_operator_names_only_a_release_a_channel_resolves_to() {
             "an Operator was refused {requested}"
         );
     }
-    for off_channel in ["3.17-beta.1", "3.15", "3.14"] {
+    for off_channel in ["17-beta.1", "15", "14"] {
         let refused = admit(
             ReleaseChoice::ChannelResolved,
             &exact(off_channel),
@@ -865,17 +862,14 @@ async fn an_operator_names_only_a_release_a_channel_resolves_to() {
 
 #[tokio::test]
 async fn a_channel_that_fails_to_resolve_does_not_hide_the_other() {
-    let version = |rest: &str| {
-        MachineVersion::parse(format!("{}.{rest}", env!("CARGO_PKG_VERSION_MAJOR"))).unwrap()
-    };
+    let version =
+        |patch: &str| MachineVersion::parse(super::super::release::on_this_line(patch)).unwrap();
     let root = tempfile::tempdir().unwrap();
-    let line = root
-        .path()
-        .join(concat!("v", env!("CARGO_PKG_VERSION_MAJOR")));
+    let line = root.path().join(version("0").line());
     fs::create_dir_all(&line).unwrap();
-    fs::write(line.join("beta"), format!("v{}\n", version("3.17-beta.2"))).unwrap();
+    fs::write(line.join("beta"), format!("v{}\n", version("17-beta.2"))).unwrap();
     let source = ReleaseSource::Local(root.path().to_owned());
-    let installed = version("3.15");
+    let installed = version("15");
     let admit = async |target: &str| {
         ReleaseChoice::ChannelResolved
             .admit(
@@ -888,10 +882,10 @@ async fn a_channel_that_fails_to_resolve_does_not_hide_the_other() {
     };
 
     assert!(
-        admit("3.17-beta.2").await.is_ok(),
+        admit("17-beta.2").await.is_ok(),
         "beta's release was refused while stable could not resolve"
     );
-    let refused = admit("3.14").await;
+    let refused = admit("14").await;
     assert!(
         matches!(&refused, Err(Error::OffChannel { .. })),
         "an unresolvable channel did not refuse by capability: {refused:?}"

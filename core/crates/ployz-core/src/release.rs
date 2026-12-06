@@ -7,6 +7,9 @@ use ts_rs::TS;
 
 use crate::ValueError;
 
+const FIRST_MINOR_LINE: u64 = 4;
+const PRE_MINOR_LINES: &str = "v0";
+
 /// One exact supported Machine release version, `X.Y.Z` or `X.Y.Z-beta.N`, in release order.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
@@ -34,10 +37,13 @@ impl MachineVersion {
             .ok_or_else(|| ValueError::new("Machine version", value, "X.Y.Z or X.Y.Z-beta.N"))
     }
 
-    /// The release line: a breaking release starts a new major.
     #[must_use]
-    pub fn major(&self) -> u64 {
-        self.0.major
+    pub fn line(&self) -> String {
+        match (self.0.major, self.0.minor) {
+            (0, minor) if minor >= FIRST_MINOR_LINE => format!("v0.{minor}"),
+            (0, _) => PRE_MINOR_LINES.to_owned(),
+            (major, _) => format!("v{major}"),
+        }
     }
 
     /// Whether this is an `X.Y.Z-beta.N` prerelease.

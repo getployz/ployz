@@ -72,7 +72,7 @@ pub(super) async fn install_or_compensate(
     // Only a swap this attempt made is undone, and only within one release line, where the
     // older daemon still reads everything the newer one wrote.
     let Some(previous) = previous
-        .filter(|previous| previous.major() == target.major() && file_identity(&daemon) != before)
+        .filter(|previous| previous.line() == target.line() && file_identity(&daemon) != before)
     else {
         return Err(UpgradeFailure::NotRestored(error));
     };

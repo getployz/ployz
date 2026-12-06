@@ -2,7 +2,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { newMajorLine, type ServersUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
+import { newerReleaseLine, type ServersUpgradeLine } from "#/modules/server-upgrade/server-upgrade";
 import * as upgradeHooks from "#/modules/server-upgrade/server-upgrade.hooks";
 import { UPGRADE_REFUSED } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { ROLE_CHECKING, type RoleGate } from "#/modules/organization/members.queries";
@@ -14,11 +14,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const bar = (line: ServersUpgradeLine, input: { major?: ReturnType<typeof newMajorLine>; gate?: RoleGate } = {}) => {
+const bar = (line: ServersUpgradeLine, input: { newer?: ReturnType<typeof newerReleaseLine>; gate?: RoleGate } = {}) => {
   const upgrade = vi.fn();
   const onSettings = vi.fn();
   const { container } = render(
-    <ServersUpgradeActions line={line} major={input.major ?? null} gate={input.gate ?? { allowed: true, reason: undefined }} upgrade={upgrade} onSettings={onSettings} />,
+    <ServersUpgradeActions line={line} newer={input.newer ?? null} gate={input.gate ?? { allowed: true, reason: undefined }} upgrade={upgrade} onSettings={onSettings} />,
   );
   return { text: container.textContent, upgrade, onSettings };
 };
@@ -63,18 +63,18 @@ it("shows a running rollout's progress as a count instead of Upgrade", () => {
   expect(screen.queryByRole("button", { name: /^Upgrade to/ })).toBeNull();
 });
 
-it("links a newer major line's release notes, and nothing for the Servers' own line", () => {
-  bar({ kind: "current", release: "0.2.2" }, { major: newMajorLine("v0", "1.0.0") });
+it("links a newer release line's release notes, and nothing for the Servers' own line", () => {
+  bar({ kind: "current", release: "0.2.2" }, { newer: newerReleaseLine("v0", "1.0.0") });
   expect(screen.getByRole("link", { name: "Ployz 1.0 is out" }).getAttribute("href")).toBe("https://github.com/getployz/ployz/releases/tag/v1.0.0");
   cleanup();
-  bar({ kind: "current", release: "0.2.2" }, { major: newMajorLine("v0", "0.3.0") });
+  bar({ kind: "current", release: "0.2.2" }, { newer: newerReleaseLine("v0", "0.3.0") });
   expect(screen.queryByRole("link")).toBeNull();
 });
 
 it.each(ROLE_STATES)("opens Upgrade to the roles Cloud lets upgrade, support's included (%s)", async (state) => {
   const client = await clientWithRole("ada", state);
   vi.spyOn(upgradeHooks, "useServerUpgradeSettings").mockReturnValue({ automatic: false, setAutomatic: vi.fn(), channel: "stable", setChannel: vi.fn() });
-  const upgrade = { line: { kind: "behind", release: "0.2.3", canUpgrade: true } as const, rows: new Map(), major: null, upgrade: vi.fn() };
+  const upgrade = { line: { kind: "behind", release: "0.2.3", canUpgrade: true } as const, rows: new Map(), newer: null, upgrade: vi.fn() };
   render(<QueryClientProvider client={client}><ServersUpgradeBar organizationSlug="ada" upgrade={upgrade} /></QueryClientProvider>);
   await expectGate(screen.getByRole("button", { name: "Upgrade to 0.2.3" }), state, "servers:operate", UPGRADE_REFUSED);
 });

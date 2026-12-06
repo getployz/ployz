@@ -73,9 +73,9 @@ Staging is deployed separately.
 
 `scripts/promote-release.sh` runs on `release: published`.
 
-- Writes one-line pointer files (`v0.2.0`) on the `channels` branch: the tag's line pointer (`v0/stable` or `v0/beta`) and the unscoped one (`stable` or `beta`). A stable tag also writes both `beta` pointers.
+- Writes one-line pointer files (`v0.4.0`) on the `channels` branch: the tag's line pointer and the unscoped one (`stable` or `beta`). A stable tag also writes both `beta` pointers.
+- A tag's line is `v1`, `v2`… from 1.0 on, `v0.4`, `v0.5`… for each 0.x minor from 0.4, and `v0` for 0.3 and older. Servers and Cloud read their own line's pointer, so `v0` stays with 0.3. Servers on 0.4.0-beta.6 or older still read `v0` and upgrade once by exact version.
 - A pointer only moves to a higher semver tag. Publishing an older-line fix moves that line's pointers only; an older tag moves nothing.
-- The `v0` pointers stay on the minor they hold, since 0.3 Servers and Cloud read them and can't drive 0.4. A 0.4 tag moves only the unscoped pointers, so 0.4 Servers upgrade by exact version until 0.4 has its own line pointer.
 
 Promotion runs one at a time. GitHub keeps only one waiting run, so publishing three releases in quick succession cancels the middle one's promotion: re-run any cancelled **Promote published release** run. Re-running is safe; pointers only move forward.
 
