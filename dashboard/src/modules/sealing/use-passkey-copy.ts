@@ -17,12 +17,14 @@ async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
   const passkeys = setup.passkeys.filter(({ credentialId }) =>
     readStored(noPrfKey(credentialId)) === null && !asked.has(`${setup.sealingKey}\0${credentialId}`));
   if (passkeys.length === 0) return false;
-  for (const { credentialId } of passkeys) asked.add(`${setup.sealingKey}\0${credentialId}`);
+  const ask = (credentialId: string) => asked.add(`${setup.sealingKey}\0${credentialId}`);
+  let answered: OnlyPasskey | undefined;
   try {
     const salt = await recoverySalt(setup.organizationId, setup.sealingKey);
     const { assertion, prf } = await passkeyAnswer(crypto.getRandomValues(new Uint8Array(32)), passkeys, salt);
-    const answered = passkeys.find(({ credentialId }) => credentialId === assertion.credential_id);
+    answered = passkeys.find(({ credentialId }) => credentialId === assertion.credential_id);
     if (answered === undefined) return false;
+    ask(answered.credentialId);
     if (prf === null) {
       writeStored(noPrfKey(answered.credentialId), "1");
       return false;
@@ -33,6 +35,7 @@ async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
     await wrapPasskeyCopyFn({ data: { organizationSlug, body, assertion: signed } });
     return true;
   } catch {
+    if (answered === undefined) for (const { credentialId } of passkeys) ask(credentialId);
     return false;
   }
 }

@@ -71,6 +71,14 @@ export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) 
   }).from(passkey).where(eq(passkey.userId, userId)).orderBy(desc(passkey.createdAt));
 });
 
+const copiedPasskeyCodesOf = Effect.fn("Passkeys.copiedAny")(function* (organizationId: string, userId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
+  ));
+  return new Set(rows.map(({ code }) => code));
+});
+
 export const copiedPasskeyCodes = Effect.fn("Passkeys.copied")(function* (organizationId: string, userId: string, sealingPublicKey: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
@@ -95,6 +103,7 @@ export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (a
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
     supportedAlgorithmIDs: [-8, -7],
+    extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
   }));
   const { drizzle } = yield* Database;
   yield* drizzle.delete(verification).where(eq(verification.identifier, challengeKey(actor.userId)));
@@ -235,7 +244,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
 
 /**
  * The key a new Server's install line carries, which it trusts to found or join the Cluster: your passkey, when every
- * Server Cloud reads trusts it, or your newest one before there is a Cluster. Otherwise the line carries none, and
+ * Server Cloud reads trusts it, or before there is a Cluster your newest one holding a copy of the Sealing Key, else your newest. Otherwise the line carries none, and
  * names whose passkeys the Servers trust, with the key of yours they could be told to trust.
  */
 export type InstallKey =
@@ -251,7 +260,8 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
   const filed = (row: (typeof rows)[number]) => filedPasskey(row, rp);
   const servers = yield* trustedPasskeys(organizationId);
   if (servers === null) return { kind: "unreachable" } satisfies InstallKey;
-  const newest = rows[0];
+  const copied = yield* copiedPasskeyCodesOf(organizationId, actor.userId);
+  const newest = rows.find(({ code }) => copied.has(code)) ?? rows[0];
   if (servers.length === 0) {
     return newest === undefined
       ? { kind: "no_passkey" } satisfies InstallKey

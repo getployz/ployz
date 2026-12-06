@@ -72,13 +72,14 @@ export const wrapPasskeyCopy = Effect.fn("PasskeyCopy.wrap")(function* (actor: A
   if (heldSealingKey(machines.map((machine) => machine.runtime.sealing)) !== declared.sealing_key) {
     return yield* new Conflict({ message: "Your servers hold another key.", userFacing: true });
   }
-  const holder = machines.find((machine) => machine.runtime.sealing?.kind === "held")?.id;
-  if (holder === undefined) return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
+  const holders = machines.filter((machine) => machine.runtime.sealing?.kind === "held").map(({ id }) => id);
+  if (holders.length === 0) return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
   const wrapped = yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* (yield* OrganizationRuntime).open(organizationId);
     if (session.status !== "connected") return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
-    return yield* session.connected.wrapSealingKeyForPasskey(holder, { declaration: signedBy(input.body, input.assertion) })
+    const wrap = (holder: MachineId) => session.connected.wrapSealingKeyForPasskey(holder, { declaration: signedBy(input.body, input.assertion) })
       .pipe(refused, clusterRead, outOfTime);
+    return yield* Effect.firstSuccessOf(holders.map(wrap));
   }));
   if (!COPY.test(wrapped.copy)) return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
   const { drizzle } = yield* Database;
@@ -117,7 +118,9 @@ export const readPasskeyRecovery = Effect.fn("PasskeyCopy.readRecovery")(functio
       eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, actor.userId),
       eq(organizationPasskeyCopy.sealingPublicKey, founder.sealingKey),
     ));
-  return copies.length === 0 ? null : { organizationId, ...founder, copies };
+  const trusted = (yield* entryTrust(organizationId))?.passkeys ?? [];
+  const usable = copies.filter(({ code }) => trusted.includes(code));
+  return usable.length === 0 ? null : { organizationId, ...founder, copies: usable };
 });
 
 export const recoverWithPasskey = Effect.fn("PasskeyCopy.recover")(function* (actor: Actor, input: {
