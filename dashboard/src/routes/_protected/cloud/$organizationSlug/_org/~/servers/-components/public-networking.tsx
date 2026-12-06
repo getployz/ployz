@@ -106,7 +106,7 @@ function SwitchBanner({ scope, change, setup }: { scope: ClusterScope; change: L
   return (
     <Alert variant="destructive">
       <AlertTitle>The switch to {wantWords(change.want)} stopped</AlertTitle>
-      <AlertDescription>{change.failure} Both ways in are still open.</AlertDescription>
+      <AlertDescription>{change.failure}</AlertDescription>
       {canRetry || canGoBack ? (
         <div className="mt-2 flex gap-2">
           {canRetry ? (

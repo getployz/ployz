@@ -390,7 +390,7 @@ function SwitchProgress({ scope, change, moves }: { scope: ClusterScope; change:
       {change.state === "failed" ? (
         <Alert variant="destructive">
           <AlertTitle>The switch stopped</AlertTitle>
-          <AlertDescription>{change.failure} Both ways in are still open.</AlertDescription>
+          <AlertDescription>{change.failure}</AlertDescription>
         </Alert>
       ) : null}
       <ItemGroup aria-label="Switch steps" className="gap-0 rounded-lg border bg-card">

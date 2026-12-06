@@ -69,8 +69,8 @@ that needs your passkey to deploy. Deploy that service from the dashboard, then 
 While a switch runs, **Traffic** shows what your servers use right now. A second switch the
 same way joins the running one. One the other way is refused until it finishes.
 
-If a step fails, the ports and the tunnel both stay open on your servers, and **Public
-networking** says what stopped it, such as an environment that didn't redeploy. Fix the cause,
+If a step fails, **Public networking** says what stopped it, such as an environment that didn't
+redeploy, and **Traffic** shows which ways in your servers still hold. Fix the cause,
 then click **Retry** to finish, or **Switch back**.
 
 The switch needs every server to answer. When a server is down, the switch stops with both
