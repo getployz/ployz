@@ -26,6 +26,13 @@ Each kind of email has a row, set to **Email** or **None**:
 
 Everything starts at **Email**. A change saves as you pick it.
 
+From the CLI, `ployz account notifications` shows your choices, and a flag per kind changes one:
+
+```sh
+ployz account notifications --crashes none
+ployz account notifications --uptime email --deploys email --upgrades none
+```
+
 Ployz Cloud sends all four kinds. An uptime email that couldn't go out within an hour of the
 check going down or recovering is skipped, not sent late.
 
@@ -41,7 +48,7 @@ An invitation to an organization is sent once and has no **Turn off** link.
 
 A [self-hosted Ployz Cloud](../self-hosting.md#2-configure) sends email only once its operator
 sets it up. Until then the rows show your choices but can't be changed, and the page says
-**Email isn't set up on this Cloud**.
+**Email isn't set up on this Cloud**. `ployz account notifications` refuses a change with the same words.
 
 Crash emails also need the `observe` profile, which makes Cloud keep logs. Without it the
 **Crashed services** row stays and says **Crash emails need Cloud log shipping**. Turn the
