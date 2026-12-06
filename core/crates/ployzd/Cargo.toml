@@ -75,6 +75,7 @@ axum = { version = "0.8.9", default-features = false, features = ["http2"] }
 ed25519-dalek = "3.0.0"
 hpke = { version = "0.13.0", default-features = false, features = ["x25519", "alloc"] }
 iroh = { version = "1.2", default-features = false, features = ["tls-ring", "test-utils"] }
+p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 ployz = { path = "../ployz" }
 ployz-testkit.workspace = true
 serde_norway = "0.9.42"

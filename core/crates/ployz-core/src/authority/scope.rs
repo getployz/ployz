@@ -231,6 +231,8 @@ pub enum Ask<'a> {
     Copy,
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
+    /// A copy of the Sealing Key to a passkey, or its recovery from one.
+    Recovery,
 }
 
 impl Ask<'_> {
@@ -251,6 +253,7 @@ impl Ask<'_> {
             Self::PrivateAccess => "Private Access",
             Self::Copy => "a copy of a Volume",
             Self::Trash => "a restore or empty of the Trash",
+            Self::Recovery => "the Sealing Key's recovery",
         }
     }
 
@@ -265,7 +268,7 @@ impl Ask<'_> {
             | Self::Selected
             | Self::Copy
             | Self::Trash => CapSet::bit(Cap::Spec),
-            Self::Key => CapSet::bit(Cap::Key),
+            Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess => CapSet::bit(Cap::Join),
         })
     }

@@ -21,6 +21,7 @@ mod open;
 pub mod preview_draft;
 pub mod private_access;
 pub mod proposal;
+pub mod recovery;
 pub mod refusal;
 pub mod rule;
 pub mod rule_draft;
@@ -57,6 +58,10 @@ pub use private_access::{
     key_approval_challenge,
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind};
+pub use recovery::{
+    PasskeyRecover, RecoveryDeclaration, RecoveryFacts, UnixSeconds, verify_declaration,
+    verify_recover,
+};
 pub use refusal::{AuthorityRefusal, MismatchField};
 pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,

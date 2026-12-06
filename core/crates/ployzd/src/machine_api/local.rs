@@ -339,6 +339,8 @@ impl MachineRpc for MachineService {
         enroll,
         enroll_for_recovery,
         recover_sealing_key,
+        wrap_sealing_key_for_passkey,
+        recover_sealing_key_with_passkey,
         approve_join,
         register,
         set_management_client,
@@ -1619,6 +1621,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         ),
         LocalMachineError::Upgrade(error) => upgrade_error(error),
         LocalMachineError::Sealing(error) => Ok(sealing_error(error)),
+        LocalMachineError::Recovery(RecoveryError::Refused { capability, .. }) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(capability),
+        )),
         LocalMachineError::Recovery(error) => Ok(recovery_error(error)),
     }
 }
@@ -1685,6 +1692,13 @@ fn recovery_error(error: RecoveryError) -> RpcError {
         RecoveryError::OtherKey(_) => (RpcErrorCode::InvalidArgument, Refusal::OtherKey),
         RecoveryError::WrongCode => (RpcErrorCode::InvalidArgument, Refusal::WrongCode),
         RecoveryError::HeldAnother { .. } => (RpcErrorCode::Conflict, Refusal::HeldAnother),
+        RecoveryError::Refused { capability, .. } => {
+            return RpcError::caused(RpcErrorCode::from(ployz_core::FORBIDDEN_CODE), &error)
+                .with_details(serde_json::json!({ "capability": capability }));
+        }
+        RecoveryError::Superseded => (RpcErrorCode::Conflict, Refusal::Superseded),
+        RecoveryError::LowOrderRecipient => (RpcErrorCode::InvalidArgument, Refusal::Malformed),
+        RecoveryError::HandOffUnopenable(_) => (RpcErrorCode::InvalidArgument, Refusal::Unopenable),
     };
     RpcError::caused(code, &error).with_evidence(&refusal)
 }

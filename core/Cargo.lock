@@ -4337,6 +4337,7 @@ dependencies = [
  "opentelemetry-http",
  "opentelemetry-otlp",
  "opentelemetry_sdk",
+ "p256",
  "ployz",
  "ployz-build",
  "ployz-core",

@@ -12,7 +12,9 @@ use ployz_core::{
     MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey, ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
-        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, version::Forget,
+        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds,
+        trusted_key::{Base64Url, CredentialId},
+        version::Forget,
     },
     first_key::FirstKeyHint,
 };
@@ -101,6 +103,12 @@ CREATE TABLE IF NOT EXISTS copies (
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS recovery_declarations (
+    passkey TEXT NOT NULL,
+    sealing_key TEXT NOT NULL,
+    issued_at INTEGER NOT NULL,
+    PRIMARY KEY (passkey, sealing_key)
 );
 ";
 
@@ -1150,6 +1158,46 @@ impl ConsumptionLog {
                         Commit(())
                     }
                 })
+            })
+        })
+        .await?
+    }
+
+    /// Keep `issued_at` as the newest recovery declaration `passkey` made for `sealing_key`,
+    /// refusing one older than the newest kept.
+    ///
+    /// # Errors
+    /// Returns [`super::sealing_recovery::Error::Superseded`] for an older declaration, and
+    /// [`Error::ApprovalRecord`] when the record cannot be read or written.
+    pub(crate) async fn keep_newest_declaration(
+        &self,
+        passkey: &CredentialId,
+        sealing_key: SealingPublicKey,
+        issued_at: UnixSeconds,
+    ) -> Result<(), Error> {
+        let passkey = String::from(Base64Url::from(passkey.clone()));
+        let sealing_key = sealing_key.to_string();
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let issued_at = int(issued_at.as_secs())?;
+                let newest: Option<i64> = tx
+                    .query_row(
+                        "SELECT issued_at FROM recovery_declarations
+                         WHERE passkey = ?1 AND sealing_key = ?2",
+                        params![passkey, sealing_key],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                if newest.is_some_and(|newest| newest > issued_at) {
+                    return Ok(Refuse(super::sealing_recovery::Error::Superseded.into()));
+                }
+                tx.execute(
+                    "INSERT INTO recovery_declarations (passkey, sealing_key, issued_at)
+                     VALUES (?1, ?2, ?3)
+                     ON CONFLICT (passkey, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
+                    params![passkey, sealing_key, issued_at],
+                )?;
+                Ok(Commit(()))
             })
         })
         .await?

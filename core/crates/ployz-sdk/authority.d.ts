@@ -13,6 +13,7 @@ export type {
   KeyMember,
   PasskeyDeviceDraft,
   PasskeyJoinDraft,
+  PasskeyRecover,
   PayloadDigest,
   PreviewSummary,
   PrivateAccessApproval,
@@ -20,6 +21,7 @@ export type {
   ProposalApproval,
   ProposalRef,
   ProposalStep,
+  RecoveryDeclaration,
   RegistrySource,
   RuleDraft,
   RuleImageView,
@@ -53,10 +55,12 @@ import type {
   PasskeyDeviceDraft,
   PasskeyJoinDraft,
   PasskeyPublicKey,
+  PasskeyRecover,
   PlatformPurpose,
   PlanView,
   PreviewRuleView,
   PrivateAccessTerms,
+  RecoveryDeclaration,
   RequestedServiceSpec,
   RegistryAuth,
   RegistrySource,
@@ -107,6 +111,12 @@ export function privateAccessApprovalBody(terms: PrivateAccessTerms): string;
  * empties, sorted and each once, by the ployz-core code the Servers run. Throws an Error for malformed terms.
  */
 export function trashApprovalBody(terms: TrashTerms): string;
+
+/** `declaration` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+export function recoveryDeclarationBody(declaration: RecoveryDeclaration): string;
+
+/** `recover` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+export function passkeyRecoverBody(recover: PasskeyRecover): string;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`

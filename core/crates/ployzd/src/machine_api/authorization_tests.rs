@@ -372,6 +372,17 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::RECOVER_SEALING_KEY_CAPABILITY, _) => {
             unary::<op::RecoverSealingKey>(json!({"code": recovery_code(), "backup": null}))
         }
+        (ployz_core::WRAP_SEALING_KEY_FOR_PASSKEY_CAPABILITY, _) => {
+            unary::<op::WrapSealingKeyForPasskey>(
+                json!({"declaration": unanswered_declaration(machine)}),
+            )
+        }
+        (ployz_core::RECOVER_SEALING_KEY_WITH_PASSKEY_CAPABILITY, _) => {
+            unary::<op::RecoverSealingKeyWithPasskey>(json!({
+                "statement": unanswered_recover(machine),
+                "sealed": "AAAA",
+            }))
+        }
         (ployz_core::REGISTER_MACHINE_CAPABILITY, _) => unary::<op::Register>(json!({
             "join_approval": null, "join_confirmation": null,
             "machine_id": MachineId::random(), "assigned_subnet": "10.210.9.0/24",
@@ -676,6 +687,50 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::BUILD_CAPABILITY, _) => Sample::Build,
         (capability, branch) => panic!("{capability} has no sample for branch {branch:?}"),
     }
+}
+
+fn held_key(machine: &Enforcing) -> ployz_core::SealingPublicKey {
+    SealingKey::load(&machine.data_dir)
+        .unwrap()
+        .unwrap()
+        .public_key()
+}
+
+fn recovery_window() -> (
+    ployz_core::authority::UnixSeconds,
+    ployz_core::authority::UnixSeconds,
+) {
+    let now = ployz_core::authority::UnixSeconds::of(ployz_core::authority::Timestamp::now());
+    (
+        now,
+        ployz_core::authority::UnixSeconds::from_secs(now.as_secs() + 600),
+    )
+}
+
+fn unanswered_declaration(machine: &Enforcing) -> Value {
+    let (issued_at, expires_at) = recovery_window();
+    let declaration = ployz_core::authority::RecoveryDeclaration {
+        passkey: ployz_core::authority::trusted_key::Base64Url::new(vec![7, 1, 2, 3])
+            .try_into()
+            .unwrap(),
+        recipient: ployz_core::PasskeyRecoveryKey::from_bytes([9; 32]),
+        sealing_key: held_key(machine),
+        issued_at,
+        expires_at,
+    };
+    serde_json::to_value(Signed::unsigned(&declaration).unwrap()).unwrap()
+}
+
+fn unanswered_recover(machine: &Enforcing) -> Value {
+    let (issued_at, expires_at) = recovery_window();
+    let recover = ployz_core::authority::PasskeyRecover {
+        machine: machine.machine.id,
+        wireguard_key: machine.machine.public_key,
+        sealing_key: held_key(machine),
+        issued_at,
+        expires_at,
+    };
+    serde_json::to_value(Signed::unsigned(&recover).unwrap()).unwrap()
 }
 
 fn recovery_code() -> String {

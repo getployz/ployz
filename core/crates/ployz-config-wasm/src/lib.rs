@@ -5,8 +5,9 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, JoinApproval, KeyMember, KeyStep, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    PasskeyRecover, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RecoveryDeclaration,
+    RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -215,6 +216,33 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
     let terms: TrashTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&TrashApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// `declaration` in the canonical form a passkey answers and a Server checks.
+///
+/// # Errors
+/// Rejects a malformed declaration.
+#[wasm_bindgen]
+pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
+    canonical_body::<RecoveryDeclaration>(declaration)
+}
+
+/// `recover` in the canonical form a passkey answers and a Server checks.
+///
+/// # Errors
+/// Rejects a malformed statement.
+#[wasm_bindgen]
+pub fn passkey_recover_body(recover: &str) -> Result<String, JsError> {
+    canonical_body::<PasskeyRecover>(recover)
+}
+
+fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(
+    input: &str,
+) -> Result<String, JsError> {
+    let statement: T =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&statement)
         .map_err(|error| JsError::new(&error.to_string()))
 }
 

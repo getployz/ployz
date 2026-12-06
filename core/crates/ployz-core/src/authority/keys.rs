@@ -29,6 +29,9 @@ pub enum Purpose {
     Rule,
     /// One commit a person approves for one preview.
     Commit,
+    /// A passkey's statement about the Cluster's Sealing Key: where a copy of it goes, or
+    /// which Machine it is handed to.
+    Recovery,
 }
 
 impl Purpose {
@@ -39,6 +42,7 @@ impl Purpose {
             Self::Join => "join",
             Self::Rule => "rule",
             Self::Commit => "commit",
+            Self::Recovery => "recovery",
         }
     }
 }
