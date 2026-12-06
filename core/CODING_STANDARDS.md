@@ -8,7 +8,7 @@ Architecture and the current compatibility policy live in [DESIGN.md](DESIGN.md)
 
 A type cannot represent an illegal state. If two cases cannot both be true, they are not bools, string modes, or paired `Option`s. If two fields must stay consistent, they are one type, not two a caller can desync. Replace those shapes with a type that cannot hold the illegal combination.
 
-A domain term is a newtype, not `String` or a primitive. `MachineId` and `MachineName` are different types.
+A domain identifier or scalar value is a newtype, not `String` or a primitive. `MachineId` and `MachineName` are different types.
 
 A method that is only legal in some states lives on a type that only exists in that state. Observer-relative phases stay enums: they are runtime facts.
 
