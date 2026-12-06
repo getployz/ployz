@@ -134,7 +134,7 @@ it("refuses turning it on or off from the CLI or an agent, and hands nothing to 
   for (const caller of [agent, { ...agent, via: "cli" as const }]) {
     for (const to of ["on", "off"] as const) {
       const asked = await run(privateAccessUse.invoke(caller, { to }, { approved: null, key: null }));
-      expect(asked).toMatchObject({ ok: false, refusal: { code: "failed_precondition", message: "Turn Private Access on or off in Ployz Cloud, under Integrations." } });
+      expect(asked).toMatchObject({ ok: false, refusal: { code: "failed_precondition", message: "Turn Private Access on or off in Ployz Cloud, under Servers, Private networking." } });
     }
   }
   expect(handed).toEqual([]);

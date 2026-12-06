@@ -1,12 +1,14 @@
 import { useId, useState } from "react";
 import { Button } from "#/components/ui/button";
+import { Combobox, ComboboxContent, ComboboxEmpty, ComboboxInput, ComboboxItem, ComboboxList } from "#/components/ui/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
-import { Field, FieldDescription, FieldLabel } from "#/components/ui/field";
+import { Field, FieldDescription, FieldError, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { toErrorMessage } from "#/lib/error-message";
 import { CloudflareTokenHelp } from "#/modules/ingress/cloudflare-token-help";
-import { normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
+import { apiTokenProblem, normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
 import { listCloudflareZonesServerFn } from "#/modules/ingress/doors.functions";
 
 /** The dialog's steps. A step that waits on Cloudflare or Ployz Cloud can't be left until it answers. */
@@ -28,12 +30,12 @@ export function CloudflareTunnelDialog({ organizationSlug, open, onOpenChange, s
 }) {
   const tokenId = useId();
   const zoneId = useId();
-  const zonesId = useId();
   const [token, setToken] = useState("");
   const [zone, setZone] = useState("");
   const [step, setStep] = useState<Step>({ at: "token" });
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<string | null>(null);
+  const [tokenProblem, setTokenProblem] = useState<string | null>(null);
   const problem = step.at === "zone" && zone !== "" ? zoneProblem(zone, step.zones) : null;
 
   const reset = () => {
@@ -41,6 +43,7 @@ export function CloudflareTunnelDialog({ organizationSlug, open, onOpenChange, s
     setZone("");
     setStep({ at: "token" });
     setRefusal(null);
+    setTokenProblem(null);
   };
   const run = async (work: () => Promise<void>, fallback: string) => {
     setBusy(true);
@@ -74,7 +77,11 @@ export function CloudflareTunnelDialog({ organizationSlug, open, onOpenChange, s
         <form className="flex min-w-0 flex-col gap-4" onSubmit={(event) => {
           event.preventDefault();
           if (busy) return;
-          if (step.at === "token" && token.trim() !== "") void findZones();
+          if (step.at === "token" && token.trim() !== "") {
+            const malformed = apiTokenProblem(token);
+            setTokenProblem(malformed);
+            if (malformed === null) void findZones();
+          }
           if (step.at === "zone" && zone !== "" && problem === null) void submit();
         }}>
           <DialogHeader>
@@ -84,15 +91,15 @@ export function CloudflareTunnelDialog({ organizationSlug, open, onOpenChange, s
           <Field>
             <FieldLabel htmlFor={tokenId}>Cloudflare API token</FieldLabel>
             <Input id={tokenId} type="password" value={token} autoFocus autoComplete="off" spellCheck={false} className="font-mono"
-              disabled={step.at !== "token" || busy} onChange={(event) => setToken(event.target.value)} />
+              disabled={step.at !== "token" || busy} aria-invalid={tokenProblem !== null}
+              onChange={(event) => { setToken(event.target.value); setTokenProblem(null); }} />
+            {tokenProblem === null ? null : <FieldError>{tokenProblem}</FieldError>}
             <FieldDescription><CloudflareTokenHelp /></FieldDescription>
           </Field>
           {step.at === "zone" ? (
             <Field>
               <FieldLabel htmlFor={zoneId}>Zone</FieldLabel>
-              <Input id={zoneId} list={zonesId} value={zone} autoFocus autoComplete="off" spellCheck={false} className="font-mono"
-                disabled={busy} aria-invalid={problem !== null} onChange={(event) => setZone(event.target.value)} />
-              <datalist id={zonesId}>{step.zones.map((name) => <option key={name} value={name} />)}</datalist>
+              <ZonePicker id={zoneId} zones={step.zones} zone={zone} disabled={busy || step.zones.length === 0} invalid={problem !== null} onZone={setZone} />
               <FieldDescription className={problem === null ? undefined : "text-destructive"}>
                 {problem ?? (step.zones.length === 0
                   ? "This token can't see any zones. Give it access to your domain's zone."
@@ -114,5 +121,44 @@ export function CloudflareTunnelDialog({ organizationSlug, open, onOpenChange, s
         </form>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const SEARCHABLE_ZONES = 8;
+
+export function ZonePicker({ id, zones, zone, disabled, invalid, onZone }: {
+  id: string;
+  zones: readonly string[];
+  zone: string;
+  disabled: boolean;
+  invalid: boolean;
+  onZone: (zone: string) => void;
+}) {
+  if (zones.length > SEARCHABLE_ZONES) {
+    return (
+      <Combobox items={[...zones]} value={zone === "" ? null : zone} disabled={disabled} autoHighlight
+        onValueChange={(next: string | null) => onZone(next ?? "")}>
+        <ComboboxInput id={id} placeholder="Pick a zone" autoFocus spellCheck={false} className="font-mono"
+          disabled={disabled} aria-invalid={invalid || undefined} />
+        <ComboboxContent>
+          <ComboboxEmpty>No zone matches.</ComboboxEmpty>
+          <ComboboxList>
+            {(name: string) => <ComboboxItem key={name} value={name} className="font-mono">{name}</ComboboxItem>}
+          </ComboboxList>
+        </ComboboxContent>
+      </Combobox>
+    );
+  }
+  return (
+    <Select value={zone === "" ? null : zone} disabled={disabled} onValueChange={(next) => onZone(next ?? "")}>
+      <SelectTrigger id={id} autoFocus className="w-full font-mono" aria-invalid={invalid || undefined}>
+        <SelectValue placeholder="Pick a zone" />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectGroup>
+          {zones.map((name) => <SelectItem key={name} value={name} label={name} className="font-mono">{name}</SelectItem>)}
+        </SelectGroup>
+      </SelectContent>
+    </Select>
   );
 }

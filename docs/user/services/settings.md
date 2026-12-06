@@ -221,7 +221,7 @@ start from it. See
 
 ### Preferred Builder
 
-**Auto** by default, which follows the build order under **Organization → Builds**. Pick **GitHub
+**Auto** by default, which follows the build order under **Servers → Builds**. Pick **GitHub
 Actions** to keep a busy service's builds off your servers (its repository needs the Ployz build
 workflow, and GitHub receives the service's variables), or one of your servers to keep its
 builds on a server whose build cache is warm. The service tries that builder first. **Takes effect at

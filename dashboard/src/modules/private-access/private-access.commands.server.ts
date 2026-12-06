@@ -8,7 +8,7 @@ import { PRIVATE_ACCESS_WANTS } from "#/modules/private-access/private-access";
 const use = OPERATIONS["private_access.use"];
 
 /** Turning it on takes a Tailscale auth key only Ployz Cloud's page seals, and a person turns it either way there. */
-const IN_CLOUD = "Turn Private Access on or off in Ployz Cloud, under Integrations.";
+const IN_CLOUD = "Turn Private Access on or off in Ployz Cloud, under Servers, Private networking.";
 
 const To = Schema.Literals(PRIVATE_ACCESS_WANTS).annotate({ description: IN_CLOUD });
 

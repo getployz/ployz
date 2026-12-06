@@ -326,7 +326,7 @@ describe("when the Cluster can switch", () => {
   });
 
   const ended = (want: "tunnel" | "public", state: "failed" | "finished"): LatestDoorsChange => state === "failed"
-    ? { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z", failure: "s1 didn't switch." }
+    ? { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z", failure: "s1 didn't switch.", stage: "closing" }
     : { attemptId: "a", want, state, endedAt: "2026-11-08T00:00:00Z" };
 
   it("lets a switch whose source moved but whose last step failed be asked again, and only that one", () => {

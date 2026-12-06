@@ -35,7 +35,7 @@ export type SetupStep = "traffic" | "server" | "github" | "app";
 
 /** What Setup knows: each fact comes from where Cloud keeps it, never from the page. */
 export type SetupFacts = {
-  /** A Cluster exists, so its doors are chosen already and Organization, Network changes them. */
+  /** A Cluster exists, so its doors are chosen already and Servers › Public networking changes them. */
   readonly cluster: boolean;
   readonly plan: TrafficPlan | null;
   readonly servers: number;

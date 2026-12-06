@@ -43,7 +43,7 @@ all landing on one.
 > your variables off GitHub, choose **Your servers only** and don't set any service's
 > **Preferred Builder** to **GitHub Actions**.
 
-1. Go to **Organization → Builds**.
+1. Go to **Servers → Builds**.
 2. Under **GitHub Actions**, click **Add workflow ↗** next to the repository. GitHub opens the
    file, already filled in.
 3. Commit it to the repository's default branch, even if your service deploys another Git
@@ -98,11 +98,11 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 
 ## Choose the build order
 
-1. Go to **Organization → Builds**.
+1. Go to **Servers → Builds**.
 2. Pick an order under **Where builds run**. Only an owner or admin, or [Ployz support](../account/organizations.md#let-ployz-support-in), can change it. For a
    member it is disabled and says so.
 
-![Organization → Builds: Where builds run, and the servers that run builds](../images/organization-builds.png)
+![Servers → Builds: Where builds run, and the servers that run builds](../images/organization-builds.png)
 
 | Order | What happens |
 | --- | --- |

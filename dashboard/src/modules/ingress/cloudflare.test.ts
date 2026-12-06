@@ -53,7 +53,7 @@ describe("the records setup writes", () => {
 });
 
 type Seen = { readonly method: string; readonly path: string; readonly body: Schema.Json | undefined; readonly authorization: string | null };
-type Answer = { readonly status: number; readonly result?: Schema.Json };
+type Answer = { readonly status: number; readonly code?: number; readonly result?: Schema.Json };
 
 /** A Cloudflare that answers from `answers`, keyed `METHOD path`, and records every call. */
 function cloudflare(answers: Record<string, Answer>) {
@@ -66,7 +66,7 @@ function cloudflare(answers: Record<string, Answer>) {
     seen.push({ method, path, body, authorization: new Headers(init?.headers).get("authorization") });
     const answer = answers[`${method} ${path}`] ?? { status: 404 };
     const ok = answer.status < 300;
-    return Promise.resolve(new Response(JSON.stringify({ success: ok, errors: ok ? [] : [{ code: 1, message: "no" }], result: answer.result }), { status: answer.status }));
+    return Promise.resolve(new Response(JSON.stringify({ success: ok, errors: ok ? [] : [{ code: answer.code ?? 1, message: "no" }], result: answer.result }), { status: answer.status }));
   };
   return { http: new CloudflareHttp({ fetch }), seen };
 }
@@ -97,8 +97,14 @@ describe("the Cloudflare API calls", () => {
   it("says a rejected token needs copying again, without echoing it", async () => {
     const { http } = cloudflare({ "GET /zones?per_page=50&status=active": { status: 401 } });
     const failure = await Effect.runPromise(listZones(http, token).pipe(Effect.flip));
-    expect(refusalWords(failure)).toBe("Cloudflare didn't accept that token. Copy it again from your Cloudflare profile.");
+    expect(refusalWords(failure)).toBe("That token didn't work. Check it in Cloudflare → My Profile → API Tokens.");
     expect(JSON.stringify(failure)).not.toContain("secret-api-token");
+  });
+
+  it("reads Cloudflare's 403 for an invalid token as a rejected token, not a missing permission", async () => {
+    const { http } = cloudflare({ "GET /zones?per_page=50&status=active": { status: 403, code: 9109 } });
+    const failure = await Effect.runPromise(listZones(http, token).pipe(Effect.flip));
+    expect(failure.kind).toBe("token_rejected");
   });
 
   it("hands back the tunnel without a token when Cloudflare sends none, and reads it on request", async () => {

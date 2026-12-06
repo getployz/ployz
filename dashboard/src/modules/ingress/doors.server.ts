@@ -8,6 +8,8 @@ import type { OperationAsked } from "#/modules/operations/asked";
 import { loadClusterDomain } from "#/modules/cluster-domain/cluster-domain.server";
 import { doorsOpenOn, publicSpecifiedAnywhere } from "#/modules/ingress/door-frames";
 import { loadCloudflareSetup } from "#/modules/ingress/cloudflare.source.server";
+import { planSwitch } from "#/modules/ingress/addresses";
+import { listPublicAddresses } from "#/modules/ingress/addresses.server";
 import { machineEnrollmentToken } from "#/modules/machines/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
@@ -79,7 +81,7 @@ export function latestChangeOf(row: AttemptRow): Effect.Effect<LatestDoorsChange
     case "failed":
       return row.endedAt === null || row.failure === null
         ? missing("failure")
-        : Effect.succeed({ attemptId, want, state: "failed", endedAt: row.endedAt.toISOString(), failure: row.failure });
+        : Effect.succeed({ attemptId, want, state: "failed", endedAt: row.endedAt.toISOString(), failure: row.failure, stage: row.stage });
   }
 }
 
@@ -249,6 +251,19 @@ export const reviewSwitch = Effect.fn("IngressDoors.review")(function* (organiza
   const looked = yield* switchSeen(organizationId, to);
   const { setup, hosted, moving, kept } = looked;
   return { moves: moving.map(({ from, to: next }) => ({ from, to: next })), kept, zone: setup?.zone ?? null, hostedName: hosted, gap: switchGap(looked) };
+});
+
+/**
+ * The full review page's plan: every address the Store holds, deployed or not, with its new name or DNS record, the
+ * servers whose ports change, and what redeploys. The gap is the one the switch itself stops on.
+ */
+export const planDoorsSwitch = Effect.fn("IngressDoors.plan")(function* (organizationId: string, to: DoorsWant) {
+  const looked = yield* switchSeen(organizationId, to);
+  const addresses = yield* listPublicAddresses(organizationId);
+  return planSwitch({
+    to, setup: looked.setup, hosted: looked.hosted, addresses,
+    servers: looked.seen?.servers.map(({ name }) => name) ?? [], gap: switchGap(looked),
+  });
 });
 
 const enqueueSwitch = (row: AttemptRow, delivery: "await" | "detach") =>

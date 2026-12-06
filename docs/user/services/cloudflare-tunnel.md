@@ -18,48 +18,63 @@ card that gives the install line; see
 
 ## Switch from the dashboard
 
-Open **Organization → Network**. **Web traffic** lists the two ways your servers answer. **Public
-ports** is in use until you switch.
+Open **Servers → Public networking**. **Traffic** shows how visitors reach your servers, and
+**Addresses** lists every public address your apps have, in every project and environment.
+**Public ports** is in use until you switch.
+
+Next to **Cloudflare Tunnel**, click **Switch**. The switch is one page with four steps:
+**Choose**, **Connect Cloudflare**, **Review** and **Switch**.
 
 1. Create an API token in your Cloudflare profile with **Zone Read**, **DNS Edit** and
    **Cloudflare Tunnel Edit**. Cloudflare lists them as Zone → Zone → Read, Zone → DNS → Edit and
-   Account → Cloudflare Tunnel → Edit.
-2. Next to **Cloudflare Tunnel**, click **Set up**, paste the token and click **Find zones**.
-3. Pick the zone and click **Set up**. Use the zone itself, like `example.com`, not a
+   Account → Cloudflare Tunnel → Edit. **Create a token in Cloudflare** opens the page with them ticked.
+2. On **Connect Cloudflare**, paste the token and click **Find zones**.
+3. Pick the zone and click **Connect**. Use the zone itself, like `example.com`, not a
    subdomain of it. Your apps get addresses like `web-prod.example.com`, which Cloudflare's free
    certificate covers.
 
 Ployz uses the token for this one step and doesn't keep it. A token missing a permission names
-it, and nothing changes. Setup is refused while a switch runs or while someone else sets
-Cloudflare up, and a switch is refused while setup runs. Wait for the one under way to finish.
-A setup that stops partway puts your servers back on public ports and removes what it created;
+it, and nothing changes. Connecting is refused while a switch runs or while someone else connects
+Cloudflare, and a switch is refused while that runs. Wait for the one under way to finish.
+A connect that stops partway puts your servers back on public ports and removes what it created;
 when something is left, the message names it.
 
-Setup adds a tunnel named `ployz-<your organization>` and one proxied `*.example.com` record to
-your zone. It never touches `example.com` itself or a record you already have. Your addresses
-stay where they are until you switch. A Cluster whose servers still have ports closed
-switches by itself as setup ends, since nothing else would serve its apps.
+Connecting adds a tunnel named `ployz-<your organization>` and one proxied `*.example.com` record to
+your zone, and starts the tunnel on your servers beside the open ports. It never touches
+`example.com` itself or a record you already have. Nothing moves yet: if you leave here, **Public
+networking** shows the tunnel as **Ready**, not carrying traffic, and **Switch** picks up at
+**Review**. A Cluster whose servers still have ports closed switches by itself once connected,
+since nothing else would serve its apps.
 
-Click **Review and switch**. The review lists every address that moves, like
-`web-prod.acme.ployz.app → web-prod.example.com`. The old ones stop working. Click **Switch**
-and follow **Step 1 of 3** to **Step 3 of 3**. Expect a short interruption. The switch redeploys
-only the services on that list, as they run now, and closes the old way in only once your servers
-serve every new address. A service that isn't running stays stopped. Changes you haven't deployed
-stay staged, so `ployz diff` still shows them. Services you deployed separately may redeploy one at
-a time. The switch stops if one of those environments is still deploying. Wait for that deployment
-to finish, then switch again. It also stops at a service that needs your passkey to deploy. Deploy
-that service from the dashboard, then switch again.
+**Review** lists everything the switch changes before anything happens:
 
-While a switch runs, each row shows what your servers use right now. A second switch the
+- every generated address and its new name, like `web-prod.acme.ployz.app → web-prod.example.com`,
+  including ones not deployed yet, which take the new name at their next deploy. The old ones stop
+  working.
+- each custom domain and the exact DNS record to set after the switch, or that the `*.example.com`
+  record already covers it.
+- the ports that close, who serves certificates, and which services redeploy.
+
+The button says what happens, like **Switch 4 addresses and close ports**. Click it to start. The
+steps then show live: **Connect servers to Cloudflare**, **Move addresses** and **Close ports 80
+and 443**, with how many servers or addresses are done. You can leave the page. **Public
+networking** shows the switch under way, with **View progress**. Expect a short interruption. The
+switch redeploys only the services that publish an address that moves, as they run now, and closes
+the old way in only once your servers serve every new address. A service that isn't running stays
+stopped. Changes you haven't deployed stay staged, so `ployz diff` still shows them. Services you
+deployed separately may redeploy one at a time. The switch stops if one of those environments is
+still deploying. Wait for that deployment to finish, then switch again. It also stops at a service
+that needs your passkey to deploy. Deploy that service from the dashboard, then switch again.
+
+While a switch runs, **Traffic** shows what your servers use right now. A second switch the
 same way joins the running one. One the other way is refused until it finishes.
 
-If a step fails, the ports and the tunnel both stay open on your servers and the section says
-what stopped it, such as an environment that didn't redeploy. Each row shows how many servers use
-it. Fix the cause, then click **Review and switch** again to finish.
+If a step fails, the ports and the tunnel both stay open on your servers, and **Public
+networking** says what stopped it, such as an environment that didn't redeploy. Fix the cause,
+then click **Retry** to finish, or **Switch back**.
 
 The switch needs every server to answer. When a server is down, the switch stops with both
-open and says so, since Ployz can't see which addresses that server moves. The review and each
-row say when some servers didn't answer. Bring the server back, or remove it, then switch
+open and says so, since Ployz can't see which addresses that server moves. The review says when some servers didn't answer. Bring the server back, or remove it, then switch
 again. The same goes for an address under the domain the switch leaves that no deployment
 put there, since Ployz can't tell whether it moves. The review names it. Deploy that
 environment again, or remove the address, then switch again.
@@ -74,10 +89,10 @@ below show.
 
 ### Switch back
 
-Click **Switch back** next to **Public ports** and review the same way. Your servers publish
-ports 80 and 443 again and your addresses return to your organization's domain. The tunnel and
-the `*.example.com` record stay in your Cloudflare account. Delete them there when you're done
-with them.
+Click **Switch back** next to **Public ports**. It skips to **Review**, which lists the same
+things the other way, plus what stays in Cloudflare. Your servers publish ports 80 and 443 again
+and your addresses return to your cluster's domain. The tunnel and the `*.example.com` record stay
+in your Cloudflare account. Delete them there when you're done with them.
 
 A switch moves only generated addresses. Your custom domains stay, and the review lists them.
 Their DNS still points at the old way in, so update their records once the switch is done; each
