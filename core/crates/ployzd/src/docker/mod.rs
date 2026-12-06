@@ -1,3 +1,4 @@
+mod baton_gate;
 mod checks;
 mod create;
 mod doors;
@@ -477,7 +478,7 @@ impl ContainerRuntime {
             sealing: settings.sealing.clone(),
         };
         let images = Images::new(docker.clone());
-        let volumes = Volumes::new(docker.clone());
+        let volumes = Volumes::new(docker.clone(), specs.clone());
         let doors = Doors::new(docker.clone(), observation.clone());
         let lifecycle = Lifecycle {
             docker: docker.clone(),

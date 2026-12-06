@@ -21,6 +21,8 @@ use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::{Mutex, OwnedMutexGuard, watch};
 
+mod batons;
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS containers (
     id           TEXT NOT NULL PRIMARY KEY,
@@ -69,6 +71,14 @@ CREATE TABLE IF NOT EXISTS refused_runs (
     run     TEXT NOT NULL CHECK (json_valid(run)),
     service TEXT NOT NULL CHECK (json_valid(service)),
     PRIMARY KEY (run, service)
+);
+CREATE TABLE IF NOT EXISTS batons (
+    birth  TEXT NOT NULL PRIMARY KEY CHECK (json_valid(birth)),
+    record TEXT NOT NULL CHECK (json_valid(record))
+);
+CREATE TABLE IF NOT EXISTS births (
+    origin TEXT NOT NULL PRIMARY KEY,
+    entry  TEXT NOT NULL CHECK (json_valid(entry))
 );
 CREATE TABLE IF NOT EXISTS kept_volumes (
     name      TEXT NOT NULL PRIMARY KEY,
