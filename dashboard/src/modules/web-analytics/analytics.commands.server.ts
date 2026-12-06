@@ -54,6 +54,7 @@ const Shown = Schema.Struct({
   environment: Schema.String,
   from: Schema.NullOr(Schema.String),
   to: Schema.NullOr(Schema.String),
+  note: Schema.optionalKey(Schema.String),
   visitors: Schema.optionalKey(Schema.Number),
   pageviews: Schema.optionalKey(Schema.Number),
   views_per_visit: Schema.optionalKey(Schema.Number),
@@ -146,7 +147,7 @@ const goals = (rows: ReadonlyArray<GoalCount>, visitors: number) =>
 const STARTS_AT_OLDEST = "Starts at the oldest day kept.";
 const NO_VISITS_YET = "No visits yet. Analytics is on. Numbers appear after the first visits to this Environment's domains.";
 
-const answered = (output: Shown, clamped: boolean) => ({ ok: true, output, ...(clamped && { message: STARTS_AT_OLDEST }) }) as const;
+const answered = (output: Shown, clamped: boolean) => ({ ok: true, output: { ...output, ...(clamped && { note: STARTS_AT_OLDEST }) } }) as const;
 
 type ShowInput = EnvironmentScope & { readonly view?: Shown["view"]; readonly range?: string; readonly window?: string; readonly service?: string };
 
@@ -163,9 +164,9 @@ const readWeb = Effect.fn("AnalyticsCommands.web")(function* (caller: Caller, pl
   const where = { view, project: place.project, environment: place.environment };
   if (read.empty) {
     const output: Shown = view === "goals"
-      ? { ...where, from: null, to: null, visitors: 0, goals: goals(read.goals, 0) }
-      : { ...where, from: null, to: null, visitors: 0, pageviews: 0, views_per_visit: 0, bounce_rate: 0, visit_seconds: 0, pages: [], referrers: [] };
-    return { ok: true, output, message: NO_VISITS_YET } as const;
+      ? { ...where, from: null, to: null, note: NO_VISITS_YET, visitors: 0, goals: goals(read.goals, 0) }
+      : { ...where, from: null, to: null, note: NO_VISITS_YET, visitors: 0, pageviews: 0, views_per_visit: 0, bounce_rate: 0, visit_seconds: 0, pages: [], referrers: [] };
+    return { ok: true, output } as const;
   }
   const { overview } = read;
   if (view === "goals") return answered({ ...where, ...span(read.range), visitors: overview.visitors, goals: goals(read.goals, overview.visitors) }, read.clamped);
@@ -287,7 +288,8 @@ export const analyticsGoalAdd = defineCommand({
   openWorld: false,
   positional: ["name", "path"],
   input: Schema.Struct({
-    name: Name("What the goal is called, e.g. Signed up").check(Schema.isMaxLength(80)),
+    name: Name("What the goal is called, e.g. Signed up")
+      .check(Schema.isMaxLength(80), Schema.makeFilter((name: string) => name.trim() !== "", { message: "Name the goal" })),
     path: Schema.String.annotate({ description: "The path it counts, e.g. /signup/done or /docs/*" })
       .check(Schema.makeFilter(isPathPattern, { message: "A goal's path starts with / and has no spaces." })),
     ...EnvironmentScope,
