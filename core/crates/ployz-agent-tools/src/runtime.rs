@@ -176,7 +176,10 @@ impl Tool for ServiceShow {
         let seen = match (cx.cloud::<ContainersAnswer>(answers.next()), saved) {
             (Ok(seen), saved) => (seen, saved),
             (Err(Stop::Refuse(refusal)), Some(Value::Object(mut saved)))
-                if refusal.code == RpcErrorCode::Conflict =>
+                if matches!(
+                    refusal.code,
+                    RpcErrorCode::Conflict | RpcErrorCode::Unavailable
+                ) =>
             {
                 saved.insert("note".into(), json!(refusal.message));
                 return Ok(Value::Object(saved));
