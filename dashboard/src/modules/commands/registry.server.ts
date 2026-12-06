@@ -22,6 +22,7 @@ import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
+import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
 export const COMMANDS = [
@@ -45,6 +46,10 @@ export const COMMANDS = [
   accountAgentLs,
   accountAgentRm,
   uptimeCommand,
+  analyticsShow,
+  analyticsOn,
+  analyticsGoalAdd,
+  analyticsGoalRm,
 ] as const;
 
 /** What Cloud runs: every published command, plus `org_leave`, which `ployz` compiles in because leaving switches the device. */
