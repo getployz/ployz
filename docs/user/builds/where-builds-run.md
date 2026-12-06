@@ -57,6 +57,13 @@ A repository that shows **Uses an older workflow** has a different file, such as
 yours with it. The new file runs the builder at a fixed commit, so a change to the builder can't
 reach your builds until Ployz offers a new file.
 
+From the CLI, `ployz github ls` shows each repository's workflow as `ready`, `missing`,
+`outdated` or `no access`. `ployz github workflow` prints the file a repository needs:
+
+```bash
+ployz github workflow acme/web > .github/workflows/ployz-build.yml
+```
+
 <details>
 <summary>The workflow file</summary>
 

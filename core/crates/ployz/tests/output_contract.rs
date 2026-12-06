@@ -83,6 +83,7 @@ const CALLS: &[Call] = &[
     call("github ls", &["github", "ls"]),
     call("github rule end", &["github", "rule", "end"]),
     call("github tree", &["github", "tree", "acme/web"]),
+    call("github workflow", &["github", "workflow", "acme/web"]),
     call("history", &["history"]),
     call("history restore", &["history", "restore", "1", "--preview"]),
     call("history undo", &["history", "undo", "1", "--preview"]),

@@ -561,6 +561,13 @@ pub(crate) const GITHUB_LS: Verb = Verb::cloud(
     Run::Result(github::list),
 )
 .docs("deploy/github.md");
+pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
+    "github workflow",
+    Never,
+    github::workflow_command,
+    Run::Result(github::workflow),
+)
+.docs("deploy/github.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,
@@ -1202,6 +1209,7 @@ pub(crate) const VERBS: &[Verb] = &[
     GITHUB_RULE_APPROVE,
     GITHUB_RULE_END,
     GITHUB_TREE,
+    GITHUB_WORKFLOW,
     HISTORY,
     HISTORY_RESTORE,
     INGRESS,
