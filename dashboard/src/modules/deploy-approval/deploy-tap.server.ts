@@ -14,7 +14,7 @@ import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
-import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
+import { clusterRead, firstRuntimeRows, OrganizationRuntime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests, type PloyzProviderError } from "#/modules/runtime/ployz.server";
 import { type PlannedPick, picksToSign, underRule } from "#/modules/deploy-approval/deploy-tap";
 import type { SourceOn } from "#/modules/deploy-approval/source-step";
@@ -51,6 +51,9 @@ function lacksKey(servers: readonly { readonly name: string; readonly runtime: {
   return { kind: "refused", message: "Couldn't read the cluster's key from your servers. Try again." };
 }
 
+/** How long a gate's reads of the Servers may take together, so a Server that's down never holds up the answer. */
+const GATE_CLUSTER_MS = 25_000;
+
 /**
  * What a person's Deploy needs before it asks for their passkey: nothing when no Server is paired yet or the person
  * only asks for it, else the Cluster's key, the person's passkeys every Server trusts, the digest each
@@ -68,6 +71,8 @@ export type DeployTap =
     readonly against: Against;
     /** Every Server of the Cluster, by ID, which a rule names. */
     readonly members: readonly string[];
+    /** The Servers that didn't answer, by name: each checks the passkey itself once it's back. */
+    readonly away: readonly string[];
   };
 
 export type DeploySource =
@@ -274,7 +279,8 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   const paired = yield* listOrganizationServers(organizationId);
   if (paired.length === 0) return { kind: "off" } satisfies DeployTap;
   const pinned = userId === null ? null : yield* Effect.forkScoped(pins);
-  const reads = yield* Effect.forkScoped(Effect.all([trustedPasskeys(organizationId), listContainers(organizationId, asked.namespace)], { concurrency: 2 }));
+  const reads = yield* Effect.forkScoped(Effect.all([trustedPasskeys(organizationId), listContainers(organizationId, asked.namespace)], { concurrency: 2 })
+    .pipe(withClusterBudget(GATE_CLUSTER_MS)));
   const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed(() => null));
   // A Server the frame couldn't read is unknown: its key and passkeys are unread.
   if (frame === null || incompleteKeys(frame, "machine").length > 0) return refused(UNREACHED);
@@ -285,22 +291,29 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   const servers = frame.machines.map(({ machine }) => machine);
   const older = outdated(servers, asked.needs);
   if (older !== null) return refused(`Upgrade ${older} first. Its ployz can't check your passkey.`);
-  const keyed = servers.flatMap(({ id, runtime }) => runtime.sealing?.kind === "held" ? [{ id, cluster: runtime.sealing.public_key }] : [])[0];
-  if (keyed === undefined) return lacksKey(servers);
-  const { cluster } = keyed;
   const [found, listed] = yield* Fiber.join(reads);
   const answers = found ?? [];
-  if (answers.length === 0) return refused(UNREACHED);
-  const lists: (typeof answers)[number]["passkeys"][] = [];
+  // Each Server checks the signature against its own keys, so one that's down only can't be asked early.
+  const lists: NonNullable<(typeof answers)[number]["passkeys"]>[] = [];
+  const away: string[] = [];
+  const answering = new Set<string>();
   for (const server of servers) {
     const held = answers.find(({ id }) => id === server.id)?.passkeys;
-    if (held === null || held === undefined) return refused(`Couldn't reach ${server.name}. Try again.`);
+    if (held === null || held === undefined) {
+      away.push(server.name);
+      continue;
+    }
+    answering.add(server.id);
     lists.push(held);
   }
+  if (lists.length === 0) return refused(UNREACHED);
+  const keyed = servers.flatMap(({ id, runtime }) => answering.has(id) && runtime.sealing?.kind === "held" ? [{ id, cluster: runtime.sealing.public_key }] : [])[0];
+  if (keyed === undefined) return lacksKey(servers.filter(({ id }) => answering.has(id)));
+  const { cluster } = keyed;
   const own = userId === null ? null : yield* ownPasskeys(userId);
   const trusted = answers.find(({ id }) => id === keyed.id)?.keys;
   if (trusted === null || trusted === undefined) return refused(UNREACHED);
-  const passkeys = (own ?? []).filter((row) => lists.every((held) => held?.some(({ trusted }) => passkeyCode(trusted.passkey.public_key) === row.code)));
+  const passkeys = (own ?? []).filter((row) => lists.every((held) => held.some(({ trusted }) => passkeyCode(trusted.passkey.public_key) === row.code)));
   if (own !== null && passkeys.length === 0) {
     return { kind: "refused", message: "Your servers don't trust your passkey yet.", passkey: "untrusted" } satisfies DeployTap;
   }
@@ -319,9 +332,9 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   };
   const members = frame.machines.filter(({ machine }) => machine.runtime.sealing?.kind === "held" && machine.runtime.sealing.public_key === cluster)
     .map(({ machine }) => machine.id).sort();
-  if (pinned === null) return { kind: "ready", cluster, passkeys, pins: {}, against, members } satisfies DeployTap;
+  if (pinned === null) return { kind: "ready", cluster, passkeys, pins: {}, against, members, away } satisfies DeployTap;
   return yield* Fiber.join(pinned).pipe(
-    Effect.map((images): DeployTap => ({ kind: "ready", cluster, passkeys, pins: Object.fromEntries(images.map(({ tag, image }) => [tag, image])), against, members })),
+    Effect.map((images): DeployTap => ({ kind: "ready", cluster, passkeys, pins: Object.fromEntries(images.map(({ tag, image }) => [tag, image])), against, members, away })),
     Effect.catch((error) => Effect.succeed(refused(error.cause instanceof Error ? error.cause.message : "Couldn't look up an image's digest. Try again."))),
   );
 }, Effect.scoped);
@@ -329,5 +342,5 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
 /** The Containers of `namespace` that each Server lists itself, or null when Cloud reached none of them. */
 const listContainers = (organizationId: string, namespace: string) => Effect.gen(function* () {
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
-  return session.status === "connected" ? yield* session.connected.observeNamespace(namespace) : null;
+  return session.status === "connected" ? yield* clusterRead(session.connected.observeNamespace(namespace)) : null;
 }).pipe(Effect.scoped, Effect.orElseSucceed(() => null));
