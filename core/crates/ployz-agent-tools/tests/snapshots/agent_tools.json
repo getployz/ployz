@@ -1592,7 +1592,7 @@
       "title": "Remove a Config or one file"
     },
     {
-      "description": "Show what the next deploy would apply: each staged change as a line, what it destroys, broken references and the latest Saved revision. Also gives the decision (allow, ask or deny), whether it turns on automatic deploys, and the version to pin a deploy to.",
+      "description": "Show what the next deploy would apply: each staged change as a line, what it destroys, broken references and the latest Saved revision. Also gives the decision (allow, ask or deny), whether it turns on automatic deploys, the automatic deploy rules and whether each is on, and the version to pin a deploy to.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

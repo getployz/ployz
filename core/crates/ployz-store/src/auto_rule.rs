@@ -106,6 +106,37 @@ pub struct RuleView {
     pub version: Option<String>,
 }
 
+/// One automatic deploy rule as `ployz github rule ls` and an agent's review list it.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct RuleLine {
+    /// `pushes to acme/web:main` or `images from ghcr.io/acme/web`.
+    pub from: String,
+    pub services: Vec<ServiceName>,
+    pub state: RuleState,
+    pub issued_at: Timestamp,
+}
+
+/// Whether a rule deploys: on, held while a Service it covers changed since it was
+/// signed, or revoked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleState {
+    On,
+    OnHold,
+    Revoked,
+}
+
+impl RuleState {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::On => "on",
+            Self::OnHold => "on hold",
+            Self::Revoked => "revoked",
+        }
+    }
+}
+
 impl RuleView {
     /// What a rule is drafted from.
     #[must_use]
@@ -119,6 +150,41 @@ impl RuleView {
             volumes: self.volumes.clone(),
             minted: Births::new(),
         }
+    }
+
+    /// Each automatic deploy rule this Environment keeps, previews left out, as a person
+    /// reads it.
+    #[must_use]
+    pub fn listed(&self) -> Vec<RuleLine> {
+        (self.basis().kept().into_iter())
+            .filter(|kept| kept.preview.is_none() && kept.namespace == self.namespace)
+            .map(|kept| RuleLine {
+                from: match &kept.source {
+                    RuleSource::Github(github) => {
+                        format!("pushes to {}:{}", github.repository, github.branch)
+                    }
+                    RuleSource::Registry(registry) => format!("images from {}", registry.name()),
+                },
+                state: match kept.ended {
+                    true => RuleState::Revoked,
+                    false
+                        if kept
+                            .services
+                            .iter()
+                            .any(|service| self.changed.contains(&service.name)) =>
+                    {
+                        RuleState::OnHold
+                    }
+                    false => RuleState::On,
+                },
+                services: kept
+                    .services
+                    .into_iter()
+                    .map(|service| service.name)
+                    .collect(),
+                issued_at: kept.issued_at,
+            })
+            .collect()
     }
 
     /// What a Deploy of this read does to automatic deploys when it signs the rule

@@ -180,6 +180,7 @@ the tap, the deploy is refused:
 `Automatic deploys changed since you looked. Check them, then try again.`
 
 The environment's **Settings → Automatic deploys** lists each rule, such as **Pushes to main**.
+`ployz github rule ls` lists them too, each **on**, **on hold** or **revoked**.
 **Approve again** signs its next generation in one prompt, for the services, settings and servers as
 they are now. Use it when pushes to the branch are on hold, after you add a server, or when a push
 is refused. Save or discard any staged changes first. Approving again pins Ployz's own builder.
@@ -297,8 +298,8 @@ deploy of another environment from it builds on your servers.
   under **Automatic deploys**, or deploy: either signs the rule again for every server. A service that keeps nothing on its server runs on any server.
 - **Pause pushes** for one service by turning off its **Auto-deploy**. The rule stands, so
   **Deploy** still builds the branch's newest commit with no prompt.
-- **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When pushes to more
-  than one branch deploy, name one with `--branch`. Pushes to that branch no longer deploy on
+- **Revoke it** under **Automatic deploys**, or with `ployz github rule end`. When more than one
+  rule deploys, name one with `--branch`, or `--image` for an image repository's rule. Pushes to that branch no longer deploy on
   those servers, until a deploy approves the rule again. A push opens no deployment, its GitHub run
   says the rule was revoked, and a deploy that was waiting for CI is cancelled with
   `Automatic deploys from main were revoked on 5 Dec 18:02 UTC. Your next deploy signs a new rule.`

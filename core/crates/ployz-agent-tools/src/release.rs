@@ -30,7 +30,7 @@ tool_input! {
 impl Tool for Review {
     const NAME: &'static str = "review";
     const TITLE: &'static str = "Review staged changes";
-    const DESCRIPTION: &'static str = "Show what the next deploy would apply: each staged change as a line, what it destroys, broken references and the latest Saved revision. Also gives the decision (allow, ask or deny), whether it turns on automatic deploys, and the version to pin a deploy to.";
+    const DESCRIPTION: &'static str = "Show what the next deploy would apply: each staged change as a line, what it destroys, broken references and the latest Saved revision. Also gives the decision (allow, ask or deny), whether it turns on automatic deploys, the automatic deploy rules and whether each is on, and the version to pin a deploy to.";
     const EFFECT: Effect = Effect::Read;
 
     fn example() -> Value {
@@ -101,6 +101,7 @@ impl Tool for Review {
             "reason": decision.reason,
             "rule": decision.rule,
             "automatic_deploys": automatic_deploys,
+            "rules": rule.as_ref().map(ployz_store::RuleView::listed).unwrap_or_default(),
             "destroys": destroys,
             "broken": diff.broken.iter().map(ToString::to_string).collect::<Vec<_>>(),
         }))
