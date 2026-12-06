@@ -399,8 +399,8 @@ it.live("two steps staged in one turn are both refused, so each lands at its own
     const writes = watchWrites();
     const model = scriptedAgent();
     model.setResponses([{ toolCalls: [
-      { name: "service_stop", input: { service: "web", proposal: "00000000-0000-4000-8000-0000000a6201" } },
-      { name: "service_start", input: { service: "web", proposal: "00000000-0000-4000-8000-0000000a6201" } },
+      { name: "service_action", input: { service: "web", action: "stop", proposal: "00000000-0000-4000-8000-0000000a6201" } },
+      { name: "service_action", input: { service: "web", action: "start", proposal: "00000000-0000-4000-8000-0000000a6201" } },
     ] }, { text: "One at a time, then." }]);
     const answered = yield* say("stop and start web in one plan", { page: architecture }, model);
     expect(answered.interrupts).toEqual([]);
@@ -415,10 +415,10 @@ it.live("a Service restart from the sidebar runs at once, with no card or link",
   Effect.gen(function* () {
     const { provided, say } = yield* sidebar({ removeWeb: false });
     const model = scriptedAgent();
-    model.setResponses([{ toolCalls: [{ name: "service_restart", input: { service: "web", wait_seconds: 0 } }] }, { text: "Restarting." }]);
+    model.setResponses([{ toolCalls: [{ name: "service_action", input: { service: "web", action: "restart", wait_seconds: 0 } }] }, { text: "Restarting." }]);
     const asked = yield* say("restart web", { page: architecture }, model);
     expect(asked.interrupts).toEqual([]);
-    expect(asked.results).toMatchObject([{ ok: true, value: { next: { tool: "service_status", input: { service: "web" } } } }]);
+    expect(asked.results).toMatchObject([{ ok: true, value: { next: { tool: "service_show", input: { service: "web" } } } }]);
     expect(yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select().from(serviceAct)))).toHaveLength(1);
   }));
 
@@ -471,16 +471,16 @@ it.live("a Save that destroys nothing runs without an interrupt", () =>
   }));
 
 const githubDeploy = [
-  { name: "github_ls", input: {} },
-  { name: "github_ls", input: { repository: "acme/api" } },
-  { name: "github_ls", input: { repository: "acme/api", match: "**/Dockerfile" } },
-  { name: "github_ls", input: { repository: "acme/api", path: "Dockerfile" } },
-  { name: "github_ls", input: { repository: "acme/api", path: "package.json" } },
-  { name: "github_ls", input: { repository: "acme/api", path: "compose.yaml" } },
+  { name: "github", input: {} },
+  { name: "github", input: { repository: "acme/api" } },
+  { name: "github", input: { repository: "acme/api", match: "**/Dockerfile" } },
+  { name: "github", input: { repository: "acme/api", path: "Dockerfile" } },
+  { name: "github", input: { repository: "acme/api", path: "package.json" } },
+  { name: "github", input: { repository: "acme/api", path: "compose.yaml" } },
   { name: "environment_show", input: {} },
   { name: "service_add", input: { name: "api", repository: "acme/api" } },
   { name: "config_write", input: { config: "env", files: { ".env": "PORT=3000\n" }, service: "api", path: "/app" } },
-  { name: "domain_add", input: { service: "api", hostname: "api.acme.dev" } },
+  { name: "domain_set", input: { service: "api", hostname: "api.acme.dev" } },
   { name: "review", input: {} },
   { name: "deploy", input: {} },
   { name: "deployment_show", input: {} },

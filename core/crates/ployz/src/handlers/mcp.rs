@@ -1123,7 +1123,7 @@ fn overdue(tool: &str, deadline: Duration) -> String {
         || match tool.split('_').next() {
             Some("server") => "server_show",
             Some("volume") => "volume_show",
-            Some("service") => "service_status",
+            Some("service") => "service_show",
             _ => "deployment_show",
         },
         |facts| facts.status.name(),

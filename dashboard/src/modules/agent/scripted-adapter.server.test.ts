@@ -91,12 +91,12 @@ describe("the scripted model proposing", () => {
     expect(asking(said, [])).toEqual({ calls: [{ tool: "proposal_create", input: {} }] });
     const opened = exchange("proposal_create", {}, { ok: true, value: { proposal_id: id } });
     const history = [{ role: "user" as const, content: said }, ...opened];
-    expect(stubScript(history)).toEqual({ calls: [{ tool: "service_stop", input: { service: "web", proposal: id } }] });
-    const one = [...history, ...exchange("service_stop", { service: "web", proposal: id }, { ok: true, value: { step: 1 } })];
-    expect(stubScript(one)).toEqual({ calls: [{ tool: "service_restart", input: { service: "api", proposal: id } }] });
-    const two = [...one, ...exchange("service_restart", { service: "api", proposal: id }, { ok: true, value: { step: 2 } })];
-    expect(stubScript(two)).toEqual({ calls: [{ tool: "service_start", input: { service: "web", proposal: id } }] });
-    const three = [...two, ...exchange("service_start", { service: "web", proposal: id }, { ok: true, value: { step: 3 } })];
+    expect(stubScript(history)).toEqual({ calls: [{ tool: "service_action", input: { service: "web", action: "stop", proposal: id } }] });
+    const one = [...history, ...exchange("service_action", { service: "web", action: "stop", proposal: id }, { ok: true, value: { step: 1 } })];
+    expect(stubScript(one)).toEqual({ calls: [{ tool: "service_action", input: { service: "api", action: "restart", proposal: id } }] });
+    const two = [...one, ...exchange("service_action", { service: "api", action: "restart", proposal: id }, { ok: true, value: { step: 2 } })];
+    expect(stubScript(two)).toEqual({ calls: [{ tool: "service_action", input: { service: "web", action: "start", proposal: id } }] });
+    const three = [...two, ...exchange("service_action", { service: "web", action: "start", proposal: id }, { ok: true, value: { step: 3 } })];
     expect(stubScript(three)).toEqual({ calls: [{ tool: "proposal_present", input: { proposal: id } }] });
     const presented = [...three, ...exchange("proposal_present", { proposal: id }, { ok: true, value: { steps: 3 } })];
     expect(stubScript(presented)).toEqual({ text: `Presented proposal ${id}. Say "follow ${id}" to see how far it got.` });
@@ -104,7 +104,7 @@ describe("the scripted model proposing", () => {
 
   it("quotes a refusal and stages nothing more", () => {
     const opened = exchange("proposal_create", {}, { ok: true, value: { proposal_id: id } });
-    const refused = exchange("service_stop", { service: "web", proposal: id }, { ok: false, refusal: { code: "not_found", message: "No service is named web in shop/production." } });
+    const refused = exchange("service_action", { service: "web", action: "stop", proposal: id }, { ok: false, refusal: { code: "not_found", message: "No service is named web in shop/production." } });
     expect(stubScript([{ role: "user", content: said }, ...opened, ...refused])).toEqual({ text: "The proposal stopped: No service is named web in shop/production." });
   });
 

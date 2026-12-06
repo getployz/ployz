@@ -182,6 +182,10 @@ tool_input! {
         /// Set true to recopy the whole Volume to a Mirror that diverged, as a run, instead of sending what changed.
         #[serde(default)]
         full: bool,
+        /// Set true to delete every read-only copy instead: the Mirror and any old copy a move left, on every Server that holds one, right away. This cannot be undone, and if no Server has a writable copy the Volume's data goes with them. Leave out server and full with it.
+        #[serde(default)]
+        remove: bool,
+        @loss,
         @wait,
         @key,
         @approve,
@@ -192,10 +196,9 @@ tool_input! {
 impl Tool for VolumeMirror {
     const NAME: &'static str = "volume_mirror";
     const STATUS: ToolId = ToolId::VolumeShow;
-    const TITLE: &'static str = "Mirror or sync a Volume";
-    const DESCRIPTION: &'static str = "Give a Volume its one Mirror on another Server, or bring that Mirror up to date. A new Mirror is copied as a run. An existing one is sent what changed since its last sync, and the call returns before the download ends. Check the run with `volume_show`.";
+    const TITLE: &'static str = "Mirror, sync or unmirror a Volume";
+    const DESCRIPTION: &'static str = "Give a Volume its one Mirror on another Server, bring that Mirror up to date, or with remove delete its read-only copies. A new Mirror is copied as a run. An existing one is sent what changed since its last sync, and the call returns before the download ends. Check the run with `volume_show`.";
     const GATE: Gate = Gate::Cloud;
-    // Every call sends the Mirror a fresh sync, or starts a new run.
     const EFFECT: Effect = Effect::Remove { idempotent: false };
     const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::EnvironmentShow),
@@ -207,6 +210,31 @@ impl Tool for VolumeMirror {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        if self.remove {
+            if self.server.is_some() || self.full {
+                return Err(Refusal::invalid(
+                    "remove deletes every read-only copy; leave out server and full",
+                    "remove",
+                )
+                .into());
+            }
+            let loss = AcceptedLoss::from_input(self.accept_volume_loss, self.version)?;
+            let (view, _) = volume(cx, scope, self.volume, None)?;
+            return on_volume(
+                cx,
+                &view,
+                VolumeRun::RemoveMirror { loss },
+                (self.request_key, self.approve),
+                0,
+            );
+        }
+        if self.version.is_some() || !self.accept_volume_loss.is_empty() {
+            return Err(Refusal::invalid(
+                "Only remove can lose Volume data; leave out accept_volume_loss and version",
+                "accept_volume_loss",
+            )
+            .into());
+        }
         let mut asks = vec![
             store(&VolumeQuery {
                 environment: scope.clone(),
@@ -260,11 +288,12 @@ impl Tool for VolumeMirror {
                 // One mirror: another server's would replace it, deleting it.
                 let mut input = cx.place_args();
                 input.insert("volume".into(), self.volume.as_str().into());
+                input.insert("remove".into(), true.into());
                 return Err(Refusal::conflict(format!(
                     "It already has a mirror on {}; remove it first",
                     mirror.name.as_str()
                 ))
-                .with_next(Call::to(ToolId::VolumeMirrorRemove, Value::Object(input)))
+                .with_next(Call::to(ToolId::VolumeMirror, Value::Object(input)))
                 .into());
             }
             (Some(to), None) => VolumeRun::Mirror { to },
@@ -275,48 +304,6 @@ impl Tool for VolumeMirror {
             run,
             (self.request_key, self.approve),
             self.wait_seconds,
-        )
-    }
-}
-
-tool_input! {
-    pub(crate) struct VolumeMirrorRemove {
-        /// The Volume's name, e.g. `pgdata`.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        volume: VolumeName,
-        @loss,
-        @key,
-        @approve,
-        @place,
-    }
-}
-
-impl Tool for VolumeMirrorRemove {
-    const NAME: &'static str = "volume_mirror_remove";
-    const STATUS: ToolId = ToolId::VolumeShow;
-    const TITLE: &'static str = "Remove a Volume's read-only copies";
-    const DESCRIPTION: &'static str = "Delete every read-only copy of a Volume: its Mirror and any old copy a move left, on every Server that holds one, right away. This cannot be undone. If no Server has a writable copy, the Volume's data goes with them. Returns the run.";
-    const GATE: Gate = Gate::Cloud;
-    // Once removed, the Volume has no read-only copy and the same call is refused.
-    const EFFECT: Effect = Effect::Remove { idempotent: true };
-    const REACH: Reach = Reach::CloudOnly {
-        local_next: Some(ToolId::EnvironmentShow),
-    };
-
-    fn example() -> Value {
-        json!({ "volume": "pgdata" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let scope = cx.scope(&self);
-        let loss = AcceptedLoss::from_input(self.accept_volume_loss, self.version)?;
-        let (view, _) = volume(cx, scope, self.volume, None)?;
-        on_volume(
-            cx,
-            &view,
-            VolumeRun::RemoveMirror { loss },
-            (self.request_key, self.approve),
-            0,
         )
     }
 }
@@ -340,7 +327,7 @@ impl Tool for VolumeMove {
     const NAME: &'static str = "volume_move";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Move a Volume to another Server";
-    const DESCRIPTION: &'static str = "Move a Volume and the Service using it to another Server, right away. The Service is down only for the final copy. The old Server keeps a read-only old copy that never refreshes, which `volume_mirror_remove` deletes. Make the same call again to continue a move that stopped. Returns the run.";
+    const DESCRIPTION: &'static str = "Move a Volume and the Service using it to another Server, right away. The Service is down only for the final copy. The old Server keeps a read-only old copy that never refreshes, which `volume_mirror` with remove deletes. Make the same call again to continue a move that stopped. Returns the run.";
     const GATE: Gate = Gate::Cloud;
     // The same call continues a move that stopped, and is refused once the
     // writable copy is on that Server.

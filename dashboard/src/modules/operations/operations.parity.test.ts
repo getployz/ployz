@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { OPERATION_TOOLS, OPERATIONS } from "#/modules/operations/operations";
+import { OPERATIONS, REQUEST_SCOPES } from "#/modules/operations/operations";
 import { OPERATION_PARITY } from "#/modules/operations/operations.parity";
 
 const AGENT_TOOLS = new URL("../../../../core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json", import.meta.url);
@@ -17,6 +17,8 @@ const ADDRESSING = {
   cli: new Set(["kind", "server_name", "approval", "service"]),
   ui: new Set(["organizationSlug", "requestId", "approvalId", "approval"]),
 } as const;
+
+const THROUGH_COMMANDS = new Set(["release_channel", "automatic_upgrades"]);
 
 const AgentTools = Schema.fromJsonString(Schema.Struct({
   tools: Schema.Array(Schema.Struct({
@@ -79,9 +81,13 @@ function drift(): string[] {
         }
       }
       if (surface === "agent") {
-        const { tool } = present as Present & { readonly tool: string };
+        const { tool, selects } = present as Present & { readonly tool: string; readonly selects?: string };
         const tools = agentClaims.get(tool) ?? new Set();
         for (const field of claimed) tools.add(field);
+        if (selects !== undefined) {
+          tools.add(selects);
+          if (!fields.includes(selects)) problems.push(`${operation} agent: selects "${selects}", which is not a field of ${where}`);
+        }
         agentClaims.set(tool, tools);
         const found = agentTools.find(({ name }) => name === tool);
         if (found === undefined) problems.push(`${operation} agent: tool ${tool} is not in agent_tools.json`);
@@ -101,12 +107,12 @@ function drift(): string[] {
     }
   }
   const idempotent = new Set<unknown>(Object.values(OPERATIONS).map(({ idempotency }) => idempotency));
-  for (const tool of OPERATION_TOOLS) {
-    if (!idempotent.has(tool)) problems.push(`operation tool ${tool}: no operation is idempotent under it`);
+  for (const tool of REQUEST_SCOPES) {
+    if (!idempotent.has(tool)) problems.push(`request scope ${tool}: no operation is idempotent under it`);
   }
-  const operationTools = new Set<string>(OPERATION_TOOLS);
+  const scopes = new Set<string>(REQUEST_SCOPES);
   const runsInCloud = ({ name, gate }: (typeof agentTools)[number]) =>
-    operationTools.has(name) || gate === "cloud" || /^(server|volume)_/.test(name);
+    scopes.has(name) || gate === "cloud" || /^(server|volume)_/.test(name);
   for (const tool of agentTools) {
     if (tool.read_only || CONFIG_STORE_TOOLS.has(tool.name) || !runsInCloud(tool)) continue;
     const claimed = agentClaims.get(tool.name);
@@ -115,7 +121,7 @@ function drift(): string[] {
       continue;
     }
     for (const field of Object.keys(tool.input_schema.properties ?? {})) {
-      if (!claimed.has(field) && !ADDRESSING.agent.has(field)) {
+      if (!claimed.has(field) && !ADDRESSING.agent.has(field) && !THROUGH_COMMANDS.has(field)) {
         problems.push(`agent tool ${tool.name}: "${field}" carries no option of any operation`);
       }
     }
@@ -129,8 +135,9 @@ describe("operation parity", () => {
   });
 
   it("reads real surfaces, so a stale registry cannot pass by reading nothing", () => {
-    const swept = agentTools.filter(({ name, read_only }) => !read_only && (OPERATION_TOOLS as readonly string[]).includes(name)).map(({ name }) => name);
-    expect(swept).toEqual(expect.arrayContaining(["server_forget", "service_restart", "service_start", "service_stop"]));
+    const carried = new Set(Object.values(OPERATION_PARITY).flatMap(({ surfaces }) => ("tool" in surfaces.agent ? [surfaces.agent.tool] : [])));
+    const swept = agentTools.filter(({ name, read_only }) => !read_only && carried.has(name)).map(({ name }) => name);
+    expect(swept).toEqual(expect.arrayContaining(["server_remove", "service_action", "volume_mirror"]));
     expect(cliRoutes).toContain(`"POST servers/:id/forget":`);
   });
 });

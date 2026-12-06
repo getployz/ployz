@@ -1,12 +1,11 @@
 import "@tanstack/react-start/server-only";
 import {
   orgInviteLs,
-  orgInviteRevoke,
   orgLeave,
   orgMemberInvite,
-  orgMemberLs,
-  orgMemberRm,
+  orgMemberRemove,
   orgMemberRole,
+  orgMembers,
 } from "#/modules/organization/members.commands.server";
 import { approvalApprove, approvalDeny, approvalLs, approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { webTrafficUse } from "#/modules/ingress/doors.commands.server";
@@ -22,12 +21,11 @@ export const COMMANDS = [
   clusterRename,
   webTrafficUse,
   privateAccessUse,
-  orgMemberLs,
+  orgMembers,
   orgMemberInvite,
   orgMemberRole,
-  orgMemberRm,
+  orgMemberRemove,
   orgInviteLs,
-  orgInviteRevoke,
   uptimeCommand,
   approvalLs,
   approvalShow,

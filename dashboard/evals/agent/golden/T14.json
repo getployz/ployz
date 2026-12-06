@@ -95,8 +95,8 @@
       {
         "type": "TOOL_CALL_START",
         "toolCallId": "toolu_01PqnLcD3jaXqNfAH5w8Utby",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "claude-sonnet-5-5",
         "timestamp": 1791710518774,
         "parentMessageId": "f081c3f0-9c74-4801-870f-f0ef14b931fd",
@@ -113,8 +113,8 @@
       {
         "type": "TOOL_CALL_END",
         "toolCallId": "toolu_01PqnLcD3jaXqNfAH5w8Utby",
-        "toolCallName": "service_inspect",
-        "toolName": "service_inspect",
+        "toolCallName": "service_show",
+        "toolName": "service_show",
         "model": "claude-sonnet-5-5",
         "timestamp": 1791710518774,
         "input": {

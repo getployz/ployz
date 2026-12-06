@@ -71,12 +71,9 @@ const PROPOSAL = {
 };
 
 /** The Service tools a proposal may hold a step of: the ones a Server checks against the approval a person signed. */
-export const PROPOSAL_TOOLS = new Set(["service_restart", "service_stop", "service_start"]);
+export const PROPOSAL_TOOLS = new Set(["service_action"]);
 const WITH_PROPOSAL = new Set(PROPOSAL_TOOLS);
 const STAGE_SEVERAL = "For several steps under one approval, stage them in a proposal.";
-/** A proposal's place in a Service tool: a gated call already says it asks, an ungated one asks only as a step. */
-const inProposal = (gated: boolean): string =>
-  gated ? STAGE_SEVERAL : `It runs without approval; as a step of a proposal, a human approves it in the dashboard. ${STAGE_SEVERAL}`;
 
 /** Tools that build a proposal: several Service restarts, stops and starts a human approves together, in order. */
 const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
@@ -137,7 +134,7 @@ export const AGENT_TOOLS: ReadonlyArray<AgentTool> = [
     const schema = tool.input_schema as JsonObject;
     const properties = asRecord(schema["properties"]) ?? {};
     const inputSchema = WITH_PROPOSAL.has(tool.name) ? { ...schema, properties: { ...properties, proposal: PROPOSAL } } : schema;
-    const description = WITH_PROPOSAL.has(tool.name) ? `${tool.description} ${inProposal(tool.gate !== "never")}` : tool.description;
+    const description = WITH_PROPOSAL.has(tool.name) ? `${tool.description} ${STAGE_SEVERAL}` : tool.description;
     return {
       name: tool.name,
       title: tool.title,
@@ -371,7 +368,7 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
       : done(outcome);
   }
   if (proposal !== null) {
-    if (!PROPOSAL_TOOLS.has(call.tool)) return done(refused("invalid_argument", `Only service_restart, service_stop and service_start can be staged into a proposal. Call ${call.tool} without proposal.`));
+    if (!PROPOSAL_TOOLS.has(call.tool)) return done(refused("invalid_argument", `Only service_action can be staged into a proposal. Call ${call.tool} without proposal.`));
     return done(yield* stageCall(caller, call, proposal));
   }
   const at = placeOf(caller, call.page, call.tool, call.input);

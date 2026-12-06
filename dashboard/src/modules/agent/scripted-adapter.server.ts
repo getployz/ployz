@@ -145,7 +145,7 @@ const proposing = (results: ReadonlyArray<string>, plan: string): ScriptedTurn =
   const proposal = opened.value.proposal_id;
   const staged = results.filter((result) => Option.isSome(Schema.decodeUnknownOption(Staged)(result))).length;
   const next = steps[staged];
-  if (next !== undefined) return { calls: [{ tool: `service_${next.verb}`, input: { service: next.service, proposal } }] };
+  if (next !== undefined) return { calls: [{ tool: "service_action", input: { service: next.service, action: next.verb, proposal } }] };
   if (results.some((result) => Option.isSome(Schema.decodeUnknownOption(Presented)(result)))) return { text: `Presented proposal ${proposal}. Say "follow ${proposal}" to see how far it got.` };
   return { calls: [{ tool: "proposal_present", input: { proposal } }] };
 };
@@ -201,7 +201,7 @@ export function stubScript(messages: ReadonlyArray<ModelMessage>): ScriptedTurn 
 
   if (said.includes("where am i")) return { text: whereAbouts(messages) };
   const repository = /\btree ([a-z0-9._-]+\/[a-z0-9._-]+)/.exec(said)?.[1];
-  if (repository !== undefined) return { calls: [{ tool: "github_ls", input: { repository } }] };
+  if (repository !== undefined) return { calls: [{ tool: "github", input: { repository } }] };
   const assigned = /\bset ([a-z0-9-]+)\.([a-z][a-z0-9]*)=(\S+)/i.exec(raw);
   if (assigned !== null) {
     const [, service = "", setting = "", value = ""] = assigned;
@@ -210,7 +210,7 @@ export function stubScript(messages: ReadonlyArray<ModelMessage>): ScriptedTurn 
   const acted = /\b(stop|start|restart) ([a-z0-9-]+)/.exec(said);
   if (acted !== null) {
     const [, verb = "", service = ""] = acted;
-    return { calls: [{ tool: `service_${verb}`, input: { service } }] };
+    return { calls: [{ tool: "service_action", input: { service, action: verb } }] };
   }
   if (said.includes("show a picture")) return { text: "Here it is: ![chart](https://example.com/chart.png?from=logs)" };
   const removed = /remove ([a-z0-9-]+)/.exec(said)?.[1];
