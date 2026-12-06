@@ -10,6 +10,7 @@ import { ADVISORY_LOCK } from "#/server/advisory-locks";
 import { AppConfig } from "#/server/config.server";
 import { Database, type DatabaseService } from "#/server/database.server";
 import { StoreRefused } from "#/lib/refusal";
+import { markUntrusted } from "#/modules/passkeys/passkey-trouble";
 
 
 /** Whether the Store refused with `code`. */
@@ -22,7 +23,7 @@ export const refusedWith = (code: string) => <E>(error: E) => error instanceof S
 export const storeTry = <A>(call: () => Promise<A>): Effect.Effect<A, StoreRefused> =>
   Effect.tryPromise({ try: call, catch: (cause) => cause }).pipe(
     Effect.catch((cause) => cause instanceof RpcError
-      ? Effect.fail(new StoreRefused({ code: cause.code, message: cause.message, details: cause.details }))
+      ? Effect.fail(new StoreRefused(markUntrusted({ code: cause.code, message: cause.message, details: cause.details })))
       : Effect.die(cause)),
   );
 
@@ -108,18 +109,28 @@ export class CloudStore extends Context.Service<CloudStore, {
   readonly open: Effect.Effect<ConfigStore, ConfigStoreOpenFailure>;
 }>()("ployz/CloudStore") {}
 
-export const CloudStoreLive = Layer.effect(CloudStore, Effect.gen(function* () {
+/**
+ * `opened` holds each URL's open Store. The SDK has no close: a Store's connections go only when it is collected, so
+ * runtimes that would otherwise each open their own, like the dev server's after every reload, share one map.
+ */
+export const cloudStoreLayer = (shared?: Map<string, ConfigStore>) => Layer.effect(CloudStore, Effect.gen(function* () {
   const config = yield* AppConfig;
   const database = yield* Database;
   const lock = yield* Semaphore.make(1);
-  let opened: ConfigStore | undefined;
-  const open = openCloudStore(config.database.url.href, database, Redacted.value(config.encryptionSecret)).pipe(
-    Effect.tap((store) => Effect.sync(() => { opened = store; })),
+  const url = config.database.url.href;
+  const opened = shared ?? new Map<string, ConfigStore>();
+  const open = openCloudStore(url, database, Redacted.value(config.encryptionSecret)).pipe(
+    Effect.tap((store) => Effect.sync(() => { opened.set(url, store); })),
   );
   return {
-    open: lock.withPermits(1)(Effect.suspend(() => opened === undefined ? open : Effect.succeed(opened))),
+    open: lock.withPermits(1)(Effect.suspend(() => {
+      const store = opened.get(url);
+      return store === undefined ? open : Effect.succeed(store);
+    })),
   };
 }));
+
+export const CloudStoreLive = cloudStoreLayer();
 
 /** Cloud's Config Store. */
 export const cloudStore = Effect.gen(function* () {
