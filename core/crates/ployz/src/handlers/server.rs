@@ -36,6 +36,7 @@ pub(super) mod forget;
 mod helpers;
 pub(crate) mod init;
 pub(super) mod joins;
+mod moving;
 pub(crate) mod provision;
 mod remove;
 mod show;
@@ -170,10 +171,25 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     // `--yes` reads nothing: on the `--wg-endpoint` path the Cluster may be too degraded to list.
     let ask = (update.accepts_ingress == Some(false) && !matches.get_flag("yes"))
         .then(|| Rerun::again(root).switch("yes"));
+    let moving = match moving::region_to(&update) {
+        Some(region) => Some((region, moving::owned(root)?)),
+        None => None,
+    };
     let Some(address) = seed else {
         return with_client(root, |client| {
             let ask = ask.clone();
             Box::pin(async move {
+                if let Some((region, owned)) = &moving {
+                    moving::confirm(
+                        client,
+                        &recovery,
+                        &selector,
+                        region,
+                        update.accepts_services,
+                        owned,
+                    )
+                    .await?;
+                }
                 if let Some(yes) = ask {
                     let machines = client.machines().await?;
                     let doors = open_doors(client, &machines).await?;
@@ -186,11 +202,24 @@ pub(super) fn set(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     super::runtime()?.block_on(async {
         let context = matches.get_one::<String>("context").map(String::as_str);
         // Ask before seeding: a refusal leaves every Server unchanged.
-        if let Some(yes) = ask {
+        if moving.is_some() || ask.is_some() {
             let mut client = route::connect(matches, context).await?;
-            let machines = client.machines().await?;
-            let doors = open_doors(&client, &machines).await?;
-            confirm_ingress_off(&machines, &doors, &selector, yes)?;
+            if let Some((region, owned)) = &moving {
+                moving::confirm(
+                    &mut client,
+                    &recovery,
+                    &selector,
+                    region,
+                    update.accepts_services,
+                    owned,
+                )
+                .await?;
+            }
+            if let Some(yes) = ask {
+                let machines = client.machines().await?;
+                let doors = open_doors(&client, &machines).await?;
+                confirm_ingress_off(&machines, &doors, &selector, yes)?;
+            }
         }
         let entries = route::entries(matches, context).await?;
         let connector = crate::cli::connector(matches);
@@ -800,6 +829,19 @@ pub(super) fn parse_policy(matches: &ArgMatches) -> Result<MachineUpdate, Error>
         };
         label_changes.insert(key, pool);
     }
+    if let Some(region) = matches.try_get_one::<String>("region").ok().flatten() {
+        let key = ployz_core::MachineLabelKey::parse(ployz_core::Region::LABEL)?;
+        if label_changes.contains_key(&key) {
+            return Err(Error::usage(
+                "--region and --label-add region=... both set the region; pass one",
+            ));
+        }
+        let region = match region.trim() {
+            "" => None,
+            region => Some(region_key(region)?.as_str().parse()?),
+        };
+        label_changes.insert(key, region);
+    }
     for key in string_values(matches, "label-rm") {
         let key = ployz_core::MachineLabelKey::parse(key)?;
         match label_changes.entry(key) {
@@ -891,10 +933,11 @@ pub(super) fn remove_command(command: Command) -> Command {
 }
 
 pub(super) fn set_command(command: Command) -> Command {
-    machine_policy_flags(base(command, "Change a Server's name, labels, pool, roles, public IP or build concurrency")
-                .long_about("Change a Server's name, labels, pool, roles, public IP or build concurrency. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync and removes its Ingress Proxy once every Server is upgraded. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
+    machine_policy_flags(base(command, "Change a Server's name, labels, region, pool, roles, public IP or build concurrency")
+                .long_about("Change a Server's name, labels, region, pool, roles, public IP or build concurrency. When a new region takes Services off the Server on the next deploy, it lists which move and which wait for a Server in their region, and asks first. --accepts-ingress=true also starts the Ingress Proxy on that Server; rerun the same command to finish a start that failed. --accepts-ingress=false stops advertising the Server in Hosted DNS from the next sync and removes its Ingress Proxy once every Server is upgraded. When no other online Server takes web traffic, through public ports or a tunnel, --accepts-ingress=false asks first; pass --yes to skip the question, which non-interactive runs need."))
                 .arg(many("label-rm", None).value_name("KEY").help("Remove the label KEY; repeat for more"))
                 .arg(value("name", None).help("Its new name"))
+                .arg(value("region", None).value_name("KEY").help("Move the Server to region KEY; '' moves it to default"))
                 .arg(value("pool", None).value_name("NAME").help("Put the Server in pool NAME, so only replicas set to that pool run on it; '' takes it out"))
                 .arg(value("public-ip", None).value_name("IP|none").help("The public IP it advertises; none advertises none"))
                 .arg(
@@ -905,26 +948,31 @@ pub(super) fn set_command(command: Command) -> Command {
                 .arg(many("wg-endpoint", None).value_name("IP[:PORT]").help(
                     "Where peers reach this Server over WireGuard; every other Server the command reaches dials the first one now, even if this Server is unreachable",
                 ))
-                .arg(crate::cli::yes("Turn off web traffic on the last Server taking it without asking"))
+                .arg(crate::cli::yes("Go ahead without asking when it moves Services off the Server or turns off web traffic on the last Server taking it"))
                 .arg(positional("server", true).help("Server name or ID"))
 }
 
 pub(super) fn upgrade_command(command: Command) -> Command {
-    base(command, "Upgrade the daemon on explicitly selected Servers, one at a time")
-                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context.")
+    base(command, "Upgrade the daemon on explicitly selected Servers, one at a time, or every Server behind")
+                .long_about("Upgrade the daemon on explicitly selected Servers, one at a time, stopping at the first failure. When every daemon upgraded and any selected Server holds the ingress role, every Server with that role then moves its Ingress Proxy to the Caddy that release ships. Signed in to Cloud without --context or --connect, Cloud runs each upgrade along the Organization's Release Channel; an exact version needs --context. --all has Cloud upgrade every Server behind the Release Channel, one at a time, as the dashboard's Upgrade does, and returns once it starts.")
                 .arg_required_else_help(true)
                 .arg(
-                    positional("version", true)
+                    positional("version", false)
+                        .required_unless_present("all")
                         .value_name("VERSION")
                         .value_parser(clap::value_parser!(ployz_core::MachineRelease))
-                        .help("stable, beta, or an exact version such as 0.3.0"),
+                        .help("stable, beta, or an exact version such as 0.3.0; with --all, the Release Channel [default: the Organization's]"),
                 )
                 .arg(
-                    positional("server", true)
+                    positional("server", false)
+                        .required_unless_present("all")
                         .num_args(1..)
                         .action(ArgAction::Append)
                         .help("Server name or ID, in upgrade order"),
                 )
+                .arg(switch("all", None).conflicts_with_all(["server", "allow-downgrade"]).help(
+                    "Upgrade every Server behind the Release Channel through Cloud",
+                ))
                 .arg(switch("allow-downgrade", None).help(
                     "Move a Server to an older version than it runs without asking",
                 ))

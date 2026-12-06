@@ -295,6 +295,7 @@ export const orgInviteLs = defineCommand({
 
 export const orgLeave = defineCommand({
   name: "org_leave",
+  personOnly: true,
   requires: "org:read",
   path: ["org", "leave"],
   about: "Leave the Organization. Fails if you are its last owner",
@@ -314,8 +315,6 @@ export const orgLeave = defineCommand({
   // Leaves the Organization the input names, never the session's active one: a browser moves every session of the
   // user, so the active one can differ from the Organization `ployz` confirmed.
   run: (caller, input) => Effect.gen(function* () {
-    if (caller.credential.kind !== "session") return refused("forbidden", "A token can't leave for you. Run `ployz login`, then leave.");
-    if (caller.via === "agent") return refused("forbidden", "An agent can't leave for you. Run it in your own terminal.");
     const leaving = (yield* callerOrganizations(caller)).find((row) => row.id === input.organization);
     if (leaving === undefined) return refused("not_found", "You are not a member of that Organization. Nothing changed.");
     yield* removeMembership(leaving.id, caller.userId, caller.userId);

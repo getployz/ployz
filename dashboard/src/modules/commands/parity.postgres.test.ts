@@ -14,7 +14,7 @@ import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { type Caller, READ_GRANT } from "#/modules/identity/actor";
 import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { session, user } from "#/modules/identity/tables";
-import { invitation, member } from "#/modules/organization/tables";
+import { invitation, member, organization } from "#/modules/organization/tables";
 import { createInvite } from "#/modules/organization/invitation.server";
 import { organizationServerUpgrades } from "#/modules/server-upgrade/tables";
 import { uptimeCheck } from "#/modules/uptime/tables";
@@ -24,6 +24,9 @@ import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
+import { orgRename } from "#/modules/organization/organization.commands.server";
+import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
@@ -91,6 +94,8 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
   yield* execute(sql`insert into uptime_result ${resultColumns} ${failed(sql`date_trunc('seconds', now()) - interval '2 minutes'`, "routine")} from uptime_check`);
   yield* execute(sql`insert into uptime_incident (id, organization_id, check_id, check_revision, opened_at, opened_by)
     select gen_random_uuid(), organization_id, id, 1, date_trunc('seconds', now()) - interval '2 minutes', ${SERVES_500} from uptime_check`);
+  yield* execute(sql`insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at, traffic, checked_at)
+    values (${ORGANIZATION}, 'https://dns.test/', 'shop.ployz.app', '{}', now(), now(), ${JSON.stringify({ kind: "probed", unreachable: [{ machineId: "m1", address: "203.0.113.1" }] })}, now())`);
   const answer = provided(Effect.gen(function* () {
     const { drizzle } = yield* Database;
     return yield* drizzle.execute(sql`
@@ -104,13 +109,14 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
     if (!signal.aborted) expect(await Effect.runPromise(answer)).not.toHaveLength(0);
   }, { timeout: 10_000 })).pipe(Effect.ignore, Effect.forever);
 
-  const route = (name: string, input: JsonValue, yours?: { readonly approval?: string; readonly token?: string }) => Effect.gen(function* () {
+  const route = (name: string, input: JsonValue, yours?: { readonly approval?: string; readonly token?: string; readonly agent?: true }) => Effect.gen(function* () {
     const request = new Request(`http://localhost:3000/api/cli/run/${name}`, {
       method: "POST",
       headers: {
         authorization: `Bearer ${yours?.token ?? (yours === undefined ? secret : login)}`,
         "content-type": "application/json",
         ...(yours?.approval !== undefined && { "x-ployz-approval": yours.approval }),
+        ...(yours?.agent && { [AGENT_HEADER]: "1" }),
       },
       body: JSON.stringify({ input }),
     });
@@ -209,10 +215,10 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     const fixtures: ReadonlyArray<readonly [string, JsonValue]> = [
       ["org_members", {}],
       ["uptime", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
+      ["cluster_show", {}],
     ];
-    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use"];
-    const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use", "private_access_use"];
+    expect([...fixtures.map(([name]) => name), ...asked].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -367,6 +373,30 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
     expect(yield* route("uptime", { check: true })).toMatchObject({ body: { error: { code: "invalid_argument" } } });
   }), 15_000);
 
+it.live("says why the Cluster Domain needs attention through ployz and the sidebar alike, worded as the dashboard words it", () =>
+  Effect.gen(function* () {
+    const { route, sidebar, provided } = yield* parity();
+    const shown = yield* route("cluster_show", {});
+    expect(shown.status).toBe(200);
+    expect(asRecord(asRecord(shown.body)?.["output"])?.["domain"]).toMatchObject({
+      domain: "shop.ployz.app",
+      state: "needs_attention",
+      hint: "Traffic can’t reach 203.0.113.1. Open port 80 in the Server’s firewall (for example ufw allow 80/tcp).",
+      checking: false,
+    });
+    expect(yield* sidebar("cluster_show", {})).toEqual({ ok: true, value: asRecord(shown.body)?.["output"] });
+
+    yield* provided(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      yield* drizzle.execute(sql`insert into organization_cloudflare_ingress (organization_id, zone, tunnel_id, tunnel_name, state)
+        values (${ORGANIZATION}, 'example.com', 'tunnel-1', 'shop', 'active')`);
+    }));
+    const tunneled = { domain: null, state: null, hint: "Web traffic goes through Cloudflare, so generated addresses live under example.com instead.", checked_at: null, checking: false };
+    const checked = asRecord((yield* route("cluster_show", { check: true })).body)?.["output"];
+    expect(asRecord(checked)?.["domain"]).toEqual(tunneled);
+    expect(yield* sidebar("cluster_show", {})).toEqual({ ok: true, value: checked });
+  }));
+
 it.live("refuses every kind of uptime read and check to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
   Effect.gen(function* () {
     const { route, sidebar, probesAsked } = yield* parity("free");
@@ -417,4 +447,62 @@ it.live("shows a token held to staging the uptime of staging and refuses it prod
       expect(yield* route("uptime", input, held), JSON.stringify(input)).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
     }
     expect(yield* probesAsked).toBe(0);
+  }));
+
+it.live("runs the Organization and account commands for a person's own ployz login, and refuses a token or an agent before changing anything", () =>
+  Effect.gen(function* () {
+    const { route, provided } = yield* parity();
+    const somebody = "00000000-0000-4000-8000-00000000c3ff";
+    const personOnly: ReadonlyArray<readonly [string, JsonValue]> = [
+      ["org_rename", { name: "Shop Inc" }],
+      ["org_token_ls", {}],
+      ["org_token_rm", { token: somebody }],
+      ["account_notifications", { crashes: "none" }],
+      ["account_session_ls", {}],
+      ["account_session_rm", { session: somebody }],
+      ["account_agent_ls", {}],
+      ["account_agent_rm", { agent: somebody }],
+    ];
+    const refusal = { error: { code: "forbidden", message: PERSON_ONLY_REFUSAL } };
+    for (const [name, input] of personOnly) {
+      expect(yield* route(name, input), `${name} with a CI key`).toMatchObject({ status: 403, body: refusal });
+      expect(yield* route(name, input, { agent: true }), `${name} from an agent`).toMatchObject({ status: 403, body: refusal });
+    }
+    const named = provided(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      const [row] = yield* drizzle.select({ name: organization.name }).from(organization).where(eq(organization.id, ORGANIZATION));
+      return row?.name;
+    }));
+    const before = yield* named;
+    expect(before).not.toBe("Shop Inc");
+
+    expect(yield* route("org_rename", { name: "Shop Inc" }, {})).toMatchObject({ status: 200, body: { output: { name: "Shop Inc" } } });
+    expect(yield* named).toBe("Shop Inc");
+
+    const tokens = asRecord((yield* route("org_token_ls", {}, {})).body)?.["output"];
+    const ci = (Array.isArray(tokens) ? tokens : []).map(asRecord).find((row) => row?.["name"] === "parity");
+    expect(ci).toMatchObject({ owner: "Ada", expired: false });
+    expect(yield* route("org_token_rm", { token: String(ci?.["id"]) }, {})).toMatchObject({ status: 200 });
+    expect((yield* route("org_token_ls", {}, {})).body).toMatchObject({ output: [] });
+    expect((yield* route("org_members", {})).status, "the revoked CI key").toBe(401);
+
+    const sessions = asRecord((yield* route("account_session_ls", {}, {})).body)?.["output"];
+    expect(sessions).toMatchObject([{ device: "Ployz CLI 0.0.0", this_device: true }]);
+    const own = String(asRecord(Array.isArray(sessions) ? sessions[0] ?? null : null)?.["id"]);
+    expect(yield* route("account_session_rm", { session: own }, {})).toMatchObject({ body: { error: { code: "invalid_argument" } } });
+    expect(yield* route("account_session_rm", { session: somebody }, {})).toMatchObject({ body: { error: { code: "not_found" } } });
+    expect((yield* route("account_session_ls", {}, {})).status, "this device is still signed in").toBe(200);
+  }));
+
+it.live("refuses to rename the Organization for a member without org:settings, and keeps its name", () =>
+  Effect.gen(function* () {
+    const { provided, userId } = yield* parity();
+    const member: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "member", support: null, via: "cli" };
+    const ran = yield* provided(orgRename.invoke(member, { name: "Taken over" }, { approved: null, key: null }));
+    expect(ran).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
+    const [row] = yield* provided(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      return yield* drizzle.select({ name: organization.name }).from(organization).where(eq(organization.id, ORGANIZATION));
+    }));
+    expect(row?.name).not.toBe("Taken over");
   }));

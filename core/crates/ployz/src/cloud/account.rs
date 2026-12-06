@@ -25,7 +25,7 @@ mod transcript_tests;
 pub use calls::CloudCall;
 pub(crate) use calls::{
     Settled, agent_call, call, cli_answer, follow_operation, follow_operation_for, follow_run,
-    keyed_answer, read_answer, refusable, refusable_operation, start_run,
+    keyed_answer, read_answer, refusable, refusable_operation, refusable_within, start_run,
 };
 pub(crate) use credential::{
     Credential, TokenFrom, acting_in, acts_with_token, agent, credential, env_token, from_env,
@@ -39,7 +39,7 @@ pub(crate) use reply::{SIGN_IN_PAST_TOKEN, StoreCallError, refusal, refusal_of};
 pub(crate) use servers::{
     ForgetCheck, ObservedServer, Release, ServerAccess, ServersForgotten, check_forget_servers,
     drop_departed_row, entry_access, follow_removal, forget_servers, server_access, start_forget,
-    start_removal,
+    start_removal, upgrade_behind,
 };
 pub(crate) use store::{LOCAL_ORGANIZATION, StoreClient, local_mode, sealing, upload};
 #[cfg(test)]

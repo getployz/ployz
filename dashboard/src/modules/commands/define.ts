@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { JsonValue } from "@ployz/sdk";
-import { Effect, Schema, SchemaIssue } from "effect";
+import { Effect, Schedule, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
@@ -8,11 +8,13 @@ import { gateOperation, operationDigest } from "#/modules/operations/gate.server
 import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
-import type { Caller } from "#/modules/identity/actor";
-import { decide, denied, kindOf } from "#/modules/policy/decide";
+import { type Caller, personSignedIn } from "#/modules/identity/actor";
+import { decide, denied, kindOf, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
+
+export const WITHIN_CLI_REQUEST = Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "9 seconds" }));
 
 /** A command's answer: its output and an optional line for a human, or the refusal `ployz` prints. */
 export type Ran<T> = { ok: true; output: T; message?: string } | { ok: false; refusal: StoreRefusal };
@@ -64,6 +66,7 @@ type Shown = {
 
 export type CommandDef<N extends string, F extends Fields, O extends Schema.Top, E, R> = Kind<F, E, R> & Shown & {
   readonly name: N;
+  readonly personOnly?: true;
   readonly positional: ReadonlyArray<keyof F & string>;
   readonly input: Schema.Struct<F>;
   readonly output: O;
@@ -75,6 +78,7 @@ export type Command<N extends string = string, O extends Schema.Top = Schema.Top
   readonly name: N;
   readonly kind: "read" | "write";
   readonly gate: "never" | "ask";
+  readonly approverMustHold: Permission | null;
   readonly removes: boolean;
   readonly idempotent: boolean;
   readonly positional: readonly string[];
@@ -142,6 +146,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     let started = false;
     // SAFETY: the catchIfs below remove every NotFound and StoreRefused; TypeScript cannot subtract them from a generic `E`.
     return Effect.gen(function* () {
+      if (def.personOnly && !personSignedIn(caller)) return refused("forbidden", PERSON_ONLY_REFUSAL);
       const fields = asRecord(raw);
       if (fields === null) return invalidInput(inputSchema(input), [{ message: "Expected the input as an object" }]);
       if (Object.keys(fields).some((key) => !Object.hasOwn(input.fields, key))) return invalidInput(inputSchema(input), [{ message: takesOnly(input.fields) }]);
@@ -179,5 +184,6 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };
   const { run: _run, ...shown } = def;
-  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
+  const approverMustHold = gate !== "never" && gate.agentsPropose === true ? def.requires : null;
+  return { ...shown, kind, gate: gate === "never" ? "never" : "ask", approverMustHold, removes: def.kind === "write" && def.removes, idempotent: def.kind === "read" || def.idempotent, invoke };
 }

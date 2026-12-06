@@ -129,15 +129,22 @@ it("relays the key the browser sealed and approved to the Servers as it came, an
   expect(await keyKept()).toEqual({ stored: false, events: false });
 });
 
-// Catches a turn-on from outside Ployz Cloud, which has no sealed key to send, or a turn-off that disconnects every router.
-it("refuses turning it on or off from the CLI or an agent, and hands nothing to the Servers", async () => {
+it("refuses turning it on from the CLI or an agent, asks before turning it off, and turns it off once its person says yes", async () => {
   for (const caller of [agent, { ...agent, via: "cli" as const }]) {
-    for (const to of ["on", "off"] as const) {
-      const asked = await run(privateAccessUse.invoke(caller, { to }, { approved: null, key: null }));
-      expect(asked).toMatchObject({ ok: false, refusal: { code: "failed_precondition", message: "Turn Private Access on or off in Ployz Cloud, under Integrations." } });
-    }
+    const on = await run(privateAccessUse.invoke(caller, { to: "on" }, { approved: null, key: null }));
+    expect(on).toMatchObject({ ok: false, refusal: { code: "failed_precondition", message: expect.stringContaining("ployz private-access on --auth-key-stdin") } });
+    const off = await run(privateAccessUse.invoke(caller, { to: "off" }, { approved: null, key: null }));
+    expect(off).toMatchObject({ ok: false, refusal: { code: "approval_required" } });
   }
   expect(handed).toEqual([]);
+
+  const person: Caller = { ...agent, credential: { kind: "session", id: "ada-session" }, via: "cli" };
+  const asked = await run(privateAccessUse.invoke(person, { to: "off" }, { approved: null, key: null }));
+  const approval = asked.ok ? null : (asked.refusal.details as { approval?: string } | null)?.approval ?? null;
+  expect(approval).not.toBeNull();
+  const off = await run(privateAccessUse.invoke(person, { to: "off" }, { approved: approval, key: null }));
+  expect(off).toMatchObject({ ok: true, output: { to: "off", routers: 0, failures: [] } });
+  expect(handed).toEqual([null]);
 });
 
 it("names a refused key apart from a Server that didn't answer", async () => {

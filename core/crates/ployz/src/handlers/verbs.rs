@@ -568,6 +568,13 @@ pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     Run::Result(github_rule::approve),
 )
 .docs("deploy/github.md");
+pub(crate) const GITHUB_RULE_LS: Verb = Verb::cloud(
+    "github rule ls",
+    Never,
+    github_rule::ls_command,
+    Run::Result(github_rule::ls),
+)
+.docs("deploy/github.md");
 pub(crate) const GITHUB_RULE_END: Verb = Verb::cloud(
     "github rule end",
     Never,
@@ -602,7 +609,10 @@ pub(crate) const INGRESS_USE: Verb = Verb::cloud(
     ingress::use_command,
     Run::Result(ingress::use_doors_on),
 )
-.stdin(&[("--token-stdin", Stdin::Only)])
+.stdin(&[
+    ("--token-stdin", Stdin::Only),
+    ("--cloudflare-token-stdin", Stdin::Only),
+])
 .docs("services/cloudflare-tunnel.md");
 pub(crate) const PERMISSIONS: Verb = Verb::cloud(
     "permissions",
@@ -1209,6 +1219,7 @@ pub(crate) const VERBS: &[Verb] = &[
     GITHUB_LS,
     GITHUB_RULE_APPROVE,
     GITHUB_RULE_END,
+    GITHUB_RULE_LS,
     GITHUB_TREE,
     HISTORY,
     HISTORY_RESTORE,

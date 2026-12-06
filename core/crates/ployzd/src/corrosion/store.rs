@@ -426,11 +426,20 @@ impl ClusterSealing {
     /// ([`Self::decide`]). Under `Published` this never bars: inserting a key
     /// there is a no-op (`ON CONFLICT (key) DO NOTHING`), and whether a held
     /// key beside another published key should be refused is not decided
-    /// here. Install of a new key states the same rule in its own match, which
-    /// also refuses another published key.
+    /// here.
     pub(crate) fn awaits_another(self, key: SealingPublicKey) -> Option<SealingPublicKey> {
         match self {
             Self::AwaitsRecovery(awaited) if awaited != key => Some(awaited),
+            Self::Unsealed | Self::AwaitsRecovery(_) | Self::Published { .. } => None,
+        }
+    }
+
+    pub(crate) fn blocking_recovery(
+        self,
+        replaces: Option<SealingPublicKey>,
+    ) -> Option<SealingPublicKey> {
+        match self {
+            Self::AwaitsRecovery(awaited) if replaces != Some(awaited) => Some(awaited),
             Self::Unsealed | Self::AwaitsRecovery(_) | Self::Published { .. } => None,
         }
     }
@@ -556,6 +565,17 @@ impl ReplicatedStore {
             .execute([Statement::new(
                 "INSERT INTO cluster (key, value) VALUES ('sealing_public_key', ?) ON CONFLICT (key) DO NOTHING",
                 [json!(key.to_string())],
+            )])
+            .await?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn unpublish_sealing_public_key(&self) -> Result<(), Error> {
+        self.api
+            .execute([Statement::new(
+                "DELETE FROM cluster WHERE key = 'sealing_public_key'",
+                [],
             )])
             .await?;
         Ok(())

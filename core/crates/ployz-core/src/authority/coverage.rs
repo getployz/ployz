@@ -462,6 +462,12 @@ pub const CASES: &[Case] = &[
     ),
     case(
         GENERATE_SEALING_KEY_CAPABILITY,
+        "the Cluster awaits recovery of the key it replaces",
+        "a GenerateSealingKey replacing the key a Machine holding none awaits, so values sealed to that key stop opening",
+        Expected::Bounded("the key stays on the Machine"),
+    ),
+    case(
+        GENERATE_SEALING_KEY_CAPABILITY,
         "the Cluster already publishes one",
         "a GenerateSealingKey on a Machine holding no key whose Cluster publishes one",
         Expected::Refused(&[GENERATE_SEALING_KEY_CAPABILITY]),
