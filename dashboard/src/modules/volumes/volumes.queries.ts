@@ -1,14 +1,16 @@
 /** @data-source remote: where each Volume's data lives and its snapshots, read from its Servers while a page shows them */
-import { queryOptions, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
+import { queryOptions, skipToken, useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { Placed, Places, Signed } from "@ployz/sdk";
 import type { RestoreTerms } from "./restore";
 import type { EnvironmentRef } from "@ployz/sdk";
 import { approvedMirrorRemoval } from "./mirror-approval";
 import { dockerVolumeName } from "#/modules/runtime/naming";
+import type { FailoverChoice, MachineId, RestoreStaged } from "@ployz/sdk";
+import { approvedConfirmation } from "./confirmation";
 import { approvedRetire } from "./retire";
 import {
-  addMirrorServerFn, readEnvironmentPlacesServerFn, readFailoverChoicesServerFn, readSnapshotsServerFn, removeMirrorServerFn, retireOldCopyServerFn,
-  runRestoreServerFn, takeSnapshotServerFn,
+  addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
+  readStartAnywayTermsServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
 } from "./volumes.functions";
 
 const placesKey = (organizationSlug: string, environment: EnvironmentRef) => ["volume-places", organizationSlug, environment.project, environment.environment] as const;
@@ -35,6 +37,40 @@ export const failoverChoicesQuery = (organizationSlug: string, environment: Envi
   staleTime: 10_000,
   refetchInterval: 15_000,
 });
+
+/** What starting a Volume's Service again on `server`, the Server a move left, would sign: read from that Server's record. */
+export const startAnywayTermsQuery = (organizationSlug: string, environment: EnvironmentRef, volumeId: string, server: MachineId | null) => queryOptions({
+  queryKey: ["volume-start-anyway", organizationSlug, volumeId, server] as const,
+  queryFn: server === null ? skipToken : () => readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }),
+  staleTime: 10_000,
+});
+
+/**
+ * Take a Volume's Service past a Server that isn't answering, under the person's passkey approval of the terms the
+ * Engine reads: on a Mirror into the Volume a restore `staged` (a failover, then recorded), or again on the Server a
+ * move left (Start anyway). The terms are read fresh, so the approval's window starts when the person confirms.
+ */
+export function useConfirmStart(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
+  const queryClient = useQueryClient();
+  const confirm = async (terms: Parameters<typeof approvedConfirmation>[0], shown: Parameters<typeof approvedConfirmation>[1], failover: boolean) =>
+    confirmStartServerFn({ data: { organizationSlug, environment, failover, approval: await approvedConfirmation(terms, shown) } });
+  const settled = () => queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) });
+  return {
+    failover: useMutation({
+      mutationFn: async ({ choice, service, staged }: { choice: FailoverChoice; service: string; staged: RestoreStaged }) => {
+        const terms = await readFailoverTermsServerFn({ data: {
+          organizationSlug, environment, volumeId, service, choice: JSON.stringify(choice), staged: JSON.stringify(staged) } });
+        return confirm(terms, { target: choice.server, lossSeconds: Math.floor(choice.taken_at / 1000) }, true);
+      },
+      onSettled: settled,
+    }),
+    startAnyway: useMutation({
+      mutationFn: async ({ server, lossSeconds }: { server: MachineId; lossSeconds: number }) =>
+        confirm(await readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }), { target: server, lossSeconds }, false),
+      onSettled: settled,
+    }),
+  };
+}
 
 /** Retire an old copy a deploy found on a Server it went past, under the person's passkey approval of exactly that one. */
 export function useRetireOldCopy(organizationSlug: string) {

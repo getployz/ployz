@@ -28,7 +28,7 @@ import { useVolumeCopies, type VolumeCopiesData } from "./StoreVolumeCopies";
 import { Badge } from "#/components/ui/badge";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";
-import type { ListedSnapshot, Places } from "@ployz/sdk";
+import type { FailoverChoice, ListedSnapshot, Places, RestoreStaged } from "@ployz/sdk";
 import { restoreVolumeCommand, stageMoveCommand } from "#/modules/volumes/move";
 import { notInUseOn, size, unprotected, usedText } from "#/modules/volumes/places";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
@@ -151,6 +151,14 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
     void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
   }
 
+  // A failover lands the chosen Mirror in a restore staged at its point, in place of this Volume.
+  async function stageFailover(choice: FailoverChoice): Promise<RestoreStaged> {
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, volumes, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
+    if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
+    const { written: _, ...restore } = staged;
+    return restore;
+  }
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
@@ -180,7 +188,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
               <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} />
-              {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where} volumeName={volume.name} service={mover}
+              {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
+                servers={storageServers} stage={stageFailover} volumeName={volume.name} service={mover}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
               {managed ? <VolumeMirrors volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}

@@ -1,6 +1,8 @@
 import "@tanstack/react-start/server-only";
 import type {
   AccessChanged,
+  ConfirmationTerms,
+  MachineId,
   ConfirmedStart,
   FailoverChoice,
   Retired,
@@ -154,6 +156,7 @@ export interface PloyzSession {
   /** Stop the Mirror of `volume` on `server` under the person's passkey `approval`; its copy goes to that Server's Trash. */
   readonly removeMirror: (volume: PlacesQuery, server: MachineTarget, approval: Signed) => Effect.Effect<MirrorRemoved, PloyzSdkError>;
   readonly failoverChoices: (volume: PlacesQuery) => Effect.Effect<FailoverChoice[], PloyzSdkError>;
+  readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
   readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   /** Take a Manual snapshot of `dockerVolume` on `machine`, the Server that writes it; a resend with `request` answers the same one. */
@@ -446,6 +449,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     addMirror: (volume, to) => sdkPromise("add mirror", () => client.addMirror(volume, to)),
     removeMirror: (volume, server, approval) => sdkPromise("remove mirror", () => client.removeMirror(volume, server, approval)),
     failoverChoices: (volume) => sdkPromise("failover choices", () => client.failoverChoices(volume)),
+    startAnywayTerms: (server, volumes) => sdkPromise("start anyway terms", () => client.startAnywayTerms({ server, volumes })),
     confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
     retire: (step) => sdkPromise("retire", () => client.retire(step)),
     snapshotVolume: (machine, name, request) =>

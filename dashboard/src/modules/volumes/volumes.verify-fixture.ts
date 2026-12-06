@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
-import type { FailoverChoice, ListedSnapshot, Placed, Places } from "@ployz/sdk";
+import type { ConfirmationTerms, FailoverChoice, FailoverTermsQuery, ListedSnapshot, MachineId, OperationId, Placed, Places } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 
@@ -37,7 +37,7 @@ export function verifyPlaces(scenario: string): Places {
     case "copying":
       return { ...base, mirrors: [LIVE, mirror("ams-1", "Copying 1.8 GB of 4.4 GB", "change", 1.8 * GB)] };
     case "lagging":
-      return { ...base, mirrors: [mirror("syd-1", "Lagging: no room on syd-1", "bad", 4.1 * GB)] };
+      return { ...base, mirrors: [mirror("syd-1", "Lagging · 52 min old", "bad", 4.1 * GB), mirror("ams-1", "Lagging: no room on ams-1", "bad", 2.2 * GB)] };
     case "silent":
       return { ...base, mirrors: [LIVE, mirror("fra-2", "Not answering", "bad", null)], silent: [{ server: "fra-2", why: "is down or hasn't joined yet" }] };
     case "unprotected":
@@ -70,9 +70,39 @@ export function verifyFailoverChoices(scenario: string, dockerVolume: string): F
   return [{
     server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "", "good", null).slot, point: "7",
     taken_at: (Math.floor(Date.now() / 60_000) - 6) * 60_000,
-    birth: { namespace, made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" },
+    birth: { namespace, ...FIXTURE_BIRTH },
     skipped: { machine: MACHINES[skipped], number: 7 },
   }];
+}
+
+const FIXTURE_BIRTH = { made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" };
+
+/** Terms as the Engine fills them, for a person to sign: a fresh operation and a ten-minute window from now. */
+const window = () => {
+  const now = Date.now();
+  // SAFETY: an OperationId is 32 lowercase hex digits, which a UUID without its dashes is.
+  return { operation: crypto.randomUUID().replaceAll("-", "") as OperationId, issued_at: now, expires_at: now + 10 * 60_000 };
+};
+
+/** The terms the Engine would give the fixture's failover: the chosen Mirror lands in the Volume the restore staged. */
+export function verifyFailoverTerms({ choice, service, staged }: FailoverTermsQuery, cluster: string): ConfirmationTerms {
+  return {
+    cluster, namespace: staged.namespace, service, birth: choice.birth, skipped: choice.skipped, target: choice.server,
+    volumes: [{ name: staged.into, origin: "ab".repeat(32), point: choice.point, taken_at: Math.floor(choice.taken_at / 1000) * 1000,
+      mirror: { of: staged.source, slot: choice.slot } }],
+    ...window(),
+  };
+}
+
+/** The terms fra-1's own record would give for starting postgres again there, on the Volumes it gave syd-1. */
+export function verifyStartAnywayTerms(server: MachineId, volumes: readonly string[], cluster: string): ConfirmationTerms {
+  const namespace = volumes[0]?.split("_vol-")[0] ?? "";
+  return {
+    cluster, namespace, service: "postgres", birth: { namespace, ...FIXTURE_BIRTH }, skipped: { machine: MACHINES["syd-1"], number: 8 },
+    target: server,
+    volumes: volumes.map((name) => ({ name, origin: "cd".repeat(32), point: "6", taken_at: (Math.floor(Date.now() / 60_000) - 9) * 60_000 })),
+    ...window(),
+  };
 }
 
 export function verifySnapshots(now: number): ListedSnapshot[] {

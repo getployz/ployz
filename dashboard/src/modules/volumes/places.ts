@@ -21,8 +21,12 @@ export function usedText({ usage }: Places) {
 
 export type PlaceLook = { readonly dot: "success" | "info" | "warning" | "destructive"; readonly busy: boolean };
 
-/** A copy still arriving is work in flight; one with no point yet needs attention; the Engine's tone says the rest. */
+/**
+ * A copy still arriving is work in flight; one with no point yet, or Lagging behind, needs attention; the Engine's tone
+ * says the rest.
+ */
 export function placeLook({ state, tone }: Placed): PlaceLook {
+  if (state.startsWith("Lagging")) return { dot: "warning", busy: false };
   if (tone === "good") return { dot: "success", busy: false };
   if (tone === "bad") return { dot: "destructive", busy: false };
   const busy = state.startsWith("Copying");
