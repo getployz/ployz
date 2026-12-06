@@ -101,8 +101,8 @@ version or an [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-pu
   pushed since, so [deploy that commit](github.md#deploy-a-specific-commit) instead.
 - **Redeploy** and **Roll back** in the dashboard, `ployz deployment redeploy` and a redeploy by
   [the agent](../account/agent-sidebar.md) sign nothing. They send the signature Ployz Cloud
-  kept for each version that deployment ran, so a server runs a version a device signed. It
-  refuses any other container, and the deployment fails without changing what runs.
+  kept for each version that deployment ran, so a server runs a version a device or your passkey
+  signed. It refuses any other container, and the deployment fails without changing what runs.
 
 ## Forget older versions
 
