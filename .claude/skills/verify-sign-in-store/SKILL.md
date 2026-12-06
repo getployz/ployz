@@ -5,7 +5,7 @@ description: Model-check this device's Cloud sign-in file, cloud.json, against t
 
 # Verify the Cloud sign-in store
 
-The model in `core/crates/ployz-verify/src/sign_in_store.rs` explores every interleaving of the processes that read and write `cloud.json`, this device's Signed-in Device (`dashboard/CONTEXT.md:121-123`) or the code it waits on. A bare `:n` below is a line of the file named just before it in the same parentheses, and otherwise of `core/crates/ployz/src/cloud/login.rs`. Every other path is written in full from the repo root, except the better-auth paths, which are inside its npm package (Cloud's side).
+The model in `core/crates/ployz-verify/src/sign_in_store.rs` explores every interleaving of the processes that read and write `cloud.json`, this device's Signed-in Device or the code it waits on. A bare `:n` below is a line of the file named just before it in the same parentheses, and otherwise of `core/crates/ployz/src/cloud/login.rs`. Every other path is written in full from the repo root, except the better-auth paths, which are inside its npm package (Cloud's side).
 
 ## What the model copies
 

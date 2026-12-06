@@ -2714,7 +2714,7 @@ impl Model for BuildHandoff {
 
 /// The Build Order moves a build on when its Builder does not start it in time, and a started
 /// build only when GitHub fails it for infrastructure reasons, one being that the run ran out
-/// of time (dashboard/CONTEXT.md): the 2-hour budget on GitHub Actions
+/// of time: the 2-hour budget on GitHub Actions
 /// (docs/user/builds/overview.md). The start limit's settle writes that message for a
 /// run that checked in after the start limit ran out. The property reads "in time" as
 /// `github_finish`'s Waiting already does (`ployz::sdk::github_build::github_finish`):
