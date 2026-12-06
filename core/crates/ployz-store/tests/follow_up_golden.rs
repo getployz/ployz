@@ -9,7 +9,7 @@
 use ployz_core::ServiceName;
 use ployz_store::{
     Actor, Change, ConfigStore, CreateProject, CreateService, Edit, EnvironmentId, EnvironmentName,
-    EnvironmentRef, NumberedDeploymentQuery, OrganizationId, ProjectId, ProjectName,
+    EnvironmentRef, NumberedDeploymentQuery, OrganizationId, ProjectId, ProjectName, Remove,
     ServiceLineageId, SetGeneratedDomain, SettingPath, Trusted,
 };
 use serde_json::{Value, json};
@@ -69,6 +69,24 @@ fn set(path: &str, value: Value) -> Edit {
             value,
         }],
     }
+}
+
+#[test]
+fn removing_an_unknown_project_says_to_list_them() {
+    let (store, who) = shop();
+    let refused = store
+        .write(
+            &who,
+            &Remove {
+                project: ProjectName::parse("nosuch").unwrap(),
+                environment: None,
+                version: None,
+                accept_volume_loss: Default::default(),
+                every_copy: Default::default(),
+            },
+        )
+        .unwrap_err();
+    assert_eq!(refused.details["next"], "ployz project ls");
 }
 
 #[test]

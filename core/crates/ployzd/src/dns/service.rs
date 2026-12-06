@@ -376,6 +376,16 @@ esac"#;
     }
 
     #[tokio::test]
+    async fn successor_success_serves() {
+        let dir = tempfile::tempdir().unwrap();
+        let exe = script(
+            dir.path(),
+            "[ \"$1\" = dns ] && [ \"$2\" = --probe ] && exit 0; exit 1",
+        );
+        assert_eq!(Successor::at(&exe).probe().await, Probe::Serves);
+    }
+
+    #[tokio::test]
     async fn successor_missing_or_hung_is_unknown() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(
