@@ -140,7 +140,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   // Staged, then approved with one passkey prompt; Cloud finishes the copy and records it.
   async function restore(snapshot: ListedSnapshot, keepAsNew: boolean) {
     if (home === null) throw new Error("Waiting for your servers.");
-    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, volumes, at: snapshot.created_unix_seconds, keepAsNew }));
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: snapshot.created_unix_seconds, keepAsNew }));
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     const terms = {
       namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
@@ -153,7 +153,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
 
   // A failover lands the chosen Mirror in a restore staged at its point, in place of this Volume.
   async function stageFailover(choice: FailoverChoice): Promise<RestoreStaged> {
-    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, volumes, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
+    const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
     if (staged.written !== "restored") throw new Error("The restore wasn't staged. Try again.");
     const { written: _, ...restore } = staged;
     return restore;
