@@ -51,9 +51,11 @@ class AgentDocsTest(unittest.TestCase):
             ".agents/skills/fine/SKILL.md": SKILL.format(name="fine", description="Use when deploying."),
             ".agents/skills/long/SKILL.md": SKILL.format(name="long", description="y" * 1025),
             ".agents/skills/renamed/SKILL.md": SKILL.format(name="old-name", description="Use when renaming."),
+            ".agents/skills/folded/SKILL.md": SKILL.format(name="folded", description=">-\n  " + "z" * 1025),
         })
         self.assertEqual(docs["check"](root), [
             "AGENTS.md: 5001 bytes, over the 5000-byte budget for always-loaded text",
+            ".agents/skills/folded/SKILL.md: description must be one line, so its length can be checked",
             ".agents/skills/long/SKILL.md: description is 1025 chars, over 1024; it loads into every session",
             ".agents/skills/renamed/SKILL.md: name 'old-name' differs from its folder",
         ])

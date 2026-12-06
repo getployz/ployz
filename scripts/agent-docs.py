@@ -129,6 +129,8 @@ def check(root: Path) -> list[str]:
             meta = frontmatter(skill.read_text())
             if meta.get("name") != entry.name:
                 problems.append(f"{skill.relative_to(root)}: name {meta.get('name')!r} differs from its folder")
+            if meta.get("description", "")[:1] in {">", "|"}:
+                problems.append(f"{skill.relative_to(root)}: description must be one line, so its length can be checked")
             budget = GRANDFATHERED_DESCRIPTION_CEILINGS.get(entry.name, DESCRIPTION_BUDGET)
             if len(meta.get("description", "")) > budget:
                 problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "

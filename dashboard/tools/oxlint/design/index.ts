@@ -12,10 +12,11 @@ function staticText(node: ESTree.Node): string | null {
   return null;
 }
 
+/** DESIGN.md rule 3: text is 12, 14, 16 or 24px, through `text-xs`, `text-sm`, `text-base` and `text-2xl`. */
 const typeScaleRule = defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Keep text on the 12, 14, 16 and 24px scale." },
+    docs: { description: "Keep text on the 12, 14, 16 and 24px scale (dashboard/DESIGN.md rule 3)." },
     messages: {
       offScaleClass: "Use `text-xs`, `text-sm`, `text-base` or `text-2xl`. The type scale is 12, 14, 16 and 24px.",
       offScaleStyle: "Set `fontSize` to `var(--text-xs)`, `var(--text-sm)`, `var(--text-base)` or `var(--text-2xl)`, or use the matching class.",

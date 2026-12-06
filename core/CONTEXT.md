@@ -78,6 +78,10 @@ _Avoid_: Machine status, cluster membership truth
 An observer-derived grouping of Service Containers. It is not an independently persisted entity and has no canonical current specification or state.
 _Avoid_: Workload, application, desired service
 
+**Qualified Service**:
+Logical Service identity: a Namespace plus a Service Name, written `namespace/name`. It is not a Service ID.
+_Avoid_: Service Name as identity, global service name
+
 **Service ID**:
 The opaque deployment identity that survives updates. It is not the grouping key for observer-derived Services.
 _Avoid_: Service Name, grouping key
@@ -90,6 +94,18 @@ _Avoid_: Service ID, unique service name, Qualified Service
 The unresolved Service ID, Qualified Service (`project/name`), or Service Name used to select a Service.
 _Avoid_: Service Name as identity
 
+**Service Attempt**:
+One Service Name this Deploy will apply from the target. Attempts are implicitly required until a requirement distinction exists. An empty selected list on Plan Options is full reconciliation; a non-empty list is partial. How far a full reconciliation removes is the Prune Scope, never the selected list.
+_Avoid_: selected-service list as a prune flag
+
+**Service Template**:
+The preset, by ID and version, an authored Service was created from, such as PostgreSQL version 1. It is authoring metadata: it changes nothing that runs, and the Service's own Settings stay authoritative. A template's Volume is found through the Service's mounts.
+_Avoid_: preset as a stored entity, template group
+
+**Service Container**:
+A managed Docker container carrying the Resolved Service Spec from its creation and the Namespace that owns it. It is one observed instance of a Service, not a replica identity or the canonical Service definition.
+_Avoid_: Replica, service record
+
 **Healthcheck**:
 A present probe declaration on a Service Container. It is Disabled, Configured or HTTP. Absence means the image's probe is inherited or that no probe is available, not another kind of Healthcheck. A Cloud Service authors one of three kinds: `none`, an `http` path or a shell `command`. `none` lowers to Disabled, so Cloud never runs an image's own probe.
 _Avoid_: health check flag, disabled boolean plus command
@@ -97,6 +113,14 @@ _Avoid_: health check flag, disabled boolean plus command
 **Disabled Healthcheck**:
 An explicit Healthcheck that turns probing off. It is not an absent Healthcheck.
 _Avoid_: inherited healthcheck, missing healthcheck
+
+**Configured Healthcheck**:
+A Healthcheck with a non-empty command that probes the container.
+_Avoid_: enabled healthcheck
+
+**Hook Container**:
+A managed Docker container that executes a pre-deploy hook rather than serving as an instance of the Service. It records the same owning Namespace as the Service's regular containers. Its identity and runtime observation remain distinct from those of Service Containers.
+_Avoid_: Service Container, sidecar
 
 **Container ID**:
 The durable runtime identity of one managed Docker container. Generated container names are display values, not identities.
@@ -118,9 +142,19 @@ _Avoid_: datapoint, stat, metric event
 A 5 minute summary of Metric Samples for one Service and Deployment, or for the Machine itself, folded from a closed hour of samples and kept 90 days. It outlives the Containers it summarizes, so a removed Container's history stays under its Service. Folding the same hour again yields the same Rollup.
 _Avoid_: aggregate, archive, downsample (the query-time bucketing of points)
 
+**Container Runtime Observation**:
+A point-in-time Docker lifecycle observation such as created, running with health, paused, restarting, exited, removing, dead, or an unrecognized external state carried verbatim as its observed value. Container observations do not combine into an authoritative Service state.
+Running health `stopping` is the daemon's own overlay, not Docker's: a client marked the Container ahead of a stop so the Ingress Proxies drop it first. The mark lives in daemon memory and ends when the stop runs.
+Running health `failing` is also the daemon's: the Healthcheck passed since the Container's current start and fails now, so the Container keeps serving. `unhealthy` means it never passed since this start. The pass is remembered per start in daemon memory; a start the daemon first sees after the Healthcheck's deadline counts as passed.
+_Avoid_: Service state, desired state
+
 **Requested Service Spec**:
 The normalized service configuration supplied to a Deploy before placement and container-specific resolution.
 _Avoid_: Current service spec, desired state
+
+**Resolved Service Spec**:
+The exact service configuration attached to a Service Container when it is created. Different observed containers in one Service may legitimately carry different Resolved Service Specs.
+_Avoid_: Current service spec, canonical service spec
 
 **Namespace**:
 The observer-derived ownership group of the Containers one Environment deploys, named in their labels and Internal DNS. It is not a persisted resource or a workflow. `ployz-system` is reserved for Ployz infrastructure, and `ployz` for the Cluster Name alias.
@@ -130,13 +164,37 @@ _Avoid_: Project (the product grouping), Compose project, deployment resource
 A bounded operation that makes an image held by one Machine, such as a Build result, available on selected Machines without requiring an external registry. It preserves layer-aware transfer.
 _Avoid_: Unregistry, image ingest as a product term
 
+**Image Cleanup**:
+Removing superseded images that a Deploy delivered to Machines, or that a Build Grant pushed into one, and, a week after they go unused, the images of Services no Container runs anymore. It runs after the Deploy Outcome and every hour on each Machine, keeps recent unused images for rollback, never touches an image a Container uses, and never changes the Outcome.
+_Avoid_: Image prune, garbage collection
+
 **Build**:
 The work to produce one container image from source and a build recipe. A Deploy with three Git-sourced Services has three Builds.
 _Avoid_: Deploy, whole-project build as one Build
 
+**Build Method**:
+How a Service's image is described for building: a Dockerfile or Railpack.
+_Avoid_: Builder, builder type
+
+**Build Concurrency**:
+How many Build Attempts one Machine runs at once, recorded on its Machine record. Unset means automatic: 1 when the Machine accepts Services, otherwise one per 4 GB of RAM, clamped to 1–4. Each running Build Attempt holds one build slot and never the Machine's mutation lock.
+_Avoid_: build parallelism, worker count
+
+**Build Receipt**:
+Evidence associating captured build inputs with a completed image and its verified platforms. It does not establish that the image remains available or that a Deploy succeeded.
+_Avoid_: Applied State, cached deployment
+
+**Uploaded Source**:
+A Service's build input uploaded from a local directory for one Deploy, identified by a hash of its files and never by a commit.
+_Avoid_: dirty commit, local commit, HEAD as its identity
+
 **Build Attempt**:
 One execution of a Build, which may succeed, fail, or stop before producing an image.
 _Avoid_: Build as an execution identity, Deploy Attempt
+
+**Build Grant**:
+A Machine-minted permission to push one Build's image into that Machine and nothing else. Its one push is recorded when that image's digest-named tag lands, or when the Machine confirms it already holds exactly that tag at that digest. It ends when that Build finishes or is cancelled, and it grants no Machine RPC access.
+_Avoid_: CI credential, push token, Management Capability
 
 **Verified build**:
 A MAC a Machine issues over one rule build's claim and the exact rule approval it ran under, only after it checked that build with GitHub. Every Machine holding the Sealing Key checks it with its own key, so the build deploys again after its GitHub token expired or its branch moved on, while the rule's signer is trusted and no newer approval of the rule reached that Machine.
@@ -165,6 +223,23 @@ _Avoid_: Eviction, replica relocation, rebalance
 **Placement convergence**:
 A bounded client attempt for one replicated Service: replace each of its Service Containers on a definitely ineligible Machine with one started from the shared observed Resolved Service Spec on an eligible Machine, healthy before the old one is removed, holding unchanged when eligibility is unknown. It keeps the Container count, runs no hooks, and is not a Deploy.
 _Avoid_: Rebalance, reschedule, replica relocation
+
+**Observed Global Slot Spec**:
+The Resolved Service Spec carried by the newest observer-visible Service Container and used for Global catch-up or slot convergence. It retains that Container's provenance and is not canonical Service intent.
+_Avoid_: Current service spec, canonical service spec, desired Global state
+
+**Deploy Intent**:
+The complete desired Services for one Deploy together with which of those Services this command applies. Empty `selected` is full reconciliation of the target; its Prune Scope says which observer-visible Services the target lacks it removes. Services in the target that are not applied are unchanged.
+It is derived from an Environment's Saved State when a Deploy is admitted, never authored directly. Compose files are not an input.
+
+**Prune Scope**:
+How far a full reconciliation removes what its target lacks. `namespace` removes every observer-visible Service of the resolved user Namespace the target lacks: the direct Deploy's default, and what a Config Store lowers a full Deploy as unless it was admitted with no-prune. `removals` removes only the Deploy's removals: the Services this Config Store held and since dropped, and the runtime names its Services ran as and no longer do; every other running Service is kept and reported as a Deploy Warning. It is the no-prune scope, and what a Deployment admitted before Config Store Deploys pruned by default lowers. Two Stores driving one Cluster's Namespace remove each other's Services; only a local PLOYZ_STORE, which tests use, makes a second Store, so this is stated rather than guarded. A targeted Deploy has no Prune Scope to apply.
+_Avoid_: prune flag on Service Attempt, ownership of a Service by a Store, orphan
+_Avoid_: leftover filtered Compose project, Compose as an authoring format, Cloud Attempt Target, Full/Partial/Adhoc as kinds of Deploy
+
+**Config Store**:
+The home of authored configuration and its history: Projects, their Environments, Working and Saved State, and deploy history. Every client changes authored configuration only through it. Cloud hosts one per Organization; the Cluster never holds it.
+_Avoid_: Cloud database, config file, Org Store (the dashboard's browser cache), control plane
 
 **Project**:
 A named group of Environments in one Config Store.
@@ -201,6 +276,10 @@ _Avoid_: Deployable name, DNS alias
 **Typed Address**:
 Another Service's private address written into a variable's text instead of referenced: `NAME.internal` anywhere, or a bare `NAME` where only a host can stand, a URL's host or the whole value of a host key such as `DB_HOST`. It reaches the same place in this Environment, but nothing links the two Services, so a Deploy doesn't order them. An edit that writes one keeps it as typed and answers with the reference to set instead; nothing refuses or rewrites it.
 _Avoid_: Hardcoded host, literal link
+
+**Broken Reference**:
+A reference in a variable or Config file to a Service or variable the Environment doesn't have, because it was removed, unset, or never existed. No write refuses one: removing a Service, Discard, History, Sync and merges all stage it. Diff, status and `service rm` list each, and a Deploy leaves the variable out, with every variable that reads it, or leaves the reference empty in a Config file, and warns. Naming an unknown Service when writing a reference is still refused.
+_Avoid_: Dangling reference, missing dependency
 
 **Volume Kind**:
 The explicit, user-chosen kind of an Environment's Volume: a Provisioned Volume (sized, quota-enforced, hosted only on a Server with a managed pool) or a plain Docker Volume (unsized, any Server). Both are machine-local. Creation defaults to a Provisioned Volume; plain Docker storage requires an explicit opt-out. The kind and maximum can change in Working State until the first Deployment targeting that Volume is admitted. Admission fixes both, including failed, cancelled and pending attempts, because frozen attempts can prepare storage or be retried. Saved documents always carry the explicit kind and never infer it from a missing size.
@@ -241,6 +320,14 @@ _Avoid_: Deploy (the command), Cloud Deployment Attempt, Deploy Record
 **Attempt Target**:
 The immutable complete runtime target frozen when a Deployment starts. One compiler materializes Derived Service Configuration from Saved State, then combines it with trigger-specific source revisions and required or opportunistic deployment requirements.
 _Avoid_: Saved state, deploy preview, mutable queued request
+
+**Node Outcome**:
+One Environment Node's result within a Deployment: Deployed, Removed, Failed, Not attempted (an earlier failure stopped work before reaching it, or the Service is Waiting), or Unchanged (in the Attempt Target without a difference). A Service is Deployed the moment its container is replaced, not when the attempt ends. User-facing copy uses these labels verbatim.
+_Avoid_: Applied, Skipped, Succeeded, Live (the Environment as it is now is not an outcome)
+
+**Deployment Step**:
+One phase of a Deploy with when it started and ended, in milliseconds: `receiving`, `fetching_source`, `preparing`, `uploading`, `starting_builder`, `building`, `planning`, `delivering_image`, `starting`, `health_check`, `switching_traffic` or `stopping_old`. Every step from `uploading` on but `planning` belongs to one Service and runs from its first Server entering it to its last leaving it. `planning` runs from the last build's end to the first image sent. `switching_traffic` ends once no proxy routes the copies a replacement retires, or, when the Service retires at most 4 copies, once those copies are Out, and their drain and removal after the switch, on a start-first replacement, are `stopping_old`, which runs past the Deploy's Outcome until that Service's own old copies are gone while the Service already reads Deployed. A stop-first replacement's `stopping_old` is its old copy's stop before the new one starts, and the Service is not Deployed then. A step the Deploy stopped in has no end, and neither has a `stopping_old` that left an old copy running. Steps only time a Deploy: one Cloud or a runner failed to record never changes its outcome.
+_Avoid_: Stage (a build's own word), phase (a row's)
 
 **Waiting**:
 A Service a Deploy left as it was because it can't start until something outside its configuration changes: its Volume has no writer, sits on a Server that takes no services or can't be reached, or is outside the region the Service is kept in, no Server in that region can run it, or a Service it depends on is itself Waiting. Its Node Outcome is Not attempted, the Deployment lists it with its reason however the Deployment ended, and waiting alone never fails it: the Deployment ends Applied and the Deploy exits 3. The CLI reads `applied, N waiting` and the dashboard **Deployed, N waiting**; when it deployed or removed no Service, the others being Unchanged at most, they read `nothing applied, N waiting` and **Nothing deployed, N waiting**, and the Deployment is not what runs. A Service the planner refuses over its own configuration is not Waiting and fails the Deployment. So is a Service that shares a Volume with a Service kept in another region, since no later Deploy of the same config starts it, and a Service that depends on a refused one. A Service with a count for each region can have some replicas Waiting while the rest deploy: its Node Outcome is Deployed, and the Deployment lists the replicas left waiting with their regions. A replica past a region's count is removed even while that region's replicas wait. A replica its own region doesn't need, past that region's count or on a Server in none of the counted regions, counts toward a waiting region still short of its count, so a change to a Server's region label removes no replica while a region waits.
@@ -304,6 +391,18 @@ _Avoid_: Save, push, promote, merge (a GitHub merge only), Publish, Follow, Neve
 The observer-relative Machine, Service Container, and Docker Volume observations gathered for one Deploy, including target-specific Container and Docker Volume failures and omissions. Completeness is relative to the entry Machine's current visible required fan-out, not Cluster truth.
 _Avoid_: current cluster state, desired state, cluster snapshot, authoritative Cluster completeness
 
+**Prune Refusal**:
+Why a full reconciliation must not remove visible drift. Observer-relative; never a claim of Cluster completeness. Absence means this Deploy may remove obsolete Services owned by the resolved user Namespace. A Prune Scope of `removals`, chosen with no-prune, is one such refusal: the Deploy retires its removals and keeps the rest.
+_Avoid_: prune flag, Cluster-complete snapshot
+
+**Deploy Plan**:
+The ephemeral sequence of operations calculated for one Deploy. It may complete only a prefix and is neither persisted nor generally rolled back.
+_Avoid_: Desired state, workflow
+
+**Deploy Preview**:
+The observer-relative plan-plus-warnings offered for confirmation before one Deploy executes. It is Live Observation shaped for a decision, not persisted state. A qualified observation gap names a Machine relevant to the bound Service Attempts and their dependencies, namespace-aware placement and acceptance, or independently observed affected work. It requires a failed observation or recognized Down evidence; generic omissions and synthetic absence do not establish it. Unrecognized evidence invites no RPC either, so its omission reads as a failed observation.
+_Avoid_: persisted plan, cluster decision record
+
 **Destructive Change**:
 Removal of a Service, deletion or detachment of a Volume, or removal of a domain, each one that Applied State holds or the Deployment in flight puts in place. Each is one Destructive Effect. Ordinary Service updates, image rolls, variable changes, replica changes, container replacements, and Setting edits are not destructive; replicas stay 1–50, so no replica change stops a Service.
 _Avoid_: Every container replacement, implicit Volume deletion
@@ -327,6 +426,34 @@ _Avoid_: Pending call, approval request (Approval and Proposal name what the per
 **Deploy Progress**:
 Live evidence of one in-flight Deploy: the current operation, the completed prefix, and health/hook waits. It is not Cluster Watch, not a workflow status, and not persisted.
 _Avoid_: Watch frame, durable Deploy status, workflow state
+
+**Deploy Outcome**:
+The evidence from a Deploy Plan: completed operations, any failed operation, every unattempted operation, and narrow replacement compensation. Sequential failures retain prefix/suffix ordering, while a preflight rejection may name a later operation before any operation runs; neither implies atomicity or general rollback.
+_Avoid_: Bare deployment error, transaction result
+
+**Replacement Compensation**:
+A bounded attempt to clean up a failed replacement and restore what it replaced: the prior Service Container when it was stopped, or the prior daemon release after a failed Upgrade. Its outcome records recovery success or failure; it does not reverse application data writes or other completed changes.
+_Avoid_: General rollback, atomic deployment
+
+**Docker Volume**:
+A machine-local Docker storage resource and possible placement anchor. Its name is meaningful only together with its Machine.
+_Avoid_: Cluster volume, replicated volume, CSI volume
+
+**Kept Volume**:
+An anonymous Docker Volume a Machine kept when it removed a Container no copy replaced, recorded in that Machine's own store with the Namespace, Service, Container and path it came from, and the time Docker made it. The record is the only proof Ployz kept it: a Machine deletes only the exact Volume it recorded, told by that time, and only while no Container, running or not, mounts it and no spec the Machine stores names it, checked under the lock every Container create and removal takes. A Volume a spec mounts by name, such as an External Volume, is never one, nor is a Volume kept before its Machine recorded them.
+_Avoid_: dangling volume, orphan volume, leftover volume
+
+**Data Loss**:
+One named thing an operation will destroy, carrying the identity that makes it unique. A Data Loss list is Live Observation from one observer, not a complete Cluster view, and it is not a warning, a plan, or an operation.
+_Avoid_: warning, plan, operation
+
+**Data Loss Confirmation**:
+The exact Data Loss identities an operator accepted from one Live Observation. One name may confirm several observed identities, but Data Loss that appears later remains unconfirmed.
+_Avoid_: confirmation flag, confirmation names, Observed Data Loss
+
+**Machine Pool**:
+A ZFS storage budget on one storage-ready Machine. Provisioned Volumes live on it. Docker's data-root, image layers, and build cache do not.
+_Avoid_: Cluster pool, auto-created pool, dedicated disk, Machine ZFS Pool, ZFS-enabled cluster
 
 **Provisioned Volume**:
 A Docker Volume backed by a dataset on a Machine Pool, with a declared maximum size. An ordinary named Docker Volume is not one and is unaffected. User-facing copy (CLI output, errors, dashboard) calls it a Managed volume and an ordinary one a Docker volume; Provisioned stays the wire and code name. A Machine without a Machine Pool reads Docker only.
@@ -364,13 +491,25 @@ _Avoid_: Docker Volume, Provisioned Volume, cluster storage
 An ephemeral memory-backed container mount. It is distinct from a Bind Mount, Docker Volume, and Provisioned Volume.
 _Avoid_: Docker Volume, Provisioned Volume, persistent volume
 
+**Machine Subnet**:
+The IPv4 /24 subnet selected for one Machine's containers. It is an optimistic allocation candidate and may overlap another Machine Subnet when operators use independent allocation histories.
+_Avoid_: Reserved subnet, globally allocated subnet
+
 **Operator Allocation History**:
 An operator’s saved Machine assignments, including enrollments not yet visible in a Cluster Observation. It coordinates that operator’s enrollment attempts, not independent operators, and is not Cluster truth.
 _Avoid_: allocator role, global reservation, Cluster IPAM
 
+**Cloud Enroll Token**:
+Cloud's Organization-scoped bearer that authorizes copy-paste founding and joining. It does not own enrollment lifecycle and is not a Pairing Credential or Management Capability.
+_Avoid_: pairing token, API key, join URL as identity
+
 **First Key**:
 The one Device or passkey a fresh Server trusts to found its Cluster or approve its join, from the `pk1_` key its install line carries or `sudo ployz key add`. It sits beside the data directory, Waiting until the Server founds or enrolls, then Spent; a reset or uninstall spends it too, and a Spent First Key never founds or approves anything. Replacing a Waiting or Spent one asks at the Server's own terminal. After enrollment the Server trusts only what its Cluster does.
 _Avoid_: bootstrap key, install key, Fleet Token
+
+**Founding Claim**:
+Cloud's Organization-scoped exclusive pending enrollment attempt. It has no automatic timeout or transfer: only the matching founder resumes it, and recovery requires an explicit verified reset.
+_Avoid_: token claim, timed lease, init mutex, leader election, cluster lock
 
 **Management Address**:
 The address used to reach a Machine's management plane over the mesh. It is distinct from container, gateway, and endpoint addresses.
@@ -383,6 +522,15 @@ _Avoid_: Management Address, ingress gateway
 **Container Address**:
 The address assigned to one container within its Machine Subnet. Its apparent cluster-wide uniqueness depends on optimistic Machine Subnet allocation.
 _Avoid_: Management Address, globally unique container address
+
+**Serving Container**:
+A Service Container whose rotation is `In`, that may serve (running with health `healthy`, `failing` or `not_configured`), and that has a Container Address. The Ingress Proxy Service's own Containers never are one. It is observer-derived eligibility to receive traffic, not a replica identity. A Healthcheck gates the first serve only: a Container that passed once keeps serving while its check fails.
+Rotation is a field on each Container observation, and only the owning Machine writes it: `Pending` (created, never routed), `In` (routed), `Held` (out of routing, kept by one run that alone may bring it back In) or `Out` (out of routing for good; only removal follows). Each proxy, Ingress and Internal DNS, routes the In copies it observes on Machines that are not Down. When every such copy is on a Down Machine, the proxy keeps its current route, minus any copy its owner Held, while a routed copy is out of view or some copy is In or Pending. It empties the route once every copy in view is Held or Out. A proxy with no current route for the Service, as after a restart, routes its In copies on Down Machines too. What a proxy dials or answers leaves out a routed copy observed not running, or running with health `stopping`, unless its Machine is Down; the route itself keeps that copy, so it is dialed again once it runs. Whether a copy is routed is asked of each live Ingress Proxy itself: its daemon answers which asked copies its Caddy may route, from what it applied, or unknown while it can't bound what Caddy serves, and a proxy that doesn't answer confirms nothing. Nothing about routes is replicated. A Deploy, drain or user command asks the owner to move a copy, then waits, bounded, until every live proxy answers that it routes the copies it needs; only a Service some copy of which publishes an Ingress Hostname needs those answers, since no public request reaches any other Service through a proxy. A wait about copies none of whose specs publishes an Ingress Hostname asks no proxy, and the LastIn guard and the boot pass judge their own copy the same way, asking only that a sibling be In and able to serve. A Deploy that retires at most 4 copies of a Service waits only until every live proxy routes the new copies: it takes each old copy Out and asks it Gone at once, and the owner drains it until its own Ingress Proxy has dropped it, then resets new connections to its address while the copy finishes what it holds; once per daemon start a Machine sets Out each of its own In copies for which a Deploy would make a new Container, judged against the newest copies of the Service that every live proxy routes. It also sets Out a copy that the newest Deploy would keep when the Service has more such routed copies than its replicas, as after a Deploy that started a replacement while the Machine was Down. Every Machine ranks those copies the same way, newest gen first and then by id, and drops only its own copies past the replica count, so a surplus copy on a Machine that is not restarting stays until that Machine restarts or the next Deploy. It compares the full specs as a Deploy does, asking each copy's owner for its spec because a store row keeps no environment or Config content, and trusting that spec only while the owner still reports the copy In at the gen its row shows. Since asking can take minutes, it decides on a fresh read of the store taken once the specs arrive. Copies one Deploy started agree when their specs match apart from the update order the planner resolves per copy. It reads the replica count from the newest copies' spec, which a replicas-only Deploy that starts no copy leaves at the old count, so a Machine returning after such a scale-down still counts the old replicas. A copy a Deploy kept stays In, and so does one an in-place limit update missed while the count fits, one whose newest siblings disagree, and one whose newest sibling's owner does not answer. No Serving Pointer, elected publisher or retire loop exists.
+_Avoid_: replica, endpoint, upstream, Serving Pointer
+
+**Serving Shape**:
+The content identity of the Resolved Service Spec fields whose change requires a new Container. Equal shapes are interchangeable Containers. It is derived from observed spec content, not Cluster intent. Service ID is not a Serving Shape.
+_Avoid_: current version, desired generation, Service ID as generation
 
 **Public Ingress**:
 The public HTTP request path from DNS resolution through a Machine's Ingress Proxy to a Serving Container. It is a diagnostic boundary, not a single process or globally authoritative edge.
@@ -436,6 +584,18 @@ _Avoid_: empty hostname sentinel, Cluster Domain label
 The Qualified Service that wins an Ingress Hostname from one observer's Service Container observations; Serving is not required. Derived; not a persisted record, lease, or lock. Different observers may select different owners until their observations match.
 _Avoid_: hostname lease, ownership table, global hostname uniqueness, Serving as the ownership gate
 
+**Certificate Material**:
+The certificate and private key held in cluster state for one Ingress Hostname or single-level wildcard `*.x`. It is served as given; it is not an issuance request and not a local proxy store. Published material comes from an operator or Cloud; ACME never orders, renews, or overwrites it, and a published wildcard serves every hostname one label under `x`.
+_Avoid_: Caddy certificate, ACME certificate, cert secret
+
+**Certificate Policy**:
+The cluster-state values that steer certificate issuance: authority directory, external account binding, key type, renewal fraction, backoff bounds, and probe timeout. Absence means the daemon's built-in defaults. A challenge kind the daemon cannot perform is a refusal, not a default.
+_Avoid_: ACME config, daemon certificate constants, CA settings
+
+**Hostname Verdict**:
+What one Machine saw when it reached for this Cluster through an Ingress Hostname: the hostname does not resolve, is unreachable, redirects to HTTPS, reaches elsewhere, or reaches this Cluster — directly, or via a proxy. A proxy here is a third-party front the user runs, such as a CDN; it is never the Ingress Proxy. It gates certificate issuance and can be older than the latest DNS change. It is not Caddy health, certificate readiness, or a Deploy failure.
+_Avoid_: Cluster DNS Verdict, DNS health, certificate gate
+
 **Nearest DNS Selector**:
 An Internal DNS selector that orders addresses from the observing Machine's subnet before other addresses. It expresses subnet locality, not measured reachability or latency.
 _Avoid_: closest Machine, available endpoint
@@ -456,9 +616,17 @@ _Avoid_: Advertised Endpoint, globally current endpoint
 A Machine's public IP or Advertised Endpoints when its operator chose them at enrollment or with `server set`. Daemon start rediscovers only unpinned addresses. The pin lives on the Machine and is never replicated. A record last written by 0.3.0-beta.6 or earlier reads with both addresses pinned, because those releases never recorded which were chosen.
 _Avoid_: static IP, address override
 
+**Cloud Pairing**:
+Cloud's Organization-scoped association with one Cluster generation, held on each Machine as the `cloud` Management Client. It scopes enrollment and connection candidates; the daemon never sees it, and it is neither Cluster membership nor evidence of reachability.
+_Avoid_: live connection, Cluster authority, per-Machine identity, Management Client
+
 **Standalone Cluster**:
 A Cluster with no Cloud Pairing, operated through the CLI over SSH contexts. Its runtime is fully operable, but it has no Config Store, so it receives no authored configuration or other Cloud-driven features.
 _Avoid_: self-hosted cluster, offline mode, unpaired as a fault
+
+**Release Channel**:
+One of exactly two names a daemon or installer may follow: `stable` (the highest published `vX.Y.Z`) or `beta` (the highest published release, `vX.Y.Z-beta.N` or stable). A channel is scoped to a release line (a major version): a daemon resolves `ployz.sh/v<its major>/<channel>`, so it never crosses a breaking release through a channel. Only the live installer reads the unscoped `ployz.sh/<channel>`, which points at the newest line. A channel only moves forward, and upgrading through one never downgrades a Machine; only an exact version crosses a line or moves backwards. A build from `main` is addressable by tag or commit, never by a channel.
+_Avoid_: latest, nightly, dev channel
 
 **Upgrade**:
 Moving a Machine's daemon to another published release in one durable attempt the Machine runs itself, ending as succeeded, failed, or interrupted. When a failed Upgrade had already replaced the daemon, Replacement Compensation restores the prior release on the same line.
@@ -468,9 +636,22 @@ _Avoid_: Update, self-update
 The Ployz-run service that grants Cluster Domains and serves their public records. Only Cloud calls it (see `dashboard/CONTEXT.md`); the daemon, SDK and CLI make no Hosted DNS calls, and a Cluster stores no reservation.
 _Avoid_: Cloud DNS, cluster-held reservation, generated domain as runtime state
 
+**Pairing Credential**:
+The secret identifying the current Cloud Pairing and authenticating the CLI's enrollment callbacks to Cloud for that attempt. It never reaches the daemon and is distinct from a Machine's Management Capability.
+_Avoid_: Management Capability, Machine identity, presence proof
+
+**Management Capability**:
+A protected bearer granting shared administrative Machine RPC access to one Machine over the management transport. Possession does not prove the intended Machine identity or Cloud Organization authorization.
+It is shared administrative authority, not per-user access; rotating a Management Client revokes every previous holder of that client's capability, and Cloud logout does not revoke a separately held capability.
+_Avoid_: per-user permission, read-only grant, Pairing Credential, management endpoint
+
 **Management Client**:
 One named holder slot on a Machine, such as `cloud`, a signed-in computer's `cli-<id>`, or a Device's `device-<code>`, whose client key may use the management transport. Setting it mints a Management Capability for that holder; clearing it revokes only that holder's connections and leaves a Cleared tombstone of its public keys. A redial with a tombstoned key is refused with `CLIENT_CLEARED`, confirming the removal; any other refused key gets `CLIENT_REFUSED`. The Machine knows holders, never the people or Organizations behind them.
 _Avoid_: Cloud Pairing, user, session, per-user permission
+
+**Management Scope**:
+What a Management Client may do on a Machine, read from its slot and the Machine's Trusted Keys at each call: an accepted Device slot holding the key its label names, and that no Grant holds, is Full; every other slot, a pending key, `cloud` and `cli-<id>` included, is Operator. Operator drives the Machine but cannot Exec or open a tunnel, cannot Upgrade to an exact release that no Release Channel resolves to, and reads no environment value the Machine opened from Sealed ciphertext. Each RPC names the least Scope it needs; a short one is refused with `PermissionDenied` naming the capability. A call over the local socket is Full; the socket admits root and the `ployz` group.
+_Avoid_: role, permission level, access tier
 
 **Device**:
 A person's computer a Machine admits at Full Scope, named by the code of its management public key: the first 10 base32 characters of its SHA-256. Its slot is `device-<code>`. A Full caller adds or removes one, or a trusted Passkey adds one through a signed Key step naming its whole key, so Cloud can relay a Device's request and a passkey's approval but never approve one itself. `ployz login` files this computer's Device and waits for that approval. A person approves or keeps a key only by its full code, the first 20 characters, since Cloud can grind a second key with the same 10. A joining Machine takes the issuing member's Devices from its registration, never from Corrosion.
@@ -480,6 +661,10 @@ _Avoid_: device login, signed-in computer (that is a `cli-<id>` Management Clien
 A person's browser WebAuthn credential a Machine trusts to approve Workflows, Key steps among them, and automatic deploy rules through a prompt of its own, and nothing else: it opens no connection and signs no envelope. A Key step it answers may trust a Device, named by its whole key, whose full code the approving page shows beside the terminal's. A session grant it signed never approves a rule, which stands for every future push. It is named like a Device, by the code of its public key, and only a Full caller adds or removes it on each Machine, which records who approved it. Cloud files a registered passkey under its code, but that row makes no Machine trust it. Cloud also takes a passkey's answer to approve a Proposal, under a purpose no Machine takes.
 _Avoid_: passkey login, passkey Device, approved row
 
+**Trusted Key**:
+One key a Machine trusts, read from its own record as one list: a Device reads as a full CLI key, a Passkey as a person's key, both over the whole Cluster, and a Grant as a CI or agent key. Its kind and Key Scope say what it may approve, and one check, `TrustedKeys::covers`, decides that for every signed statement.
+_Avoid_: approver list, roster, key role
+
 **Key Scope**:
 What a Trusted Key may do and where: its caps (Spec, HostReach, Exec, Key, Join) within its kind's ceiling, and its places, a non-empty list of an Environment's UUID and Namespace with an optional Service by authored ID and name. A person's and a full CLI key carry no Key Scope and hold their ceiling over the whole Cluster. A CI or agent key holds at most Spec, and only in the places it names: no CI or agent key reaches every Environment. A CI key made before that rule reads as naming no place, and a Machine refuses everything it signs until a person makes a new key with its Environments.
 _Avoid_: permission, role, ACL
@@ -488,9 +673,21 @@ _Avoid_: permission, role, ACL
 A CI or agent key a person trusted through a signed Key step, with its Key Scope, the Volumes it may mount by origin and name, and the issue time of the bundle that set them; only a newer bundle edits it. It signs Service versions inside its places and nothing else, holds no Management Client slot, and never shares its key with a Device or Passkey. A joining Machine takes Grants only from its signed join approval, each exactly as the admitting Machine holds it.
 _Avoid_: CI Device, token, deploy key
 
+**Agent login**:
+A computer's agent identity beside its owner's own login: an agent token in Cloud and an agent key a Grant names, signed by the computer's Device, kept together in `agent.json` beside the config. A process acts as it under `ployz mcp` or `PLOYZ_LOGIN=agent`: it signs with the agent key, never opens the Device key, and answers no question itself. See `dashboard/CONTEXT.md`.
+_Avoid_: MCP login, agent token (for the whole login)
+
 **CI key**:
 A pipeline's identity: a key a Grant names, signed by a person's Device, whose seed is the one `PLOYZ_KEY` a pipeline holds. It signs only Spec in its places, and acts in Cloud with the token it derives from its seed, never sent when the key is made. See `dashboard/CONTEXT.md`.
 _Avoid_: deploy token, CI token
+
+**Management Proof**:
+A Management Client's signature, by its client key, over keying material only one management connection exports, sent first on that connection. The Machine admits the client key it proves, never the connection's transport key, so each process dials under a key of its own and processes holding one Management Capability never share a relay identity. It cannot be replayed on another connection.
+_Avoid_: session token, login, transport key as identity
+
+**Management Identity**:
+The Machine's iroh public key, identifying its management plane to Cloud and the remote CLI. It is not a mesh peer, a Machine ID, or the WireGuard key.
+_Avoid_: Machine ID, WireGuard key, Advertised Endpoint, management endpoint
 
 **Ployz Relay**:
 The Ployz-hosted iroh relay through which clients reach a Management Identity behind NAT. It is shared infrastructure, not part of a Self-hosted Cloud. It carries ciphertext only and is never a mesh peer; public relays are not configured.
