@@ -12,7 +12,7 @@ use crate::published;
 use crate::ui;
 
 pub(crate) fn group(command: Command) -> Command {
-    command.about("Name the Cluster")
+    command.about("Show the Cluster, and change its name, web traffic or Private Access")
 }
 
 pub(crate) fn name_command(command: Command) -> Command {
