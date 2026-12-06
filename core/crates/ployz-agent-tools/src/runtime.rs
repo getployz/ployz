@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use ployz_core::ServiceName;
+use ployz_core::{RpcErrorCode, ServiceName};
 use serde_json::{Value, json};
 
 use super::LineCap;
@@ -136,9 +136,17 @@ impl Tool for ServiceShow {
                 listed
                     .services
                     .retain(|listing| listing.service.name == *service);
-                let view = cx.view::<ServiceQuery>(answers.next())?;
-                let domains = cx.view::<DomainsQuery>(answers.next())?;
-                Some(inspect(view, &domains))
+                let view = cx.view::<ServiceQuery>(answers.next());
+                let domains = cx.view::<DomainsQuery>(answers.next());
+                match (view, domains) {
+                    (Ok(view), Ok(domains)) => Some(inspect(view, &domains)),
+                    (Err(Stop::Refuse(refusal)), _) | (_, Err(Stop::Refuse(refusal)))
+                        if refusal.code == RpcErrorCode::NotFound =>
+                    {
+                        None
+                    }
+                    (Err(stop), _) | (_, Err(stop)) => return Err(stop),
+                }
             }
         };
         if cx.is_local() {

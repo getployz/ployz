@@ -875,6 +875,31 @@ fn a_service_goes_from_staged_to_deployed() {
 }
 
 #[test]
+fn a_service_whose_removal_is_staged_still_shows_how_it_runs() {
+    let store = shop();
+    let service = json!({ "name": "web", "image": "traefik/whoami" });
+    call(&store, "service_add", service, "add-1").ok();
+    let deploy = json!({ "request_key": "deploy-0001" });
+    call(&store, "deploy", deploy, "deploy-1").ok();
+    call(
+        &store,
+        "service_remove",
+        json!({ "service": "web" }),
+        "rm-1",
+    )
+    .ok();
+
+    let shown = call(
+        &store,
+        "service_show",
+        json!({ "service": "web" }),
+        "show-1",
+    )
+    .ok();
+    assert_eq!(shown["services"][0]["service"], "web", "{shown}");
+}
+
+#[test]
 fn a_deploy_of_every_service_prunes_unless_told_to_keep_the_rest() {
     let store = shop();
     call(
