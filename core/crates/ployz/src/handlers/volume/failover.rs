@@ -197,21 +197,30 @@ fn pick(
     volume: &VolumeName,
 ) -> Result<FailoverChoice, Error> {
     let Some(to) = to else {
-        return choices.into_iter().next().ok_or_else(|| {
+        return choices.into_iter().find(|choice| !crate::failover::gone_past(choice)).ok_or_else(|| {
             Error::not_found(format!(
                 "No Server holds a Mirror of {volume} that can take over. A Mirror must answer and hold a whole point."
             ))
         });
     };
     let id = MachineId::parse(to).ok();
-    choices
+    let choice = choices
         .into_iter()
         .find(|choice| Some(choice.server) == id || choice.server_name == to)
         .ok_or_else(|| {
             Error::not_found(format!(
                 "{to} holds no Mirror of {volume} that can take over. Leave out --to to use the newest one."
             ))
-        })
+        })?;
+    if crate::failover::gone_past(&choice) {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "{to} can't take over {volume}: an earlier start went past it. Pick another mirror with --to. Nothing changed."
+            ),
+        ));
+    }
+    Ok(choice)
 }
 
 fn when(taken_at: Timestamp) -> String {
@@ -321,13 +330,11 @@ pub(in crate::handlers) fn failover(
         let (into, taken_at) = (landed.name.clone(), landed.taken_at);
         let started = runtime
             .block_on(pending.send(&client, step, |step| record_failover(&store, &at, step)))?;
-        let restored = pending_restore(
-            &store,
-            &at.environment,
-            &at.volume,
-            taken_at.as_millis() / 1000,
-        )?
-        .map_or_else(|| into.to_string(), |pending| pending.name.to_string());
+        let listed = store.read(&ployz_store::VolumesQuery {
+            environment: at.environment.clone(),
+        })?;
+        let restored = crate::failover::restored_as(&listed.volumes, &into)
+            .map_or_else(|| into.to_string(), ToString::to_string);
         return failed_over(
             out,
             &at,
@@ -363,7 +370,7 @@ pub(in crate::handlers) fn failover(
                 ),
             ));
         }
-        let choices = crate::failover::choices(&mut client, &at.docker).await?;
+        let choices = crate::failover::every_choice(&mut client, &at.docker).await?;
         pick(choices, to, &at.volume)
     })?;
     let moves = in_flight_moves(&store, &at.environment)?;

@@ -289,6 +289,25 @@ fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
 }
 
 #[test]
+fn a_resent_failover_names_the_volume_it_landed_in_once_the_store_recorded_it() {
+    let managed = ployz_core::config::VolumeKind::provisioned_default;
+    let into = DockerVolumeName::parse("shop-production_vol-dc8231bd").unwrap();
+    let recorded = ployz_store::RestoreListing {
+        state: ployz_store::RestoreState::Ready,
+        into: Some(into.clone()),
+        ..restoring("data")
+    };
+    let listed = [
+        listing("data", managed(), &[], None),
+        listing("data-3", managed(), &["db"], Some(recorded)),
+    ];
+    assert_eq!(
+        restored_as(&listed, &into).map(|name| name.as_str()),
+        Some("data-3")
+    );
+}
+
+#[test]
 fn a_service_on_two_managed_volumes_is_refused_before_anything_is_signed() {
     let managed = ployz_core::config::VolumeKind::provisioned_default;
     let db = ServiceName::parse("db").unwrap();

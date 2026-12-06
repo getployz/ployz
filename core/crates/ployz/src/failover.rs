@@ -60,6 +60,21 @@ pub async fn choices(
     client: &mut Client,
     volume: &DockerVolumeName,
 ) -> Result<Vec<FailoverChoice>, RpcError> {
+    let mut found = every_choice(client, volume).await?;
+    found.retain(|choice| !gone_past(choice));
+    Ok(found)
+}
+
+pub(crate) fn gone_past(choice: &FailoverChoice) -> bool {
+    std::iter::once(&choice.skipped)
+        .chain(&choice.before)
+        .any(|holder| holder.machine == choice.server)
+}
+
+pub(crate) async fn every_choice(
+    client: &mut Client,
+    volume: &DockerVolumeName,
+) -> Result<Vec<FailoverChoice>, RpcError> {
     let machines = client.machines().await.map_err(RpcError::from)?;
     let client = &*client;
     let mut found: Vec<FailoverChoice> = stream::iter(machines)
@@ -183,6 +198,21 @@ pub(crate) fn mounting<'a>(
         })
         .flat_map(|listing| &listing.mounts)
         .map(|mount| &mount.service)
+}
+
+pub(crate) fn restored_as<'a>(
+    listed: &'a [ployz_store::VolumeListing],
+    into: &DockerVolumeName,
+) -> Option<&'a ployz_store::VolumeName> {
+    listed
+        .iter()
+        .find(|listing| {
+            listing
+                .restore
+                .as_ref()
+                .is_some_and(|restore| restore.into.as_ref() == Some(into))
+        })
+        .map(|listing| &listing.volume.name)
 }
 
 pub(crate) fn staged_elsewhere<'a>(

@@ -55,6 +55,17 @@ fn a_failover_takes_the_mirror_named_with_to_else_the_newest() {
     );
     assert!(pick(choices(), Some("db-d"), &volume).is_err());
     assert!(pick(Vec::new(), None, &volume).is_err());
+    let past = || {
+        let mut newest = choice('b', 2_000);
+        newest.before = vec![SkippedHolder {
+            machine: machine('b'),
+            number: 3,
+        }];
+        vec![newest, choice('c', 1_000)]
+    };
+    assert_eq!(pick(past(), None, &volume).unwrap().server, machine('c'));
+    assert!(pick(past(), Some("db-b"), &volume).is_err());
+    assert!(pick(vec![choice('a', 3_000)], None, &volume).is_err());
 }
 
 #[test]
