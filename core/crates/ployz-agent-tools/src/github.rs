@@ -22,7 +22,7 @@ use ployz_store::{
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Github {
-    /// GitHub repository, e.g. `acme/api`. Leave out to show the connection: whether GitHub is connected, the repositories Ployz can read, and where a member connects more.
+    /// GitHub repository, e.g. `acme/api`. Omit for the connection.
     #[serde(default)]
     #[schemars(with = "Option<String>", pattern(REPOSITORY))]
     repository: Option<RepositoryName>,
@@ -38,7 +38,7 @@ pub(crate) struct Github {
     /// List ref's newest 20 commits instead.
     #[serde(default)]
     commits: bool,
-    /// Set which Builders build Git Services, in turn. `auto` tries GitHub first, skipping a repository without Ployz's workflow.
+    /// Set the Build Order.
     #[serde(default)]
     build_order: Option<BuildOrderName>,
 }
@@ -68,7 +68,7 @@ impl BuildOrderName {
 impl Tool for Github {
     const NAME: &'static str = "github";
     const TITLE: &'static str = "Show GitHub and read repositories";
-    const DESCRIPTION: &'static str = "Show whether GitHub is connected, the repositories Ployz can read, the Build Order, and whether each repository Ployz builds holds its ployz-build.yml workflow (GitHub skips one without it). Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
+    const DESCRIPTION: &'static str = "Show the GitHub connection, the repositories Ployz can read, the Build Order and each built repository's workflow. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
     const EFFECT: Effect = Effect::Change { idempotent: true };
     const REACH: Reach = Reach::CloudOnly { local_next: None };
     // Cloud answers from GitHub's API (dashboard/src/modules/github/github-cli.server.ts,

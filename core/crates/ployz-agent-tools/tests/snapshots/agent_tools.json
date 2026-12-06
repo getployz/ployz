@@ -2078,7 +2078,7 @@
       "title": "Set up an Environment"
     },
     {
-      "description": "Show whether GitHub is connected, the repositories Ployz can read, the Build Order, and whether each repository Ployz builds holds its ployz-build.yml workflow (GitHub skips one without it). Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
+      "description": "Show the GitHub connection, the repositories Ployz can read, the Build Order and each built repository's workflow. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -2086,7 +2086,7 @@
         "additionalProperties": false,
         "properties": {
           "build_order": {
-            "description": "Set which Builders build Git Services, in turn. `auto` tries GitHub first, skipping a repository without Ployz's workflow.",
+            "description": "Set the Build Order.",
             "enum": [
               "auto",
               "servers-only",
@@ -2114,7 +2114,7 @@
             "type": "string"
           },
           "repository": {
-            "description": "GitHub repository, e.g. `acme/api`. Leave out to show the connection: whether GitHub is connected, the repositories Ployz can read, and where a member connects more.",
+            "description": "GitHub repository, e.g. `acme/api`. Omit for the connection.",
             "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
             "type": "string"
           }
