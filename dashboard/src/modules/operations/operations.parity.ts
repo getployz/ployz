@@ -24,10 +24,6 @@ type Struct = Schema.Struct<Schema.Struct.Fields>;
 type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
   readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
-  /**
-   * The agent's store tool, whose input schema is in the `agent_tools.json` snapshot. `selects` is the field that picks
-   * this operation when the tool runs several.
-   */
   readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
   /** The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate. */
   readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly options: Carries<O> } | Absent;

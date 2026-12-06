@@ -500,8 +500,6 @@ impl Tool for DeploymentCancel {
     }
 }
 
-/// Redeploy the ended Deployment numbered `number` in `scope`: a new Deployment ships
-/// its Saved revision and pinned commits again.
 pub(crate) fn redeploy(
     cx: &mut Cx<'_>,
     scope: EnvironmentRef,
@@ -515,7 +513,6 @@ pub(crate) fn redeploy(
         environment: scope,
         number: Some(number),
     })?;
-    // A human approves the exact set it rolls back, so the agent confirms none.
     let retry = Admit::Retry(Retry {
         id,
         deployment: source.deployment.id.clone(),
@@ -526,13 +523,7 @@ pub(crate) fn redeploy(
         copies: Vec::new(),
     });
     let summary = cx.write(&retry)?;
-    // On a replay the source's newer runs include this redeploy and any after it.
-    let rolls_back: Vec<u64> = source
-        .rolls_back
-        .iter()
-        .copied()
-        .filter(|newer| summary.number.is_some_and(|retried| *newer < retried))
-        .collect();
+    let rolls_back = runs_before(&source.rolls_back, summary.number);
     Ok(retried(
         cx,
         &source.environment,
@@ -540,6 +531,14 @@ pub(crate) fn redeploy(
         source.deployment.number,
         &rolls_back,
     ))
+}
+
+fn runs_before(newer: &[u64], redeploy: Option<u64>) -> Vec<u64> {
+    newer
+        .iter()
+        .copied()
+        .filter(|run| redeploy.is_some_and(|redeploy| *run < redeploy))
+        .collect()
 }
 
 fn retried(

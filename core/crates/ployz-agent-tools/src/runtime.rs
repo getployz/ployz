@@ -19,7 +19,7 @@ use super::refusal::{Call, Refusal};
 use super::service::inspect;
 use super::status::{Container, ServiceFacts, Watch, service_status};
 use super::step::{
-    Action, Ask, CloudQuery, Gate, LogsQuery, RequestKey, ServerName, ServiceVerb, Subject,
+    Action, Ask, CloudQuery, Fix, Gate, LogsQuery, RequestKey, ServerName, ServiceVerb, Subject,
 };
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
@@ -141,8 +141,6 @@ impl Tool for ServiceShow {
                 Some(inspect(view, &domains))
             }
         };
-        // Containers are only seen through Cloud: against a local Store, a named Service
-        // shows as saved, and every Service's state is the Store's to list.
         if cx.is_local() {
             return saved.ok_or_else(|| {
                 Refusal::not_here(Some(Call::to(
@@ -169,9 +167,9 @@ impl Tool for ServiceShow {
         let mut answers = cx.read(asks)?.into_iter();
         let seen = match (cx.cloud::<ContainersAnswer>(answers.next()), saved) {
             (Ok(seen), saved) => (seen, saved),
-            // A Service is saved before any Server runs it: show it as saved, and why
-            // nothing says how it runs.
-            (Err(Stop::Refuse(refusal)), Some(Value::Object(mut saved))) => {
+            (Err(Stop::Refuse(refusal)), Some(Value::Object(mut saved)))
+                if refusal.fix() == Some(Fix::ConnectServers) =>
+            {
                 saved.insert("note".into(), json!(refusal.message));
                 return Ok(Value::Object(saved));
             }
@@ -424,8 +422,6 @@ impl Tool for ServiceAction {
     const TITLE: &'static str = "Start, stop or restart a Service";
     const STATUS: ToolId = ToolId::ServiceShow;
     const DESCRIPTION: &'static str = "Start, stop or restart a Service's containers. A start runs without approval; a stop or restart may ask a human.";
-    // Cloud skips a container already where a start or stop puts it, but a restart
-    // stops and starts each container anew.
     const EFFECT: Effect = Effect::Change { idempotent: false };
     const GATE: Gate = Gate::Cloud;
     const REACH: Reach = Reach::CloudOnly {

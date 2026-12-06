@@ -1,5 +1,3 @@
-//! Tools on a Service's public domains: check one, add or change one, remove it.
-
 use ployz_core::{DomainPrefix, RpcErrorCode, ServiceName};
 use serde_json::{Value, json};
 
@@ -31,7 +29,6 @@ fn domain(domain: &Domain) -> Value {
     })
 }
 
-/// A domain with where it stands, as `service_show` lists it.
 pub(crate) fn row(row: &DomainRow) -> Value {
     let status = match row.status {
         DomainStatus::Ready => "ready",
@@ -118,8 +115,6 @@ impl Tool for DomainSet {
     const NAME: &'static str = "domain_set";
     const TITLE: &'static str = "Add or change a public domain";
     const DESCRIPTION: &'static str = "Give a Service a public domain (a hostname the member owns, or on Ployz Cloud a generated one under the Cluster Domain), or change the port a domain reaches or a generated domain's prefix, which changes its hostname. Staged until the next deploy. A custom hostname also needs DNS records, which the result lists. After the deploy, `domain_check` shows whether it is ready.";
-    // The same input again finds the domain in place and sets the same port; a
-    // changed prefix leaves the old name unknown, so the same call is refused.
     const EFFECT: Effect = Effect::Change { idempotent: true };
 
     fn example() -> Value {
@@ -176,7 +171,6 @@ impl Tool for DomainSet {
     }
 }
 
-/// A new domain on `service`.
 struct DomainAdd {
     service: ServiceName,
     prefix: Option<DomainPrefix>,
@@ -288,7 +282,6 @@ impl Tool for DomainCheck {
     }
 }
 
-/// A change to the domain named `domain`.
 struct DomainUpdate {
     domain: String,
     prefix: Option<DomainPrefix>,

@@ -223,7 +223,6 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
-    // Pending invites are a person's to see: an agent's list of members carries none.
     expect(yield* sidebar("org_members", {})).toMatchObject({ ok: true, value: { invites: null } });
   }));
 

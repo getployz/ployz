@@ -199,8 +199,6 @@ impl Tool for VolumeMirror {
     const TITLE: &'static str = "Mirror, sync or unmirror a Volume";
     const DESCRIPTION: &'static str = "Give a Volume its one Mirror on another Server, bring that Mirror up to date, or with remove delete its read-only copies. A new Mirror is copied as a run. An existing one is sent what changed since its last sync, and the call returns before the download ends. Check the run with `volume_show`.";
     const GATE: Gate = Gate::Cloud;
-    // Every call sends the Mirror a fresh sync, or starts a new run; a repeated
-    // remove finds no read-only copy and is refused.
     const EFFECT: Effect = Effect::Remove { idempotent: false };
     const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::EnvironmentShow),

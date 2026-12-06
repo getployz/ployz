@@ -1,8 +1,7 @@
 import type { Permission } from "#/modules/organization/permissions";
 import type { VolumeRunRequestKind } from "#/modules/volume-run/volume-run-states";
 
-/** The scope a request key is held under, one per kind of operation: the same key under another scope is another request. */
-export const OPERATION_TOOLS = [
+export const REQUEST_SCOPES = [
   "server_drain",
   "server_set",
   "server_upgrade",
@@ -21,11 +20,11 @@ export const OPERATION_TOOLS = [
   "service_stop",
   "service_move",
 ] as const;
-export type OperationTool = (typeof OPERATION_TOOLS)[number];
+export type RequestScope = (typeof REQUEST_SCOPES)[number];
 
-type Idempotency = OperationTool | { readonly none: string };
+type Idempotency = RequestScope | { readonly none: string };
 
-/** What the Caller must hold on every surface, and the tool a request key is scoped to. */
+/** What the Caller must hold on every surface, and the scope its request key is held under. */
 const operation = <const I extends Idempotency>(requires: Permission, idempotency: I) => ({ requires, idempotency });
 
 /** Every Cloud operation the gate and the key table know. Its CLI, agent and dashboard carriage is in `operations.parity.ts`. */
@@ -76,4 +75,4 @@ export const VOLUME_OPERATIONS = {
   restore: OPERATIONS["volume.restore"],
   seed: OPERATIONS["volume.seed"],
   resize: OPERATIONS["volume.resize"],
-} as const satisfies Record<VolumeRunRequestKind, { readonly idempotency: OperationTool; readonly requires: Permission }>;
+} as const satisfies Record<VolumeRunRequestKind, { readonly idempotency: RequestScope; readonly requires: Permission }>;

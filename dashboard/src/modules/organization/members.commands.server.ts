@@ -232,7 +232,6 @@ export const orgMemberRemove = defineCommand({
   examples: ["ployz org member rm bob@example.com", "ployz org member rm Bob", "ployz org member rm --invite bob@example.com"],
   kind: "write",
   removes: true,
-  // Once removed or revoked, the same call finds no such member or pending invite and is refused.
   idempotent: true,
   gate: {
     gate: "ask",

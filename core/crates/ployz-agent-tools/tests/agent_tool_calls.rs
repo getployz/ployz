@@ -125,7 +125,6 @@ fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
             "reason": "This deploy waits for a person to approve it by link.",
             "rule": "agent:deploys (built-in)",
         })),
-        // A Service shown reads its containers; this Cloud runs none.
         Cloud::Ask(CloudQuery::Containers { .. }) => {
             Ok(json!({ "containers": [], "servers": [], "seen": servers(&[])["seen"] }))
         }
@@ -150,8 +149,6 @@ fn answer(
     }
 }
 
-/// Cloud's published commands as `server_show` and `server_set` run them: the
-/// Organization follows Stable without automatic upgrades, and a change answers as set.
 fn published(run: &ployz_agent_tools::CommandRun) -> Result<Value, RpcError> {
     let policy = json!({ "channel": "stable", "automatic": false });
     match run.command.as_str() {
@@ -502,9 +499,6 @@ fn server_add_gives_the_command_that_puts_a_server_in_a_region() {
     );
 }
 
-/// Cloud's side of github for `acme/api` at `main`: a tree query keeps the
-/// named path and everything under it, then what a `*suffix` glob matches, and
-/// a file query returns its text.
 fn acme_api(cloud: Cloud) -> Result<Value, RpcError> {
     const FILES: [&str; 3] = ["Dockerfile", "Dockerfile.cloud", "src/main.rs"];
     match cloud {

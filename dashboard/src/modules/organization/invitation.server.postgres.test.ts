@@ -166,7 +166,6 @@ describe("invite links", () => {
     });
     expect(await harness.db.select().from(operationProposals).where(eq(operationProposals.organizationId, ACME))).toEqual([]);
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
-    // A person's `ployz org member rm --invite` asks them in their own terminal, then sends it again with the digest Cloud named.
     const asked = await as("carol", "org_member_remove", { invite: id }, "cli");
     expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you", effects: [{ kind: "revokes_invite", name: "admin link" }] } } });
     const approval = asked.ok ? expect.fail("revoked without a yes") : asRecord(asked.refusal.details)?.["approval"];

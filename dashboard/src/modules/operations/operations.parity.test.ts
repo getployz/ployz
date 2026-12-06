@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { OPERATION_TOOLS, OPERATIONS } from "#/modules/operations/operations";
+import { OPERATIONS, REQUEST_SCOPES } from "#/modules/operations/operations";
 import { OPERATION_PARITY } from "#/modules/operations/operations.parity";
 
 const AGENT_TOOLS = new URL("../../../../core/crates/ployz-agent-tools/tests/snapshots/agent_tools.json", import.meta.url);
@@ -20,7 +20,6 @@ const ADDRESSING = {
   ui: new Set(["organizationSlug", "requestId", "approvalId", "approval"]),
 } as const;
 
-/** Agent tool fields that run one of Cloud's published commands rather than an operation: server_set's upgrade policy. */
 const THROUGH_COMMANDS = new Set(["release_channel", "automatic_upgrades"]);
 
 const AgentTools = Schema.fromJsonString(Schema.Struct({
@@ -109,12 +108,12 @@ function drift(): string[] {
     }
   }
   const idempotent = new Set<unknown>(Object.values(OPERATIONS).map(({ idempotency }) => idempotency));
-  for (const tool of OPERATION_TOOLS) {
-    if (!idempotent.has(tool)) problems.push(`operation tool ${tool}: no operation is idempotent under it`);
+  for (const tool of REQUEST_SCOPES) {
+    if (!idempotent.has(tool)) problems.push(`request scope ${tool}: no operation is idempotent under it`);
   }
-  const operationTools = new Set<string>(OPERATION_TOOLS);
+  const scopes = new Set<string>(REQUEST_SCOPES);
   const runsInCloud = ({ name, gate }: (typeof agentTools)[number]) =>
-    operationTools.has(name) || gate === "cloud" || /^(server|volume)_/.test(name);
+    scopes.has(name) || gate === "cloud" || /^(server|volume)_/.test(name);
   for (const tool of agentTools) {
     if (tool.read_only || CONFIG_STORE_TOOLS.has(tool.name) || !runsInCloud(tool)) continue;
     const claimed = agentClaims.get(tool.name);

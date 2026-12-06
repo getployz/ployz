@@ -403,7 +403,6 @@ tool_input! {
     }
 }
 
-/// The releases an Organization's Servers follow.
 #[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum ReleaseChannel {
@@ -411,9 +410,7 @@ enum ReleaseChannel {
     Beta,
 }
 
-/// The command Cloud publishes that reads the Organization's upgrade policy.
 const POLICY_SHOW: &str = "server_upgrade_policy_show";
-/// The command Cloud publishes that changes it.
 const POLICY_SET: &str = "server_upgrade_policy_set";
 
 impl Tool for ServerSet {

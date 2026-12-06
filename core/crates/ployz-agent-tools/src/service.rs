@@ -20,7 +20,6 @@ use ployz_store::{
     ServiceView, ServicesQuery, SettingPath, SourceKind, Written,
 };
 
-/// One Service as saved: its source, Settings, variables, mounts, domains and what is staged.
 pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
     let name = view.service.service.name.as_str();
     let mut settings = view.values;

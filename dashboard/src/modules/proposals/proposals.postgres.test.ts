@@ -143,7 +143,6 @@ it.live("an agent stages steps without running any, presents them, and the perso
     const { call, staged, acts, provided, agent } = yield* shop();
     const id = yield* staged;
     expect(yield* acts).toEqual([]);
-    // Only the three Service tools stage, and a staged step takes no approval.
     expect(yield* call("deploy", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "Only service_action can be staged into a proposal. Call deploy without proposal." } });
     expect(yield* provided(stageStep(agent, id, { environment: "00000000-0000-4000-8000-00000000b3ee", service: "web", verb: "stop", only: null })))
       .toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "This proposal runs in shop/production. Stage steps for that environment, or create a proposal for this one." } });

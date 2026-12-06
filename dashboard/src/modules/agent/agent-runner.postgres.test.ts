@@ -15,7 +15,6 @@ const SHOP: ConfigCommand = {
 
 type Step = { readonly tool: string; readonly input: JsonValue; readonly callKey?: string; readonly hears: object };
 
-/** GitHub as the Store and github read it: `acme/docs` is public, with a `dev` branch and `README.md` and `src/index.md` on `main`. */
 const github = fakeGithubApi({
   "/repos/acme/docs": { id: 12, full_name: "acme/docs", private: false, default_branch: "main" },
   "/repos/acme/docs/git/ref/heads%2Fdev": { ref: "refs/heads/dev", object: { type: "commit", sha: "a".repeat(40) } },

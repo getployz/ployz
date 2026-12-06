@@ -14,7 +14,6 @@ export const serverUpgradePolicyShow = defineCommand({
   title: "Show the upgrade policy",
   examples: ["ployz server upgrade-policy show"],
   kind: "read",
-  // Agents read and change it through server_show and server_set.
   agents: false,
   openWorld: false,
   positional: [],
@@ -38,7 +37,6 @@ export const serverUpgradePolicySet = defineCommand({
   // The same settings saved again are the same row; a second automatic Rollout finds no Server behind.
   idempotent: true,
   gate: "never",
-  // Agents read and change it through server_show and server_set.
   agents: false,
   openWorld: false,
   positional: [],

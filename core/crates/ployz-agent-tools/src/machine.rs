@@ -412,7 +412,6 @@ impl Cx<'_> {
         C::written(written).map_err(|error| from_store(error, &self.call, Writes::Committed).into())
     }
 
-    /// A run of the command Cloud publishes as `command`, for a read beside others.
     pub(crate) fn command(&self, command: &str, input: Value) -> Ask {
         Ask::Command(self.command_run(command, input))
     }
@@ -425,7 +424,6 @@ impl Cx<'_> {
         }
     }
 
-    /// The call's one write: a run of the command Cloud publishes as `command`.
     pub(crate) fn run_command(&mut self, command: &str, input: Value) -> Result<Value, Stop> {
         if self.is_local() {
             return Err(Refusal::not_here(self.local_next()).into());

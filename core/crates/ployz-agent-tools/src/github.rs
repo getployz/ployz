@@ -56,7 +56,8 @@ impl Tool for Github {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let Some(repository) = self.repository else {
-            if self.path.is_some() || self.git_ref.is_some() || self.glob.is_some() || self.commits {
+            if self.path.is_some() || self.git_ref.is_some() || self.glob.is_some() || self.commits
+            {
                 return Err(Refusal::invalid(
                     "path, ref, match and commits read a repository: name the repository",
                     "repository",
@@ -234,7 +235,6 @@ fn commits(
     }))
 }
 
-/// Whether GitHub is connected, the repositories Ployz can read, and where to connect more.
 fn connection(cx: &mut Cx<'_>) -> Result<Value, Stop> {
     let mut answers = cx
         .read(vec![Ask::Cloud(CloudQuery::GithubConnection)])?

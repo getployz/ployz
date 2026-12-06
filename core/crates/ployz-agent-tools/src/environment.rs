@@ -276,7 +276,6 @@ impl Tool for EnvironmentSetup {
         if let Some(region) = self.region {
             return set_region(cx, environment, region);
         }
-        // What it needs is only known to Cloud; a local Store lists what it holds.
         if cx.is_local() {
             return Err(Refusal::not_here(Some(Call::to(
                 ToolId::EnvironmentShow,
@@ -324,7 +323,6 @@ impl Tool for EnvironmentSetup {
     }
 }
 
-/// Stage `region` as the one `environment`'s Services run in.
 fn set_region(cx: &mut Cx<'_>, environment: EnvironmentRef, region: Region) -> Result<Value, Stop> {
     let path = SettingPath::REGION;
     refuse_unknown_regions(cx, &BTreeSet::from([region.clone()]))?;
