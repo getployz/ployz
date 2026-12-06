@@ -83,6 +83,11 @@
 //!   claim with the gate shared, or `Installed::exclusive_turn`, `checked_under`)
 //!   (`Command::Machine`). The key change holds the gate exclusive, so every check under
 //!   the gate shared sees the keys before it or after it.
+//! - A Machine takes an Operator's `Forget` of another only with a person's approval of
+//!   that removal: `admit_removal` (`ployzd/src/machine/local_machine/departure.rs`)
+//!   checks it against the keys the Machine trusts when the call arrives, and again under
+//!   `finish_members`' claims, which a key change waits for and is waited for by
+//!   (`Route::Forget`). Here the key the remover revokes is the approval's signer.
 //!
 //! Open paths, which `open_paths` adds and the shipped check leaves out: a Cancel's digest
 //! binds the Deployment and the review version, which stay put when its runner claims it,
@@ -149,6 +154,11 @@ enum Route {
     /// Service claim and the gate shared), and each checks the caller again under it: `ContainerStep::StopThenRemove` and `ContainerStep::Remove`
     /// (`machine/local_machine/container.rs`), `stop_checked`'s stop, and a Volume cut.
     Installed,
+    /// An Operator's `Forget` carrying a person's approval of the removal:
+    /// `LocalMachine::forget` (`machine/local_machine/departure.rs`) runs `admit_removal`
+    /// when the call arrives and again under `finish_members`' claims, each against the
+    /// keys the Machine trusts then. The key here is the one that signed the approval.
+    Forget,
 }
 
 /// What the executor sends.
@@ -163,7 +173,7 @@ enum Command {
 }
 
 impl Command {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Store(Write::Save),
         Self::Store(Write::Deploy),
         Self::Store(Write::Retry),
@@ -175,6 +185,7 @@ impl Command {
         Self::Drain,
         Self::Machine(Route::Turned),
         Self::Machine(Route::Installed),
+        Self::Machine(Route::Forget),
     ];
 
     /// The plans the editor may move this command's plan to, among the ones the code's
@@ -545,6 +556,12 @@ struct Broken {
     /// `exclusive_turn`, now `service_turn`) and runs without checking the caller again
     /// under it.
     installed_trusts_arrival: bool,
+    /// The Forget's work runs what `admit_removal` admitted at arrival, without checking
+    /// the approval again under `finish_members`' claims.
+    forget_trusts_arrival: bool,
+    /// Up to this change a Machine served an Operator's `Forget` with no approval at all,
+    /// whatever keys it trusted.
+    forget_unsigned: bool,
     /// #4567: the Engine drained a Server running a user Global, retiring it, as `main` did
     /// before. Cloud's refusal still holds for one it reads.
     engine_skips_globals: bool,
@@ -1044,7 +1061,9 @@ impl Model for ApprovalBinding {
             Action::Send => match self.command {
                 Command::Store(write) => self.send_store(&mut state, write),
                 Command::Drain => self.send_drain(&mut state),
-                Command::Machine(_) if state.trusted => {
+                Command::Machine(route)
+                    if state.trusted || (route == Route::Forget && self.broken.forget_unsigned) =>
+                {
                     state.exec = Exec::Waiting {
                         digest: Plan::Asked,
                     };
@@ -1078,6 +1097,13 @@ impl Model for ApprovalBinding {
                     }
                     Command::Machine(Route::Installed)
                         if !state.trusted && !self.broken.installed_trusts_arrival =>
+                    {
+                        state.refuse(Why::Revoked);
+                    }
+                    Command::Machine(Route::Forget)
+                        if !state.trusted
+                            && !self.broken.forget_trusts_arrival
+                            && !self.broken.forget_unsigned =>
                     {
                         state.refuse(Why::Revoked);
                     }
@@ -1359,6 +1385,9 @@ fn story(model: &ApprovalBinding, path: &[(State, Option<Action>)]) -> String {
     let mut led_by = None;
     for (n, (state, action)) in path.iter().enumerate() {
         let what = match led_by {
+            None if model.command == Command::Machine(Route::Forget) => {
+                "start: Machine(Forget), Cloud's Forget carrying a person's approval, its signer's key trusted by the Machine".to_owned()
+            }
             None if model.command.machine() => format!(
                 "start: {:?}, a Device's call, its key accepted by the Machine",
                 model.command
@@ -1511,6 +1540,12 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
             Command::Machine(Route::Installed) => format!(
                 "executor: finish_installed's admit_installation checks the caller's access and the work drains, {outcome}"
             ),
+            Command::Machine(Route::Forget) if broken.forget_unsigned => format!(
+                "executor: forget takes the call with no approval asked (under Broken), {outcome}"
+            ),
+            Command::Machine(Route::Forget) => format!(
+                "executor: forget's admit_removal checks the approval against the trusted keys and waits for finish_members, {outcome}"
+            ),
         },
         Action::Resend => match model.command {
             Command::Store(write) => format!(
@@ -1529,6 +1564,16 @@ fn reads_as(model: &ApprovalBinding, action: Action, after: &State) -> String {
             ),
             Command::Machine(Route::Turned) => format!(
                 "Machine: finish_admitted takes its claims, then admit_installation checks the caller's access under them, {outcome}"
+            ),
+            Command::Machine(Route::Forget)
+                if broken.forget_trusts_arrival || broken.forget_unsigned =>
+            {
+                format!(
+                    "Machine: finish_members takes its claims and forgets the Server, the approval unchecked (under Broken), {outcome}"
+                )
+            }
+            Command::Machine(Route::Forget) => format!(
+                "Machine: finish_members takes its claims, then admit_removal checks the approval against the keys trusted now, {outcome}"
             ),
             Command::Machine(Route::Installed) if broken.installed_trusts_arrival => format!(
                 "Machine: the work takes service_turn and removes the Container, unchecked (under Broken), {outcome}"
@@ -1926,6 +1971,36 @@ mod tests {
             |state| state.wrote.is_some(),
         ));
         assert!(!ran.trusted, "the key was revoked while the call drained");
+    }
+
+    /// A Machine served Cloud's `Forget` of a Server with no approval, so it ran whatever
+    /// keys the Machine trusted: nobody's yes stood behind it.
+    #[test]
+    fn a_forget_from_cloud_needs_a_key_the_machine_trusts() {
+        let broken = Broken {
+            forget_unsigned: true,
+            ..Broken::default()
+        };
+        let ran = last(&breaks_ending(
+            without(Command::Machine(Route::Forget), broken),
+            |state| state.wrote.is_some(),
+        ));
+        assert!(!ran.trusted, "no trusted key approved the Forget that ran");
+    }
+
+    /// The approval's signer is removed while the Forget waits behind membership work or
+    /// the key change itself: the Forget must not run on what arrival admitted.
+    #[test]
+    fn a_forget_checks_its_approval_again_under_its_claims() {
+        let broken = Broken {
+            forget_trusts_arrival: true,
+            ..Broken::default()
+        };
+        let ran = last(&breaks_ending(
+            without(Command::Machine(Route::Forget), broken),
+            |state| state.wrote.is_some(),
+        ));
+        assert!(!ran.trusted, "the signer's key was removed before the turn");
     }
 
     /// Open, #4555. A Cancel's digest binds the Deployment and the review version. The

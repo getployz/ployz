@@ -21,6 +21,7 @@ use crate::handlers::{
     data_loss::{VolumeLabels, refusal_from_rpc, volume_label},
     leaf_matches, store,
 };
+use ployz_core::authority::{RemovalApproval, RemovalTerms, Signed, Signer, SignerKey, Timestamp};
 use ployz_core::{DataLoss, EnvironmentValues};
 use ployz_store::{EnvironmentRef, NamespacesQuery, VolumesQuery, docker_volume};
 use serde_json::json;
@@ -413,6 +414,7 @@ fn start(
         return Ok(Started::Run(None));
     };
     let key = uuid::Uuid::new_v4().to_string();
+    let signed = device_approval(leaf_matches(root), chosen)?;
     let started = crate::yes::answered(leaf_matches(root), &confirmed.retry, |approval| {
         let carried = cloud::http::Carried {
             key: Some(&key),
@@ -424,12 +426,20 @@ fn start(
                     credential,
                     selected,
                     &confirmed.confirmation,
+                    signed.as_ref(),
                     carried,
                 )
                 .await
                 .map(Ok),
                 Removal::Forget => {
-                    match cloud::account::start_forget(credential, selected, carried).await {
+                    match cloud::account::start_forget(
+                        credential,
+                        selected,
+                        signed.as_ref(),
+                        carried,
+                    )
+                    .await
+                    {
                         Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => {
                             Ok(Err(refused))
                         }
@@ -444,6 +454,34 @@ fn start(
         Ok(id) => Started::Run(Some(id)),
         Err(refused) => Started::CloudHasNone(refused),
     })
+}
+
+/// This computer's Device approving the removal Cloud runs: the Server that forgets
+/// `chosen.selected` takes it from Cloud only signed. None without a device key, and for
+/// the last Server, which no other forgets.
+fn device_approval(
+    matches: &ArgMatches,
+    chosen: &Chosen,
+) -> Result<Option<cloud::account::DeviceApproval>, Error> {
+    let key = crate::device::key::path(&crate::handlers::config_path(matches)?);
+    let (false, Some(secret), Some(cluster)) = (
+        chosen.last(),
+        crate::device::key::load(&key)?,
+        ployz_core::cluster_sealing_key(chosen.machines.iter().map(|observed| &observed.machine)),
+    ) else {
+        return Ok(None);
+    };
+    let signer = Signer::from_seed(&secret);
+    let approval = RemovalApproval::drafted(&RemovalTerms {
+        cluster,
+        machine: chosen.selected.id,
+        operation: ployz_core::OperationId::random(),
+        issued_at: Timestamp::now(),
+        signer: SignerKey::Device(signer.public().into()),
+    });
+    Signed::sign(&approval, &signer)
+        .map(Some)
+        .map_err(Error::command)
 }
 
 /// Take the Server out: Cloud follows its run, or the CLI has another Server forget it.
@@ -493,6 +531,7 @@ async fn depart(
             } else {
                 DeadConfirmed::No
             },
+            None,
         )
         .await
         .map_err(|error| {

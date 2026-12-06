@@ -17,7 +17,10 @@ async fn a_membership_removal_sent_again_after_a_failed_storage_read_reads_it_ag
     let target = ployz_core::MachineTarget::from(&peer.machine.id);
 
     for _ in 0..2 {
-        let error = client.remove_machine_membership(&target).await.unwrap_err();
+        let error = client
+            .remove_machine_membership(&target, None)
+            .await
+            .unwrap_err();
         assert_eq!(error.code, RpcErrorCode::Unavailable, "{}", error.message);
     }
     assert!(service.removed_machines.lock().unwrap().is_empty());
@@ -31,7 +34,7 @@ async fn last_machine_refusal_names_non_cloud_holders_without_cloud_teardown() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -52,7 +55,10 @@ async fn only_cloud_removes_the_last_machine_it_holds() {
     let (mut client, server, _) = connected_client(service.clone()).await;
     let target = ployz_core::MachineTarget::from(&entry.machine.id);
 
-    let error = client.remove_machine_membership(&target).await.unwrap_err();
+    let error = client
+        .remove_machine_membership(&target, None)
+        .await
+        .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict);
     assert!(service.reset_machines.lock().unwrap().is_empty());
     assert!(service.removed_machines.lock().unwrap().is_empty());
@@ -68,7 +74,7 @@ async fn a_founding_device_key_is_part_of_clouds_hold_on_the_last_machine() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -88,7 +94,7 @@ async fn a_device_key_without_cloud_still_refuses_the_last_machine() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -110,7 +116,7 @@ async fn unreadable_holders_of_the_last_machine_refuse_its_removal() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Unavailable, "{}", error.message);
@@ -132,7 +138,7 @@ async fn remove_machine_membership_refuses_the_last_machine_with_a_management_cl
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict);
@@ -148,7 +154,7 @@ async fn remove_machine_membership_removes_the_final_unpaired_machine() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&entry.machine.id), None)
         .await
         .unwrap();
     assert!(service.reset_machines.lock().unwrap().is_empty());
@@ -167,7 +173,7 @@ async fn remove_machine_membership_forgets_a_server_that_answers_holding_copies(
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
         .await
         .unwrap();
     assert!(service.reset_machines.lock().unwrap().is_empty());
@@ -185,7 +191,7 @@ async fn remove_machine_membership_refuses_a_server_whose_storage_cannot_be_read
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Unavailable);
@@ -206,7 +212,7 @@ async fn remove_machine_membership_refuses_a_server_that_answered_before_going_q
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     let error = client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
         .await
         .unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Unavailable);
@@ -220,7 +226,7 @@ async fn remove_machine_membership_removes_a_server_that_does_not_answer() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
         .await
         .unwrap();
     assert!(service.reset_machines.lock().unwrap().is_empty());
@@ -238,7 +244,7 @@ async fn remove_machine_membership_forgets_an_up_server_that_never_replies() {
     let (mut client, server, _) = connected_client(service.clone()).await;
 
     client
-        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id))
+        .remove_machine_membership(&ployz_core::MachineTarget::from(&peer.machine.id), None)
         .await
         .unwrap();
     assert!(service.reset_machines.lock().unwrap().is_empty());

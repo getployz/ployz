@@ -301,7 +301,13 @@ impl Cluster {
         let mut client = self.client(entry).await?;
         match response(
             client
-                .forget(op::Forget::into_request(ForgetRequest { machine_id }).encode()?)
+                .forget(
+                    op::Forget::into_request(ForgetRequest {
+                        machine_id,
+                        approval: None,
+                    })
+                    .encode()?,
+                )
                 .await?
                 .into_inner(),
         )?

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 
-import type { MachineId } from "@ployz/sdk";
+import type { MachineId, Signed } from "@ployz/sdk";
 import { Data, Effect, Option } from "effect";
 import { machineRemoveRequested } from "#/modules/machines/machines.events";
 import type { Actor } from "#/modules/identity/actor";
@@ -16,6 +16,7 @@ import {
   claimMachineRemoveAttempt,
   completeMachineRemoveAttempt,
   loadAuthorizedMachineRemoveAttempt,
+  loadMachineRemoveApproval,
   loadMachineRemoveAttempt,
   loadMachineRemoveAttemptByRun,
   markOwnedMachineRemoveSent,
@@ -23,7 +24,7 @@ import {
 } from "#/modules/machines/machine-removal.repository";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { Database } from "#/server/database.server";
-import { NotFound } from "#/server/public-error";
+import { NotFound, Validation } from "#/server/public-error";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
@@ -89,7 +90,8 @@ function carriedOnlyBy(name: string, others: readonly string[]) {
 /**
  * Takes the Server out of the Cluster under Cloud's own connection: another Server forgets it, so its row goes and every
  * Member refuses its key. Nothing is sent to the Server itself. The last Server has no other to forget it: the Cluster
- * goes with it, and `releaseServerActivity` lets go of it. A step retry sends the same Forget again, which is
+ * goes with it, and `releaseServerActivity` lets go of it. The Server that forgets takes it from Cloud only with the
+ * approval the attempt carries: the passkey's or Device's of whoever asked or approved. A step retry sends the same Forget again, which is
  * idempotent. A run whose attempt is no longer its running attempt asks nothing and answers superseded. The pairing
  * generation Cloud reached the Cluster through comes back with the outcome, as the witness `releaseServerActivity`
  * checks before it lets go of anything.
@@ -133,7 +135,8 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
     const owned = yield* markOwnedMachineRemoveSent({ attemptId: attempt.id, inngestRunId: attempt.inngestRunId });
     if (!owned) return { kind: "superseded" } as const;
     if (last) return { kind: "removed", last: true, generation: access.generation } as const;
-    const outcome = yield* asRemoveMachineOutcome(session.connected.removeMachineMembership(machine), servers);
+    const approval = yield* loadMachineRemoveApproval(attempt.id);
+    const outcome = yield* asRemoveMachineOutcome(session.connected.removeMachineMembership(machine, approval), servers);
     return { ...outcome, generation: access.generation };
   },
 );
@@ -288,6 +291,13 @@ export const loadMachineDataLoss = Effect.fn("MachineRemoval.loadDataLoss")(
   },
 );
 
+/** The passkey's approval as the browser sent it. Only its shape is read here: the Server that forgets checks all of it. */
+export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null) : Effect.try({
+  // SAFETY: only the shape is assumed; the SDK and the Server parse the approval in full and refuse one that doesn't check out.
+  try: () => JSON.parse(text) as Signed,
+  catch: () => new Validation({ message: "That approval didn't read. Try again." }),
+});
+
 export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
   function* (actor: Actor, input: EnqueueMachineRemoveInput) {
     const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:remove");
@@ -297,6 +307,7 @@ export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
       return yield* new NotFound({ message: "The Server was not found." });
     }
     return yield* startMachineRemove({
+      approval: yield* signedRemoval(input.approval),
       organizationId: organization.id,
       requestedByUserId: actor.userId,
       machineId: input.machineId,

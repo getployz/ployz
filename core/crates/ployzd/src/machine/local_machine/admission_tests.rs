@@ -888,6 +888,58 @@ async fn an_operators_trash_empty_takes_only_an_approval_of_those_entries_here()
     assert_eq!(emptied.emptied, vec![picked]);
 }
 
+/// An Operator's Forget takes only a person's approval of removing that Server: none, or
+/// one for another Server, changes nothing, and a Full caller needs none.
+#[tokio::test]
+async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
+    let fixture = fixture().await;
+    let operator = fixture.machine.clone().at_operator_scope();
+    let leaving = ployz_core::MachineId::parse("5".repeat(32)).unwrap();
+    let other = ployz_core::MachineId::parse("6".repeat(32)).unwrap();
+    let approval = |machine| {
+        let body =
+            ployz_core::authority::RemovalApproval::drafted(&ployz_core::authority::RemovalTerms {
+                cluster: fixture.cluster,
+                machine,
+                operation: ployz_core::OperationId::random(),
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(fixture.signer.public().into()),
+            });
+        Signed::sign(&body, &fixture.signer).unwrap()
+    };
+    let forget = |approval| ployz_core::ForgetRequest {
+        machine_id: leaving,
+        approval,
+    };
+    let unsigned = operator.forget(forget(None)).await;
+    assert!(
+        matches!(
+            unsigned,
+            Err(Error::RemovalRefused(AuthorityRefusal::Unsigned { .. }))
+        ),
+        "{unsigned:?}"
+    );
+    let elsewhere = operator.forget(forget(Some(approval(other)))).await;
+    assert!(
+        matches!(
+            elsewhere,
+            Err(Error::RemovalRefused(AuthorityRefusal::Mismatch {
+                field: ployz_core::authority::MismatchField::Machine
+            }))
+        ),
+        "{elsewhere:?}"
+    );
+    for admitted in [
+        operator.forget(forget(Some(approval(leaving)))).await,
+        fixture.machine.forget(forget(None)).await,
+    ] {
+        assert!(
+            !matches!(admitted, Err(Error::RemovalRefused(_))),
+            "{admitted:?}"
+        );
+    }
+}
+
 #[test]
 fn a_container_admitted_free_before_every_create_was_signed_still_reads() {
     let by: AdmittedBy = serde_json::from_value(json!({"by": "free"})).unwrap();

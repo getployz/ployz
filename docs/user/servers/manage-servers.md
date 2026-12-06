@@ -414,10 +414,15 @@ A server checks these itself, whoever asks. Ployz Cloud carries a signature but 
   version to upgrade to. Ployz Cloud can name only `stable` or `beta`, and no server takes a
   downgrade from it.
 
+- **Removing or forgetting a server.** The server that forgets another takes it only from an
+  approved device, over SSH, or with an approval of that one removal: your passkey's from the
+  dashboard, or an approved device's that `ployz` hands to Ployz Cloud. A CI or agent key
+  approves none. Ployz Cloud can't remove a server by itself, and no server takes a reset from
+  it.
+
 These need no signature, from the dashboard or the CLI: restarting, stopping and starting a
-service that already runs, deleting a service, a volume or an environment, removing or
-forgetting a server, upgrading along a Release Channel, and mirroring, syncing, restoring or
-resizing a volume. Each still asks what it asked before: your yes, or, for an agent, what the
+service that already runs, deleting a service, a volume or an environment, upgrading along a
+Release Channel, and mirroring, syncing, restoring or resizing a volume. Each still asks what it asked before: your yes, or, for an agent, what the
 [approval settings](../account/permissions.md#choose-what-asks-first) say.
 
 `ployz volume move` needs no signature either, unless the volume's service runs in a region and
@@ -425,7 +430,8 @@ the move leaves it. See [Move a volume](../services/move-a-volume.md).
 
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
-approved device. Ployz Cloud drops a server you removed from the CLI as soon as another server
+approved device. An agent's goes through Ployz Cloud, signed by the device it runs on or by the
+passkey of whoever approves it. Ployz Cloud drops a server you removed from the CLI as soon as another server
 confirms the Cluster no longer lists it, so removing the last server next lets go of the Cluster. Ingress doors still change from the dashboard, and a server runs only
 Ployz's own images for them. Private Access turns on from the dashboard once a passkey your
 servers trust approves the key, or with `ployz private-access on` from an approved device. Over
@@ -1210,17 +1216,21 @@ you remove it.
 There is one way to take a server out while others remain: another server forgets it, so it's
 never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
-**Remove server** and **Forget server** dialogs do it through Ployz Cloud, and confirming the
-dialog is your yes. Either way it takes seconds. If none of the other servers answers Ployz Cloud,
+**Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
+then your passkey approves that one removal, and the server that forgets checks it. Use a
+passkey your servers trust (see [Add a passkey](#add-a-passkey)); an approval lasts 15 minutes.
+Either way it takes seconds. If none of the other servers answers Ployz Cloud,
 the dashboard's removal fails, names them and changes nothing: bring one back online, or forget the
 ones that are gone, then remove the server again.
 
 Removing your last server goes through Ployz Cloud, which asks yes or no first (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)). An
-agent's removal or forget waits for a person, unless the organization's
-[**Server removals**](../account/permissions.md#choose-what-asks-first) is **Allow**. An
+agent's removal or forget waits for a person, whose passkey approves it, unless the organization's
+[**Server removals**](../account/permissions.md#choose-what-asks-first) is **Allow** and the
+agent's `ployz` runs on an approved device, which signs it. An agent with no such device waits
+for a person even then. An
 [agent sandbox](../account/try-without-an-account.md) that no person has claimed yet doesn't ask,
-since no one could answer. One yes removes the server once, and a yes to a forget doesn't cover a
+since no one could answer: its device signs. One yes removes the server once, and a yes to a forget doesn't cover a
 removal.
 
 If a volume's other copy goes while you confirm, so that the server now holds its only copy, the
@@ -1244,7 +1254,8 @@ never reaches it. The volumes it held come back only where they have a
 [mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget
-server**, type its name, then click **Forget**.
+server**, type its name, then click **Forget**. Your passkey then approves the forget, as it does
+a removal.
 
 The dashboard offers **Forget server** only while the server shows as offline. When it still
 shows as up but doesn't answer within 10 seconds, forget it from the CLI and say yes:

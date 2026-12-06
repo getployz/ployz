@@ -7,8 +7,9 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
-import { isCall, isDeploy, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
-import { signProposal } from "#/modules/proposals/proposal-statement";
+import { approvedRemoval } from "#/modules/machines/removal-approval";
+import { isCall, isDeploy, removedServer, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
 import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals } from "#/modules/proposals/proposals.queries";
 
@@ -123,7 +124,10 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   };
   const approve = async () => {
     if (!begin()) return;
-    const signed = await askPasskey(() => signProposal(proposal));
+    // A Server's removal is signed for the Servers, which take it from Cloud no other way; it carries the proposal as its operation.
+    const removes = removedServer(proposal.steps);
+    const signed = await askPasskey(async () => removes === null ? signProposal(proposal)
+      : { removal: await approvedRemoval(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal))) });
     if (signed.ok) return decide({ approve: signed.value });
     setSending(false);
     setRefused(signed.problem);

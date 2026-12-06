@@ -116,7 +116,8 @@ too, as a card marked **Proposal** titled by what it does, like **Forget fra-1**
 save or deploy that removes a service or a volume, restoring a volume, and removing or forgetting
 a server. The card lists what it destroys, like
 **Removes server fra-1**. The environment's **Destructive deploys** setting, and for servers the
-organization's **Server removals**, can let these go ahead without you. See
+organization's **Server removals**, can let these go ahead without you. A server's removal
+from this agent always waits: your servers take it only with your passkey's approval. See
 [Permissions](permissions.md#choose-what-asks-first).
 
 1. Read what it destroys.

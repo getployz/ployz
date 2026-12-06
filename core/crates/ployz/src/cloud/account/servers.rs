@@ -275,6 +275,11 @@ const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60
 /// enough for a Server that answers, then the removal goes on in Cloud without them.
 const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// This computer's Device approving a Server's removal, which Cloud carries to the Server
+/// that forgets it.
+pub(crate) type DeviceApproval =
+    ployz_core::authority::Signed<ployz_core::authority::RemovalApproval>;
+
 /// Have Cloud remove Server `machine` of the credential's Organization, accepting
 /// exactly `confirmation`'s Data Loss. It is the same durable removal the
 /// dashboard starts, which Cloud runs under its own connection; [`follow_removal`]
@@ -288,13 +293,14 @@ pub(crate) async fn start_removal(
     credential: &Credential,
     machine: &ployz_core::Machine,
     confirmation: &ployz_core::DataLossConfirmation,
+    approval: Option<&DeviceApproval>,
     carried: Carried<'_>,
 ) -> Result<String, StoreCallError> {
     start_run(
         credential,
         Method::DELETE,
         &format!("servers/{}", machine.id),
-        &serde_json::json!({ "confirm_data_loss": confirmation, "server_name": machine.name }),
+        &serde_json::json!({ "confirm_data_loss": confirmation, "server_name": machine.name, "approval": approval }),
         carried,
     )
     .await
@@ -312,13 +318,14 @@ pub(crate) async fn start_removal(
 pub(crate) async fn start_forget(
     credential: &Credential,
     machine: &ployz_core::Machine,
+    approval: Option<&DeviceApproval>,
     carried: Carried<'_>,
 ) -> Result<String, StoreCallError> {
     start_run(
         credential,
         Method::POST,
         &format!("servers/{}/forget", machine.id),
-        &serde_json::json!({ "server_name": machine.name }),
+        &serde_json::json!({ "server_name": machine.name, "approval": approval }),
         carried,
     )
     .await

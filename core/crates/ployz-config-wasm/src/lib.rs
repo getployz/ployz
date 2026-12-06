@@ -5,8 +5,9 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, JoinApproval, KeyMember, KeyStep, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RemovalApproval, RemovalTerms,
+    RuleBasis, RuleTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -215,6 +216,19 @@ pub fn trash_approval_body(input: &str) -> Result<String, JsError> {
     let terms: TrashTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&TrashApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The approval of one Server's removal a passkey answers for `terms`, in canonical form,
+/// by the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
+    let terms: RemovalTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
