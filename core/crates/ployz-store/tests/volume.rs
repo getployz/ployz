@@ -2981,3 +2981,95 @@ fn a_failover_records_the_volume_it_staged_on_its_target_and_nothing_else() {
     assert_eq!(recorded.volumes.len(), 1);
     assert_eq!(recorded.volumes[0].name.as_str(), "data-restored");
 }
+
+fn start_anyway_step(
+    namespace: &ployz_core::Namespace,
+    volume: &ployz_core::DockerVolumeName,
+    origin: ployz_core::VolumeOrigin,
+) -> ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> {
+    use ployz_core::authority::{
+        ConfirmationStep, ConfirmationTerms, ConfirmedVolume, Signed, Signer, SignerKey,
+        SkippedHolder, Timestamp,
+    };
+    let signer = Signer::from_seed(&[7; 32]);
+    let terms = ConfirmationTerms {
+        cluster: ployz_core::SealingPublicKey::from_bytes([5; 32]),
+        namespace: namespace.clone(),
+        service: ServiceName::parse("web").unwrap(),
+        birth: ployz_core::baton::ServiceBirth {
+            namespace: namespace.clone(),
+            made_at: Timestamp::from_millis(1).unwrap(),
+            nonce: ployz_core::BirthNonce::from_bytes([4; 16]),
+        },
+        skipped: SkippedHolder {
+            machine: machine('b'),
+            number: 8,
+        },
+        before: Vec::new(),
+        handing_to: None,
+        target: machine('a'),
+        volumes: vec![ConfirmedVolume {
+            name: volume.clone(),
+            origin,
+            point: ployz_core::SnapshotGuid::new(42),
+            taken_at: Timestamp::from_millis(1_700_000_000_000).unwrap(),
+            mirror: None,
+        }],
+        operation: ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+        issued_at: Timestamp::from_millis(1_000).unwrap(),
+        expires_at: Timestamp::from_millis(2_000).unwrap(),
+    };
+    let (body, bundle) =
+        ConfirmationStep::drafted(&terms, SignerKey::Device(signer.public().into())).unwrap();
+    Signed::proposed(&body, Signed::sign(&bundle, &signer).unwrap()).unwrap()
+}
+
+#[test]
+fn a_start_anyway_mounts_the_service_back_on_the_volume_its_move_left() {
+    let (store, who) = shop();
+    let named = restore(&store, &who, true);
+    let (old, namespace) = (named.source, named.namespace);
+    store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: VolumeId::parse("00000000-0000-4000-8000-000000000010").unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to: machine('b'),
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    let record = |origin| ployz_store::RecordStartAnyway {
+        environment: EnvironmentRef::default(),
+        step: start_anyway_step(&namespace, &old, origin),
+    };
+    let other =
+        ployz_core::VolumeOrigin::legacy(&ployz_core::DockerVolumeName::parse("other").unwrap());
+    let refused = store.write(&who, &record(other)).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
+    assert!(mounts_of(&store, &who, "data").is_empty());
+
+    let recorded = store
+        .write(&who, &record(ployz_core::VolumeOrigin::legacy(&old)))
+        .unwrap();
+    assert_eq!(recorded.volumes[0].name.as_str(), "data");
+    assert_eq!(
+        mounts_of(&store, &who, "data"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert!(
+        mounts_of(&store, &who, "data-moved").is_empty(),
+        "the move's volume stays, not in use"
+    );
+    store
+        .write(&who, &record(ployz_core::VolumeOrigin::legacy(&old)))
+        .unwrap();
+}

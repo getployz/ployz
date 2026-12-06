@@ -145,6 +145,11 @@ struct State {
     routed_beside: bool,
     /// A rebooted Server restarted its copy after a holder told it a branch went past it.
     ran_past_peer: bool,
+    /// Where the Config Store plans the Service once a confirmation was recorded.
+    planned: Option<Server>,
+    /// A Deploy after a confirmation started the Service on a Server the confirmation went
+    /// past.
+    deployed_past: bool,
 }
 
 impl State {
@@ -227,6 +232,7 @@ enum Mutation {
     ConfirmationForgetsTheMove,
     RestartBeforeBootPass,
     RestartIgnoresPeers,
+    StartAnywayUnrecorded,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -571,11 +577,14 @@ impl BatonMesh {
         let Some(confirmation) = state.confirmation.clone() else {
             return;
         };
-        let target = confirmation.target;
         let step = state.r3;
         state.r3 += 1;
+        let target = match step {
+            0 | 1 => confirmation.target,
+            _ => state.planned.unwrap_or(confirmation.target),
+        };
         let request = match step {
-            0 => Request::Take(Proof::Confirmation(confirmation), Run::R3),
+            0 => Request::Take(Proof::Confirmation(confirmation.clone()), Run::R3),
             1 => Request::Land,
             2 | 5 => match state.held(target) {
                 Some(held) => Request::Start(held.number, Run::R3),
@@ -597,7 +606,17 @@ impl BatonMesh {
             },
             _ => return,
         };
+        let was_running = state.host(target).running;
         self.deliver(state, target, &request);
+        if !was_running
+            && state.host(target).running
+            && (confirmation.skipped.machine == target
+                || confirmation
+                    .handing_to
+                    .is_some_and(|holder| holder.machine == target))
+        {
+            state.deployed_past = true;
+        }
     }
 
     fn at_rest(self, state: &State) -> bool {
@@ -680,6 +699,8 @@ impl Model for BatonMesh {
             retired: None,
             routed_beside: false,
             ran_past_peer: false,
+            planned: None,
+            deployed_past: false,
         }]
     }
 
@@ -967,6 +988,14 @@ impl Model for BatonMesh {
                     }
                     _ => return None,
                 };
+                let start_anyway = skipped == Server::B && target == Server::A;
+                state.planned = Some(
+                    if start_anyway && self.has(Mutation::StartAnywayUnrecorded) {
+                        Server::B
+                    } else {
+                        target
+                    },
+                );
                 state.confirmation = Some(Confirmation {
                     branch: Dlc,
                     target,
@@ -1108,6 +1137,9 @@ impl Model for BatonMesh {
             }),
             Property::always(PEERS_HOLD_BACK, |_, state: &State| !state.ran_past_peer),
             Property::always(BOOT_PASS_FIRST, |_, state: &State| !state.routed_beside),
+            Property::always(DEPLOYS_WHERE_CONFIRMED, |_, state: &State| {
+                !state.deployed_past
+            }),
             Property::always(PROGRESS, |model: &Self, state: &State| {
                 let quiet = state.confirmation.is_none()
                     && !state.beside
@@ -1230,6 +1262,7 @@ const NOTHING_LOST: &str =
     "M4: no start loses a client's acknowledged write, short of a Confirmation";
 const PEERS_HOLD_BACK: &str = "M8: a Server back from a reboot that reaches a holder listing it as skipped never runs its copy";
 const BOOT_PASS_FIRST: &str = "M9: a Server back from a reboot never restarts a copy that takes traffic beside another branch's copy that took traffic at its boot pass, or whose holder answered";
+const DEPLOYS_WHERE_CONFIRMED: &str = "M10: a Deploy after a confirmation never starts the Service on a Server the confirmation went past";
 const PROGRESS: &str = "M5: with every Server answering, the runs end with one copy running";
 
 fn story(path: &[(State, Option<Action>)]) -> String {
@@ -1409,6 +1442,23 @@ mod tests {
             mutated(Scenario::Away, Mutation::RestartIgnoresPeers),
             PEERS_HOLD_BACK,
         );
+    }
+
+    #[test]
+    fn a_deploy_after_start_anyway_starts_the_service_where_it_was_taken_back() {
+        let path = breaks_where(
+            mutated(Scenario::Away, Mutation::StartAnywayUnrecorded),
+            DEPLOYS_WHERE_CONFIRMED,
+            |path| {
+                path.iter().any(|(state, _)| {
+                    state.confirmation.as_ref().is_some_and(|confirmation| {
+                        confirmation.target == Server::A
+                            && confirmation.skipped.machine == Server::B
+                    })
+                })
+            },
+        );
+        println!("{}", story(&path));
     }
 
     #[test]

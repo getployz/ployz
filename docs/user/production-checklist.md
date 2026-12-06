@@ -48,7 +48,7 @@ list. Each item links to the page that does it.
 ## What Ployz doesn't do yet
 
 - **No automatic failover.** If a server dies, the services that ran only there stop, and a
-  database on it is down until the server is back. See
+  database on it is down until the server is back or you fail it over to its mirror. See
   [When a server goes down](services/scaling.md#when-a-server-goes-down).
 - **No automatic rollbacks.** A failed deploy doesn't undo itself. To go back, click **Redeploy**
   on an earlier deployment; it ships that deployment's commit and settings. See

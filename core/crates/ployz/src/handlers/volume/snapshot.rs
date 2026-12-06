@@ -331,16 +331,16 @@ async fn send_until_landed(
     }
 }
 
-struct Restoring {
-    name: ployz_store::VolumeName,
+pub(super) struct Restoring {
+    pub(super) name: ployz_store::VolumeName,
     namespace: ployz_core::Namespace,
     source: ployz_core::DockerVolumeName,
     source_birth: Option<ployz_core::VolumeBirth>,
-    into: ployz_core::DockerVolumeName,
-    birth: ployz_core::VolumeBirth,
+    pub(super) into: ployz_core::DockerVolumeName,
+    pub(super) birth: ployz_core::VolumeBirth,
 }
 
-fn pending_restore(
+pub(super) fn pending_restore(
     store: &store::Store<'_>,
     environment: &ployz_store::EnvironmentRef,
     volume: &ployz_store::VolumeName,
@@ -372,7 +372,7 @@ fn pending_restore(
     }))
 }
 
-fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Error> {
+pub(super) fn device_signer(root: &ArgMatches) -> Result<ployz_core::authority::Signer, Error> {
     let key = crate::device::key::path(&crate::handlers::config_path(root)?);
     match crate::device::key::load(&key)? {
         Some(secret) => Ok(ployz_core::authority::Signer::from_seed(&secret)),

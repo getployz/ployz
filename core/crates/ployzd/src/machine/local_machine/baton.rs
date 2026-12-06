@@ -194,7 +194,7 @@ impl LocalMachine {
                 .await?;
             if arrived {
                 return Err(refused(format!(
-                    "{service} doesn't start on {name}: its data was copied to this Server outside a move.",
+                    "{service} doesn't start on {name}: its data was copied to this Server outside a move. To start it from a mirror, run ployz volume failover.",
                     service = governed.service.name
                 )));
             }
