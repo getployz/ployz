@@ -7,7 +7,7 @@ use ployz_store::{
     Batch, CreateGitService, CreateService, DatabaseTemplate, DomainRow, DomainsQuery, DomainsView,
     EnvironmentQuery, EnvironmentView, NewDatabase, RemoveService, RenameService, ServiceLineageId,
     ServiceQuery, ServiceStaged, ServiceView, ServicesQuery, SettingPath, SettingRow, VolumeId,
-    VolumesQuery, Written, data_volume_name,
+    VolumesQuery, created, data_volume_name,
 };
 use serde::Serialize;
 
@@ -88,28 +88,18 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             environment: environment.clone(),
             name,
             volume_name,
-        })?;
+        });
         let batched = store.write(&Batch {
             environment,
             commands,
             expect: None,
         })?;
-        batched
-            .results
-            .into_iter()
-            .find_map(|written| {
-                if let Written::Service(staged) = written {
-                    Some(staged)
-                } else {
-                    None
-                }
-            })
-            .ok_or_else(|| {
-                Error::coded(
-                    ployz_core::RpcErrorCode::Internal,
-                    "The Config Store answered in an unknown shape",
-                )
-            })?
+        created(batched.results).ok_or_else(|| {
+            Error::coded(
+                ployz_core::RpcErrorCode::Internal,
+                "The Config Store answered in an unknown shape",
+            )
+        })?
     } else if let Some(repo) = matches.get_one::<String>("repo") {
         let (repository, branch) = match repo.split_once('@') {
             Some((repository, branch)) => {

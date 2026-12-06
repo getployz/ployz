@@ -3,8 +3,7 @@
 //! a secret. Reads show a secret as `{"secret": true}`, and writing that back keeps
 //! it; a new secret arrives as `{"secret": "…"}` and is sealed before it is stored.
 //! `{"secret": {"generate": true}}` has the Store make a random secret and seal it, so
-//! its value never leaves the Store; a variable that already holds a sealed secret keeps it,
-//! and a copy makes its own at its next dashboard Deploy, as a browser-made one does.
+//! its value never leaves the Store; a variable that already holds a sealed secret keeps it.
 //! `${{ secret(32, "a-zA-Z") }}` as the whole value has the Store make a plain value,
 //! once per Environment: a copy, Sync or Follow brings only the [`Generator`].
 //! `exported` marks a variable other Services are meant to reference.
@@ -199,8 +198,7 @@ pub(crate) fn set(
             kept(current)
         }
         (Some(Input::Generate), _) => {
-            let letters = Generator::new(32, "a-zA-Z")
-                .map_err(|_| error::internal("the letters generator is valid"))?;
+            let letters = crate::password_generator();
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,

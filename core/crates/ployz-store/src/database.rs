@@ -1,17 +1,9 @@
-//! Database Templates: a common database set up as Railway sets it up (image, data
-//! path, start command, variables), created as an ordinary image Service with a
-//! Volume at its data path and a healthcheck that passes once the database answers.
-//! Variables reference each other as Railway's do, with `PLOYZ_PRIVATE_DOMAIN` for
-//! `RAILWAY_PRIVATE_DOMAIN`, and all are exported so other Services can reference them.
-//! The dashboard reads the same presets from the SDK, so every surface creates the same
-//! Service.
-
 use std::collections::BTreeMap;
 use std::fmt;
 use std::num::NonZeroU32;
 use std::str::FromStr;
 
-use ployz_core::config::{ServiceTemplate, VolumeKind};
+use ployz_core::config::{Generator, ServiceTemplate, VolumeKind};
 use ployz_core::{RpcError, ServiceName, ServiceTemplateId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -20,14 +12,22 @@ use ts_rs::TS;
 use crate::id::{ServiceLineageId, VolumeId, VolumeName};
 use crate::scope::EnvironmentRef;
 use crate::settings::{SecretInput, SettingPath};
-use crate::{BatchCommand, Change, CreateService, CreateVolume, Edit, Mount, error};
+use crate::{
+    BatchCommand, Change, CreateService, CreateVolume, Edit, Mount, ServiceStaged, Written, error,
+};
 
-/// What the password variable is made from: 32 random letters, as Railway's.
 pub const DATABASE_PASSWORD: &str = r#"${{ secret(32, "a-zA-Z") }}"#;
+
+#[must_use]
+pub fn password_generator() -> Generator {
+    Generator::parse(DATABASE_PASSWORD)
+        .ok()
+        .flatten()
+        .expect("DATABASE_PASSWORD is a secret() call")
+}
 
 const HOST: &str = "${{ PLOYZ_PRIVATE_DOMAIN }}";
 
-/// A database a Service can be created from.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseTemplate {
@@ -37,31 +37,23 @@ pub enum DatabaseTemplate {
     Mysql,
 }
 
-/// A Database Template's Service: what it runs and the variables it starts with.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DatabasePreset {
     pub id: DatabaseTemplate,
     pub label: String,
-    /// The template's version, as the Service records it.
     #[ts(type = "number")]
     pub version: NonZeroU32,
     pub image: String,
-    /// Where its Volume is mounted.
     pub data_path: String,
-    /// Run without a shell; none runs the image's own.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub start_command: Option<String>,
-    /// A command run in the container, where the variables are set.
     pub healthcheck: String,
-    /// Every variable, exported. The password's value is [`DATABASE_PASSWORD`].
     pub env: BTreeMap<String, String>,
-    /// The variable holding the generated password.
-    pub password: String,
+    pub password_key: String,
 }
 
-/// Where a new database goes, and the IDs and names it is created with.
 #[derive(Clone, Debug)]
 pub struct NewDatabase {
     pub service: ServiceLineageId,
@@ -199,7 +191,7 @@ impl DatabaseTemplate {
             start_command: start_command.map(str::to_owned),
             healthcheck: healthcheck.to_owned(),
             env,
-            password: password.to_owned(),
+            password_key: password.to_owned(),
         }
     }
 }
@@ -228,14 +220,8 @@ impl FromStr for DatabaseTemplate {
 }
 
 impl DatabasePreset {
-    /// One Batch's commands: create the Service and its Volume (managed, at the
-    /// default limit, like any new Volume) mounted at the data path, then set its start
-    /// command, healthcheck and variables. The Store makes and seals the password, so
-    /// no caller sees it.
-    ///
-    /// # Errors
-    /// `internal` when a preset's own name or template ID doesn't parse.
-    pub fn commands(&self, new: NewDatabase) -> Result<Vec<BatchCommand>, RpcError> {
+    #[must_use]
+    pub fn commands(&self, new: NewDatabase) -> Vec<BatchCommand> {
         let NewDatabase {
             service,
             volume,
@@ -247,7 +233,7 @@ impl DatabasePreset {
             .env
             .iter()
             .map(|(key, value)| {
-                let value = match *key == self.password {
+                let value = match *key == self.password_key {
                     true => SecretInput::Generate.to_value(),
                     false => json!(value),
                 };
@@ -260,10 +246,10 @@ impl DatabasePreset {
         }
         settings.insert("healthcheck".into(), json!({ "command": self.healthcheck }));
         settings.insert("env".into(), Value::Object(env));
-        let template = ServiceTemplateId::parse(self.id.as_str())
-            .map_err(|_| error::internal("a Database Template's ID is a Service Template ID"))?;
-        let path = SettingPath::parse(name.as_str())?;
-        Ok(vec![
+        let template =
+            ServiceTemplateId::parse(self.id.as_str()).expect("a template ID is one DNS label");
+        let path = SettingPath::parse(name.as_str()).expect("a Service name is a Setting path");
+        vec![
             BatchCommand::CreateService(CreateService {
                 id: service,
                 environment: environment.clone(),
@@ -295,12 +281,10 @@ impl DatabasePreset {
                     value: Value::Object(settings),
                 }],
             }),
-        ])
+        ]
     }
 }
 
-/// The first of `SERVICE-data`, `SERVICE-data-2`… that is none of `taken`, the
-/// Service name trimmed so the whole fits one DNS label.
 #[must_use]
 pub fn data_volume_name<'a>(
     service: &ServiceName,
@@ -326,4 +310,37 @@ pub fn data_volume_name<'a>(
         }
         attempt += 1;
     }
+}
+
+/// The Service a template's Batch created, at the revision and with every path the
+/// whole Batch staged.
+#[must_use]
+pub fn created(results: Vec<Written>) -> Option<ServiceStaged> {
+    let mut created: Option<ServiceStaged> = None;
+    let mut staged = Vec::new();
+    let mut environment = None;
+    for written in results {
+        let (summary, paths) = if let Written::Service(service) = written {
+            let paths = service.staged.clone();
+            let summary = service.environment.clone();
+            created = Some(service);
+            (summary, paths)
+        } else if let Written::Volume(volume) = written {
+            (volume.environment, volume.staged)
+        } else if let Written::Edited(edited) = written {
+            (edited.environment, edited.staged)
+        } else {
+            continue;
+        };
+        for path in paths {
+            if !staged.contains(&path) {
+                staged.push(path);
+            }
+        }
+        environment = Some(summary);
+    }
+    let mut created = created?;
+    created.staged = staged;
+    created.environment = environment?;
+    Some(created)
 }

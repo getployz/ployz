@@ -2217,8 +2217,6 @@ fn service_add_says_which_of_image_and_repository_is_wrong() {
     }
 }
 
-// Catches a template that loses its Volume, healthcheck, exported variables or
-// template marker, or a password stored as plain text or shown to the agent.
 #[test]
 fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees() {
     let store = shop();

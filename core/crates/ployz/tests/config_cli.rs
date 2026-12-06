@@ -1175,7 +1175,6 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
     }
 }
 
-/// A Cloud whose Cluster has a Server, so the Store can seal a secret it makes.
 fn cloud_with_a_server() -> Target {
     let observe: Observe = |_| Trusted {
         sealing: Some(SealingRecipient {
@@ -1189,8 +1188,6 @@ fn cloud_with_a_server() -> Target {
     }
 }
 
-// Catches a template that loses its Volume, healthcheck, exported variables or marker,
-// or a password the CLI chooses or prints.
 #[test]
 fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     let local = &Target::Local(tempfile::tempdir().unwrap());

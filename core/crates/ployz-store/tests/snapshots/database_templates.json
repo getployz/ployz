@@ -30,10 +30,12 @@
           }
         ],
         "name": "db-2-data",
+        "shared_writes": false,
         "storage": {
           "kind": "provisioned",
           "maximumBytes": 5000000000
-        }
+        },
+        "storage_locked": false
       },
       {
         "changes": [
@@ -126,10 +128,12 @@
           }
         ],
         "name": "db-2-data",
+        "shared_writes": false,
         "storage": {
           "kind": "provisioned",
           "maximumBytes": 5000000000
-        }
+        },
+        "storage_locked": false
       },
       {
         "changes": [
@@ -226,10 +230,12 @@
           }
         ],
         "name": "db-2-data",
+        "shared_writes": false,
         "storage": {
           "kind": "provisioned",
           "maximumBytes": 5000000000
-        }
+        },
+        "storage_locked": false
       },
       {
         "changes": [
@@ -337,10 +343,12 @@
           }
         ],
         "name": "db-2-data",
+        "shared_writes": false,
         "storage": {
           "kind": "provisioned",
           "maximumBytes": 5000000000
-        }
+        },
+        "storage_locked": false
       },
       {
         "changes": [

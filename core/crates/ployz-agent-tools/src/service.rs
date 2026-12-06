@@ -16,9 +16,10 @@ use ployz_store::catalog::{NODE_NAME, VARIABLE_KEY};
 use ployz_store::followup::FollowUp;
 use ployz_store::{
     BatchCommand, BranchName, Change, CreateGitService, CreateService, DatabaseTemplate,
+    BatchCommand, BranchName, Change, CreateGitService, CreateService, DatabaseTemplate,
     DestructiveKind, DomainsView, Edit, EnvironmentRef, NewDatabase, RemoveService, RenameService,
-    RepositoryName, SecretInput, ServiceView, ServicesQuery, SettingPath, SourceKind,
-    VolumesQuery, Written, data_volume_name,
+    RepositoryName, SecretInput, ServiceView, ServicesQuery, SettingPath, SourceKind, VolumeId,
+    VolumesQuery, Written, created, data_volume_name,
 };
 
 pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
@@ -184,7 +185,6 @@ impl Tool for ServiceAdd {
 }
 
 impl ServiceAdd {
-    /// One Batch that creates `template`'s Service and its data Volume.
     fn add_database(
         self,
         cx: &mut Cx<'_>,
@@ -198,35 +198,38 @@ impl ServiceAdd {
             )
             .into());
         }
+        let key = cx.request_key(None);
+        let volume: VolumeId = cx.mint_as(&format!("{}-volume", Self::NAME), &key)?;
         let volumes = cx.one(&VolumesQuery {
             environment: scope.clone(),
         })?;
-        let volume_name = data_volume_name(
-            &self.name,
-            volumes
-                .volumes
-                .iter()
-                .map(|listing| listing.volume.name.as_str()),
-        );
-        let key = cx.request_key(None);
+        let mine = volumes
+            .volumes
+            .iter()
+            .find(|listing| listing.volume.id == volume);
+        let volume_name = match mine {
+            Some(listing) => listing.volume.name.clone(),
+            None => data_volume_name(
+                &self.name,
+                volumes
+                    .volumes
+                    .iter()
+                    .map(|listing| listing.volume.name.as_str()),
+            ),
+        };
         let preset = template.preset();
-        let new = NewDatabase {
+        let commands = preset.commands(NewDatabase {
             service: cx.mint(None)?,
-            volume: cx.mint_as(&format!("{}-volume", Self::NAME), &key)?,
+            volume,
             environment: scope.clone(),
             name: self.name,
             volume_name: volume_name.clone(),
-        };
-        let commands = preset
-            .commands(new)
-            .map_err(|_| Stop::from(Refusal::internal("The template could not be built")))?;
+        });
         let results = cx.batch(&scope, self.expect_revision, commands)?;
-        let staged = written(results, |one| {
-            if let Written::Service(staged) = one {
-                Some(staged)
-            } else {
-                None
-            }
+        let staged = created(results).ok_or_else(|| {
+            Stop::from(Refusal::internal(
+                "The Config Store answered in an unknown shape",
+            ))
         })?;
         Ok(json!({
             "at": staged.environment.to_string(),

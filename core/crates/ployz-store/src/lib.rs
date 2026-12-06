@@ -80,7 +80,8 @@ pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuil
 pub use client_sealed::SecretValue;
 pub use command::*;
 pub use database::{
-    DATABASE_PASSWORD, DatabasePreset, DatabaseTemplate, NewDatabase, data_volume_name,
+    DATABASE_PASSWORD, DatabasePreset, DatabaseTemplate, NewDatabase, created, data_volume_name,
+    password_generator,
 };
 pub use deployment::loss::{VolumeLoss, docker_volume};
 pub use deployment::pick::{IMAGE_GONE, Pick};

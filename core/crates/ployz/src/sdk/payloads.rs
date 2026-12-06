@@ -262,21 +262,24 @@ pub fn generated_files() -> [(&'static str, String); 11] {
 fn database_preset_files() -> [(&'static str, String); 3] {
     let presets = ployz_store::DatabaseTemplate::ALL.map(ployz_store::DatabaseTemplate::preset);
     let presets = serde_json::to_string_pretty(&presets).expect("a preset serializes");
+    let password = ployz_store::DATABASE_PASSWORD;
     [
         (
             "database-presets.d.ts",
             format!(
-                "{HEADER}import type {{ DatabasePreset }} from \"./payloads\";\n\nexport declare const DATABASE_PRESETS: readonly DatabasePreset[];\n"
+                "{HEADER}import type {{ DatabasePreset }} from \"./payloads\";\n\nexport declare const DATABASE_PASSWORD: {password:?};\nexport declare const DATABASE_PRESETS: readonly DatabasePreset[];\n"
             ),
         ),
         (
             "database-presets.mjs",
-            format!("{HEADER}export const DATABASE_PRESETS = Object.freeze({presets});\n"),
+            format!(
+                "{HEADER}export const DATABASE_PASSWORD = {password:?};\nexport const DATABASE_PRESETS = Object.freeze({presets});\n"
+            ),
         ),
         (
             "database-presets.js",
             format!(
-                "{HEADER}\"use strict\";\n\nexports.DATABASE_PRESETS = Object.freeze({presets});\n"
+                "{HEADER}\"use strict\";\n\nexports.DATABASE_PASSWORD = {password:?};\nexports.DATABASE_PRESETS = Object.freeze({presets});\n"
             ),
         ),
     ]

@@ -1,5 +1,3 @@
-//! Database Templates: the Batch each one writes, pinned in a snapshot the dashboard's
-//! own builder is checked against, and what the Store holds once it applies.
 #![expect(
     clippy::indexing_slicing,
     reason = "Fixed JSON results use indexing; missing entries must fail the test."
@@ -8,9 +6,10 @@
 use ployz_core::{Keypair, RpcErrorCode, ServiceName};
 use ployz_store::testing::backend;
 use ployz_store::{
-    Actor, Batch, ConfigStore, CreateProject, DatabaseTemplate, EnvironmentId, EnvironmentQuery,
-    EnvironmentRef, NewDatabase, OrganizationId, ProjectId, ProjectName, SealingRecipient,
-    ServiceLineageId, SettingPath, Trusted, VolumeId, VolumeName, VolumesQuery, data_volume_name,
+    Actor, Batch, Change, ConfigStore, CreateEnvironment, CreateProject, DatabaseTemplate, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentQuery, EnvironmentRef, NewDatabase, OrganizationId,
+    ProjectId, ProjectName, SealingRecipient, ServiceLineageId, SettingPath, Trusted, VolumeId,
+    VolumeName, VolumesQuery, data_volume_name,
 };
 use serde_json::{Map, Value, json};
 
@@ -28,19 +27,6 @@ fn new_database(name: &str, volume_name: &str) -> NewDatabase {
     }
 }
 
-/// `value` without the `false` a Volume's optional switches serialize as, which the
-/// dashboard leaves out.
-fn as_sent(mut value: Value) -> Value {
-    if let Value::Array(commands) = &mut value["commands"] {
-        for command in commands {
-            if let Value::Object(fields) = command {
-                fields.retain(|_, field| *field != Value::Bool(false));
-            }
-        }
-    }
-    value
-}
-
 #[test]
 fn each_template_writes_the_batch_the_dashboard_does() {
     let batches: Map<String, Value> = DatabaseTemplate::ALL
@@ -48,10 +34,9 @@ fn each_template_writes_the_batch_the_dashboard_does() {
         .map(|template| {
             let commands = template
                 .preset()
-                .commands(new_database("db-2", "db-2-data"))
-                .unwrap();
+                .commands(new_database("db-2", "db-2-data"));
             let batch = json!({ "command": "batch", "environment": EnvironmentRef::default(), "commands": commands });
-            (template.to_string(), as_sent(batch))
+            (template.to_string(), batch)
         })
         .collect();
     let mut text = serde_json::to_string_pretty(&batches).unwrap();
@@ -89,8 +74,7 @@ fn batch(template: DatabaseTemplate) -> Batch {
         environment: EnvironmentRef::default(),
         commands: template
             .preset()
-            .commands(new_database("postgres", "postgres-data"))
-            .unwrap(),
+            .commands(new_database("postgres", "postgres-data")),
         expect: None,
     }
 }
@@ -153,6 +137,40 @@ fn a_database_gets_its_volume_and_a_sealed_password_no_caller_sees() {
         .unwrap();
     let volume = json!(volumes.volumes);
     assert_eq!(volume[0]["name"], "postgres-data", "{volume:#}");
+
+    store
+        .write(
+            &who(),
+            &CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000009").unwrap(),
+                project: None,
+                name: EnvironmentName::parse("staging").unwrap(),
+                region: None,
+                from: Some(EnvironmentName::parse("production").unwrap()),
+            },
+        )
+        .unwrap();
+    let refill = store
+        .write_trusted(
+            &who(),
+            &Edit {
+                environment: EnvironmentRef {
+                    project: None,
+                    environment: Some(EnvironmentName::parse("staging").unwrap()),
+                },
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse("postgres.env.POSTGRES_PASSWORD").unwrap(),
+                    value: json!({ "secret": { "generate": true } }),
+                }],
+            },
+            &trusted,
+        )
+        .unwrap_err();
+    assert_eq!(
+        refill.message,
+        "postgres.POSTGRES_PASSWORD has no value yet. Deploy from the dashboard to make it."
+    );
 }
 
 #[test]
