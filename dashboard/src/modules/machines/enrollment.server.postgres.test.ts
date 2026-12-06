@@ -398,7 +398,6 @@ describe("organization enrollment coordinator", () => {
       "select public_key, recovery_blob from organization_sealing_key where organization_id = $1", [organizationId],
     )).rows;
     let sealedProjects = 0;
-    /** A Project whose Service holds one Sealed value. The Store keeps its rows across tests, so each Project is new. */
     const sealValue = async () => {
       sealedProjects += 1;
       const project = `sealed-${sealedProjects}`;
@@ -414,6 +413,10 @@ describe("organization enrollment coordinator", () => {
       ];
       for (const command of commands) await opened.write(organizationId, command);
     };
+
+    beforeEach(async () => {
+      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
+    });
 
     it("asks the first Server to back up the key it makes", async () => {
       expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
