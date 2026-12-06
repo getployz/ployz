@@ -97,7 +97,7 @@ tool_input! {
 
 impl Tool for ServiceMetrics {
     const NAME: &'static str = "service_metrics";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Show Service metrics";
     const DESCRIPTION: &'static str = "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills and exits, and lists the newest with time, Server, exit code and Deployment.";
     const EFFECT: Effect = Effect::Read;

@@ -1,7 +1,7 @@
 import type { Permission } from "#/modules/organization/permissions";
 import type { VolumeRunRequestKind } from "#/modules/volume-run/volume-run-states";
 
-/** The tool name a request key is scoped to: the same key under another tool is another request. */
+/** The scope a request key is held under, one per kind of operation: the same key under another scope is another request. */
 export const OPERATION_TOOLS = [
   "server_drain",
   "server_set",

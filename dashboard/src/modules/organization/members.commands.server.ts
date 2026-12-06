@@ -3,6 +3,8 @@ import type { JsonValue } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
+import type { OperationAsked } from "#/modules/operations/asked";
+import type { Database } from "#/server/database.server";
 import { StoreRefused } from "#/lib/refusal";
 import type { Caller } from "#/modules/identity/actor";
 import { callerOrganizations } from "#/modules/identity/caller.server";
@@ -82,30 +84,44 @@ const pendingInvite = Effect.fn("Members.pendingInvite")(function* (caller: Call
   return found;
 });
 
-export const orgMemberLs = defineCommand({
-  name: "org_member_ls",
+export const orgMembers = defineCommand({
+  name: "org_members",
   requires: "members:read",
   path: ["org", "member", "ls"],
-  about: "List the Organization's members with each one's name, email, role and join date, and which one is you",
-  title: "List members",
+  about: "List the Organization's members with each one's name, email, role and join date, and which one is you, and its pending invites with each one's ID, the email it names if any, the role it grants, who made it and when it expires. Invites show only to someone who manages members",
+  title: "List members and invites",
   examples: ["ployz org member ls"],
   kind: "read",
   agents: true,
   openWorld: false,
   positional: [],
   input: Schema.Struct({}),
-  output: Schema.Array(Member),
-  render: "table",
-  run: (caller) => listMembers(caller.organization.id).pipe(Effect.map((members) => ({
-    ok: true,
-    output: members.map((row) => ({
-      name: row.name,
-      email: row.email,
-      role: row.role,
-      joined_at: row.joinedAt.toISOString(),
-      you: row.userId === caller.userId,
-    })),
-  }) as const)),
+  output: Schema.Struct({ members: Schema.Array(Member), invites: Schema.NullOr(Schema.Array(Invite)) }),
+  render: "record",
+  run: (caller) => Effect.gen(function* () {
+    const members = yield* listMembers(caller.organization.id);
+    const manages = decide({ ...caller, support: null }, "members:manage").effect === "allow";
+    const invites = manages ? yield* listPendingInvites(caller.organization.id) : null;
+    return {
+      ok: true,
+      output: {
+        members: members.map((row) => ({
+          name: row.name,
+          email: row.email,
+          role: row.role,
+          joined_at: row.joinedAt.toISOString(),
+          you: row.userId === caller.userId,
+        })),
+        invites: invites?.map((row) => ({
+          id: row.id,
+          email: row.email,
+          role: row.role,
+          invited_by: row.invitedBy,
+          expires_at: row.expiresAt.toISOString(),
+        })) ?? null,
+      },
+    } as const;
+  }),
 });
 
 export const orgMemberInvite = defineCommand({
@@ -194,81 +210,46 @@ const rmTarget = (caller: Caller, member: string) => managed(caller, member, (ro
   Effect.flatMap((target) => target.lastOwner ? Effect.fail(refuse("conflict", OWNERLESS)) : Effect.succeed(target)),
 );
 
-export const orgMemberRm = defineCommand({
-  name: "org_member_rm",
+const RemoveInput = Schema.Struct({
+  member: Schema.optionalKey(MemberSelector),
+  invite: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: "A pending invite to revoke instead, by its ID from the list of invites or by the email it names, e.g. bob@example.com. Give this or member, not both" })),
+});
+
+type Removing = { readonly member: string; readonly invite?: never } | { readonly invite: string; readonly member?: never };
+
+const removing = (input: typeof RemoveInput.Type): Effect.Effect<Removing, StoreRefused> => {
+  if (input.member !== undefined && input.invite === undefined) return Effect.succeed({ member: input.member });
+  if (input.invite !== undefined && input.member === undefined) return Effect.succeed({ invite: input.invite });
+  return Effect.fail(refuse("invalid_argument", "Name the member to remove or the invite to revoke, not both."));
+};
+
+export const orgMemberRemove = defineCommand({
+  name: "org_member_remove",
   requires: "members:manage",
   path: ["org", "member", "rm"],
-  about: "Remove a member from the Organization. This permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers.",
-  title: "Remove a member",
-  examples: ["ployz org member rm bob@example.com", "ployz org member rm Bob"],
+  about: "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+  title: "Remove a member or invite",
+  examples: ["ployz org member rm bob@example.com", "ployz org member rm Bob", "ployz org member rm --invite bob@example.com"],
   kind: "write",
   removes: true,
-  // Once removed, the same call finds no such member and is refused.
+  // Once removed or revoked, the same call finds no such member or pending invite and is refused.
   idempotent: true,
   gate: {
     gate: "ask",
-    asked: (caller, input) => rmTarget(caller, input.member).pipe(Effect.map((target) => ({
-      subject: `member:${target.userId}`,
-      action: "member.remove",
-      verb: "remove",
-      name: target.email,
-      preview: { email: target.email, role: target.role },
-      effects: [{ kind: "removes_member", name: target.email, node: target.userId, path: `members/${target.userId}` }],
-    }))),
-  },
-  agents: true,
-  openWorld: false,
-  positional: ["member"],
-  input: Schema.Struct({ member: MemberSelector }),
-  output: Removed,
-  render: "message",
-  run: (caller, input) => Effect.gen(function* () {
-    const target = yield* rmTarget(caller, input.member);
-    yield* removeMembership(caller.organization.id, target.userId, caller.userId);
-    return { ok: true, output: { email: target.email }, message: `${target.email} is no longer a member of ${caller.organization.slug}.` } as const;
-  }).pipe(Effect.catchTag("Conflict", conflictRefused)),
-});
-
-export const orgInviteLs = defineCommand({
-  name: "org_invite_ls",
-  requires: "members:manage",
-  path: ["org", "invite", "ls"],
-  about: "List the Organization's pending invites with each one's ID, the email it names if any, the role it grants, who made it and when it expires",
-  title: "List pending invites",
-  examples: ["ployz org invite ls"],
-  kind: "read",
-  agents: true,
-  openWorld: false,
-  positional: [],
-  input: Schema.Struct({}),
-  output: Schema.Array(Invite),
-  render: "table",
-  run: (caller) => decide({ ...caller, support: null }, "members:manage").effect !== "allow" ? Effect.succeed(refused("forbidden", refusalFor("members:manage"))) : listPendingInvites(caller.organization.id).pipe(Effect.map((invites) => ({
-    ok: true,
-    output: invites.map((row) => ({
-      id: row.id,
-      email: row.email,
-      role: row.role,
-      invited_by: row.invitedBy,
-      expires_at: row.expiresAt.toISOString(),
-    })),
-  }) as const)),
-});
-
-export const orgInviteRevoke = defineCommand({
-  name: "org_invite_revoke",
-  requires: "members:manage",
-  path: ["org", "invite", "revoke"],
-  about: "Revoke a pending invite so its link stops working at once. This can't be undone, but inviting again makes a new link.",
-  title: "Revoke an invite",
-  examples: ["ployz org invite revoke bob@example.com"],
-  kind: "write",
-  removes: true,
-  // Once revoked, the same call finds no pending invite and is refused.
-  idempotent: true,
-  gate: {
-    gate: "ask",
-    asked: (caller, input) => pendingInvite(caller, input.invite).pipe(Effect.map((invite) => {
+    asked: (caller, input) => Effect.gen(function* (): Effect.fn.Return<OperationAsked, Effect.Error<ReturnType<typeof rmTarget>> | StoreRefused | NotFound, Database> {
+      const target = yield* removing(input);
+      if (target.member !== undefined) {
+        const member = yield* rmTarget(caller, target.member);
+        return {
+          subject: `member:${member.userId}`,
+          action: "member.remove",
+          verb: "remove",
+          name: member.email,
+          preview: { email: member.email, role: member.role },
+          effects: [{ kind: "removes_member", name: member.email, node: member.userId, path: `members/${member.userId}` }],
+        };
+      }
+      const invite = yield* pendingInvite(caller, target.invite);
       const name = invite.email ?? `${invite.role} link`;
       return {
         subject: `invite:${invite.id}`,
@@ -278,16 +259,22 @@ export const orgInviteRevoke = defineCommand({
         preview: { id: invite.id, email: invite.email, role: invite.role },
         effects: [{ kind: "revokes_invite", name, node: invite.id, path: `invites/${invite.id}` }],
       };
-    })),
+    }),
   },
   agents: true,
   openWorld: false,
-  positional: ["invite"],
-  input: Schema.Struct({ invite: Schema.NonEmptyString.annotate({ description: "The pending invite, by its ID from the list of invites or by the email it names, e.g. bob@example.com" }) }),
-  output: Revoked,
+  positional: ["member"],
+  input: RemoveInput,
+  output: Schema.Union([Removed, Revoked]),
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
-    const invite = yield* pendingInvite(caller, input.invite);
+    const target = yield* removing(input);
+    if (target.member !== undefined) {
+      const member = yield* rmTarget(caller, target.member);
+      yield* removeMembership(caller.organization.id, member.userId, caller.userId);
+      return { ok: true, output: { email: member.email }, message: `${member.email} is no longer a member of ${caller.organization.slug}.` } as const;
+    }
+    const invite = yield* pendingInvite(caller, target.invite);
     const revoked = yield* revokeInvite(caller.organization.id, invite.id);
     return { ok: true, output: revoked, message: `Revoked the invite${revoked.email === null ? "" : ` for ${revoked.email}`}. Its link no longer works.` } as const;
   }).pipe(Effect.catchTag("Conflict", conflictRefused)),

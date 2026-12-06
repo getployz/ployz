@@ -118,8 +118,8 @@ const shop = Effect.fn(function* () {
     cluster(runAsAgent(agent, { tool, input, key, page })).pipe(Effect.map((result) => result.outcome));
   const staged = Effect.gen(function* () {
     const id = idOf(yield* call("proposal_create", {}));
-    expect(yield* call("service_stop", { service: "web", proposal: id })).toMatchObject({ ok: true, value: { step: 1 } });
-    expect(yield* call("service_start", { service: "web", proposal: id })).toMatchObject({ ok: true, value: { step: 2 } });
+    expect(yield* call("service_action", { service: "web", action: "stop", proposal: id })).toMatchObject({ ok: true, value: { step: 1 } });
+    expect(yield* call("service_action", { service: "web", action: "start", proposal: id })).toMatchObject({ ok: true, value: { step: 2 } });
     return id;
   });
   /** Servers that don't enforce device approval: what a Deploy needs is only the agent gate's person. */
@@ -144,15 +144,15 @@ it.live("an agent stages steps without running any, presents them, and the perso
     const id = yield* staged;
     expect(yield* acts).toEqual([]);
     // Only the three Service tools stage, and a staged step takes no approval.
-    expect(yield* call("deploy", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "Only service_restart, service_stop and service_start can be staged into a proposal. Call deploy without proposal." } });
+    expect(yield* call("deploy", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "Only service_action can be staged into a proposal. Call deploy without proposal." } });
     expect(yield* provided(stageStep(agent, id, { environment: "00000000-0000-4000-8000-00000000b3ee", service: "web", verb: "stop", only: null })))
       .toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "This proposal runs in shop/production. Stage steps for that environment, or create a proposal for this one." } });
-    expect(yield* call("service_stop", { service: "api", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
-    expect(yield* call("service_stop", { service: "web", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
+    expect(yield* call("service_action", { service: "api", action: "stop", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
+    expect(yield* call("service_action", { service: "web", action: "stop", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
     expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: true, value: { steps: 2 } });
-    expect(yield* call("service_restart", { service: "web", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
+    expect(yield* call("service_action", { service: "web", action: "restart", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     const [pending] = yield* provided(pendingProposals(ORGANIZATION));
     expect(pending).toMatchObject({ id, status: "presented", project: "shop", environment: "production", requested_by: agent.userId, steps: [

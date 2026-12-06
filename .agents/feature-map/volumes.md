@@ -328,7 +328,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 
 ### VOL-37 The agent removes every read-only copy at once
 - **Surface:** MCP
-- **Reach:** `ployz mcp` (or the Agent sidebar) `volume_mirror_remove` on a Volume with a mirror and an old copy
+- **Reach:** `ployz mcp` (or the Agent sidebar) `volume_mirror` with `remove` on a Volume with a mirror and an old copy
 - **Proof:** both copies leave `zfs list` on their Servers in one call; unlike `ployz volume mirror rm`, it takes no copy name; with no writable copy left, the result says the Volume's data goes too
 - **Needs:** 3 Machines · Volumes: Managed (ZFS) · Cloud: local Cloud
 - **Drive:** verify-server (`verify-cluster up --cloud`)

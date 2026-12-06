@@ -16,6 +16,7 @@ use super::cloud::{
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, place_of, store};
 use super::refusal::{Call, Refusal};
+use super::service::inspect;
 use super::status::{Container, ServiceFacts, Watch, service_status};
 use super::step::{
     Action, Ask, CloudQuery, Gate, LogsQuery, RequestKey, ServerName, ServiceVerb, Subject,
@@ -23,8 +24,8 @@ use super::step::{
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
 use ployz_store::{
-    DeploymentsQuery, EnvironmentName, NamespaceQuery, NamespaceView, NumberedDeploymentQuery,
-    ProjectName, ServicesQuery, SourceKind,
+    DeploymentsQuery, DomainsQuery, EnvironmentName, NamespaceQuery, NamespaceView,
+    NumberedDeploymentQuery, ProjectName, ServiceQuery, ServicesQuery, SourceKind,
 };
 
 /// The deployed Service `service` names, by the runtime name its containers carry.
@@ -62,8 +63,8 @@ const fn container(report: &ContainerReport) -> Container {
 }
 
 tool_input! {
-    pub(crate) struct ServiceState {
-        /// Service to show, e.g. `web`. Leave out to show every Service in the Environment.
+    pub(crate) struct ServiceShow {
+        /// Service to show, e.g. `web`. Leave out to show how every Service in the Environment is running.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         service: Option<ServiceName>,
@@ -71,15 +72,12 @@ tool_input! {
     }
 }
 
-impl Tool for ServiceState {
-    const NAME: &'static str = "service_status";
-    const TITLE: &'static str = "Show Service status";
-    const STATUS: ToolId = ToolId::ServiceState;
-    const DESCRIPTION: &'static str = "Show how each Service is running, with the status the dashboard shows. Each container is listed by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows its latest restart, start or stop.";
+impl Tool for ServiceShow {
+    const NAME: &'static str = "service_show";
+    const TITLE: &'static str = "Show a Service";
+    const STATUS: ToolId = ToolId::ServiceShow;
+    const DESCRIPTION: &'static str = "Show how each Service is running, with the status the dashboard shows: each container by Server with its state, health, exit code, restarts, image and Deployment number. Naming one Service also shows it as saved (source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged, the Environment's revision) and its latest restart, start or stop. Secret values are never shown.";
     const EFFECT: Effect = Effect::Read;
-    const REACH: Reach = Reach::CloudOnly {
-        local_next: Some(ToolId::EnvironmentShow),
-    };
 
     fn example() -> Value {
         json!({ "service": "web" })
@@ -87,46 +85,72 @@ impl Tool for ServiceState {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
-        let mut answers = cx
-            .read(vec![
-                store(&ServicesQuery {
-                    environment: scope.clone(),
-                })?,
-                store(&NamespaceQuery {
-                    environment: scope.clone(),
-                })?,
-                store(&DeploymentsQuery {
-                    environment: scope,
-                    limit: Some(20),
-                    cursor: None,
-                })?,
-            ])?
-            .into_iter();
+        let mut asks = vec![
+            store(&ServicesQuery {
+                environment: scope.clone(),
+            })?,
+            store(&NamespaceQuery {
+                environment: scope.clone(),
+            })?,
+            store(&DeploymentsQuery {
+                environment: scope.clone(),
+                limit: Some(20),
+                cursor: None,
+            })?,
+        ];
+        if let Some(service) = &self.service {
+            asks.push(store(&ServiceQuery {
+                environment: scope.clone(),
+                service: service.clone(),
+            })?);
+            asks.push(store(&DomainsQuery {
+                environment: scope,
+                service: Some(service.clone()),
+            })?);
+        }
+        let mut answers = cx.read(asks)?.into_iter();
         let mut listed = cx.view::<ServicesQuery>(answers.next())?;
         let namespace = cx.view::<NamespaceQuery>(answers.next())?;
         let page = cx.view::<DeploymentsQuery>(answers.next())?;
-        if let Some(service) = &self.service {
-            let names = listed
-                .services
-                .iter()
-                .map(|listing| listing.service.name.as_str().to_owned())
-                .collect::<Vec<_>>();
-            if !names.iter().any(|name| name == service.as_str()) {
-                return Err(Refusal::not_found("No Service by that name here")
-                    .with_did_you_mean(did_you_mean(
-                        service.as_str(),
-                        names.iter().map(String::as_str),
-                    ))
-                    .with_valid(names.iter().map(String::as_str))
-                    .with_next(Call::to(
-                        ToolId::EnvironmentShow,
-                        place_of(&namespace.environment),
-                    ))
-                    .into());
+        let saved = match &self.service {
+            None => None,
+            Some(service) => {
+                let names = listed
+                    .services
+                    .iter()
+                    .map(|listing| listing.service.name.as_str().to_owned())
+                    .collect::<Vec<_>>();
+                if !names.iter().any(|name| name == service.as_str()) {
+                    return Err(Refusal::not_found("No Service by that name here")
+                        .with_did_you_mean(did_you_mean(
+                            service.as_str(),
+                            names.iter().map(String::as_str),
+                        ))
+                        .with_valid(names.iter().map(String::as_str))
+                        .with_next(Call::to(
+                            ToolId::EnvironmentShow,
+                            place_of(&namespace.environment),
+                        ))
+                        .into());
+                }
+                listed
+                    .services
+                    .retain(|listing| listing.service.name == *service);
+                let view = cx.view::<ServiceQuery>(answers.next())?;
+                let domains = cx.view::<DomainsQuery>(answers.next())?;
+                Some(inspect(view, &domains))
             }
-            listed
-                .services
-                .retain(|listing| listing.service.name == *service);
+        };
+        // Containers are only seen through Cloud: against a local Store, a named Service
+        // shows as saved, and every Service's state is the Store's to list.
+        if cx.is_local() {
+            return saved.ok_or_else(|| {
+                Refusal::not_here(Some(Call::to(
+                    ToolId::EnvironmentShow,
+                    Value::Object(cx.place_args()),
+                )))
+                .into()
+            });
         }
         let runtime = |name: &ServiceName| namespace.services.get(name).cloned();
         let mut asks = vec![Ask::Cloud(CloudQuery::Containers {
@@ -143,7 +167,17 @@ impl Tool for ServiceState {
             ));
         }
         let mut answers = cx.read(asks)?.into_iter();
-        let seen = cx.cloud::<ContainersAnswer>(answers.next())?;
+        let seen = match (cx.cloud::<ContainersAnswer>(answers.next()), saved) {
+            (Ok(seen), saved) => (seen, saved),
+            // A Service is saved before any Server runs it: show it as saved, and why
+            // nothing says how it runs.
+            (Err(Stop::Refuse(refusal)), Some(Value::Object(mut saved))) => {
+                saved.insert("note".into(), json!(refusal.message));
+                return Ok(Value::Object(saved));
+            }
+            (Err(stop), _) => return Err(stop),
+        };
+        let (seen, saved) = seen;
         let last = answers
             .next()
             .map(|answer| cx.cloud::<OperationsAnswer>(Some(answer)))
@@ -206,9 +240,16 @@ impl Tool for ServiceState {
                 })
             })
             .collect::<Vec<_>>();
-        Ok(
-            json!({ "at": namespace.environment.to_string(), "services": services, "seen": seen.seen }),
-        )
+        let Some(Value::Object(mut saved)) = saved else {
+            return Ok(
+                json!({ "at": namespace.environment.to_string(), "services": services, "seen": seen.seen }),
+            );
+        };
+        if let Some(Value::Object(running)) = services.into_iter().next() {
+            saved.extend(running.into_iter().filter(|(key, _)| key != "service"));
+        }
+        saved.insert("seen".into(), json!(seen.seen));
+        Ok(Value::Object(saved))
     }
 }
 
@@ -240,7 +281,7 @@ tool_input! {
 impl Tool for ServiceLogs {
     const NAME: &'static str = "service_logs";
     const TITLE: &'static str = "Show Service logs";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const DESCRIPTION: &'static str = "Show a Service's recent log lines from each Server, including containers that were removed. Each Server returns its newest lines, up to 16 KB in total and 500 B a line. Secrets are replaced by their names or [redacted].";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly {
@@ -355,99 +396,59 @@ fn service_act(
             only,
             verb,
         },
-        read: Call::to(ToolId::ServiceState, Value::Object(read)),
+        read: Call::to(ToolId::ServiceShow, Value::Object(read)),
     };
     operate(cx, run, (key, approve), wait_seconds)
 }
 
-macro_rules! service_act_tool {
-    (
-        $tool:ident,
-        $name:literal,
-        $title:literal,
-        $verb:expr,
-        $gate:expr,
-        idempotent = $idempotent:literal,
-        $description:literal
-    ) => {
-        tool_input! {
-            pub(crate) struct $tool {
-                /// Service to act on, e.g. `web`. It must be deployed in the Environment.
-                #[schemars(with = "String", pattern(NODE_NAME))]
-                service: ServiceName,
-                /// Server name, to act only on the containers there. Leave out for every Server.
-                #[serde(default)]
-                #[schemars(with = "Option<String>", pattern(NODE_NAME))]
-                server: Option<ServerName>,
-                @wait,
-                @key,
-                @approve,
-                @place,
-            }
-        }
+tool_input! {
+    pub(crate) struct ServiceAction {
+        /// Service to act on, e.g. `web`. It must be deployed in the Environment.
+        #[schemars(with = "String", pattern(NODE_NAME))]
+        service: ServiceName,
+        /// `start` starts stopped containers and leaves running ones as they are. `stop` stops them; nothing is deleted, and they stay stopped until started again. `restart` restarts them one at a time, so the rest keep serving; if one does not serve again, the rest are left untouched.
+        action: ServiceVerb,
+        /// Server name, to act only on the containers there. Leave out for every Server.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        server: Option<ServerName>,
+        @wait,
+        @key,
+        @approve,
+        @place,
+    }
+}
 
-        impl Tool for $tool {
-            const NAME: &'static str = $name;
-            const TITLE: &'static str = $title;
-            const STATUS: ToolId = ToolId::ServiceState;
-            const DESCRIPTION: &'static str = $description;
-            const EFFECT: Effect = Effect::Change {
-                idempotent: $idempotent,
-            };
-            const GATE: Gate = $gate;
-            const REACH: Reach = Reach::CloudOnly {
+impl Tool for ServiceAction {
+    const NAME: &'static str = "service_action";
+    const TITLE: &'static str = "Start, stop or restart a Service";
+    const STATUS: ToolId = ToolId::ServiceShow;
+    const DESCRIPTION: &'static str = "Start, stop or restart a Service's containers. A start runs without approval; a stop or restart may ask a human.";
+    // Cloud skips a container already where a start or stop puts it, but a restart
+    // stops and starts each container anew.
+    const EFFECT: Effect = Effect::Change { idempotent: false };
+    const GATE: Gate = Gate::Cloud;
+    const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::EnvironmentShow),
     };
 
-            fn example() -> Value {
-                json!({ "service": "web", "wait_seconds": 60 })
-            }
+    fn example() -> Value {
+        json!({ "service": "web", "action": "restart", "wait_seconds": 60 })
+    }
 
-            fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-                service_act(
-                    cx,
-                    $verb,
-                    self.service,
-                    self.server,
-                    self.wait_seconds,
-                    (self.request_key, self.approve),
-                    self.project.as_ref(),
-                    self.environment.as_ref(),
-                )
-            }
-        }
-    };
+    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        service_act(
+            cx,
+            self.action,
+            self.service,
+            self.server,
+            self.wait_seconds,
+            (self.request_key, self.approve),
+            self.project.as_ref(),
+            self.environment.as_ref(),
+        )
+    }
 }
-
-// Cloud skips a container already where a start or stop puts it, so repeating
-// either changes nothing more; a restart stops and starts each container anew.
-service_act_tool!(
-    ServiceRestart,
-    "service_restart",
-    "Restart a Service",
-    ServiceVerb::Restart,
-    Gate::Cloud,
-    idempotent = false,
-    "Restart a Service's containers one at a time, so the rest keep serving. If one does not serve again, the rest are left untouched."
-);
-service_act_tool!(
-    ServiceStart,
-    "service_start",
-    "Start a Service",
-    ServiceVerb::Start,
-    Gate::Never,
-    idempotent = true,
-    "Start a Service's stopped containers. Running ones are left as they are."
-);
-service_act_tool!(
-    ServiceStop,
-    "service_stop",
-    "Stop a Service",
-    ServiceVerb::Stop,
-    Gate::Cloud,
-    idempotent = true,
-    "Stop a Service's containers. Nothing is deleted, and they stay stopped until you start them again with `service_start`."
-);
 
 #[cfg(test)]
 #[path = "runtime_tests.rs"]

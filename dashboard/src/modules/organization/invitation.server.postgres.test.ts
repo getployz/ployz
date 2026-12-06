@@ -11,7 +11,7 @@ import { invitation, member, organization } from "#/modules/organization/tables"
 import { operationProposals } from "#/modules/proposals/tables";
 import { InngestClient } from "#/modules/inngest/client";
 import { acceptInvite, readInvite, revokeInvite } from "#/modules/organization/invitation.server";
-import { orgInviteLs, orgInviteRevoke, orgLeave, orgMemberInvite, orgMemberRm, orgMemberRole } from "#/modules/organization/members.commands.server";
+import { orgLeave, orgMemberInvite, orgMemberRemove, orgMemberRole, orgMembers } from "#/modules/organization/members.commands.server";
 import { getOrganizationState } from "#/modules/organization/organization-state.server";
 import { Auth, type AuthService } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
@@ -39,9 +39,8 @@ const roleOf = async (userId: string) => (await harness.db.select({ role: member
 const COMMANDS = {
   org_member_invite: orgMemberInvite,
   org_member_role: orgMemberRole,
-  org_member_rm: orgMemberRm,
-  org_invite_ls: orgInviteLs,
-  org_invite_revoke: orgInviteRevoke,
+  org_members: orgMembers,
+  org_member_remove: orgMemberRemove,
   org_leave: orgLeave,
 };
 
@@ -143,15 +142,15 @@ describe("invite links", () => {
 
     const revoked = await invite("carol", { email: "dan@example.test" });
     const pendingIds = async () => {
-      const listed = await as("carol", "org_invite_ls", {});
-      return listed.ok ? (listed.output as Array<{ id: string }>).map((row) => row.id) : [];
+      const listed = await as("carol", "org_members", {});
+      return listed.ok ? (listed.output as { invites: Array<{ id: string }> }).invites.map((row) => row.id) : [];
     };
-    expect(await as("carol", "org_invite_ls", {})).toMatchObject({
+    expect(await as("carol", "org_members", {})).toMatchObject({
       ok: true,
-      output: expect.arrayContaining([expect.objectContaining({ id: revoked.id, email: "dan@example.test", invited_by: "Carol" })]),
+      output: { invites: expect.arrayContaining([expect.objectContaining({ id: revoked.id, email: "dan@example.test", invited_by: "Carol" })]) },
     });
     expect(await pendingIds()).not.toContain(expired.id);
-    expect(await as("carol", "org_invite_revoke", { invite: "dan@example.test" })).toMatchObject({ ok: true });
+    expect(await as("carol", "org_member_remove", { invite: "dan@example.test" })).toMatchObject({ ok: true });
     expect((await run(readInvite(tokenOf(revoked.link), null)))?.state).toBe("revoked");
     expect(await outcome(acceptInvite(tokenOf(revoked.link), ids.dan))).toBe("Conflict");
     expect(await roleOf(ids.dan)).toBeNull();
@@ -161,17 +160,17 @@ describe("invite links", () => {
   // Catches a person asked to approve revoking an invite named only by an id they can't place, or an agent revoking one.
   it("refuses an agent's revoke of a link invite, and asks a person's ployz naming it by its role, not its id", async () => {
     const { id } = await invite("ada", { role: "admin" });
-    expect(await as("carol", "org_invite_revoke", { invite: id }, "agent")).toMatchObject({
+    expect(await as("carol", "org_member_remove", { invite: id }, "agent")).toMatchObject({
       ok: false,
       refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL },
     });
     expect(await harness.db.select().from(operationProposals).where(eq(operationProposals.organizationId, ACME))).toEqual([]);
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("pending");
-    // A person's `ployz org invite revoke` asks them in their own terminal, then sends it again with the digest Cloud named.
-    const asked = await as("carol", "org_invite_revoke", { invite: id }, "cli");
+    // A person's `ployz org member rm --invite` asks them in their own terminal, then sends it again with the digest Cloud named.
+    const asked = await as("carol", "org_member_remove", { invite: id }, "cli");
     expect(asked).toMatchObject({ ok: false, refusal: { code: "approval_required", details: { who: "you", effects: [{ kind: "revokes_invite", name: "admin link" }] } } });
     const approval = asked.ok ? expect.fail("revoked without a yes") : asRecord(asked.refusal.details)?.["approval"];
-    expect(await as("carol", "org_invite_revoke", { invite: id }, "cli", String(approval))).toMatchObject({ ok: true });
+    expect(await as("carol", "org_member_remove", { invite: id }, "cli", String(approval))).toMatchObject({ ok: true });
     expect((await harness.db.select({ status: invitation.status }).from(invitation).where(eq(invitation.id, id)))[0]?.status).toBe("revoked");
   });
 
@@ -219,30 +218,30 @@ describe("invite links", () => {
     const sent = await invite("carol", { email: "dan@example.test" });
     await harness.db.update(member).set({ role: "member" }).where(and(eq(member.organizationId, ACME), eq(member.userId, ids.carol)));
     expect((await run(readInvite(tokenOf(sent.link), null)))?.state).toBe("revoked");
-    const listed = await as("ada", "org_invite_ls", {});
-    expect(listed.ok ? (listed.output as Array<{ id: string }>).map((row) => row.id) : null).not.toContain(sent.id);
+    const listed = await as("ada", "org_members", {});
+    expect(listed.ok ? (listed.output as { invites: Array<{ id: string }> }).invites.map((row) => row.id) : null).not.toContain(sent.id);
     const again = await invite("ada", { email: "dan@example.test" });
-    expect(await as("ada", "org_invite_revoke", { invite: "dan@example.test" })).toMatchObject({ ok: true, output: { id: again.id } });
+    expect(await as("ada", "org_member_remove", { invite: "dan@example.test" })).toMatchObject({ ok: true, output: { id: again.id } });
     await harness.db.update(member).set({ role: "admin" }).where(and(eq(member.organizationId, ACME), eq(member.userId, ids.carol)));
   });
 });
 
 describe("member commands", () => {
-  it("refuses a member who invites, lists pending invites, changes a role, or removes someone", async () => {
+  it("refuses a member who invites, changes a role, or removes someone, and lists no pending invites to them", async () => {
     const { link } = await invite("ada", {});
     await run(acceptInvite(tokenOf(link), ids.eve));
     expect(await roleOf(ids.eve)).toBe("member");
     await invite("ada", { email: "frank@example.test" });
-    expect(await as("eve", "org_invite_ls", {})).toEqual({ ok: false, refusal: expect.objectContaining({ code: "forbidden" }) });
+    expect(await as("eve", "org_members", {})).toMatchObject({ ok: true, output: { invites: null } });
     expect(await as("eve", "org_member_invite", {})).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
     expect(await as("eve", "org_member_role", { member: "carol@example.test", role: "member" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
-    expect(await as("eve", "org_member_rm", { member: "Carol" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
+    expect(await as("eve", "org_member_remove", { member: "Carol" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
     expect(await roleOf(ids.carol)).toBe("admin");
   });
 
   it("refuses an admin who makes an owner or touches one, and lets an owner do it", async () => {
     expect(await as("carol", "org_member_role", { member: "eve@example.test", role: "owner" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
-    expect(await as("carol", "org_member_rm", { member: "ada@example.test" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
+    expect(await as("carol", "org_member_remove", { member: "ada@example.test" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
     expect(await roleOf(ids.eve)).toBe("member");
     expect(await as("carol", "org_member_role", { member: "Eve", role: "admin" })).toMatchObject({ ok: true, output: { email: "eve@example.test", role: "admin" } });
     expect(await as("ada", "org_member_role", { member: "Eve", role: "owner" })).toMatchObject({ ok: true });
@@ -255,10 +254,10 @@ describe("member commands", () => {
   });
 
   it("refuses the last owner who leaves or steps down, and lets them once another owner exists", async () => {
-    expect(await as("ada", "org_member_rm", { member: "eve@example.test" })).toMatchObject({ ok: true });
+    expect(await as("ada", "org_member_remove", { member: "eve@example.test" })).toMatchObject({ ok: true });
     expect(await as("ada", "org_leave", { organization: ACME })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     expect(await as("ada", "org_member_role", { member: "ada@example.test", role: "admin" })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
-    expect(await as("ada", "org_member_rm", { member: "ada@example.test" }, "cli")).toMatchObject({
+    expect(await as("ada", "org_member_remove", { member: "ada@example.test" }, "cli")).toMatchObject({
       ok: false,
       refusal: { code: "conflict", message: "An Organization needs an owner. Make someone else an owner first.", writes: "none" },
     });
@@ -276,7 +275,7 @@ describe("member commands", () => {
   it("asks which one when two members share a name", async () => {
     await harness.db.update(user).set({ name: "Sam" }).where(eq(user.id, ids.bob));
     await harness.db.update(user).set({ name: "Sam" }).where(eq(user.id, ids.carol));
-    expect(await as("carol", "org_member_rm", { member: "Sam" })).toMatchObject({
+    expect(await as("carol", "org_member_remove", { member: "Sam" })).toMatchObject({
       ok: false,
       refusal: { code: "ambiguous" },
     });
@@ -285,7 +284,7 @@ describe("member commands", () => {
 
   it("reads a selector with an @ as an email only, never as a name", async () => {
     await harness.db.update(user).set({ name: "dan@example.test" }).where(eq(user.id, ids.bob));
-    expect(await as("carol", "org_member_rm", { member: "dan@example.test" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
+    expect(await as("carol", "org_member_remove", { member: "dan@example.test" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(await roleOf(ids.bob)).toBe("admin");
   });
 });

@@ -16,7 +16,7 @@ use ts_rs::TS;
 use super::ToolId;
 use super::cloud::Operation;
 use super::input::HasPlace;
-use super::published::PublishedCommand;
+use super::published::{CommandRun, PublishedCommand};
 use super::refusal::{Call, Refusal, ToolResult, Writes, asked_you, from_store};
 use super::schema::{self, FieldPath};
 use super::step::{
@@ -412,6 +412,42 @@ impl Cx<'_> {
         C::written(written).map_err(|error| from_store(error, &self.call, Writes::Committed).into())
     }
 
+    /// A run of the command Cloud publishes as `command`, for a read beside others.
+    pub(crate) fn command(&self, command: &str, input: Value) -> Ask {
+        Ask::Command(self.command_run(command, input))
+    }
+
+    fn command_run(&self, command: &str, input: Value) -> CommandRun {
+        CommandRun {
+            command: command.to_owned(),
+            input,
+            key: self.request_key(None),
+        }
+    }
+
+    /// The call's one write: a run of the command Cloud publishes as `command`.
+    pub(crate) fn run_command(&mut self, command: &str, input: Value) -> Result<Value, Stop> {
+        if self.is_local() {
+            return Err(Refusal::not_here(self.local_next()).into());
+        }
+        let Some(slot) = self.slot.take() else {
+            return Err(Refusal::internal("A call writes at most once").into());
+        };
+        self.steps += 1;
+        let Some(answers) = self.recorded(Kind::Write)? else {
+            let run = self.command_run(command, input);
+            return self.next_step(slot.spend(Write::Command(run)), Kind::Write);
+        };
+        let answer = answers
+            .into_iter()
+            .next()
+            .ok_or_else(|| Refusal::internal("A write came back without an answer"))?;
+        answer.map_err(|error| {
+            let writes = writes_of(&error);
+            from_store(error, &self.call, writes).into()
+        })
+    }
+
     /// The call's one write: an operation Cloud runs on Servers, keyed so a
     /// retry with the same key returns the same run. A refusal names `subject`,
     /// the read that shows what happened.
@@ -594,7 +630,7 @@ impl Cx<'_> {
         let tool = match self.call.input.get("service") {
             Some(service) => {
                 next.insert("service".into(), service.clone());
-                ToolId::ServiceInspect
+                ToolId::ServiceShow
             }
             None => ToolId::EnvironmentShow,
         };

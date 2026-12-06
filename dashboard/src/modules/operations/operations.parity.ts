@@ -24,8 +24,11 @@ type Struct = Schema.Struct<Schema.Struct.Fields>;
 type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
   readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
-  /** The agent's store tool, whose input schema is in the `agent_tools.json` snapshot. */
-  readonly agent: { readonly tool: string; readonly options: Carries<O> } | Absent;
+  /**
+   * The agent's store tool, whose input schema is in the `agent_tools.json` snapshot. `selects` is the field that picks
+   * this operation when the tool runs several.
+   */
+  readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
   /** The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate. */
   readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly options: Carries<O> } | Absent;
 };
@@ -51,13 +54,14 @@ const STAGED = { absent: "The dashboard stages it in the Volume's placement, and
 const VOLUME_RUNS = "POST volumes/:id/runs";
 
 /** Restart, start or stop a Service's containers, on one Server or all. */
-const serviceAct = (tool: `service_${"restart" | "start" | "stop"}`) =>
+const serviceAct = () =>
   operation({
     options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds }),
     surfaces: {
       cli: { absent: "`ployz service` reaches the Servers through Server Access, not a Cloud run." },
       agent: {
-        tool,
+        tool: "service_action",
+        selects: "action",
         options: { service: { via: "service" }, environment: AGENT_ENVIRONMENT, only: { via: "server" }, wait: { via: "wait_seconds" } },
       },
       ui: { absent: "The dashboard has no control to restart, start or stop a Service." },
@@ -94,7 +98,7 @@ export const OPERATION_PARITY = {
         body: ForgetServer,
         options: { server: { via: ":id" } },
       },
-      agent: { tool: "server_forget", options: { server: { via: "server" } } },
+      agent: { tool: "server_remove", selects: "forget", options: { server: { via: "server" } } },
       ui: { fn: "forgetServerServerFn", input: ForgetServerInput, options: { server: { via: "machineId" } } },
     },
   }),
@@ -286,7 +290,8 @@ export const OPERATION_PARITY = {
         options: { volume: { via: ":id" }, environment: { via: "environment" }, slot: { via: "slot" }, confirmName: { via: "confirm" }, ifOldCopy: { via: "kind" }, acceptLoss: CLI_APPROVAL },
       },
       agent: {
-        tool: "volume_mirror_remove",
+        tool: "volume_mirror",
+        selects: "remove",
         options: {
           volume: { via: "volume" },
           environment: AGENT_ENVIRONMENT,
@@ -361,9 +366,9 @@ export const OPERATION_PARITY = {
       },
     },
   }),
-  "service.restart": serviceAct("service_restart"),
-  "service.start": serviceAct("service_start"),
-  "service.stop": serviceAct("service_stop"),
+  "service.restart": serviceAct(),
+  "service.start": serviceAct(),
+  "service.stop": serviceAct(),
   "service.move": operation({
     options: Schema.Struct({ service: Name, environment: Name, from: Name, to: Name }),
     surfaces: {

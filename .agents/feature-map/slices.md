@@ -336,7 +336,7 @@ A verifier reports each entry as PASS, ISSUES or BLOCKED with evidence, against 
 - [AGT-11](cli-and-agents.md#agt-11-stops-restarts-and-multi-step-proposals) Stops, restarts and multi-step proposals
 - [AGT-12](cli-and-agents.md#agt-12-destructive-calls-from-an-agent-ask-a-person) Destructive calls from an agent ask a person
 - [AGT-13](cli-and-agents.md#agt-13-ployz-mcp-stops-a-call-after-30-minutes) `ployz mcp` stops a call after 30 minutes
-- [AGT-14](cli-and-agents.md#agt-14-ask-an-agent-for-status-service_status-docs) Ask an agent for status (`service_status`, `docs`)
+- [AGT-14](cli-and-agents.md#agt-14-ask-an-agent-for-status-service_show-docs) Ask an agent for status (`service_show`, `docs`)
 - [AGT-15](cli-and-agents.md#agt-15-the-agent-tool-list-follows-ployz-cloud) The agent tool list follows Ployz Cloud
 - [AGT-16](cli-and-agents.md#agt-16-chat-with-the-agent-sidebar) Chat with the Agent sidebar
 - [AGT-17](cli-and-agents.md#agt-17-the-agent-sidebar-acts-where-you-are-looking) The Agent sidebar acts where you are looking

@@ -16,69 +16,34 @@ use ployz_store::catalog::{NODE_NAME, VARIABLE_KEY};
 use ployz_store::followup::FollowUp;
 use ployz_store::{
     BatchCommand, BranchName, Change, CreateGitService, CreateService, DestructiveKind,
-    DomainsQuery, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
-    ServiceQuery, ServicesQuery, SettingPath, SourceKind, Written,
+    DomainsView, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
+    ServiceView, ServicesQuery, SettingPath, SourceKind, Written,
 };
 
-tool_input! {
-    pub(crate) struct ServiceInspect {
-        /// The Service to show.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        service: ServiceName,
-        @place(named),
-    }
-}
-
-impl Tool for ServiceInspect {
-    const NAME: &'static str = "service_inspect";
-    const STATUS: ToolId = ToolId::ServiceState;
-    const TITLE: &'static str = "Show one Service";
-    const DESCRIPTION: &'static str = "Show one Service as saved: its source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged for the next deploy, and the Environment's revision. Secret values are never shown. To see if it is running, use `service_status`.";
-    const EFFECT: Effect = Effect::Read;
-
-    fn example() -> Value {
-        json!({ "service": "web" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let environment = cx.scope(&self);
-        let mut answers = cx
-            .read(vec![
-                super::machine::store(&ServiceQuery {
-                    environment: environment.clone(),
-                    service: self.service.clone(),
-                })?,
-                super::machine::store(&DomainsQuery {
-                    environment,
-                    service: Some(self.service),
-                })?,
-            ])?
-            .into_iter();
-        let view = cx.view::<ServiceQuery>(answers.next())?;
-        let domains = cx.view::<DomainsQuery>(answers.next())?;
-        let name = view.service.service.name.as_str();
-        let mut settings = view.values;
-        let mut take = |key: &str| settings.remove(key).unwrap_or_else(|| json!({}));
-        let (env, mounts, configs) = (take("env"), take("mounts"), take("configs"));
-        let staged = view
-            .changes
-            .iter()
-            .map(|change| own_path(name, &change.shown_path(&view.changes)))
-            .collect::<Vec<_>>();
-        Ok(json!({
-            "at": view.environment.to_string(),
-            "revision": view.environment.revision.0,
-            "service": name,
-            "source": source(view.service.source),
-            "private_dns": view.service.service.private_dns,
-            "settings": settings,
-            "env": env,
-            "mounts": mounts,
-            "configs": configs,
-            "domains": domains.domains.iter().map(row).collect::<Vec<_>>(),
-            "staged": staged,
-        }))
-    }
+/// One Service as saved: its source, Settings, variables, mounts, domains and what is staged.
+pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
+    let name = view.service.service.name.as_str();
+    let mut settings = view.values;
+    let mut take = |key: &str| settings.remove(key).unwrap_or_else(|| json!({}));
+    let (env, mounts, configs) = (take("env"), take("mounts"), take("configs"));
+    let staged = view
+        .changes
+        .iter()
+        .map(|change| own_path(name, &change.shown_path(&view.changes)))
+        .collect::<Vec<_>>();
+    json!({
+        "at": view.environment.to_string(),
+        "revision": view.environment.revision.0,
+        "service": name,
+        "source": source(view.service.source),
+        "private_dns": view.service.service.private_dns,
+        "settings": settings,
+        "env": env,
+        "mounts": mounts,
+        "configs": configs,
+        "domains": domains.domains.iter().map(row).collect::<Vec<_>>(),
+        "staged": staged,
+    })
 }
 
 /// How a Service's source reads to an agent.
@@ -124,7 +89,7 @@ tool_input! {
 
 impl Tool for ServiceAdd {
     const NAME: &'static str = "service_add";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Create a Service";
     const DESCRIPTION: &'static str = "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
     // The same input again finds the name taken and is refused.
@@ -378,9 +343,9 @@ fn generate_secret_schema(_: &mut SchemaGenerator) -> Schema {
 
 impl Tool for ServiceUpdate {
     const NAME: &'static str = "service_update";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Change a Service's Settings";
-    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_add`.";
+    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_set`.";
     // Values set again change nothing, a generated secret is kept once sealed,
     // and a variable rename already done is left as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -622,7 +587,7 @@ tool_input! {
 
 impl Tool for ServiceRename {
     const NAME: &'static str = "service_rename";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Rename a Service";
     const DESCRIPTION: &'static str = "Rename a Service, staged until the next deploy. References to it follow the new name, but its Private DNS name stays the same. Fails if the name is taken.";
     // Once renamed, the same call finds no Service by the old name and is refused.
@@ -661,7 +626,7 @@ tool_input! {
 
 impl Tool for ServiceRemove {
     const NAME: &'static str = "service_remove";
-    const STATUS: ToolId = ToolId::ServiceState;
+    const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Remove a Service";
     const DESCRIPTION: &'static str = "Remove a Service, staged until the next deploy. That deploy asks a human to approve unless the Service has never deployed. Returns whether approval will be asked and the references this breaks; the deploy leaves out the variables that hold them.";
     // Once removed, the same call finds no Service by that name and is refused.

@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6bd2fc7591a2",
+  "revision": "0a11ff1f4d15",
   "permissions": [
     "org:read",
     "org:settings",
@@ -57,7 +57,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -106,7 +106,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -335,14 +335,14 @@
       "render": "message"
     },
     {
-      "name": "org_member_ls",
+      "name": "org_members",
       "path": [
         "org",
         "member",
         "ls"
       ],
-      "about": "List the Organization's members with each one's name, email, role and join date, and which one is you",
-      "title": "List members",
+      "about": "List the Organization's members with each one's name, email, role and join date, and which one is you, and its pending invites with each one's ID, the email it names if any, the role it grants, who made it and when it expires. Invites show only to someone who manages members",
+      "title": "List members and invites",
       "examples": [
         "ployz org member ls"
       ],
@@ -361,42 +361,97 @@
         "additionalProperties": false
       },
       "output": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "name": {
-              "type": "string"
-            },
-            "email": {
-              "type": "string"
-            },
-            "role": {
-              "type": "string",
-              "enum": [
-                "owner",
-                "admin",
-                "member"
-              ]
-            },
-            "joined_at": {
-              "type": "string"
-            },
-            "you": {
-              "type": "boolean"
+        "type": "object",
+        "properties": {
+          "members": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "email": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "owner",
+                    "admin",
+                    "member"
+                  ]
+                },
+                "joined_at": {
+                  "type": "string"
+                },
+                "you": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name",
+                "email",
+                "role",
+                "joined_at",
+                "you"
+              ],
+              "additionalProperties": false
             }
           },
-          "required": [
-            "name",
-            "email",
-            "role",
-            "joined_at",
-            "you"
-          ],
-          "additionalProperties": false
-        }
+          "invites": {
+            "anyOf": [
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "role": {
+                      "type": "string",
+                      "enum": [
+                        "admin",
+                        "member"
+                      ]
+                    },
+                    "invited_by": {
+                      "type": "string"
+                    },
+                    "expires_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "email",
+                    "role",
+                    "invited_by",
+                    "expires_at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "members",
+          "invites"
+        ],
+        "additionalProperties": false
       },
-      "render": "table"
+      "render": "record"
     },
     {
       "name": "org_member_invite",
@@ -557,17 +612,18 @@
       "render": "message"
     },
     {
-      "name": "org_member_rm",
+      "name": "org_member_remove",
       "path": [
         "org",
         "member",
         "rm"
       ],
-      "about": "Remove a member from the Organization. This permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers.",
-      "title": "Remove a member",
+      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+      "title": "Remove a member or invite",
       "examples": [
         "ployz org member rm bob@example.com",
-        "ployz org member rm Bob"
+        "ployz org member rm Bob",
+        "ployz org member rm --invite bob@example.com"
       ],
       "requires": "members:manage",
       "kind": "write",
@@ -586,147 +642,50 @@
             "type": "string",
             "minLength": 1,
             "description": "The member's email, e.g. bob@example.com, or their name if no other member shares it"
-          }
-        },
-        "required": [
-          "member"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "email"
-        ],
-        "additionalProperties": false
-      },
-      "render": "message"
-    },
-    {
-      "name": "org_invite_ls",
-      "path": [
-        "org",
-        "invite",
-        "ls"
-      ],
-      "about": "List the Organization's pending invites with each one's ID, the email it names if any, the role it grants, who made it and when it expires",
-      "title": "List pending invites",
-      "examples": [
-        "ployz org invite ls"
-      ],
-      "requires": "members:manage",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "positional": [],
-      "input": {
-        "type": "object",
-        "properties": {},
-        "required": [],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "properties": {
-            "id": {
-              "type": "string"
-            },
-            "email": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "role": {
-              "type": "string",
-              "enum": [
-                "admin",
-                "member"
-              ]
-            },
-            "invited_by": {
-              "type": "string"
-            },
-            "expires_at": {
-              "type": "string"
-            }
           },
-          "required": [
-            "id",
-            "email",
-            "role",
-            "invited_by",
-            "expires_at"
-          ],
-          "additionalProperties": false
-        }
-      },
-      "render": "table"
-    },
-    {
-      "name": "org_invite_revoke",
-      "path": [
-        "org",
-        "invite",
-        "revoke"
-      ],
-      "about": "Revoke a pending invite so its link stops working at once. This can't be undone, but inviting again makes a new link.",
-      "title": "Revoke an invite",
-      "examples": [
-        "ployz org invite revoke bob@example.com"
-      ],
-      "requires": "members:manage",
-      "kind": "write",
-      "gate": "ask",
-      "removes": true,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "positional": [
-        "invite"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
           "invite": {
             "type": "string",
             "minLength": 1,
-            "description": "The pending invite, by its ID from the list of invites or by the email it names, e.g. bob@example.com"
+            "description": "A pending invite to revoke instead, by its ID from the list of invites or by the email it names, e.g. bob@example.com. Give this or member, not both"
           }
         },
-        "required": [
-          "invite"
-        ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": []
       },
       "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "email"
+            ],
+            "additionalProperties": false
           },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "email"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "id",
-          "email"
-        ],
-        "additionalProperties": false
+        ]
       },
       "render": "message"
     },

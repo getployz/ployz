@@ -91,7 +91,19 @@ function walk(value, where, side) {
   }
 }
 
+const publishedAnswers = {
+  server_upgrade_policy_show: () => ({ channel: "stable", automatic: false }),
+  server_upgrade_policy_set: (input) => ({ channel: "stable", automatic: false, ...input }),
+};
+
+function published(run) {
+  const answer = publishedAnswers[run.command];
+  if (!answer) throw new Error(`no canned answer for published command ${run.command}`);
+  return { value: answer(run.input) };
+}
+
 async function answerAsk(store, ask) {
+  if (ask.at === "command") return published(ask.ask);
   if (ask.at === "cloud") {
     const answer = cloudAnswers[ask.ask.query];
     if (!answer) throw new Error(`no canned answer for Cloud ask ${ask.ask.query}`);
@@ -106,6 +118,7 @@ async function answerAsk(store, ask) {
 
 async function answerWrite(store, write) {
   if (write.at === "act") return { value: operation(write.write.action.action) };
+  if (write.at === "command") return published(write.write);
   try {
     return { value: await store.write(ORG, write.write, TRUSTED, "Sweep Member") };
   } catch (error) {
@@ -162,11 +175,11 @@ const FIXTURES = [
   ["volume_update", { volume: "pgdata", shared_writes: true }],
   ["config_write", { config: "nginx", files: { "nginx.conf": "events {}" }, service: "web", path: "/etc/nginx" }],
   ["config_rename", { config: "nginx", to: "proxy" }],
-  ["domain_add", { service: "web", hostname: "app.example.com" }],
-  ["domain_add", { service: "web", prefix: "shop" }],
-  ["domain_update", { domain: "shop", prefix: "store" }],
+  ["domain_set", { service: "web", hostname: "app.example.com" }],
+  ["domain_set", { service: "web", prefix: "shop" }],
+  ["domain_set", { domain: "shop", prefix: "store" }],
   ["domain_check", { domain: "store" }],
-  ["service_inspect", { service: "web" }],
+  ["service_show", { service: "web" }],
   ["service_update", { service: "web", set: { image: "nginx:1.28" } }],
   ["review", {}],
   ["deploy", { skip_deploy: true }],
@@ -179,33 +192,34 @@ const FIXTURES = [
   ["deployment_start", {}],
   ["deployment_start", { deployment: 2 * U32_MAX }, "not_found"],
   ["deployment_cancel", {}],
-  ["deployment_retry", { request_key: "retry-shop-0001" }],
-  ["deployment_retry", { deployment: 2 * U32_MAX, request_key: "retry-shop-0002" }, "not_found"],
+  ["deploy", { retry: 1, request_key: "retry-shop-0001" }],
+  ["deploy", { retry: 2 * U32_MAX, request_key: "retry-shop-0002" }, "not_found"],
   ["environment_create", { name: "staging", from: "production", request_key: "env-staging-0001" }],
-  ["environment_region", { region: "fsn" }],
+  ["environment_setup", { region: "fsn" }],
   ["environment_setup", {}],
-  ["github_ls", { repository: "acme/api", path: "src" }],
-  ["github_connect", {}],
+  ["github", { repository: "acme/api", path: "src" }],
+  ["github", {}],
   ["server_show", { server: "web-1" }],
   ["server_add", { region: "sydney" }],
   ["region_list", {}],
   ["region_rename", { region: "default", name: "Falkenstein" }],
   ["server_logs", { server: "web-1", process: "docker" }],
   ["server_metrics", { server: "web-1" }],
-  ["service_status", { service: "web" }],
+  ["service_show", {}],
   ["service_logs", { service: "web" }, "not_found"],
   ["service_metrics", { service: "web", deployment: 1 }],
   ["volume_show", { volume: "pgdata" }],
-  ["service_restart", { service: "web", request_key: "restart-web-0001" }, "not_found"],
-  ["service_start", { service: "web", request_key: "start-web-0001" }, "not_found"],
-  ["service_stop", { service: "web", request_key: "stop-web-0001" }, "not_found"],
+  ["service_action", { service: "web", action: "restart", request_key: "restart-web-0001" }, "not_found"],
+  ["service_action", { service: "web", action: "start", request_key: "start-web-0001" }, "not_found"],
+  ["service_action", { service: "web", action: "stop", request_key: "stop-web-0001" }, "not_found"],
   ["server_set", { server: "web-1", accepts_ingress: false, build_concurrency: "2" }],
+  ["server_set", { release_channel: "beta" }],
   ["server_drain", { server: "web-1", wait_seconds: 0 }],
   ["server_upgrade", { server: "web-1", wait_seconds: 0 }],
   ["server_clean", { leftover: "shop-old" }],
   ["volume_mirror", { volume: "pgdata", server: "db-2", wait_seconds: 0 }],
   ["volume_move", { volume: "pgdata", to: "db-2", wait_seconds: 0 }],
-  ["volume_mirror_remove", { volume: "pgdata" }],
+  ["volume_mirror", { volume: "pgdata", remove: true }],
   ["volume_release", { volume: "pgdata", wait_seconds: 0 }],
   ["volume_restore", { volume: "pgdata", from: "db-2", wait_seconds: 0 }],
   ["config_remove", { config: "proxy", file: "nginx.conf" }],
@@ -216,7 +230,7 @@ const FIXTURES = [
   ["history", { revision: 1 }, "confirmation_required"],
   ["discard", {}],
   ["server_remove", { server: "web-1" }],
-  ["server_forget", { server: "web-1" }],
+  ["server_remove", { server: "web-1", forget: true }],
   ["environment_remove", { environment: "production", wait_seconds: 0 }, "unsupported"],
   ["project_remove", { project: "handbook", wait_seconds: 0 }],
 ];
