@@ -86,6 +86,9 @@ leave remote effects unknown; interrupted deployment steps are not blindly retri
 
 Run migrations once before a rollout, not independently on each process.
 
+See [DESIGN.md](DESIGN.md) for product design and [CONTEXT.md](CONTEXT.md) for the
+Dashboard glossary.
+
 ### Cloud image deployment
 
 The existing Cloud workflow reuses the matching SDK artifact (and the shared

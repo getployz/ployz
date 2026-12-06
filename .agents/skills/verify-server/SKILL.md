@@ -1,11 +1,11 @@
 ---
 name: verify-server
-description: Verify a Ployz feature on disposable real Machines. Use when a change alters what a Machine does (daemon, Docker, WireGuard, systemd, ZFS, moves, deploys, enroll, server rm or forget) and needs a real Cluster to answer. Skip it when the code never reaches a Machine; focused tests and CI cover that.
+description: Verify a Ployz feature on disposable real Machines. Use when a change alters what a Machine does (daemon, Docker, WireGuard, systemd, ZFS, service and volume moves, deploys, and CLI commands that change a Machine such as enroll, checkin, server rm or forget, and token revoke) and the question needs a real Cluster to answer. Skip it when the code never reaches a Machine (CLI output, parsing or copy, store, settings, docs, agent-tool or snapshot changes); focused tests and CI cover those.
 ---
 
 # Verify a server feature
 
-Run from `core/`, on the Linux development host or a Mac. A Mac runs Boat only, and needs `zig` and `cargo-zigbuild` (`brew install zig`, `cargo install cargo-zigbuild`) to build `ployzd` for the x86_64 Linux sandboxes; it builds `ployz` for itself and fetches release CLIs for macOS. For Incus, SSH to the Linux host and run the same commands there. `up` boots one Machine. Pass `--machines N` only when a check needs N distinct Machines, for example a move that needs a source and a target, or a refusal that needs a Machine holding no copy, and name that check in your evidence. An Incus VM costs 2 GiB of RAM and two vCPUs on a host that other sessions share; a Boat sandbox costs one of the account's daily starts and its run time. Choose the checks from the feature being implemented; the helper provides the environment. Read the relevant `../docs/user/` behavior before choosing expected outcomes.
+Run from `core/`, on the Linux development host or a Mac. A Mac runs Boat only, and needs `zig` and `cargo-zigbuild` (`brew install zig`, `cargo install cargo-zigbuild`) to build `ployzd` for the x86_64 Linux sandboxes; it builds `ployz` for itself and fetches release CLIs for macOS. For Incus, SSH to the Linux host and run the same commands there. `up` boots one Machine. Pass `--machines N` only when a check needs N distinct Machines, for example a move that needs a source and a target, or a refusal that needs a Machine holding no copy, and name that check in your evidence. An Incus VM costs 2 GiB of RAM and two vCPUs on a host that other sessions share; a Boat sandbox costs one of the account's daily starts and its run time. Choose the checks from the feature being implemented; the helper provides the environment. Read `DESIGN.md` and the relevant `../docs/user/` behavior before choosing expected outcomes.
 
 ```mermaid
 flowchart LR

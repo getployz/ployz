@@ -9,7 +9,7 @@
 //! of the Volume there is pinned. A named `trash empty`, or the sweep after 7 days, destroys
 //! an entry at any moment.
 //!
-//! A Volume has one writer: no two Servers hold a root of the Volume. On one Server,
+//! DESIGN.md bet 6 needs one writer: no two Servers hold a root of the Volume. On one Server,
 //! the promote's check for a root holds it, whatever lands late, even for a caller that sends
 //! the promote without asking anyone (`direct`). Across Servers, a restore whose promote is
 //! still in flight is invisible to another restore's reads unless each Server's answer lists

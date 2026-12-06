@@ -3,7 +3,7 @@
 //! can still deliver. Then, on three Machines, a second Move to C, a Restore, and a
 //! Deploy's lane, each with every late step a dead run or a crash leaves.
 //!
-//! A Volume has one writer, and a late step from a dead run leaves a Volume with at
+//! DESIGN.md bet 6 promises that a late step from a dead run leaves a Volume with at
 //! most one Writer. This model checks that promise, and what each run reports, over
 //! every interleaving of:
 //!

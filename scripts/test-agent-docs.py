@@ -25,7 +25,7 @@ class AgentDocsTest(unittest.TestCase):
     def test_a_doc_naming_a_moved_file_or_a_gone_symbol_fails(self):
         root = repo({
             "core/src/lib.rs": "pub fn plan_one_service() {}\n",
-            "core/CODING_STANDARDS.md": "See `core/src/lib.rs`, `core/src/gone.rs`, `plan_one_service` and `drop_live`.\n",
+            "core/CODING_STANDARDS.md": "See `core/src/lib.rs`, `core/src/gone.rs`, `plan_one_service`, `scratch_rows` and `drop_live`.\n",
         })
         self.assertEqual(docs["check"](root), [
             "core/CODING_STANDARDS.md: `core/src/gone.rs` does not exist",
@@ -47,14 +47,14 @@ class AgentDocsTest(unittest.TestCase):
 
     def test_root_instructions_and_skill_descriptions_have_a_budget(self):
         root = repo({
-            "AGENTS.md": "x" * 3001,
+            "AGENTS.md": "x" * 5001,
             ".agents/skills/fine/SKILL.md": SKILL.format(name="fine", description="Use when deploying."),
-            ".agents/skills/long/SKILL.md": SKILL.format(name="long", description="y" * 401),
+            ".agents/skills/long/SKILL.md": SKILL.format(name="long", description="y" * 1025),
             ".agents/skills/renamed/SKILL.md": SKILL.format(name="old-name", description="Use when renaming."),
         })
         self.assertEqual(docs["check"](root), [
-            "AGENTS.md: 3001 bytes, over the 3000-byte budget for always-loaded text",
-            ".agents/skills/long/SKILL.md: description is 401 chars, over 400; it loads into every session",
+            "AGENTS.md: 5001 bytes, over the 5000-byte budget for always-loaded text",
+            ".agents/skills/long/SKILL.md: description is 1025 chars, over 1024; it loads into every session",
             ".agents/skills/renamed/SKILL.md: name 'old-name' differs from its folder",
         ])
 

@@ -1,7 +1,7 @@
 //! `ployz volume trash`: list, restore and empty one Server's Trash. It reaches that Server's
 //! own socket, on the Server or over `--connect ssh://`, never Cloud, so it needs no approval:
 //! the socket is Full. Cloud restores or empties only with a person's passkey approval of the
-//! entries on that Server, which the Server checks itself.
+//! entries on that Server, which the Server checks itself (DESIGN.md bet 7).
 
 use chrono::DateTime;
 use clap::{ArgAction, ArgMatches, Command};

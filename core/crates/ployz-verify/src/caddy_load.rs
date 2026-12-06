@@ -4,7 +4,7 @@
 //! the running config, a load that may still land and the Caddyfile a start reads, and a
 //! copy it leaves out by none of them.
 //! The harm when they break: status shows every route confirmed while Caddy serves an
-//! older config, so a Deploy reads reachable when it is not, and an
+//! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an
 //! answer lets an owner stop a copy Caddy still dials.
 //!
 //! Bounds: one Machine that takes ingress, one ingress container at a time (X, replaced

@@ -35,6 +35,7 @@ export function ErrorPage() {
           <EmptyMedia variant="icon">
             <CloudAlertIcon />
           </EmptyMedia>
+          {/* DESIGN.md rule 4: an error state keeps the page's h1. */}
           <h1 className="text-2xl font-semibold">This page couldn't load</h1>
           <EmptyDescription>Ployz tries again every few seconds, and the page comes back once it loads.</EmptyDescription>
         </EmptyHeader>

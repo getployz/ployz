@@ -1,6 +1,6 @@
 /**
  * Previews as the Store answers them: the query builders, and a kept rule's body. The types are the SDK's, with the JSON
- * field names NIC-33 fixes between the Store, the rule draft and this dashboard.
+ * field names DESIGN.md (NIC-33) fixes between the Store, the rule draft and this dashboard.
  */
 import type { AutoDeployRule, PreviewRuleQuery, PreviewsQuery, Signed } from "@ployz/sdk";
 

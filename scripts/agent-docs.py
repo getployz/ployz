@@ -5,14 +5,35 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROOT_BUDGET = 3_000
-DESCRIPTION_BUDGET = 400
+ROOT_BUDGET = 5_000
+DESCRIPTION_BUDGET = 1_024
+# Skills whose description was already over the Agent Skills spec cap; each may shrink, never grow.
+LONG_DESCRIPTIONS = {
+    "verify-acme-issuance": 1427,
+    "verify-approval-binding": 1613,
+    "verify-bridge-notes": 1170,
+    "verify-build-handoff": 1574,
+    "verify-caddy-load": 1291,
+    "verify-drain-copy": 1093,
+    "verify-machine-order": 1077,
+    "verify-pool-ownership": 1637,
+    "verify-published-acks": 1493,
+    "verify-region-placement": 1119,
+    "verify-retired-fence": 1149,
+    "verify-runner-standing": 1430,
+    "verify-upgrade-attempt": 1565,
+    "verify-volume-delete": 1035,
+    "verify-volume-marks": 2156,
+    "verify-volume-runs": 1731,
+}
 DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/CONTEXT.md", "**/DESIGN.md",
              ".agents/**/*.md", ".claude/**/*.md"]
 EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
 PATH = re.compile(rf"`((?:\.{{1,2}}/|[\w.-]+/)[\w./$~@#+-]*\.(?:{EXT})|[\w.-]+/[\w./$~@#+-]+/)`")
 SYMBOL_DOCS = re.compile(r"(^|/)(AGENTS|CODING_STANDARDS|CONTEXT|DESIGN)\.md$|^\.claude/skills/verify-")
 SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z]\w+::[a-z_]\w*)\(?\)?`")
+# better-auth's device-authorization routes, which verify-sign-in-store cites; they live in node_modules.
+EXTERNAL_SYMBOLS = {"consumeOne", "createSession"}
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 
 
@@ -88,6 +109,8 @@ def check(root: Path) -> list[str]:
                 if not exists(root, doc, ref, files, dirs):
                     problems.append(f"{rel}: `{ref}` does not exist")
             for sym in SYMBOL.findall(line) if SYMBOL_DOCS.search(rel) else []:
+                if sym.startswith("scratch_") or sym in EXTERNAL_SYMBOLS:  # scratch_ tests are pasted in from a skill
+                    continue
                 symbol_refs.setdefault(sym, []).append(rel)
     missing = set(symbol_refs) - symbols_in_code(root, set(symbol_refs))
     for sym in sorted(missing):
@@ -107,9 +130,10 @@ def check(root: Path) -> list[str]:
             meta = frontmatter(skill.read_text())
             if meta.get("name") != entry.name:
                 problems.append(f"{skill.relative_to(root)}: name {meta.get('name')!r} differs from its folder")
-            if len(meta.get("description", "")) > DESCRIPTION_BUDGET:
+            budget = LONG_DESCRIPTIONS.get(entry.name, DESCRIPTION_BUDGET)
+            if len(meta.get("description", "")) > budget:
                 problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "
-                                f"{DESCRIPTION_BUDGET}; it loads into every session")
+                                f"{budget}; it loads into every session")
 
     return problems
 

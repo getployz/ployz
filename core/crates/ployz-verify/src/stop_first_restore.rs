@@ -1,5 +1,7 @@
 //! A stop-first Deploy run's hand-off of an old copy on its owner, and the Restore that puts
 //! it back, against late steps of a dead run, a rollback, a person's stop and daemon crashes.
+//! `.claude/skills/verify-stop-first-restore/SKILL.md` names the properties, the mutations,
+//! the code each step copies, and what the model leaves out.
 
 use std::{fmt::Write as _, sync::LazyLock};
 

@@ -1,7 +1,7 @@
 //! `ployz volume restore` without Ployz Cloud: the CLI sends the one `SetVolumeCopy` Cloud's
 //! Restore sends, after the same checks. Every member Server reports its copy first, since a
 //! copy on one that didn't could become a second writer. The source's own Machine then admits
-//! the step against the copy it holds, under its switch lock. Nothing is
+//! the step against the copy it holds, under its switch lock (DESIGN.md bet 6). Nothing is
 //! recorded: the next Deploy reads the new writer off the Servers.
 
 use crate::cluster::{Call, Deadline};
