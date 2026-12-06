@@ -125,7 +125,7 @@ export const OPERATION_PARITY = {
         body: UpgradeServer,
         options: {
           server: { via: ":id" },
-          behind: { omitted: "Cloud upgrades one Server per call; `server upgrade` names each one in order." },
+          behind: { omitted: "`server upgrade --all` posts to `POST upgrade-servers`, which takes only the channel and starts the dashboard's Rollout." },
           channel: { via: "channel" },
           ingressImage: { omitted: "Only an upgrade with --context pins the ingress image." },
           wait: CLI_FOLLOWS,
@@ -135,7 +135,7 @@ export const OPERATION_PARITY = {
         tool: "server_upgrade",
         options: {
           server: { via: "server" },
-          behind: { omitted: "The agent upgrades one Server per call." },
+          behind: { via: "all" },
           channel: { omitted: "The agent upgrades along the Organization's Release Channel." },
           ingressImage: { omitted: "Only an upgrade with --context pins the ingress image." },
           wait: { via: "wait_seconds" },
@@ -160,9 +160,10 @@ export const OPERATION_PARITY = {
       buildConcurrency: BuildConcurrencyChangeSchema,
       region: Schema.NullOr(RegionSchema),
       pool: Schema.NullOr(Schema.NonEmptyString),
+      acceptMoves: Schema.Boolean,
     }),
     surfaces: {
-      cli: { absent: "`ployz server set` updates the Server through its own connection, not Cloud." },
+      cli: { absent: "`ployz server set`, `--region` included, updates the Server through its own connection, not Cloud." },
       agent: {
         tool: "server_set",
         options: {
@@ -173,6 +174,7 @@ export const OPERATION_PARITY = {
           buildConcurrency: { via: "build_concurrency" },
           region: { via: "region" },
           pool: { via: "pool" },
+          acceptMoves: { via: "accept_moves" },
         },
       },
       ui: {
@@ -187,6 +189,7 @@ export const OPERATION_PARITY = {
           buildConcurrency: { via: "change" },
           region: { via: "change" },
           pool: { via: "change" },
+          acceptMoves: { omitted: "The page lists what leaves in its own dialog before it sends the change." },
         },
       },
     },

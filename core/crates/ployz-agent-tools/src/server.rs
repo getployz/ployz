@@ -14,7 +14,10 @@ use serde_json::{Value, json};
 use super::LineCap;
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, server_show, servers};
-use super::cloud::{LogsAnswer, Operation, OperationsAnswer, RunState, ServersAnswer, UnknownEnd};
+use super::cloud::{
+    ContainersAnswer, LogsAnswer, Operation, OperationsAnswer, RunState, ServerState,
+    ServersAnswer, UnknownEnd,
+};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
@@ -25,7 +28,7 @@ use super::step::{
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
 use ployz_store::followup::FollowUp;
-use ployz_store::{NamespacesQuery, NamespacesView, OwnedNamespace};
+use ployz_store::{NamespacesQuery, NamespacesView, OwnedNamespace, RegionMove, Seat};
 
 const BUILDS: &str = "^(auto|[0-9]+)$";
 const SETTABLE: [&str; 6] = [
@@ -389,6 +392,9 @@ tool_input! {
         /// Pool, e.g. `boat`; `""` clears it.
         #[serde(default)]
         pool: Option<String>,
+        /// true once the member accepts the moves a refusal listed.
+        #[serde(default)]
+        accept_moves: bool,
         @key,
         @approve,
     }
@@ -398,7 +404,7 @@ impl Tool for ServerSet {
     const NAME: &'static str = "server_set";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Set what a Server accepts";
-    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve.";
+    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. A region that moves Services off it is refused first, listing them. Turning web traffic off on the last Server serving your domains asks a human to approve.";
     const GATE: Gate = Gate::Cloud;
     // The same values set again leave the Server's policy as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -459,6 +465,13 @@ impl Tool for ServerSet {
                     .into(),
             );
         }
+        if let Some(to) = region.as_ref().filter(|_| !self.accept_moves) {
+            let to = match to {
+                LabelChange::Set(key) => ployz_core::Region::labelled(Some(key.as_str())),
+                LabelChange::Clear => ployz_core::Region::default(),
+            };
+            refuse_moves(cx, &self.server, &to)?;
+        }
         let set = |server| Action::SetServer {
             server,
             accepts_builds: self.accepts_builds,
@@ -472,11 +485,98 @@ impl Tool for ServerSet {
     }
 }
 
+/// Refuse moving Server `name` to region `to` while that takes Services off it, listing them
+/// with the retry that accepts it.
+fn refuse_moves(cx: &mut Cx<'_>, name: &ServerName, to: &ployz_core::Region) -> Result<(), Stop> {
+    let mut answers = cx
+        .read(vec![store(&NamespacesQuery {})?, servers()])?
+        .into_iter();
+    let owned = cx.view::<NamespacesQuery>(answers.next())?;
+    let roster = roster(cx, answers.next())?;
+    let server = resolve(&roster, name, "server", true)?;
+    let namespaces: Vec<&Namespace> = server
+        .namespaces
+        .iter()
+        .filter(|namespace| {
+            owned
+                .namespaces
+                .iter()
+                .any(|each| &each.namespace == *namespace)
+        })
+        .collect();
+    let asks = namespaces
+        .iter()
+        .map(|namespace| {
+            Ask::Cloud(CloudQuery::Containers {
+                namespace: (*namespace).clone(),
+                service: None,
+            })
+        })
+        .collect::<Vec<_>>();
+    let answers = match asks.is_empty() {
+        true => Vec::new(),
+        false => cx.read(asks)?,
+    };
+    let mut services = Vec::new();
+    for (namespace, answer) in namespaces.into_iter().zip(answers) {
+        let containers = cx.cloud::<ContainersAnswer>(Some(answer))?;
+        services.extend(
+            containers
+                .containers
+                .into_iter()
+                .filter(|container| container.server == server.name)
+                .map(|container| (namespace.clone(), container.service)),
+        );
+    }
+    services.sort();
+    services.dedup();
+    let seats = roster
+        .servers
+        .iter()
+        .map(|each| Seat {
+            id: each.machine,
+            name: each.name.as_str(),
+            region: ployz_core::Region::labelled(each.region.as_deref()),
+            takes_services: !each.draining && each.state == ServerState::Online,
+        })
+        .collect::<Vec<_>>();
+    let planned = RegionMove::plan(
+        server.machine,
+        to,
+        services
+            .iter()
+            .map(|(namespace, service)| (namespace, service)),
+        &owned.namespaces,
+        &seats,
+    );
+    if planned.is_empty() {
+        return Ok(());
+    }
+    let mut retry = cx.call().input.clone();
+    if let Value::Object(fields) = &mut retry {
+        fields.insert("accept_moves".into(), true.into());
+    }
+    Err(Refusal::new(
+        RpcErrorCode::ConfirmationRequired,
+        format!(
+            "Moving {name} to region {to} takes Services off it on the next deploy; retry only if the member accepts"
+        ),
+    )
+    .with_detail("leaving", json!(planned.leaving))
+    .with_detail("unread", json!(planned.unread))
+    .with_retry(Call::new(&cx.call().tool, retry))
+    .into())
+}
+
 tool_input! {
     pub(crate) struct ServerUpgrade {
-        /// Server name, e.g. `web-1`. It must be answering.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        server: ServerName,
+        /// Server name, e.g. `web-1`. It must be answering. Omit with `all`.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        server: Option<ServerName>,
+        /// true upgrades every Server behind, one at a time.
+        #[serde(default)]
+        all: bool,
         @wait,
         @key,
         @approve,
@@ -487,7 +587,7 @@ impl Tool for ServerUpgrade {
     const NAME: &'static str = "server_upgrade";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Upgrade a Server";
-    const DESCRIPTION: &'static str = "Upgrade Ployz on one Server now, to the newest release on the Organization's Release Channel. Services keep running.";
+    const DESCRIPTION: &'static str = "Upgrade Ployz on one Server, or with `all` every Server behind, to the newest release on the Organization's Release Channel. Services keep running.";
     // A second call joins the Upgrade still running; a Server already on the
     // release installs and restarts nothing.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -501,14 +601,29 @@ impl Tool for ServerUpgrade {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let upgrade = |server| Action::Upgrade { server };
-        on_server(
-            cx,
-            &self.server,
-            upgrade,
-            (self.request_key, self.approve),
-            self.wait_seconds,
-        )
+        let key = (self.request_key, self.approve);
+        match (self.server, self.all) {
+            (Some(server), false) => {
+                let upgrade = |server| Action::Upgrade { server };
+                on_server(cx, &server, upgrade, key, self.wait_seconds)
+            }
+            (None, true) => {
+                let read = server_show(None);
+                let rollout = cx.act(Action::UpgradeBehind, key.0, key.1, read.clone())?;
+                Ok(json!({
+                    "run": rollout.run,
+                    "state": rollout.state,
+                    "reason": rollout.reason,
+                    "servers": rollout.servers.iter().map(|leg| leg.server.as_str()).collect::<Vec<_>>(),
+                    "next": read,
+                }))
+            }
+            (Some(_), true) | (None, false) => Err(Refusal::invalid(
+                "Name one server, or pass all: true for every server behind, not both",
+                "server",
+            )
+            .into()),
+        }
     }
 }
 

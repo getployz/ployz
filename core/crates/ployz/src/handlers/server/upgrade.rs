@@ -115,6 +115,9 @@ pub(in crate::handlers) fn upgrade(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
+    if matches.get_flag("all") {
+        return behind(root, matches.get_one::<MachineRelease>("version"), out);
+    }
     let release = matches
         .get_one::<MachineRelease>("version")
         .cloned()
@@ -158,6 +161,75 @@ pub(in crate::handlers) fn upgrade(
                 None => Err(outcome.expect_err("a run with no result stopped on a failure")),
             }
         })
+    })
+}
+
+/// `--all`: Cloud's Rollout over every Server behind the Release Channel, which this
+/// starts and leaves running.
+fn behind(
+    root: &ArgMatches,
+    release: Option<&MachineRelease>,
+    out: crate::ui::Answer,
+) -> Result<crate::ui::Done, Error> {
+    let channel = match release {
+        None => None,
+        Some(MachineRelease::Exact(version)) => {
+            return Err(Error::usage(format!(
+                "--all upgrades along a Release Channel, stable or beta, not {version}. No changes made."
+            )));
+        }
+        Some(channel @ (MachineRelease::Stable | MachineRelease::Beta)) => {
+            Some(channel.to_string())
+        }
+    };
+    let runtime = runtime()?;
+    let Some(credential) = super::super::route::cloud_runs(&runtime, leaf_matches(root))? else {
+        return Err(Error::usage(
+            "--all has Ployz Cloud upgrade every Server behind, so it needs `ployz login` and no \
+             --context or --connect. Without Cloud, name each Server: \
+             ployz server upgrade VERSION SERVER... No changes made.",
+        ));
+    };
+    let rollout = match runtime.block_on(cloud::account::upgrade_behind(
+        &credential,
+        channel.as_deref(),
+    )) {
+        Err(StoreCallError::Refused(refused)) if cloud::reply::channel_mismatch(&refused) => {
+            let along = refused
+                .details
+                .get("channel")
+                .and_then(serde_json::Value::as_str)
+                .map(|channel| Hint::from(Rerun::again(root).set("version", channel)));
+            return Err(match along {
+                Some(hint) => Error::from(refused).hint(hint),
+                None => refused.into(),
+            });
+        }
+        started => started?,
+    };
+    let names = rollout
+        .servers
+        .iter()
+        .map(|server| server.name.as_str())
+        .collect::<Vec<_>>();
+    out.reply(&json!(rollout), || {
+        let channel = &rollout.channel;
+        match names.as_slice() {
+            [] => crate::ui::stream(format_args!("No Server online is behind {channel}.")),
+            [one] => crate::ui::stream(format_args!(
+                "Upgrading Server {one} to the newest {channel} release."
+            )),
+            many => crate::ui::stream(format_args!(
+                "Upgrading {} Servers to the newest {channel} release, one at a time: {}.",
+                many.len(),
+                many.join(", ")
+            )),
+        }
+        if !names.is_empty() {
+            crate::ui::note(
+                "It keeps going after this returns; ployz server ls shows each Server's release.",
+            );
+        }
     })
 }
 

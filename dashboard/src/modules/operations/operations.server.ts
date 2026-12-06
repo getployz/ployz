@@ -21,7 +21,7 @@ import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
 import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
-import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
+import { planCliServerUpgrade, requestRollout } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
@@ -133,6 +133,10 @@ export const upgradeServer = (
     admitOperation(caller.organization.id, { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: input }, Effect.gen(function* () {
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
+
+/** Every Server behind the Release Channel, upgraded one at a time by the dashboard's Rollout. A second call finds the ones still upgrading busy and skips them. */
+export const upgradeBehind = (caller: Caller, channel: string | undefined) =>
+  holding(caller, "server.upgrade", undefined, requestRollout(caller, channel));
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
   holding(caller, "server.set", undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {

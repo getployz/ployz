@@ -18,6 +18,8 @@ export const DrainServer = Schema.Struct(shownName);
 export const CleanNamespace = Schema.Struct({});
 
 export const UpgradeServer = Schema.Struct({ channel: Schema.optional(Schema.String), ...shownName });
+/** `server upgrade --all`: at most the Release Channel the person expects. */
+export const UpgradeServers = Schema.Struct({ channel: Schema.optional(Schema.String) });
 
 /** `server forget` with no Server: the Organization's slug, as the user typed it. */
 export const ForgetServers = Schema.Struct({ organization: Schema.String });

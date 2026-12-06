@@ -217,7 +217,7 @@ const haltedReleases = Effect.fn("ServerUpgrade.halted")(function* (organization
  * the Organization is halted on, one published less than `automaticUpgradeReleaseAgeMs` ago (72 hours unless
  * configured), and one that crosses from 0.3 to 0.4, which only a person starts. A Cluster Cloud can't reach, or a release whose date can't be read, has none.
  */
-export const listServersBehind = Effect.fn("ServerUpgrade.listBehind")(function* (
+export const serversBehind = Effect.fn("ServerUpgrade.behind")(function* (
   organizationId: string,
   trigger: UpgradeTrigger,
   channel: ReleaseChannel,
@@ -234,13 +234,17 @@ export const listServersBehind = Effect.fn("ServerUpgrade.listBehind")(function*
     if (minimumAge > 0 && Date.now() - (yield* releasePublishedAt(release)) < minimumAge) continue;
     behind.push({ ...server, status: "online" });
   }
-  return sortServers(behind).map(({ id }) => id);
+  return sortServers(behind).map(({ id, name }) => ({ id, name }));
 }, Effect.catchIf(
   (error) => error instanceof ServerUpgradeUnreachable || error instanceof ReleasePointerUnreadable
     || error instanceof ReleaseDateUnreadable,
   (error) => Effect.logInfo("The Cluster, a Release Channel pointer or a release's date can't be read; no Server is upgraded.", error)
-    .pipe(Effect.as<MachineId[]>([])),
+    .pipe(Effect.as<Array<{ readonly id: MachineId; readonly name: string }>>([])),
 ));
+
+/** {@link serversBehind}, by ID. */
+export const listServersBehind = (organizationId: string, trigger: UpgradeTrigger, channel: ReleaseChannel) =>
+  Effect.map(serversBehind(organizationId, trigger, channel), (behind) => behind.map(({ id }) => id));
 
 /**
  * Write the attempt's row before its request. Its target starts as the release `channel` names for the Server's line,
@@ -549,22 +553,18 @@ const UNCLAIMED = "";
  * `server upgrade` from the signed-in CLI: one Server, along the Organization's Release Channel. A `channel` other than
  * the Organization's refuses `channel_mismatch` naming it. A running attempt on the Server answers for this request.
  */
+const channelMismatch = (channel: ReleaseChannel, asked: string) => ({
+  ok: false,
+  refusal: { code: "channel_mismatch", message: `This Organization upgrades its Servers along ${channel}, not ${asked}.`, details: { channel } },
+}) as const satisfies { ok: false; refusal: StoreRefusal };
+
 export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function* (
   caller: { readonly organizationId: string; readonly userId: string },
   input: { readonly machineId: MachineId; readonly channel: string | undefined },
   serverName?: MachineName,
 ) {
   const channel = yield* organizationReleaseChannel(caller.organizationId);
-  if (input.channel !== undefined && input.channel !== channel) {
-    return {
-      ok: false,
-      refusal: {
-        code: "channel_mismatch",
-        message: `This Organization upgrades its Servers along ${channel}, not ${input.channel}.`,
-        details: { channel },
-      },
-    } as const satisfies { ok: false; refusal: StoreRefusal };
-  }
+  if (input.channel !== undefined && input.channel !== channel) return channelMismatch(channel, input.channel);
   const { drizzle } = yield* Database;
   const [running] = yield* drizzle.select({ attemptId: serverUpgradeAttempt.attemptId, outcome: serverUpgradeAttempt.outcome, startedAt: serverUpgradeAttempt.startedAt, now: postgresNow })
     .from(serverUpgradeAttempt)
@@ -591,6 +591,21 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
     yield* enqueueEvent(createCliServerUpgradeRequestedEvent(request));
     return { ok: true, id: attemptId } as const;
   });
+});
+
+/**
+ * The Rollout the dashboard's Upgrade starts, over every Server behind the Organization's Release Channel, and those
+ * Servers in the order it takes them. `asked` is the channel the caller expects; another refuses.
+ */
+export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function* (
+  caller: Actor & { readonly organization: { readonly id: string; readonly slug: string } },
+  asked: string | undefined,
+) {
+  const channel = yield* organizationReleaseChannel(caller.organization.id);
+  if (asked !== undefined && asked !== channel) return channelMismatch(channel, asked);
+  const servers = yield* serversBehind(caller.organization.id, "manual", channel);
+  if (servers.length > 0) yield* requestServerUpgrade(caller, { organizationSlug: caller.organization.slug, machineId: null });
+  return { ok: true, value: { channel, servers } } as const;
 });
 
 export const readCliServerUpgrade = Effect.fn("ServerUpgrade.readCli")(function* (organizationId: string, attemptId: string) {
