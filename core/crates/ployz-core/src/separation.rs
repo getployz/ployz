@@ -138,4 +138,39 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
+        let expected: [&[u8]; 26] = [
+            b"ployz-sealed-v1",
+            b"ployz-platform-sealed-v1",
+            b"ployz-registry-login-v1",
+            b"ployz build secrets v1",
+            b"ployz-sealing-key-v1",
+            b"ployz-sealing-key-share-v1",
+            b"ployz build-secrets attest v1",
+            b"ployz-sealing-key-backup-v1",
+            b"ployz-join-confirmation-v1",
+            b"ployz-join-restrictions-v1",
+            b"ployz-verified-build-key-v1",
+            b"ployz-verified-build/v1\n",
+            b"ployz-source-build-key-v1",
+            b"ployz-source-build/v1\n",
+            b"ployz-join-v1\n",
+            b"ployz founding claim v1\0",
+            b"ployz-wireguard-key-v1\n",
+            b"ployz-push-v1\0",
+            b"ployz-otlp-v1\0",
+            b"ployz-checkin-v1\0",
+            b"ployz build cache v1\0",
+            b"ployz build cache v2\0",
+            b"ployz management client proof v1",
+            b"ployz-authority/v1\n",
+            b"ployz-preview-home-v1\0",
+            b"ployz-preview-birth-v1\0",
+        ];
+        for ((name, string), expected) in ALL.iter().zip(expected) {
+            assert_eq!(*string, expected, "{name}");
+        }
+    }
 }
