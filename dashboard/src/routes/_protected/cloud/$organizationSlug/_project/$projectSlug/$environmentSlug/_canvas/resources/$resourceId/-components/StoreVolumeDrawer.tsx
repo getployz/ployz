@@ -30,7 +30,9 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import { cn } from "#/lib/utils";
 import type { FailoverChoice, ListedSnapshot, Places, RestoreStaged } from "@ployz/sdk";
 import { restoreVolumeCommand, stageMoveCommand } from "#/modules/volumes/move";
-import { notInUseOn, size, unprotected, usedText } from "#/modules/volumes/places";
+import { notInUseOn, recoveryService, size, unprotected, usedText } from "#/modules/volumes/places";
+import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
 import { approvedRestore } from "#/modules/volumes/restore";
 import { VolumeRestore } from "./VolumeRestore";
@@ -117,6 +119,12 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
   const home = where?.machine ?? null;
   const actions = useVolumeActions(organizationSlug, environment, volume.id);
   const restoreRun = useRestoreRun(organizationSlug, environment);
+  const tap = useDeployTap(organizationSlug);
+  async function deployAfter(service: string) {
+    const id = crypto.randomUUID();
+    const started = await tap.admit(admitDeploy(environment, id, { services: [service] })).then(() => true, () => false);
+    if (started) void navigate(deploymentDestination(params, id));
+  }
   const queryClient = useQueryClient();
   const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && home !== null });
   const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
@@ -180,7 +188,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
             <TabBody>
               <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} />
               {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
-                servers={storageServers} stage={stageFailover} volumeName={volume.name} service={mover}
+                servers={storageServers} stage={stageFailover} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
               {managed ? <VolumeMirrors volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
@@ -215,6 +223,7 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsContent>
         </Tabs>
       </div>
+      {tap.sheet}
     </div>
   );
 }

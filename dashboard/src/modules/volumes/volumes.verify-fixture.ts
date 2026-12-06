@@ -80,7 +80,7 @@ const window = () => {
 export function verifyFailoverTerms({ choice, service, staged }: FailoverTermsQuery, cluster: string): ConfirmationTerms {
   return {
     cluster, namespace: staged.namespace, service, birth: choice.birth, skipped: choice.skipped, target: choice.server,
-    volumes: [{ name: staged.into, origin: "ab".repeat(32), point: choice.point, taken_at: Math.floor(choice.taken_at / 1000) * 1000,
+    volumes: [{ name: staged.into, origin: staged.origin, point: choice.point, taken_at: Math.floor(choice.taken_at / 1000) * 1000,
       mirror: { of: staged.source, slot: choice.slot } }],
     ...window(),
   };

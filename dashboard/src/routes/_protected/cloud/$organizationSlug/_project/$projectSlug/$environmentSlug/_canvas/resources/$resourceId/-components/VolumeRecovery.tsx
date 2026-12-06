@@ -5,11 +5,12 @@ import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/u
 import { Button } from "#/components/ui/button";
 import type { EnvironmentRef, FailoverChoice, MachineId, Places, RestoreStaged } from "@ployz/sdk";
 import { lossSeconds } from "#/modules/volumes/confirmation";
-import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart, type StartProgress } from "#/modules/volumes/volumes.queries";
+import { failoverChoicesQuery, startAnywayTermsQuery, useConfirmStart } from "#/modules/volumes/volumes.queries";
+import type { StartProgress } from "#/modules/volumes/start-progress";
 import { lossTime } from "#/utils/relative-time";
 import type { VolumeServer } from "./VolumeMirrors";
 
-export function VolumeRecovery({ organizationSlug, environment, volumeId, places, volumeName, service, place, servers, stage }: {
+export function VolumeRecovery({ organizationSlug, environment, volumeId, places, volumeName, service, place, servers, stage, deploy }: {
   organizationSlug: string;
   environment: EnvironmentRef;
   volumeId: string;
@@ -19,6 +20,7 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
   place: string;
   servers: readonly VolumeServer[];
   stage: (choice: FailoverChoice) => Promise<RestoreStaged>;
+  deploy: (service: string) => Promise<void>;
 }) {
   const [opened, setOpened] = useState<Way | null>(null);
   const confirm = useConfirmStart(organizationSlug, environment, volumeId);
@@ -35,23 +37,22 @@ export function VolumeRecovery({ organizationSlug, environment, volumeId, places
     return async () => {
       staged ??= await stage(choice);
       await confirm.failover.mutateAsync({ progress, choice, service: shownService, staged });
+      void deploy(shownService);
     };
   };
-  const startAnywayRun = (server: MachineId) => {
+  const startAnywayRun = (shownService: string, server: MachineId, shownLoss: number) => {
     const progress: StartProgress = { approval: null, taken: false };
     return async () => {
-      if (!terms.data) throw terms.error ?? new Error("Waiting for your servers.");
-      await confirm.startAnyway.mutateAsync({ progress, server, lossSeconds: lossSeconds(terms.data) });
+      await confirm.startAnyway.mutateAsync({ progress, service: shownService, server, lossSeconds: shownLoss });
+      void deploy(shownService);
     };
   };
   const choice = handedTo === null && read?.kind === "read" ? read.choices[0] : undefined;
   const since = (seconds: number) => `writes to ${volumeName} after ${lossTime(new Date(seconds * 1000))} may be lost.`;
   const way: Way | null = !live ? null : leftId !== null && left !== null
-    ? { label: `Start on ${left}…`, title: `Start on ${left} anyway`, confirm: "Start",
-      sentence: `${service} may already be running on ${down}, and ${terms.data
-        ? since(lossSeconds(terms.data))
-        : `writes to ${volumeName} since the move handed it over may be lost.`}`,
-      run: startAnywayRun(leftId) }
+    ? terms.data ? { label: `Start on ${left}…`, title: `Start on ${left} anyway`, confirm: "Start",
+      sentence: `${service} may already be running on ${down}, and ${since(lossSeconds(terms.data))}`,
+      run: startAnywayRun(service, leftId, lossSeconds(terms.data)) } : null
     : choice !== undefined
       ? { label: `Restore from ${choice.server_name}`, title: "Deploy with data loss", confirm: "Deploy",
         sentence: `${service} may still be running on ${down}, and ${since(Math.floor(choice.taken_at / 1000))}`,
