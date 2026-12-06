@@ -2096,6 +2096,14 @@ fn ingress_use_needs_a_known_door_and_a_token_on_stdin_when_asked() {
 }
 
 fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
+    ingress_use_with_stdin_and(args, stdin, &[])
+}
+
+fn ingress_use_with_stdin_and(
+    args: &[&str],
+    stdin: &[u8],
+    envs: &[(&str, &str)],
+) -> std::process::Output {
     use std::io::Write;
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join("config.yaml");
@@ -2110,6 +2118,7 @@ fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
         .env_remove("PLOYZ_KEY")
         .env("PLOYZ_CLOUD_URL", "http://127.0.0.1:9")
         .env_remove("PLOYZ_STORE")
+        .envs(envs.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -2117,6 +2126,51 @@ fn ingress_use_with_stdin(args: &[&str], stdin: &[u8]) -> std::process::Output {
         .unwrap();
     child.stdin.take().unwrap().write_all(stdin).unwrap();
     child.wait_with_output().unwrap()
+}
+
+#[test]
+fn a_cloudflare_api_token_goes_to_cloud_once_with_its_zone_and_is_never_printed() {
+    let secret = "cf-api-token-that-must-not-echo";
+    let output = ingress_use_with_stdin(
+        &[
+            "--json",
+            "ingress",
+            "use",
+            "public",
+            "--cloudflare-token-stdin",
+        ],
+        secret.as_bytes(),
+    );
+    assert_eq!(output.status.code(), Some(2));
+
+    let routes = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let cloud = fake_cloud(routes.clone(), FakeCloud::default());
+    let output = ingress_use_with_stdin_and(
+        &[
+            "--json",
+            "ingress",
+            "use",
+            "tunnel",
+            "--cloudflare-token-stdin",
+            "--zone",
+            "example.com",
+        ],
+        format!("{secret}\n").as_bytes(),
+        &[("PLOYZ_KEY", KEY), ("PLOYZ_CLOUD_URL", &cloud)],
+    );
+    let printed = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_ne!(output.status.code(), Some(0), "{printed}");
+    assert!(!printed.contains(secret), "{printed}");
+    assert_eq!(
+        routes.lock().unwrap().clone(),
+        [format!(
+            r#"POST /api/cli/cloudflare-setup {{"token":"{secret}","zone":"example.com"}}"#
+        )]
+    );
 }
 
 #[test]

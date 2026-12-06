@@ -165,7 +165,7 @@ out without a warning here: it shows **Offline** on the Servers page instead.
 Open TCP port 80 and TCP and UDP port 443 to the internet on every server that takes web
 traffic, in your hosting provider's firewall (like a Hetzner Cloud Firewall or an AWS security
 group) as well as the server's own (with UFW, `ufw allow 80/tcp`). Then click **Check again**
-under **Domain** in **Organization → Network**, or run `ployz cluster domain --check true`.
+under **Domain** in **Organization → Network**, or run `ployz cluster show --check true`.
 
 ## Something else answers on port 80
 
@@ -184,7 +184,7 @@ Stop that web server, or move it to another server. To keep Ployz Cloud on the s
 publish it through a Cloudflare Tunnel instead, or serve your apps through one with
 [`ployz ingress use tunnel`](../services/cloudflare-tunnel.md). Once port 80 is free, the server starts its
 web server on its own within a minute. You don't need to remove and re-add the server. Then click
-**Check again** under **Domain** in **Organization → Network**, or run `ployz cluster domain --check true`.
+**Check again** under **Domain** in **Organization → Network**, or run `ployz cluster show --check true`.
 
 ## My servers only have IPv6 addresses
 
