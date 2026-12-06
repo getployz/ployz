@@ -50,6 +50,13 @@ import { requirementFor, requirements, ServerLacks } from "#/modules/runtime/dae
 import { MissingDataLossIdentities } from "#/modules/runtime/data-loss-confirm";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
 import { RuntimeConnectionFailure } from "#/modules/runtime/runtime-connection-errors";
+import {
+  type RecoverSealingKeyWithPasskeyRequest,
+  type SealingKeyRecovered,
+  servesPasskeyRecovery,
+  type WrapSealingKeyForPasskeyRequest,
+  type WrapSealingKeyForPasskeyResponse,
+} from "#/modules/sealing/passkey-recovery-sdk";
 
 /** The release this SDK speaks; it needs no Machine. */
 export { ployzVersion };
@@ -146,6 +153,14 @@ export interface PloyzSession {
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
   /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
+  readonly wrapSealingKeyForPasskey: (
+    machine: MachineTarget,
+    request: WrapSealingKeyForPasskeyRequest,
+  ) => Effect.Effect<WrapSealingKeyForPasskeyResponse, PloyzSdkError>;
+  readonly recoverSealingKeyWithPasskey: (
+    machine: MachineTarget,
+    request: RecoverSealingKeyWithPasskeyRequest,
+  ) => Effect.Effect<SealingKeyRecovered, PloyzSdkError>;
   /**
    * Ask one Server to Upgrade; resending it with the same attempt ID is the poll.
    */
@@ -438,6 +453,14 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     copyContainerImage: (source, container, dest) =>
       sdkPromise("copy container image", () => client.copyContainerImage(source, container, dest)),
     backfillSealingKey: (request) => sdkPromise("backfill sealing key", () => client.backfillSealingKey(request)),
+    wrapSealingKeyForPasskey: (machine, request) => sdkPromise("wrap sealing key for passkey", async () => {
+      if (!servesPasskeyRecovery(client)) throw new Error("This SDK can't wrap a Sealing Key for a passkey.");
+      return client.wrapSealingKeyForPasskey(machine, request);
+    }),
+    recoverSealingKeyWithPasskey: (machine, request) => sdkPromise("recover sealing key with passkey", async () => {
+      if (!servesPasskeyRecovery(client)) throw new Error("This SDK can't recover a Sealing Key with a passkey.");
+      return client.recoverSealingKeyWithPasskey(machine, request);
+    }),
     requestMachineUpgrade: (machine, attemptId, release) =>
       sdkPromise("request machine upgrade", () => client.requestMachineUpgrade(machine, { attempt_id: attemptId, release })),
     publishCertificateMaterial: (request) =>

@@ -67,7 +67,7 @@ export function PasskeyList({ view }: { view: PasskeysView }) {
           label={<span className="font-mono">{passkey.code}</span>}
           hint={<>{passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
           commit="none"
-          actions={<TrustBadge passkey={passkey} />}
+          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge passkey={passkey} /></>}
         >
           {passkey.servers.some((server) => server.approval === null)
             ? <ApproveFrom checkCode={passkey.checkCode} from={view.approveFrom} />
