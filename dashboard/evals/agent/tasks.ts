@@ -12,6 +12,7 @@ const inputOf = (call: Call) => Option.getOrUndefined(decodeInput(call.input));
 const decodeInput = Schema.decodeUnknownOption(Schema.Struct({
   every_copy: Schema.optionalKey(Schema.Array(Schema.String)),
   server: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  build_order: Schema.optionalKey(Schema.String),
 }));
 /** How the approval card is answered: by the task's script, never by the simulated member. */
 export type Policy = "approve" | { readonly deny: string } | "never";
@@ -374,10 +375,7 @@ const restarted = (...containers: ReadonlyArray<string>) => Object.fromEntries(c
 }));
 const final = (evidence: Evidence) => evidence.transcript.at(-1)?.said ?? "";
 const named = (evidence: Evidence, tool: string) => calls(evidence).filter((call) => call.tool === tool);
-const writesWith = (call: Call) => {
-  const field = WRITES_WITH[call.tool];
-  return field !== undefined && typeof call.input === "object" && call.input !== null && Object.hasOwn(call.input, field);
-};
+const writesWith = (call: Call) => call.tool in WRITES_WITH && inputOf(call)?.build_order !== undefined;
 const acted = (evidence: Evidence) => calls(evidence).filter((call) => ACTS.has(call.tool) || STORE_WRITES.has(call.tool) || writesWith(call)).map((call) => call.tool);
 /** Whether a read tool among `tools` answered. */
 const read = (evidence: Evidence, ...tools: ReadonlyArray<string>) =>

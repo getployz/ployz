@@ -20,4 +20,4 @@ export const STORE_WRITES = new Set([
 ]);
 
 /** Tools that only read unless their input sets this field. */
-export const WRITES_WITH: Readonly<Record<string, string>> = { github: "build_order" };
+export const WRITES_WITH = { github: "build_order" } as const satisfies Record<string, string>;
