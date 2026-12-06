@@ -110,9 +110,12 @@ fn lines(spec: &RequestedServiceSpec, volumes: &PlannedVolumes, minted: &Births)
 fn the_approval_that_first_mounts_a_volume_mints_it_and_says_it_is_new() {
     let volumes = planned("previews", true);
     let mut target = vec![files(None)];
-    let minted = mint(&mut target, (&namespace(), &volumes), at(MADE), |_| {
-        BirthNonce::from_bytes([7; 16])
-    })
+    let minted = mint(
+        &mut target,
+        (&namespace(), &volumes, None),
+        at(MADE),
+        |_| BirthNonce::from_bytes([7; 16]),
+    )
     .unwrap();
     let birth = minted
         .get(&declared())
@@ -150,7 +153,7 @@ fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
     let mut target = vec![files(Some(&previews()))];
     let minted = mint(
         &mut target,
-        (&namespace(), &volumes),
+        (&namespace(), &volumes, None),
         at(MADE + 16 * DAY),
         |_| BirthNonce::from_bytes([7; 16]),
     )
@@ -171,9 +174,12 @@ fn a_birth_cloud_relays_as_new_reads_as_the_data_it_names() {
 fn a_volume_from_before_births_reads_as_legacy() {
     let volumes = planned("previews", false);
     let mut target = vec![files(None)];
-    let minted = mint(&mut target, (&namespace(), &volumes), at(MADE), |_| {
-        BirthNonce::from_bytes([7; 16])
-    })
+    let minted = mint(
+        &mut target,
+        (&namespace(), &volumes, None),
+        at(MADE),
+        |_| BirthNonce::from_bytes([7; 16]),
+    )
     .unwrap();
     assert!(minted.is_empty());
     let lines = lines(&target[0], &volumes, &minted);
@@ -196,7 +202,7 @@ fn a_birth_from_another_environment_is_refused_before_signing() {
     let mut target = vec![files(Some(&other))];
     let refused = mint(
         &mut target,
-        (&namespace(), &planned("previews", false)),
+        (&namespace(), &planned("previews", false), None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
     );
@@ -270,9 +276,12 @@ fn a_mount_with_more_settings_keeps_its_line_and_shows_them() {
         json!({"kind": "provisioned", "name": "vol-1", "maximum_bytes": 1024, "labels": {"team": "a"}}),
         json!({"volume": "data", "target": "/srv/previews", "subpath": "logs", "no_copy": true}),
     )];
-    let minted = mint(&mut target, (&namespace(), &volumes), at(MADE), |_| {
-        BirthNonce::from_bytes([7; 16])
-    })
+    let minted = mint(
+        &mut target,
+        (&namespace(), &volumes, None),
+        at(MADE),
+        |_| BirthNonce::from_bytes([7; 16]),
+    )
     .unwrap();
     let lines = lines(&target[0], &volumes, &minted);
     assert!(
@@ -796,7 +805,7 @@ fn a_deploy_into_a_preview_mints_the_preview_birth_whose_origin_is_tagged() {
     let mut target = vec![files(None)];
     let minted = mint(
         &mut target,
-        (&preview, &planned("previews", true)),
+        (&preview, &planned("previews", true), None),
         at(MADE),
         |_| BirthNonce::from_bytes([7; 16]),
     )
@@ -811,4 +820,46 @@ fn a_deploy_into_a_preview_mints_the_preview_birth_whose_origin_is_tagged() {
     };
     assert!(!VolumeOrigin::of(&signed).unwrap().is_preview());
     assert!(!VolumeOrigin::of(&previews()).unwrap().is_preview());
+}
+
+#[test]
+fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_there() {
+    let old = VolumeBirth {
+        namespace: namespace(),
+        name: "previews".to_owned(),
+        made_at: at(MADE),
+        nonce: BirthNonce::from_bytes([1; 16]),
+    };
+    let base = mounting(
+        json!({"kind": "provisioned", "name": "vol-0", "maximum_bytes": 1024, "birth": old}),
+        json!({"volume": "data", "target": "/srv/previews"}),
+    );
+    let before = BTreeMap::from([(
+        base.name.clone(),
+        Before::Approved(Approved::unchecked(base)),
+    )]);
+    let moved = BTreeMap::from([(
+        declared(),
+        PlannedVolume {
+            name: "previews".to_owned(),
+            unborn: true,
+            moved: true,
+        },
+    )]);
+    let minted = |volumes: &PlannedVolumes| {
+        let mut target = vec![files(None)];
+        mint(
+            &mut target,
+            (&namespace(), volumes, Some(&before)),
+            at(MADE + DAY),
+            |_| BirthNonce::from_bytes([7; 16]),
+        )
+        .unwrap()
+        .remove(&declared())
+        .unwrap()
+    };
+    let origin = VolumeOrigin::of(&old).unwrap();
+
+    assert!(minted(&moved).continues(&origin));
+    assert!(!minted(&planned("previews", true)).continues(&origin));
 }

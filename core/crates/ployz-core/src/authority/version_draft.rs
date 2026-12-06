@@ -609,13 +609,13 @@ impl VersionsAsked {
             }
             pins.insert(spec.name.clone(), pin.clone());
         }
+        let (before, held) = against.evidence(self.cluster, namespace);
         let minted = birth::mint(
             &mut services,
-            (namespace, &self.volumes),
+            (namespace, &self.volumes, Some(&before)),
             self.issued_at,
             |name| birth::nonce(&self.seed, name),
         )?;
-        let (before, held) = against.evidence(self.cluster, namespace);
         let mounts = Mounts {
             namespace,
             volumes: &self.volumes,

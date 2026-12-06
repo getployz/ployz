@@ -82,17 +82,36 @@ pub enum Unvouched {
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
 /// spec carries no birth for it, a birth minted now: one per Volume, named as `volumes` names
-/// it and made in `namespace`, with the nonce `nonce` gives it.
+/// it and made in `namespace`, with the nonce `nonce` gives it. A Volume a move fills
+/// takes the nonce [`continued`] finds against `before` instead, so the signature carries
+/// the move.
 ///
 /// # Errors
 /// Returns [`BirthError::OtherEnvironment`] for a spec carrying a birth from another
 /// Namespace, which every Server refuses.
 pub fn mint<'a>(
     target: impl IntoIterator<Item = &'a mut RequestedServiceSpec>,
-    (namespace, volumes): (&Namespace, &PlannedVolumes),
+    (namespace, volumes, before): (
+        &Namespace,
+        &PlannedVolumes,
+        Option<&BTreeMap<ServiceName, Before>>,
+    ),
     made_at: Timestamp,
     mut nonce: impl FnMut(&DockerVolumeName) -> BirthNonce,
 ) -> Result<Births, BirthError> {
+    let target: Vec<&mut RequestedServiceSpec> = target.into_iter().collect();
+    let continued = before.map_or_else(BTreeMap::new, |before| {
+        continued(
+            target.iter().map(|spec| &**spec),
+            (namespace, volumes),
+            before,
+        )
+    });
+    let mut nonce = |name: &DockerVolumeName| {
+        continued
+            .get(name)
+            .map_or_else(|| nonce(name), VolumeBirth::moved_nonce)
+    };
     let mut births = Births::new();
     for spec in target {
         if !spec.volume_graph().born_in(namespace) {
@@ -117,6 +136,42 @@ pub fn mint<'a>(
         });
     }
     Ok(births)
+}
+
+/// The data each Volume a move fills continues, by the name the specs declare it under:
+/// what the approved version of a Service mounting it mounts at the same path. A move
+/// mints its birth from that, so the signature carries the move. A Service with no
+/// approved version gives none, and its Volume is born new.
+fn continued<'a>(
+    services: impl IntoIterator<Item = &'a RequestedServiceSpec>,
+    (namespace, volumes): (&Namespace, &PlannedVolumes),
+    before: &BTreeMap<ServiceName, Before>,
+) -> BTreeMap<DockerVolumeName, VolumeOrigin> {
+    let mut continued = BTreeMap::new();
+    for spec in services {
+        let Some(Before::Approved(base)) = before.get(&spec.name) else {
+            continue;
+        };
+        let was = mounts_of(namespace, &base.spec);
+        for mounted in mounts_of(namespace, spec) {
+            let name = mounted.volume.name;
+            if continued.contains_key(name)
+                || !volumes
+                    .get(name)
+                    .is_some_and(|planned| planned.unborn && planned.moved)
+            {
+                continue;
+            }
+            if let Some(origin) = was
+                .iter()
+                .find(|was| was.mount.target == mounted.mount.target)
+                .and_then(Mounted::origin)
+            {
+                continued.insert(name.clone(), origin);
+            }
+        }
+    }
+    continued
 }
 
 /// The nonce minted for the Volume declared as `name` from `seed`, 16 random bytes one

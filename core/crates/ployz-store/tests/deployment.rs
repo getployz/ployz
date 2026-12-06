@@ -10728,9 +10728,12 @@ fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
     let plan = plan_at(store, who, EnvironmentRef::default());
     let mut target = plan.target.unwrap();
     let now = Timestamp::now();
-    let minted = birth::mint(&mut target, (&plan.namespace, &plan.volumes), now, |_| {
-        BirthNonce::from_bytes([4; 16])
-    })
+    let minted = birth::mint(
+        &mut target,
+        (&plan.namespace, &plan.volumes, None),
+        now,
+        |_| BirthNonce::from_bytes([4; 16]),
+    )
     .unwrap();
     let mut web = target
         .into_iter()

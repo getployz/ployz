@@ -1,6 +1,6 @@
 use ployz_core::{
     ContainerWant, CopyRotation, DeploymentLogId, DockerVolumeName, EnsureContainerRequest,
-    MachineId, QualifiedService, RunTarget, VolumeOrigin,
+    MachineId, QualifiedService, RunTarget, ServiceVolumeGraph, VolumeOrigin,
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonReceipt, KeptBaton, Landing, MachineIds,
         Mount, Number, Pass, Proof, Record, To,
@@ -265,23 +265,15 @@ impl LocalMachine {
                 kept.push(spec);
             }
         }
+        let kept: Vec<&ServiceVolumeGraph> =
+            kept.iter().map(|spec| &**spec.volume_graph()).collect();
         for (to, from) in successor.iter().zip(&held.volumes) {
-            let mounts = new.resolved_spec.volume_graph();
-            if mounts.mounts_of(&to.volume).next().is_none() {
-                return Err(refused(format!(
-                    "the version {service} starts with doesn't mount Volume {}",
-                    to.volume
-                )));
-            }
-            if !kept.iter().any(|spec| {
-                spec.volume_graph()
-                    .mounts_alike(&from.volume, mounts, &to.volume)
-            }) {
-                return Err(refused(format!(
-                    "the version {service} starts with doesn't mount Volume {} where this Server's copy mounts {}",
-                    to.volume, from.volume
-                )));
-            }
+            moved_as_signed(
+                new.resolved_spec.volume_graph(),
+                &kept,
+                (&from.volume, &to.volume),
+            )
+            .map_err(|why| refused(format!("the version {service} starts with {why}")))?;
         }
         Ok(())
     }
@@ -396,8 +388,88 @@ async fn volume_names(
         .collect())
 }
 
+/// Why `new`, the graph of the version a move starts, doesn't carry the data of `held`
+/// into `successor`: it must mount `successor` with the birth a move mints from `held`,
+/// so a version a person signed with a new, empty Volume never gets the old data, and
+/// mount it where one of the `kept` versions on this Server mounts `held`.
+fn moved_as_signed(
+    new: &ServiceVolumeGraph,
+    kept: &[&ServiceVolumeGraph],
+    (held, successor): (&VolumeOrigin, &VolumeOrigin),
+) -> Result<(), String> {
+    let Some(birth) = new
+        .mounted_volumes()
+        .filter_map(|volume| volume.source.birth())
+        .find(|birth| VolumeOrigin::of(birth).ok().as_ref() == Some(successor))
+    else {
+        return Err(format!("doesn't mount Volume {successor}"));
+    };
+    if !birth.continues(held) {
+        return Err(
+            "was approved with a new, empty volume, not with its data moving there; approve the move to move it"
+                .to_owned(),
+        );
+    }
+    if !kept
+        .iter()
+        .any(|kept| kept.mounts_alike(held, new, successor))
+    {
+        return Err(format!(
+            "doesn't mount Volume {successor} where this Server's copy mounts {held}"
+        ));
+    }
+    Ok(())
+}
+
 fn taken_by(record: Option<&Record<MachineIds>>, number: Number, run: &DeploymentLogId) -> bool {
     record
         .and_then(Record::held)
         .is_some_and(|held| held.number == number && held.owner == *run)
+}
+
+#[cfg(test)]
+mod tests {
+    use ployz_core::{BirthNonce, RequestedServiceSpec, VolumeBirth, VolumeOrigin};
+    use serde_json::json;
+
+    use super::moved_as_signed;
+
+    fn birth(nonce: BirthNonce) -> VolumeBirth {
+        serde_json::from_value(json!({"namespace": "app", "name": "data",
+            "made_at": 1_762_178_640_000_u64, "nonce": nonce}))
+        .unwrap()
+    }
+
+    fn spec(birth: &VolumeBirth, target: &str) -> RequestedServiceSpec {
+        serde_json::from_value(json!({
+            "name": "db",
+            "mode": { "mode": "replicated", "replicas": 1 },
+            "container": { "image": "postgres:17", "pull_policy": "missing" },
+            "volumes": [{ "reference": "data", "source": { "kind": "provisioned",
+                "name": "data", "maximum_bytes": 1_073_741_824_u64, "birth": birth } }],
+            "mounts": [{ "volume": "data", "target": target }],
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_version_signed_with_a_new_empty_volume_never_gets_the_old_data_on_a_move() {
+        let held = birth(BirthNonce::from_bytes([1; 16]));
+        let origin = VolumeOrigin::of(&held).unwrap();
+        let kept = spec(&held, "/var/lib/postgresql/data");
+        let kept = [kept.volume_graph()];
+        let moved = birth(VolumeBirth::moved_nonce(&origin));
+        let empty = birth(BirthNonce::from_bytes([2; 16]));
+        let carries = |successor: &VolumeBirth, target: &str| {
+            moved_as_signed(
+                spec(successor, target).volume_graph(),
+                &kept,
+                (&origin, &VolumeOrigin::of(successor).unwrap()),
+            )
+        };
+
+        assert_eq!(carries(&moved, "/var/lib/postgresql/data"), Ok(()));
+        assert!(carries(&empty, "/var/lib/postgresql/data").is_err());
+        assert!(carries(&moved, "/srv").is_err());
+    }
 }
