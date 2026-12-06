@@ -6,7 +6,7 @@ use ployz_core::{
 };
 use ployz_store::VolumeName;
 
-use super::{OldCopy, Pending, may_have_landed, old_copy, only_service, pick};
+use super::{OldCopy, Pending, may_have_landed, old_copy, only_service, pick, resumes};
 use crate::failover::FailoverChoice;
 
 fn machine(fill: char) -> MachineId {
@@ -102,11 +102,23 @@ fn a_step_sent_without_an_answer_is_sent_again_by_the_next_run_until_a_server_re
     let volume = DockerVolumeName::parse("app_vol-data").unwrap();
     let step: ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> =
         serde_json::from_value(serde_json::json!({ "body": "{}", "signatures": [] })).unwrap();
-    let pending = Pending::at(&steps, "failover", &volume);
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let pending = Pending::at(&steps, &cluster, "failover", &volume);
     assert_eq!(pending.step(), None);
     pending.keep(&step).unwrap();
-    assert_eq!(Pending::at(&steps, "failover", &volume).step(), Some(step));
-    assert_eq!(Pending::at(&steps, "start-anyway", &volume).step(), None);
+    assert_eq!(
+        Pending::at(&steps, &cluster, "failover", &volume).step(),
+        Some(step)
+    );
+    assert_eq!(
+        Pending::at(&steps, &cluster, "start-anyway", &volume).step(),
+        None
+    );
+    let elsewhere = ployz_core::SealingPublicKey::from_bytes([2; 32]);
+    assert_eq!(
+        Pending::at(&steps, &elsewhere, "failover", &volume).step(),
+        None
+    );
     pending.done().unwrap();
     assert_eq!(pending.step(), None);
     let lost = ployz_core::RpcError::new(ployz_core::RpcErrorCode::Unavailable, "lost");
@@ -115,4 +127,36 @@ fn a_step_sent_without_an_answer_is_sent_again_by_the_next_run_until_a_server_re
     assert!(may_have_landed(&lost));
     assert!(may_have_landed(&failed));
     assert!(!may_have_landed(&refused));
+}
+
+#[test]
+fn a_rerun_naming_another_server_never_resends_the_earlier_step() {
+    let mut body = ployz_core::authority::ConfirmationStep {
+        cluster: ployz_core::SealingPublicKey::from_bytes([1; 32]),
+        namespace: Namespace::parse("app").unwrap(),
+        proposal: ployz_core::authority::ProposalRef {
+            operation: ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+            index: 0,
+        },
+        signer: ployz_core::authority::SignerKey::Passkey(
+            ployz_core::authority::OwnPrompt::Passkey,
+        ),
+        service: ServiceName::parse("db").unwrap(),
+        birth: birth(3),
+        skipped: SkippedHolder {
+            machine: machine('a'),
+            number: 5,
+        },
+        before: Vec::new(),
+        handing_to: None,
+        target: machine('b'),
+        volumes: Vec::new(),
+    };
+    let db = ServiceName::parse("db").unwrap();
+    assert!(resumes(&body, &db, None));
+    assert!(resumes(&body, &db, Some(machine('b'))));
+    assert!(!resumes(&body, &db, Some(machine('c'))));
+    assert!(!resumes(&body, &ServiceName::parse("web").unwrap(), None));
+    body.target = machine('c');
+    assert!(resumes(&body, &db, Some(machine('c'))));
 }

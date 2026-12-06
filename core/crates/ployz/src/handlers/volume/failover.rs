@@ -285,9 +285,27 @@ pub(in crate::handlers) fn failover(
     crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
     let store = store::store(root)?;
     let runtime = crate::handlers::runtime()?;
-    let pending = Pending::of(root, "failover", &at.docker)?;
+    let to = matches.get_one::<String>("to").map(String::as_str);
+    let (mut client, machines, pending) = runtime.block_on(async {
+        let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
+        let machines = client.machines().await?;
+        let cluster = crate::failover::cluster_of(&client, &machines).await?;
+        let pending = Pending::of(root, &cluster, "failover", &at.docker)?;
+        Ok::<_, Error>((client, machines, pending))
+    })?;
     if let Some(step) = pending.step() {
         let body = step.open().map_err(Error::command)?;
+        let named = to.map(|to| named(&machines, to)).transpose()?;
+        if !resumes(&body, &at.service, named) {
+            return Err(pending.conflict(
+                &format!(
+                    "An earlier failover of {} to {} may already have landed.",
+                    at.volume,
+                    name_of(&machines, body.target)
+                ),
+                &format!("ployz volume failover {}", at.volume),
+            ));
+        }
         let Some(landed) = body.volumes.first() else {
             pending.done()?;
             return Err(Error::usage(
@@ -295,14 +313,8 @@ pub(in crate::handlers) fn failover(
             ));
         };
         let (into, taken_at) = (landed.name.clone(), landed.taken_at);
-        let (machines, started) = runtime.block_on(async {
-            let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
-            let machines = client.machines().await?;
-            let started = pending
-                .send(&client, step, |step| record_failover(&store, &at, step))
-                .await?;
-            Ok::<_, Error>((machines, started))
-        })?;
+        let started = runtime
+            .block_on(pending.send(&client, step, |step| record_failover(&store, &at, step)))?;
         let restored = pending_restore(
             &store,
             &at.environment,
@@ -322,9 +334,7 @@ pub(in crate::handlers) fn failover(
             started.number,
         );
     }
-    let (client, machines, choice) = runtime.block_on(async {
-        let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
-        let machines = client.machines().await?;
+    let choice = runtime.block_on(async {
         let rows = client.runtime_rows().await?;
         if let Some(writer) = copies(&client, &rows, &at.docker, false)
             .await
@@ -348,9 +358,7 @@ pub(in crate::handlers) fn failover(
             ));
         }
         let choices = crate::failover::choices(&mut client, &at.docker).await?;
-        let to = matches.get_one::<String>("to").map(String::as_str);
-        let choice = pick(choices, to, &at.volume)?;
-        Ok::<_, Error>((client, machines, choice))
+        pick(choices, to, &at.volume)
     })?;
     let moves = in_flight_moves(&store, &at.environment)?;
     let skipped = name_of(&machines, choice.skipped.machine);
@@ -467,22 +475,33 @@ pub(in crate::handlers) fn start_anyway(
         .cloned()
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let runtime = crate::handlers::runtime()?;
-    let pending = Pending::of(root, "start-anyway", &at.docker)?;
+    let (client, machines, server, pending) = runtime.block_on(async {
+        let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
+        let machines = client.machines().await?;
+        let server = named(&machines, &on)?;
+        let cluster = crate::failover::cluster_of(&client, &machines).await?;
+        let pending = Pending::of(root, &cluster, "start-anyway", &at.docker)?;
+        Ok::<_, Error>((client, machines, server, pending))
+    })?;
     if let Some(step) = pending.step() {
         let body = step.open().map_err(Error::command)?;
+        if !resumes(&body, &at.service, Some(server)) {
+            let earlier = name_of(&machines, body.target);
+            return Err(pending.conflict(
+                &format!(
+                    "An earlier Start anyway of {} on {earlier} may already have landed.",
+                    at.volume
+                ),
+                &format!("ployz volume start-anyway {} --on {earlier}", at.volume),
+            ));
+        }
         let point = body
             .volumes
             .first()
             .map(|confirmed| when(confirmed.taken_at))
             .unwrap_or_default();
-        let (machines, started) = runtime.block_on(async {
-            let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
-            let machines = client.machines().await?;
-            let started = pending
-                .send(&client, step, |step| record_start_anyway(&store, &at, step))
-                .await?;
-            Ok::<_, Error>((machines, started))
-        })?;
+        let started = runtime
+            .block_on(pending.send(&client, step, |step| record_start_anyway(&store, &at, step)))?;
         return started_anyway(
             out,
             &at,
@@ -494,15 +513,11 @@ pub(in crate::handlers) fn start_anyway(
             started.number,
         );
     }
-    let (client, machines, terms) = runtime.block_on(async {
-        let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
-        let machines = client.machines().await?;
-        let server = named(&machines, &on)?;
-        let terms =
-            crate::failover::start_anyway_terms(&client, server, std::slice::from_ref(&at.docker))
-                .await?;
-        Ok::<_, Error>((client, machines, terms))
-    })?;
+    let terms = runtime.block_on(crate::failover::start_anyway_terms(
+        &client,
+        server,
+        std::slice::from_ref(&at.docker),
+    ))?;
     if terms.service != at.service {
         return Err(Error::coded(
             RpcErrorCode::Conflict,
@@ -578,17 +593,41 @@ fn started_anyway(
 struct Pending(std::path::PathBuf);
 
 impl Pending {
-    fn of(root: &ArgMatches, kind: &str, volume: &DockerVolumeName) -> Result<Self, Error> {
+    fn of(
+        root: &ArgMatches,
+        cluster: &ployz_core::SealingPublicKey,
+        kind: &str,
+        volume: &DockerVolumeName,
+    ) -> Result<Self, Error> {
         let config = crate::handlers::config_path(root)?;
         Ok(Self::at(
             &crate::config_dir::ConfigDir::new(&config).pending_steps(),
+            cluster,
             kind,
             volume,
         ))
     }
 
-    fn at(dir: &std::path::Path, kind: &str, volume: &DockerVolumeName) -> Self {
-        Self(dir.join(format!("{kind}-{volume}.json")))
+    fn at(
+        dir: &std::path::Path,
+        cluster: &ployz_core::SealingPublicKey,
+        kind: &str,
+        volume: &DockerVolumeName,
+    ) -> Self {
+        Self(
+            dir.join(hex::encode(cluster.as_bytes()))
+                .join(format!("{kind}-{volume}.json")),
+        )
+    }
+
+    fn conflict(&self, earlier: &str, finish: &str) -> Error {
+        Error::coded(
+            RpcErrorCode::Conflict,
+            format!(
+                "{earlier} Run {finish} to finish it, or delete {} to drop it. Nothing was sent.",
+                self.0.display()
+            ),
+        )
     }
 
     fn step(&self) -> Option<Signed<ConfirmationStep>> {
@@ -633,6 +672,10 @@ impl Pending {
         self.done()?;
         Ok(started)
     }
+}
+
+fn resumes(body: &ConfirmationStep, service: &ServiceName, target: Option<MachineId>) -> bool {
+    body.service == *service && target.is_none_or(|target| target == body.target)
 }
 
 fn may_have_landed(error: &ployz_core::RpcError) -> bool {

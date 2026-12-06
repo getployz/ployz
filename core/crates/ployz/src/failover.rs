@@ -415,6 +415,24 @@ fn terms(cluster: SealingPublicKey, of: TermsOf) -> Result<ConfirmationTerms, Rp
     })
 }
 
+pub async fn cluster_of(
+    client: &Client,
+    machines: &[ployz_core::MachineObservation],
+) -> Result<SealingPublicKey, RpcError> {
+    stream::iter(machines)
+        .map(|observed| cluster_key(client, observed.machine.id, observed.machine.name.as_str()))
+        .buffer_unordered(ASKED_AT_ONCE)
+        .filter_map(|key| std::future::ready(key.ok()))
+        .next()
+        .await
+        .ok_or_else(|| {
+            RpcError::new(
+                RpcErrorCode::Unavailable,
+                "No Server of this Cluster answered, so nothing was sent.",
+            )
+        })
+}
+
 async fn cluster_key(
     client: &Client,
     server: MachineId,

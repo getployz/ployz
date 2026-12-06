@@ -159,12 +159,17 @@ impl LocalMachine {
                     )));
                 }
             };
-            for landing in &lands {
-                self.plugin.call::<()>(MIRROR_LAND_ROUTE, landing).await?;
-            }
-            self.approvals
-                .take_confirmation(verified.digest, verified.window)
-                .await?;
+            spent_before(
+                &self.approvals,
+                (verified.digest, verified.window),
+                || async {
+                    for landing in &lands {
+                        self.plugin.call::<()>(MIRROR_LAND_ROUTE, landing).await?;
+                    }
+                    Ok(())
+                },
+            )
+            .await?;
             if lands.is_empty() {
                 for volume in &body.volumes {
                     self.set_readonly(&volume.name, false).await?;
@@ -437,6 +442,18 @@ fn stamp_names(
         }));
     }
     Ok(())
+}
+
+async fn spent_before<F: Future<Output = Result<(), Error>>>(
+    approvals: &crate::machine::local_machine::ConsumptionLog,
+    (digest, window): (
+        ployz_core::authority::StepDigest,
+        ployz_core::authority::ConfirmationWindow,
+    ),
+    then: impl FnOnce() -> F,
+) -> Result<(), Error> {
+    approvals.take_confirmation(digest, window).await?;
+    then().await
 }
 
 fn taken_when(points: &[(ployz_core::SnapshotGuid, i64)], volume: &ConfirmedVolume) -> bool {

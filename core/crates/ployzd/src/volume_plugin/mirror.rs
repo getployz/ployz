@@ -409,8 +409,16 @@ impl VolumeStorage {
         parent: &str,
         fs: &str,
     ) -> Result<Option<ployz_core::baton::MirroredBaton>> {
-        let stamps = self.stamps_here(parent).await?;
         let newest = self.newest_snapshot(fs).await?;
+        let carried = self
+            .marks(fs)
+            .local(Mark::LandedBaton)
+            .await?
+            .and_then(|kept| serde_json::from_str(&kept).ok());
+        if let Some(carried) = landing_from(carried, newest.as_ref()) {
+            return Ok(Some(carried));
+        }
+        let stamps = self.stamps_here(parent).await?;
         let Some(stamped) = at_point(&stamps, newest.as_ref().map(|newest| newest.guid)) else {
             return Ok(None);
         };
@@ -750,6 +758,19 @@ impl VolumeStorage {
     }
 }
 
+fn landing_from(
+    carried: Option<ployz_core::baton::MirroredBaton>,
+    newest: Option<&ployz_core::Snapshot>,
+) -> Option<ployz_core::baton::MirroredBaton> {
+    let newest = newest?;
+    carried
+        .filter(|carried| carried.stamped.baton.point == newest.guid)
+        .map(|carried| ployz_core::baton::MirroredBaton {
+            newest: Some(newest.clone()),
+            ..carried
+        })
+}
+
 fn at_point(
     stamps: &[ployz_core::baton::StampedBaton],
     newest: Option<ployz_core::SnapshotGuid>,
@@ -803,7 +824,7 @@ mod tests {
         baton::{MirrorBaton, Number, ServiceBirth, StampedBaton},
     };
 
-    use super::{at_point, keep, replaces};
+    use super::{at_point, keep, landing_from, replaces};
 
     fn stamp(nonce: u8, number: u64) -> StampedBaton {
         stamp_at(nonce, number, 1)
@@ -817,6 +838,26 @@ mod tests {
             },
             ..stamp
         }
+    }
+
+    #[test]
+    fn a_landing_cut_short_after_its_origin_changed_still_reads_as_the_mirror_it_was() {
+        let source = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
+        let carried = ployz_core::baton::MirroredBaton {
+            newest: None,
+            stamped: at(1, stamp(4, 7)),
+            fence: None,
+            origin: Some(source),
+        };
+        let newest = |guid| ployz_core::Snapshot {
+            name: "w-0-1".parse().unwrap(),
+            guid: SnapshotGuid::new(guid),
+            created_unix_seconds: 2,
+        };
+        let resumed = landing_from(Some(carried.clone()), Some(&newest(1))).unwrap();
+        assert_eq!(resumed.origin, Some(source));
+        assert_eq!(resumed.newest, Some(newest(1)));
+        assert_eq!(landing_from(Some(carried), Some(&newest(2))), None);
     }
 
     #[test]
