@@ -395,7 +395,7 @@ pub(in crate::handlers) fn failover(
         return Err(Error::coded(
             RpcErrorCode::Conflict,
             format!(
-                "{service} already mounts {earlier}, a failover of {volume} staged at another point that may still land. Finish it from the computer that started it, or discard it with ployz discard volumes.{earlier} and ployz discard {service}, then fail over again. Nothing was signed."
+                "{service} already mounts {earlier}, from a failover of {volume} staged at another point that may already have landed. Run ployz volume failover {volume} on the computer that started it to finish it. Nothing was signed."
             ),
         ));
     }
