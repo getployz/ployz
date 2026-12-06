@@ -5,6 +5,8 @@ import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
+import { refusedFor } from "#/modules/operations/operations.server";
+import { landsIn } from "#/modules/policy/decide";
 import { causeText, chartWindow, checkSteps, observationText, openIncident, uptimePercent } from "./uptime";
 import { DEFAULT_RANGE, isRangeEdge, resolveRange, type TimeRange } from "#/lib/time-range";
 import { type RegionNames, type ServiceUptime, type UptimeCheckResult, IncidentObservation } from "./uptime-status";
@@ -108,6 +110,8 @@ const found = (caller: Caller, scope: ServiceScope) =>
     Effect.map((view): Found => ({ name: view.name, environmentId: view.environment.id, serviceId: view.id })),
   );
 
+const heldOut = (caller: Caller, environmentId: string) => refusedFor(caller, "metrics:read", landsIn(environmentId));
+
 const regionName = (regions: RegionNames, code: string) => regions[code] ?? code;
 
 const resultLine = (regions: RegionNames, result: UptimeCheckResult): typeof Result.Type => ({
@@ -121,19 +125,18 @@ const resultLine = (regions: RegionNames, result: UptimeCheckResult): typeof Res
 
 const SERIES_MAX_VALUES = 60;
 
-function series(uptime: ServiceUptime, range: TimeRange) {
+export function responseSeries(uptime: ServiceUptime, range: TimeRange) {
   const window = chartWindow(resolveRange(range, uptime.at), uptime.at, uptime.check.intervalSeconds * 1000, SERIES_MAX_VALUES - 1);
   const steps = checkSteps(uptime.points, window);
   const ms = (value: number | null | undefined) => value === null || value === undefined ? null : Math.round(value);
-  const median = { name: "median", ms: steps.map((step) => ms(step.medianMs)) };
-  const regions = Object.keys(uptime.regions).length <= 1 ? [] : Object.keys(uptime.regions).sort().flatMap((code) => {
-    const values = steps.map((step) => ms(step.regions.find((point) => point.region === code)?.medianMs));
-    return values.some((value) => value !== null) ? [{ name: regionName(uptime.regions, code), ms: values }] : [];
-  });
+  const regions = Object.keys(uptime.regions).sort().map((code) => ({
+    name: regionName(uptime.regions, code),
+    ms: steps.map((step) => ms(step.regions.find((point) => point.region === code)?.medianMs)),
+  }));
   return {
     series_from: new Date(window.from).toISOString(),
     series_step_seconds: window.stepMs / 1000,
-    series: median.ms.some((value) => value !== null) ? [median, ...regions] : [],
+    series: [{ name: "all regions", ms: steps.map((step) => ms(step.medianMs)) }, ...regions],
   };
 }
 
@@ -152,7 +155,7 @@ const shown = (name: string, uptime: ServiceUptime, range: TimeRange): typeof Sh
       last_error: error === null ? null : { at: error.at, error: error.text },
     };
   }),
-  ...series(uptime, range),
+  ...responseSeries(uptime, range),
   incidents: uptime.incidents.map((incident) => ({
     opened_at: incident.openedAt,
     closed_at: incident.closedAt,
@@ -176,7 +179,7 @@ export const uptimeShow = defineCommand({
   name: "uptime_show",
   requires: "project:read",
   path: ["uptime", "show"],
-  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: the median across regions, then each region's, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 60 values, null where no probe passed",
+  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: all regions together first, then each region, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 60 values, null where no probe passed",
   title: "Show a Service's uptime",
   examples: ["ployz uptime show web", "ployz uptime show web --project shop --env staging --from 6h"],
   kind: "read",
@@ -188,6 +191,8 @@ export const uptimeShow = defineCommand({
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
     const service = yield* found(caller, input);
+    const held = heldOut(caller, service.environmentId);
+    if (held !== null) return held;
     const range = { from: input.from ?? DEFAULT_RANGE.from, to: input.to ?? DEFAULT_RANGE.to };
     const uptime = yield* readServiceUptime(caller, {
       organizationSlug: caller.organization.slug,
@@ -216,6 +221,8 @@ export const uptimeLs = defineCommand({
   render: "table",
   run: (caller, input) => Effect.gen(function* () {
     const view = yield* readStore(caller.organization.id, { query: "services", environment: environmentOf(input) });
+    const held = heldOut(caller, view.environment.id);
+    if (held !== null) return held;
     const scope = { organizationSlug: caller.organization.slug, environmentId: view.environment.id };
     const checks = yield* readEnvironmentUptime(caller, scope);
     if (isNeedsProduction(checks)) return needsProductionRefusal();
@@ -224,9 +231,12 @@ export const uptimeLs = defineCommand({
     const rows = yield* Effect.forEach(checks, (check) => Effect.gen(function* () {
       const name = names.get(check.serviceId);
       if (name === undefined) return [];
-      const uptime = yield* readServiceUptime(caller, { ...scope, serviceId: check.serviceId, ...range });
+      const read = (over: TimeRange) => readServiceUptime(caller, { ...scope, serviceId: check.serviceId, ...over });
+      const uptime = yield* read(range);
       if (uptime === null || isNeedsProduction(uptime)) return [];
-      const open = openIncident(uptime.incidents);
+      const opened = check.openIncidentAt;
+      const sinceOpened = opened === null || openIncident(uptime.incidents) !== null ? uptime : yield* read({ from: opened, to: "now" });
+      const open = sinceOpened === null || isNeedsProduction(sinceOpened) ? null : openIncident(sinceOpened.incidents);
       return [{
         service: name,
         status: uptime.status,
@@ -274,6 +284,8 @@ export const uptimeCheck = defineCommand({
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
     const service = yield* found(caller, input);
+    const held = heldOut(caller, service.environmentId);
+    if (held !== null) return held;
     const scope = { organizationSlug: caller.organization.slug, environmentId: service.environmentId, serviceId: service.serviceId };
     yield* requestUptimeProbe(caller, scope);
     const uptime = yield* whileChecking(readServiceUptime(caller, { ...scope, ...DEFAULT_RANGE }));

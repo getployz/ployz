@@ -11,7 +11,7 @@ import { runAsAgent, scriptedAgent } from "#/test/agent-call";
 import { manifest } from "#/modules/commands/commands.server";
 import { COMMANDS } from "#/modules/commands/registry.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import type { Caller } from "#/modules/identity/actor";
+import { type Caller, READ_GRANT } from "#/modules/identity/actor";
 import { mintOrganizationTokenUnchecked } from "#/modules/identity/organization-token.server";
 import { session, user } from "#/modules/identity/tables";
 import { invitation, member } from "#/modules/organization/tables";
@@ -30,6 +30,8 @@ const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
 const ENVIRONMENT = "00000000-0000-4000-8000-00000000c303";
 const SERVICE = "00000000-0000-4000-8000-00000000c304";
+const STAGING = "00000000-0000-4000-8000-00000000c305";
+const STAGING_SERVICE = "00000000-0000-4000-8000-00000000c306";
 const SERVES_500 = JSON.stringify({
   quorum: { oneRegion: { probes: 2, spacingMs: 30000 } },
   observations: [{ region: "eu-west", kind: "routine", verdict: "fail", status: 500, failedPhase: null, error: null, remoteIp: null, at: "2026-10-12T00:00:00.000Z" }],
@@ -102,11 +104,11 @@ const parity = Effect.fn(function* (billing?: "free" | "production") {
     if (!signal.aborted) expect(await Effect.runPromise(answer)).not.toHaveLength(0);
   }, { timeout: 10_000 })).pipe(Effect.ignore, Effect.forever);
 
-  const route = (name: string, input: JsonValue, yours?: { readonly approval?: string }) => Effect.gen(function* () {
+  const route = (name: string, input: JsonValue, yours?: { readonly approval?: string; readonly token?: string }) => Effect.gen(function* () {
     const request = new Request(`http://localhost:3000/api/cli/run/${name}`, {
       method: "POST",
       headers: {
-        authorization: `Bearer ${yours === undefined ? secret : login}`,
+        authorization: `Bearer ${yours?.token ?? (yours === undefined ? secret : login)}`,
         "content-type": "application/json",
         ...(yours?.approval !== undefined && { "x-ployz-approval": yours.approval }),
       },
@@ -392,4 +394,30 @@ it.live("shows uptime to a hosted Organization with Production through ployz and
     const shown = yield* route("uptime_show", { service: "web" });
     expect(shown).toMatchObject({ status: 200, body: { output: { service: "web", status: "unreachable" } } });
     expect(yield* sidebar("uptime_show", { service: "web" })).toMatchObject({ ok: true, value: { service: "web", status: "unreachable" } });
+  }));
+
+it.live("shows a token held to staging the uptime of staging and refuses it production's, through every uptime command", () =>
+  Effect.gen(function* () {
+    const { route, provided, probesAsked, userId } = yield* parity();
+    const store = yield* provided(cloudStore);
+    yield* Effect.promise(async () => {
+      await store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" });
+      await store.write(ORGANIZATION, { command: "create_service", id: STAGING_SERVICE, environment: { project: "shop", environment: "staging" }, name: "api", image: "nginx:1" });
+    });
+    yield* provided(Effect.gen(function* () {
+      const { drizzle } = yield* Database;
+      yield* drizzle.execute(sql`insert into uptime_check (organization_id, name, url, environment_id, service_id)
+        values (${ORGANIZATION}, 'api', 'https://api.shop.test/', ${STAGING}, ${STAGING_SERVICE})`);
+    }));
+    const { secret } = yield* provided(mintOrganizationTokenUnchecked({
+      organizationId: ORGANIZATION, userId, name: "staging", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000),
+      grant: { ...READ_GRANT, environment: STAGING },
+    }));
+    const held = { token: secret };
+    expect(yield* route("uptime_ls", { environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: [{ service: "api", url: "https://api.shop.test/" }] } });
+    expect(yield* route("uptime_show", { service: "api", environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { service: "api" } } });
+    for (const [name, input] of [["uptime_ls", {}], ["uptime_show", { service: "web" }], ["uptime_check", { service: "web" }]] as const) {
+      expect(yield* route(name, input, held), name).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
+    }
+    expect(yield* probesAsked).toBe(0);
   }));
