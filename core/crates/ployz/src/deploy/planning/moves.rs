@@ -1,7 +1,7 @@
 use ployz_core::{
-    DeployIntent, DeployOperation, DockerVolumeName, HandOver, MachineName, RawVolumeSource,
-    ReplacementOperation, RequestedServiceSpec, ResolvedServiceSpec, ServiceMode,
-    ServiceVolumeGraph,
+    AnonymousVolumes, DeployIntent, DeployOperation, DockerVolumeName, HandOver, MachineName,
+    RawVolumeSource, RemoveContainerPurpose, ReplacementOperation, RequestedServiceSpec,
+    ResolvedServiceSpec, ServiceMode, ServiceVolumeGraph,
 };
 
 use crate::deploy::{DeploySnapshot, PlanError};
@@ -12,7 +12,7 @@ pub(super) fn hand_over(
     intent: &DeployIntent,
     snapshot: &DeploySnapshot,
     spec: &RequestedServiceSpec,
-    mut operations: Vec<DeployOperation>,
+    operations: Vec<DeployOperation>,
 ) -> Result<Vec<DeployOperation>, PlanError> {
     let Some((new, staged)) = intent
         .moves
@@ -21,11 +21,9 @@ pub(super) fn hand_over(
     else {
         return Ok(operations);
     };
-    let Some(start) = operations.iter().position(|operation| {
-        matches!(operation, DeployOperation::RunContainer { machine_id, .. } if *machine_id == staged.to)
-    }) else {
+    if intent.deployed_volumes.contains(new) {
         return Ok(operations);
-    };
+    }
     let to = snapshot.machine(staged.to).map_or_else(
         || MachineName::parse(staged.to.to_string()).expect("a Machine ID is a name"),
         |machine| machine.machine.name.clone(),
@@ -35,6 +33,53 @@ pub(super) fn hand_over(
         to: to.clone(),
         why,
     };
+    let Some((start, (machine_id, resolved, skip_health_monitor), leftover)) = operations
+        .iter()
+        .enumerate()
+        .find_map(|(index, operation)| match operation {
+            DeployOperation::RunContainer {
+                machine_id,
+                spec,
+                skip_health_monitor,
+            } if *machine_id == staged.to => Some((
+                index,
+                (*machine_id, spec.clone(), *skip_health_monitor),
+                None,
+            )),
+            DeployOperation::ReplaceContainer(ReplacementOperation {
+                machine_id,
+                old_container_id,
+                spec,
+                skip_health_monitor,
+                hand_over: None,
+            }) if *machine_id == staged.to => Some((
+                index,
+                (*machine_id, spec.clone(), *skip_health_monitor),
+                Some(*old_container_id),
+            )),
+            DeployOperation::RunContainer { .. }
+            | DeployOperation::ReplaceContainer(_)
+            | DeployOperation::PrepareVolumes { .. }
+            | DeployOperation::WaitHealthy { .. }
+            | DeployOperation::StopContainer { .. }
+            | DeployOperation::RemoveContainer { .. }
+            | DeployOperation::UpdateContainer(_)
+            | DeployOperation::StopHook { .. }
+            | DeployOperation::RunHook { .. }
+            | DeployOperation::RemoveVolume { .. } => None,
+        })
+    else {
+        return Err(refuse("this Deploy starts no copy of it there"));
+    };
+    if leftover.is_some_and(|leftover| {
+        !snapshot.containers.iter().any(|observed| {
+            observed.machine_id == staged.to
+                && observed.container_id == leftover
+                && observed.runtime.at_rest()
+        })
+    }) {
+        return Err(refuse("another copy of it there is still running"));
+    }
     let old: Vec<(usize, &ployz_core::ContainerObservation)> = operations
         .iter()
         .enumerate()
@@ -86,9 +131,7 @@ pub(super) fn hand_over(
     if starts != 1 {
         return Err(refuse("it runs more than one replica"));
     }
-    if let Some(DeployOperation::RunContainer { spec: resolved, .. }) = operations.get(start)
-        && !resolved.update.order.stops_first()
-    {
+    if !resolved.update.order.stops_first() {
         return Err(refuse(
             "it starts a new copy before the old one stops, and a move stops it first",
         ));
@@ -100,18 +143,7 @@ pub(super) fn hand_over(
         return Err(refuse("it mounts other volumes too, and a move takes one"));
     }
     let (from, old_container_id, remove) = (old.machine_id, old.container_id, *remove);
-    let Some(DeployOperation::RunContainer {
-        machine_id,
-        spec: resolved,
-        skip_health_monitor,
-    }) = operations.get(start).cloned()
-    else {
-        return Ok(operations);
-    };
-    let Some(slot) = operations.get_mut(start) else {
-        return Ok(operations);
-    };
-    *slot = DeployOperation::ReplaceContainer(ReplacementOperation {
+    let mut handed = Some(DeployOperation::ReplaceContainer(ReplacementOperation {
         machine_id,
         old_container_id,
         spec: resolved,
@@ -124,9 +156,24 @@ pub(super) fn hand_over(
             keep_mirror: staged.keep_mirror,
             prepare: None,
         }),
-    });
-    operations.remove(remove);
-    Ok(operations)
+    }));
+    let mut carried = Vec::with_capacity(operations.len() + 1);
+    for (index, operation) in operations.into_iter().enumerate() {
+        if index == start {
+            carried.extend(
+                leftover.map(|container_id| DeployOperation::RemoveContainer {
+                    machine_id,
+                    container_id,
+                    purpose: RemoveContainerPurpose::Retire,
+                    anonymous_volumes: AnonymousVolumes::keep(),
+                }),
+            );
+            carried.extend(handed.take());
+        } else if index != remove {
+            carried.push(operation);
+        }
+    }
+    Ok(carried)
 }
 
 /// Each hand-over's new Volume leaves the Volumes `operations` prepares beforehand: the
