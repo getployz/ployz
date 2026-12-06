@@ -662,7 +662,6 @@ export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it
 
 const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, machine: Schema.optional(Schema.String) })));
 
-const UNSIGNED_REMOVAL = "Your servers remove one only with your passkey's approval of it. Nothing was approved. Reload and approve again.";
 
 /**
  * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
@@ -677,7 +676,7 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   ];
   const removes = removedServer(row.steps);
   const { removal } = approve;
-  if ((removes === null) !== (removal === undefined)) return { ok: false as const, refusal: { message: removes === null ? MISMATCHED_APPROVAL : UNSIGNED_REMOVAL } };
+  if (removes === null && removal !== undefined) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
   const operation = yield* Effect.promise(() => statementOperation(statement));
   if (removal !== undefined) {
     const signedFor = Option.getOrUndefined(BundleOperation(removal.body));

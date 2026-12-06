@@ -55,14 +55,14 @@ export const passkeyOf = Effect.fn(function* (userId: string) {
 });
 
 /** `decider`'s passkey answering proposal `id`'s statement as the row holds it now, as the card sends it. */
-export const signedApproval = Effect.fn(function* (decider: Decider, id: string) {
+export const signedApproval = Effect.fn(function* (decider: Decider, id: string, signsRemoval = true) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: operationProposals.id, steps: operationProposals.steps }).from(operationProposals)
     .where(and(eq(operationProposals.id, id), eq(operationProposals.organizationId, decider.organization.id)));
   const passkey = yield* passkeyOf(decider.userId);
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const statement = yield* Effect.promise(() => proposalStatement(row ?? { id, steps: [] }));
-  const removes = removedServer(row?.steps ?? []);
+  const removes = signsRemoval ? removedServer(row?.steps ?? []) : null;
   if (removes === null) return { approve: { passkey: answer(passkey, yield* Effect.promise(() => statementChallenge(statement, "proposal")), rp) } };
   const body = removalApprovalBody({
     cluster: Buffer.alloc(32, 7).toString("base64"), machine: removes, operation: yield* Effect.promise(() => statementOperation(statement)),
@@ -77,9 +77,9 @@ export const trusting = (passkey: Pick<TestPasskey, "code">) => ({
 });
 
 /** Approve proposal `id` as `decider`, signed with their passkey, which the Servers trust. */
-export const approveSigned = (decider: Decider, id: string) =>
+export const approveSigned = (decider: Decider, id: string, signsRemoval = true) =>
   Effect.gen(function* () {
-    const decision = yield* signedApproval(decider, id);
+    const decision = yield* signedApproval(decider, id, signsRemoval);
     const passkey = yield* passkeyOf(decider.userId);
     return yield* decideProposal(decider, id, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)));
   });

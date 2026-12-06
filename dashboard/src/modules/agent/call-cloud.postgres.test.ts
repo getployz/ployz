@@ -978,7 +978,7 @@ describe("callCloud", () => {
       expect(yield* decide(yield* signedApproval(person, proposalOf(removal)).pipe(Effect.provide(services)))).toMatchObject({ ok: false });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
 
-      const approved = yield* approveSigned(person, forgetting).pipe(cluster, Effect.provide(services));
+      const approved = yield* approveSigned(person, forgetting, false).pipe(cluster, Effect.provide(services));
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
     }));

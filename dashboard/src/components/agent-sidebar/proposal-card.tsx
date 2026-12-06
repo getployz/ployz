@@ -132,8 +132,11 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const approve = async () => {
     if (!begin("approve")) return;
     const removes = removedServer(proposal.steps);
-    const signed = await askPasskey(async () => removes === null ? signProposal(proposal)
-      : { removal: await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal))) });
+    const signed = await askPasskey(async () => {
+      const removal = removes === null ? null
+        : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal)));
+      return removal === null ? signProposal(proposal) : { removal };
+    });
     if (signed.ok) return decide({ approve: signed.value });
     setSending(false);
     setRefused(signed.problem);

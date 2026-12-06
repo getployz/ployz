@@ -21,6 +21,6 @@ export async function signRemoval(cluster: { readonly publicKey: string }, machi
 
 export async function signRemovalInOrganization(queryClient: QueryClient, organizationSlug: string, machine: string, operation = removalOperation()) {
   const fresh = await freshSealing(queryClient, organizationSlug, () => new PasskeyDeclined({ message: UNREAD }));
-  if (fresh.sealing.state !== "ready") throw new PasskeyDeclined({ message: UNREAD });
+  if (fresh.sealing.state !== "ready") return null;
   return signRemoval(fresh.sealing, Schema.decodeUnknownSync(rustMachineIdSchema)(machine), operation);
 }

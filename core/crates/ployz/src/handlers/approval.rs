@@ -110,23 +110,19 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         json!(signing.sign_proposal(&shown.statement)),
     );
     if let Some(removes) = &shown.removes {
-        let servers = super::server::servers(matches)?;
-        let Some(cluster) =
+        let servers = super::server::servers(matches).unwrap_or_default();
+        if let Some(cluster) =
             ployz_core::cluster_sealing_key(servers.iter().map(|observed| &observed.machine))
-        else {
-            return Err(Error::usage(
-                "This computer can't read your cluster to sign the removal. Approve it in \
-                 Ployz Cloud. Nothing was approved.",
-            ));
-        };
-        let removal = signing.sign(&RemovalApproval::drafted(&RemovalTerms {
-            cluster,
-            machine: removes.machine,
-            operation: removes.operation,
-            issued_at: Timestamp::now(),
-            signer: SignerKey::Device(signing.device_key()),
-        }))?;
-        approval.insert("removal".into(), json!(removal));
+        {
+            let removal = signing.sign(&RemovalApproval::drafted(&RemovalTerms {
+                cluster,
+                machine: removes.machine,
+                operation: removes.operation,
+                issued_at: Timestamp::now(),
+                signer: SignerKey::Device(signing.device_key()),
+            }))?;
+            approval.insert("removal".into(), json!(removal));
+        }
     }
     if let Some(deploy) = &shown.deploy {
         let environment = EnvironmentRef {
