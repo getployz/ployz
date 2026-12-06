@@ -1,6 +1,6 @@
 use ployz_core::{MachineId, SlotId, Snapshot, SnapshotGuid, baton::VolumeMirror};
 
-use super::{hands_to, state_at};
+use super::{Kind, hands_to, state_at};
 use crate::ui::Tone;
 
 fn pulled_at(created_unix_seconds: i64, failure: Option<&str>) -> VolumeMirror {
@@ -25,15 +25,15 @@ fn a_mirror_whose_newest_point_is_older_than_three_pulls_reads_lagging() {
     let now = 1_800_000_000;
     assert_eq!(
         state_at(&pulled_at(now - 52 * 60, None), "b", now),
-        ("Lagging · 52 min old".to_owned(), Tone::Bad)
+        ("Lagging · 52 min old".to_owned(), Tone::Bad, Kind::Lagging)
     );
     assert_eq!(
         state_at(&pulled_at(now - 52 * 60, Some("out of space")), "b", now),
-        ("Lagging: no room on b".to_owned(), Tone::Bad)
+        ("Lagging: no room on b".to_owned(), Tone::Bad, Kind::Lagging)
     );
     assert_eq!(
         state_at(&pulled_at(now - 14 * 60, None), "b", now),
-        ("Live · 14 min old".to_owned(), Tone::Good)
+        ("Live · 14 min old".to_owned(), Tone::Good, Kind::Live)
     );
 }
 

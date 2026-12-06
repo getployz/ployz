@@ -52,16 +52,8 @@ pub async fn failover_terms_kept(
         Ok(mut client) => {
             session
                 .until_closed(async {
-                    let choice = crate::failover::choices(&mut client, &staged.source)
-                        .await?
-                        .into_iter()
-                        .find(|choice| choice.server == query.choice.server)
-                        .ok_or_else(|| {
-                            RpcError::new(
-                                ployz_core::RpcErrorCode::Conflict,
-                                "That Server's Mirror can't take over anymore. Fail over again.",
-                            )
-                        })?;
+                    let live = crate::failover::choices(&mut client, &staged.source).await?;
+                    let choice = still_staged(live, &query.choice, staged.at)?;
                     crate::failover::failover_terms(
                         &client,
                         &choice,
@@ -79,7 +71,28 @@ pub async fn failover_terms_kept(
     terms
 }
 
+fn still_staged(
+    live: Vec<FailoverChoice>,
+    asked: &FailoverChoice,
+    at: u64,
+) -> Result<FailoverChoice, RpcError> {
+    live.into_iter()
+        .find(|choice| {
+            choice.server == asked.server
+                && choice.slot == asked.slot
+                && choice.point == asked.point
+                && choice.taken_at.as_millis() / 1000 == at
+        })
+        .ok_or_else(|| {
+            RpcError::new(
+                ployz_core::RpcErrorCode::Conflict,
+                "That Mirror moved past the point this failover staged. Fail over again.",
+            )
+        })
+}
+
 struct Staged {
+    at: u64,
     source: DockerVolumeName,
     into: DockerVolumeName,
     birth: ployz_core::VolumeBirth,
@@ -130,6 +143,7 @@ async fn staged_restore(
     };
     crate::failover::one_governed_volume(&listed.volumes, &service)?;
     Ok(Staged {
+        at: restore.at,
         source,
         into,
         birth,
@@ -199,3 +213,7 @@ impl Session {
             .await
     }
 }
+
+#[cfg(test)]
+#[path = "failover_tests.rs"]
+mod tests;

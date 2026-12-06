@@ -562,7 +562,7 @@ impl Daemon {
                 .await
             };
             let boot_pass = async {
-                let _passed = boot_passed;
+                let passed = boot_passed;
                 if !participation.wait().await? {
                     return Ok(());
                 }
@@ -585,7 +585,11 @@ impl Daemon {
                         () = shutdown.cancelled() => {}
                         ((), ()) = async {
                             tokio::join!(
-                                crate::boot_pass::run(boot, first_synced, published_routes),
+                                async {
+                                    crate::boot_pass::run(boot, first_synced, published_routes)
+                                        .await;
+                                    passed.pass();
+                                },
                                 restores,
                             )
                         } => {}

@@ -117,6 +117,7 @@ pub(super) enum Mark {
     /// point lands.
     MirrorLag,
     MirrorBaton,
+    LandedBaton,
 }
 
 impl Mark {
@@ -151,6 +152,7 @@ impl Mark {
             Self::MirrorHome => "ployz:mirror-home",
             Self::MirrorLag => "ployz:mirror-lag",
             Self::MirrorBaton => "ployz:mirror-baton",
+            Self::LandedBaton => "ployz:landed-baton",
         }
     }
 }

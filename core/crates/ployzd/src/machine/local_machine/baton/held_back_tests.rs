@@ -58,18 +58,18 @@ fn a_returning_server_stays_stopped_only_when_a_branch_holder_lists_it() {
 #[tokio::test(start_paused = true)]
 async fn a_restart_at_daemon_start_waits_for_the_boot_pass() {
     let (passed, boot) = boot_pass_signal();
-    let waiting = tokio::spawn(async move { boot.until_passed(Duration::from_secs(300)).await });
+    let waiting = tokio::spawn(async move { boot.passed().await });
     tokio::time::sleep(Duration::from_secs(60)).await;
     assert!(!waiting.is_finished());
-    drop(passed);
-    assert!(waiting.await.unwrap());
+    passed.pass();
+    waiting.await.unwrap();
     let (gone, boot) = boot_pass_signal();
     drop(gone);
-    assert!(boot.until_passed(Duration::from_secs(300)).await);
+    boot.passed().await;
 }
 
 #[tokio::test(start_paused = true)]
-async fn every_supervisor_start_waits_for_the_boot_pass_and_asks_peers_first() {
+async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_first() {
     let (passed, boot) = boot_pass_signal();
     let gate = std::sync::Arc::new(BootGate::new(boot));
     let skipped = birth(21);
@@ -77,38 +77,26 @@ async fn every_supervisor_start_waits_for_the_boot_pass_and_asks_peers_first() {
     let restart = {
         let (gate, skipped, asked) = (gate.clone(), skipped.clone(), asked.clone());
         tokio::spawn(async move {
-            gate.clear_to_restart(
-                &skipped,
-                || async move {
-                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    PeersSay::Skipped
-                },
-                Duration::from_secs(300),
-            )
+            gate.clear_to_restart(&skipped, || async move {
+                asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                PeersSay::Skipped
+            })
             .await
         })
     };
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    tokio::time::sleep(crate::boot_pass::BOOT_PASS_WAIT * 2).await;
     assert!(!restart.is_finished());
     drop(passed);
     assert!(!restart.await.unwrap());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     let again = gate
-        .clear_to_restart(
-            &skipped,
-            || async { PeersSay::NoAnswer },
-            Duration::from_secs(300),
-        )
+        .clear_to_restart(&skipped, || async { PeersSay::NoAnswer })
         .await;
     assert!(!again);
     let other = birth(22);
     assert!(
-        gate.clear_to_restart(
-            &other,
-            || async { PeersSay::NoAnswer },
-            Duration::from_secs(300)
-        )
-        .await
+        gate.clear_to_restart(&other, || async { PeersSay::NoAnswer })
+            .await
     );
 }
 

@@ -245,7 +245,7 @@ impl VolumeStorage {
             )));
         }
         if let Some(stamp) = &request.stamp {
-            self.keep_stamp(&parent, stamp).await?;
+            self.keep_stamp(&scope, &parent, stamp).await?;
         }
         let Some(upto) = &request.upto else {
             return self.seen(&scope, &parent).await;
@@ -363,7 +363,13 @@ impl VolumeStorage {
                     super::holders::copy_unlisted(&landing.into, &cause),
                 ),
             })?;
+        let carried = self.mirrored_slot(&parent, &fs).await?;
         let marks = self.marks(&fs);
+        if let Some(carried) = carried {
+            let value = serde_json::to_string(&carried)
+                .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
+            marks.apply(&[Write::Set(Mark::LandedBaton, value)]).await?;
+        }
         marks.land(landing.point, None::<String>).await?;
         self.set_verified(&fs, Mark::Origin.name(), &landing.origin.to_string())
             .await?;
@@ -379,23 +385,58 @@ impl VolumeStorage {
         Ok(())
     }
 
-    async fn stamp_here(&self, parent: &str) -> Result<Option<ployz_core::baton::StampedBaton>> {
+    async fn stamps_here(&self, parent: &str) -> Result<Vec<ployz_core::baton::StampedBaton>> {
         Ok(self
             .marks(parent)
             .local(Mark::MirrorBaton)
             .await?
-            .and_then(|kept| serde_json::from_str(&kept).ok()))
+            .and_then(|kept| serde_json::from_str(&kept).ok())
+            .unwrap_or_default())
+    }
+
+    async fn slot_newest(&self, scope: &Scope) -> Result<Option<ployz_core::Snapshot>> {
+        match VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name) {
+            Some(fs) => {
+                let fs = fs.name.clone();
+                self.newest_snapshot(&fs).await
+            }
+            None => Ok(None),
+        }
+    }
+
+    async fn mirrored_slot(
+        &self,
+        parent: &str,
+        fs: &str,
+    ) -> Result<Option<ployz_core::baton::MirroredBaton>> {
+        let stamps = self.stamps_here(parent).await?;
+        let newest = self.newest_snapshot(fs).await?;
+        let Some(stamped) = at_point(&stamps, newest.as_ref().map(|newest| newest.guid)) else {
+            return Ok(None);
+        };
+        let origin = match &newest {
+            Some(newest) => self.origin_of(None, Some((fs, Some(&newest.name)))).await?,
+            None => None,
+        };
+        Ok(Some(ployz_core::baton::MirroredBaton {
+            fence: stamps.last().filter(|fence| *fence != stamped).cloned(),
+            stamped: stamped.clone(),
+            newest,
+            origin,
+        }))
     }
 
     async fn keep_stamp(
         &self,
+        scope: &Scope,
         parent: &str,
         stamp: &ployz_core::baton::StampedBaton,
     ) -> std::result::Result<(), RpcError> {
-        if !replaces(self.stamp_here(parent).await?.as_ref(), stamp) {
+        let newest = self.slot_newest(scope).await?.map(|newest| newest.guid);
+        let Some(kept) = keep(self.stamps_here(parent).await?, stamp, newest) else {
             return Ok(());
-        }
-        let value = serde_json::to_string(stamp)
+        };
+        let value = serde_json::to_string(&kept)
             .map_err(|error| RpcError::from(PluginError::from(error.to_string())))?;
         self.marks(parent)
             .apply(&[Write::Set(Mark::MirrorBaton, value)])
@@ -411,20 +452,37 @@ impl VolumeStorage {
             return Ok(None);
         };
         if scope.slot().is_none() {
-            return Ok(None);
+            return self.landed_baton(&scope).await;
         }
         let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
-        let Some(stamped) = self.stamp_here(&parent).await? else {
+        let Some(fs) = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
+            .map(|fs| fs.name.clone())
+        else {
             return Ok(None);
         };
-        let newest = match VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name) {
-            Some(fs) => {
-                let fs = fs.name.clone();
-                self.newest_snapshot(&fs).await?
-            }
-            None => None,
+        Ok(self.mirrored_slot(&parent, &fs).await?)
+    }
+
+    async fn landed_baton(
+        &self,
+        scope: &Scope,
+    ) -> std::result::Result<Option<ployz_core::baton::MirroredBaton>, RpcError> {
+        let Some(root) = scope.root()? else {
+            return Ok(None);
         };
-        Ok(Some(ployz_core::baton::MirroredBaton { newest, stamped }))
+        let root = root.name.clone();
+        let Some(carried) = self
+            .marks(&root)
+            .local(Mark::LandedBaton)
+            .await?
+            .and_then(|kept| serde_json::from_str::<ployz_core::baton::MirroredBaton>(&kept).ok())
+        else {
+            return Ok(None);
+        };
+        Ok(Some(ployz_core::baton::MirroredBaton {
+            newest: self.newest_snapshot(&root).await?,
+            ..carried
+        }))
     }
 
     async fn lagging(
@@ -477,6 +535,7 @@ impl VolumeStorage {
             pulling,
             failure,
             size_bytes,
+            stamp: self.stamps_here(parent).await?.pop().map(Box::new),
         })
     }
 
@@ -691,6 +750,33 @@ impl VolumeStorage {
     }
 }
 
+fn at_point(
+    stamps: &[ployz_core::baton::StampedBaton],
+    newest: Option<ployz_core::SnapshotGuid>,
+) -> Option<&ployz_core::baton::StampedBaton> {
+    stamps
+        .iter()
+        .rev()
+        .find(|stamp| Some(stamp.baton.point) == newest)
+}
+
+fn keep(
+    kept: Vec<ployz_core::baton::StampedBaton>,
+    stamp: &ployz_core::baton::StampedBaton,
+    newest: Option<ployz_core::SnapshotGuid>,
+) -> Option<Vec<ployz_core::baton::StampedBaton>> {
+    if !replaces(kept.last(), stamp) {
+        return None;
+    }
+    let mut kept: Vec<_> = at_point(&kept, newest)
+        .filter(|at| *at != stamp)
+        .cloned()
+        .into_iter()
+        .collect();
+    kept.push(stamp.clone());
+    Some(kept)
+}
+
 fn replaces(
     kept: Option<&ployz_core::baton::StampedBaton>,
     stamp: &ployz_core::baton::StampedBaton,
@@ -712,15 +798,48 @@ fn replaces(
 #[cfg(test)]
 mod tests {
     use ployz_core::{
-        BirthNonce, DockerVolumeName, MachineId, Namespace, SlotId,
+        BirthNonce, DockerVolumeName, MachineId, Namespace, SlotId, SnapshotGuid, VolumeOrigin,
         authority::Timestamp,
         baton::{MirrorBaton, Number, ServiceBirth, StampedBaton},
     };
 
-    use super::replaces;
+    use super::{at_point, keep, replaces};
 
     fn stamp(nonce: u8, number: u64) -> StampedBaton {
         stamp_at(nonce, number, 1)
+    }
+
+    fn at(point: u64, stamp: StampedBaton) -> StampedBaton {
+        StampedBaton {
+            baton: MirrorBaton {
+                point: SnapshotGuid::new(point),
+                ..stamp.baton
+            },
+            ..stamp
+        }
+    }
+
+    #[test]
+    fn a_stamp_sent_ahead_of_a_pull_that_never_landed_never_names_the_older_point() {
+        let held = at(1, stamp(4, 7));
+        let kept = keep(Vec::new(), &held, Some(SnapshotGuid::new(1))).unwrap();
+        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), Some(&held));
+        let passed = StampedBaton {
+            baton: MirrorBaton {
+                passed: Some(ployz_core::baton::To::Machine(
+                    MachineId::parse("b".repeat(32)).unwrap(),
+                )),
+                ..at(2, stamp(4, 7)).baton
+            },
+            ..stamp(4, 7)
+        };
+        let kept = keep(kept, &passed, Some(SnapshotGuid::new(1))).unwrap();
+        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), Some(&held));
+        assert_eq!(kept.last(), Some(&passed));
+        let ahead = at(3, stamp(4, 8));
+        let kept = keep(kept, &ahead, Some(SnapshotGuid::new(2))).unwrap();
+        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(1))), None);
+        assert_eq!(at_point(&kept, Some(SnapshotGuid::new(2))), Some(&passed));
     }
 
     fn stamp_at(nonce: u8, number: u64, made_at: u64) -> StampedBaton {
@@ -737,6 +856,8 @@ mod tests {
                 number: Number(number),
                 skipped: Vec::new(),
                 passed: None,
+                point: SnapshotGuid::new(1),
+                origin: VolumeOrigin::parse(&"c".repeat(64)).unwrap(),
             },
             mac: ployz_core::baton::BatonMac([0; 32]),
         }

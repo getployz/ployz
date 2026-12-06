@@ -83,7 +83,13 @@ fn baton() -> MirrorBaton {
         number: Number(7),
         skipped: Vec::new(),
         passed: None,
+        point: SnapshotGuid::new(42),
+        origin: source_origin(),
     }
+}
+
+fn source_origin() -> VolumeOrigin {
+    VolumeOrigin::parse(&"e".repeat(64)).unwrap()
 }
 
 fn newest(guid: u64, created_unix_seconds: i64) -> ployz_core::Snapshot {
@@ -98,6 +104,8 @@ fn mirrored(key: &SealingKey, baton: MirrorBaton) -> MirroredBaton {
     MirroredBaton {
         newest: Some(newest(42, 2)),
         stamped: key.stamp(baton).unwrap(),
+        fence: None,
+        origin: Some(source_origin()),
     }
 }
 
@@ -282,4 +290,70 @@ fn a_retired_baton_still_names_its_volumes_so_nothing_new_starts_on_them() {
     }];
     let named = crate::docker::baton_gate::naming(&kept, &[origin()]);
     assert!(named.is_some_and(|kept| kept.record.held().is_none()));
+}
+
+#[test]
+fn a_stamp_names_only_the_point_and_data_it_was_made_for() {
+    let key = SealingKey::generate();
+    let ahead = mirrored(
+        &key,
+        MirrorBaton {
+            point: SnapshotGuid::new(43),
+            ..baton()
+        },
+    );
+    assert!(stamp_names(&key, &body(), &landing(), &ahead).is_err());
+    let other_data = MirroredBaton {
+        origin: Some(origin()),
+        ..mirrored(&key, baton())
+    };
+    assert!(stamp_names(&key, &body(), &landing(), &other_data).is_err());
+    let unknown = MirroredBaton {
+        origin: None,
+        ..mirrored(&key, baton())
+    };
+    assert!(stamp_names(&key, &body(), &landing(), &unknown).is_err());
+}
+
+#[test]
+fn a_mirror_whose_server_let_go_after_its_last_full_pull_is_refused() {
+    let key = SealingKey::generate();
+    let passed = |key: &SealingKey| {
+        key.stamp(MirrorBaton {
+            point: SnapshotGuid::new(43),
+            passed: Some(To::Machine(machine('c'))),
+            ..baton()
+        })
+        .unwrap()
+    };
+    let fenced = MirroredBaton {
+        fence: Some(passed(&key)),
+        ..mirrored(&key, baton())
+    };
+    assert!(stamp_names(&key, &body(), &landing(), &fenced).is_err());
+    let forged = MirroredBaton {
+        fence: Some(passed(&SealingKey::generate())),
+        ..mirrored(&key, baton())
+    };
+    assert!(stamp_names(&key, &body(), &landing(), &forged).is_ok());
+    let still_held = MirroredBaton {
+        fence: key.stamp(MirrorBaton {
+            point: SnapshotGuid::new(43),
+            ..baton()
+        }),
+        ..mirrored(&key, baton())
+    };
+    assert!(stamp_names(&key, &body(), &landing(), &still_held).is_ok());
+}
+
+#[test]
+fn start_anyway_needs_the_point_at_the_time_the_person_saw() {
+    let anyway = start_anyway();
+    let Some(volume) = anyway.volumes.first() else {
+        panic!("a start anyway names a volume");
+    };
+    assert!(taken_when(&[(SnapshotGuid::new(42), 2)], volume));
+    assert!(!taken_when(&[(SnapshotGuid::new(42), 3)], volume));
+    assert!(!taken_when(&[(SnapshotGuid::new(41), 2)], volume));
+    assert!(!taken_when(&[], volume));
 }

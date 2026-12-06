@@ -413,6 +413,8 @@ pub struct MirrorBaton {
     pub skipped: Vec<Skipped<MachineIds>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub passed: Option<To<MachineIds>>,
+    pub point: crate::SnapshotGuid,
+    pub origin: crate::VolumeOrigin,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -458,6 +460,10 @@ impl StampedBaton {
 pub struct MirroredBaton {
     pub newest: Option<crate::Snapshot>,
     pub stamped: StampedBaton,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fence: Option<StampedBaton>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::VolumeOrigin>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -544,6 +550,8 @@ pub enum VolumeMirrors {
         /// The Volume on its own Server, answered to a list.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         usage: Option<VolumeUsage>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left: Vec<(crate::MachineId, crate::SlotId)>,
     },
 }
 

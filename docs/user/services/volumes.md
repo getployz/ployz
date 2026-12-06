@@ -182,7 +182,9 @@ lost", and that the mirror can take over once web-1 is forgotten. Under **Live**
    first: `db may still be running on web-1, and writes to data after Dec 5 10:30 UTC (52m ago)
    may be lost. Start db on web-3 from its Mirror?` Your yes is signed with this computer's
    device key, so log in with `ployz login` first. It lands the mirror's point in a new volume on
-   web-3, mounted in place of `data`, which stays, not in use.
+   web-3, mounted in place of `data`, which stays, not in use. If no answer comes back, run the
+   same command again: it sends the failover you already signed instead of asking again. A
+   mirror is refused when web-1 handed `db` on after the mirror's last full pull.
 4. Deploy. The services that mount it start on web-3.
 
 ### If the old server comes back
@@ -210,7 +212,9 @@ ployz volume start-anyway data --on web-1
 ```
 
 It asks first, names the point it starts from, and says that anything the silent server wrote
-after it may be lost. It refuses while the server it moved to still answers. Deploy next.
+after it may be lost. It refuses while the server it moved to still answers. If no answer comes
+back, run it again: it sends the same signed Start anyway. Deploy next. A mirror the silent
+server holds from before the move shows under **Copies** as an old copy, not as a mirror.
 
 A failover and Start anyway take a service that mounts one managed volume. A service on two or
 more is refused before anything is signed.

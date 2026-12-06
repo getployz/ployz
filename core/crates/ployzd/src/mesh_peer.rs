@@ -115,6 +115,22 @@ pub(crate) async fn baton_status(
     }
 }
 
+pub(crate) async fn answers(address: ManagementAddress, bound: Duration) -> bool {
+    let address = SocketAddr::new(IpAddr::V6(address.0), MACHINE_API_PORT);
+    match crate::progress::remote(tokio::time::timeout(bound, baton_status_on(address))).await {
+        Ok(answer) => answered(&answer),
+        Err(_) => false,
+    }
+}
+
+fn answered<T>(answer: &Result<T, PeerError>) -> bool {
+    match answer {
+        Ok(_) | Err(PeerError::Codec(_) | PeerError::NoEnrollment) => true,
+        Err(PeerError::Rpc(status)) => status.code() != tonic::Code::Unavailable,
+        Err(PeerError::Connect(_)) => false,
+    }
+}
+
 async fn baton_status_on(address: SocketAddr) -> Result<ployz_core::baton::BatonStatus, PeerError> {
     let channel = Endpoint::from_shared(format!("http://{address}"))?
         .connect()
@@ -167,4 +183,20 @@ pub(crate) fn recreates(wanted: &RequestedServiceSpec, current: &ResolvedService
 /// Config content, so `current` is compared as published against one.
 pub(crate) fn supersedes(newer: &ResolvedServiceSpec, current: &ResolvedServiceSpec) -> bool {
     recreates(&deploy_input(newer), current)
+}
+
+#[cfg(test)]
+mod answer_tests {
+    use super::{PeerError, answered};
+
+    #[test]
+    fn a_peer_that_refuses_a_baton_read_still_answers() {
+        assert!(answered::<()>(&Err(PeerError::Rpc(
+            tonic::Status::internal("the store isn't open")
+        ))));
+        assert!(!answered::<()>(&Err(PeerError::Rpc(
+            tonic::Status::unavailable("connection refused")
+        ))));
+        assert!(answered(&Ok(())));
+    }
 }

@@ -36,23 +36,22 @@ pub(crate) fn boot_pass_signal() -> (BootPassGuard, BootPassWait) {
     (BootPassGuard(sender), BootPassWait(receiver))
 }
 
-impl Drop for BootPassGuard {
-    fn drop(&mut self) {
+impl BootPassGuard {
+    pub(crate) fn pass(&self) {
         self.0.send_replace(true);
     }
 }
 
+impl Drop for BootPassGuard {
+    fn drop(&mut self) {
+        self.pass();
+    }
+}
+
 impl BootPassWait {
-    pub(crate) async fn until_passed(&self, bound: Duration) -> bool {
+    pub(crate) async fn passed(&self) {
         let mut passed = self.0.clone();
-        if tokio::time::timeout(bound, passed.wait_for(|passed| *passed))
-            .await
-            .is_err()
-        {
-            tracing::warn!("the Baton's supervisor stopped waiting for the boot pass");
-            return false;
-        }
-        true
+        let _ = passed.wait_for(|passed| *passed).await;
     }
 }
 const PEER_TIMEOUT: Duration = Duration::from_secs(2);
