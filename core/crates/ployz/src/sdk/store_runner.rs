@@ -13,6 +13,8 @@ use std::time::Duration;
 use futures_util::StreamExt as _;
 use futures_util::stream::FuturesUnordered;
 use ployz_agent_tools::{LogText, SealedValues, Withheld};
+use ployz_build::remote::SourceAuthority;
+use ployz_core::authority::SourceBuilt;
 use ployz_core::{
     ContainerId, ContainerRuntimeObservation, DeployOperation, DeployOutcome, DeployWarning,
     ExecutionError, FailedOperation, HealthFailure, LastRun, MachineId, MachineName, Operator,
@@ -30,12 +32,14 @@ use tokio_util::sync::CancellationToken;
 use tracing::Instrument as _;
 
 use super::build::BuildOutcome;
-use super::preparation::{BuildReceipt, PreparationInput, UploadDigest, needs_upload};
+use super::preparation::needs_upload;
 use super::run_support::{for_build, log_line};
 use super::sealed::{Names, values_under};
 use super::{ImageCleanup, PreparedDeploy, Running, RunningBuild, Session, Unprepared};
 use crate::connect::{Client, SystemConnector};
 use crate::context::Connection;
+use ployz_build::preparation::{BuildReceipt, PreparationInput};
+use ployz_core::UploadDigest;
 
 /// How often a running Deployment renews its lease and checks whether it was cancelled.
 const CANCEL_POLL: Duration = Duration::from_secs(2);
@@ -115,6 +119,48 @@ impl Target {
                 input.sources.extend(one(&service, source.clone()));
             }
         }
+    }
+}
+
+fn signed_deployment(deployment: &Value, full: &Value) -> Value {
+    let mut deployment = deployment.clone();
+    if let (Value::Object(deployment), Some(configs)) = (&mut deployment, full.get("configs")) {
+        deployment.insert("configs".into(), configs.clone());
+    }
+    deployment
+}
+
+fn revoked_source(claimed: &Claimed, service: &ServiceName) -> Option<String> {
+    let built = claimed
+        .sources
+        .iter()
+        .find(|source| source.service == *service)?;
+    let branch = built.branch.as_ref()?;
+    claimed.rules.iter().find_map(|signed| {
+        let rule = signed.open().ok()?;
+        let github = rule.source.github()?;
+        (rule.ended
+            && rule.preview.is_none()
+            && rule.service(service).is_some()
+            && github.repository_id == built.repository_id.get()
+            && github.branch == branch.as_str())
+        .then(|| format!("{}:{}", github.repository, github.branch))
+    })
+}
+
+fn revoked_refusal(error: RpcError, revoked: Option<&str>) -> RpcError {
+    match revoked {
+        Some(source)
+            if error_chain::row(&error).contains(ployz_core::BUILD_REFUSED_BY_ENFORCEMENT) =>
+        {
+            RpcError::new(
+                error.code,
+                format!(
+                    "Automatic deploys from {source} are revoked, so your servers refuse this build. Run ployz deploy to approve them again."
+                ),
+            )
+        }
+        _ => error,
     }
 }
 
@@ -199,7 +245,7 @@ async fn run_deployment_in(
             Ok(claimed) => claimed,
             Err(failure) => return run.not_executed(failure).await,
         };
-        let builder_of = match super::preparation::image_builders(&claimed.input) {
+        let builder_of = match ployz_build::preparation::image_builders(&claimed.input) {
             Ok(builder_of) => builder_of,
             Err(error) => return run.unbuilt(Unbuilt::Failed(error.message)).await,
         };
@@ -445,8 +491,7 @@ impl Run {
 
     /// Keep the verified builds the Servers issued during the run, so a later Deployment
     /// or drain of the same image needs no token. Failing to keep them costs only that.
-    async fn keep_verified(&self, proofs: &crate::deploy::RuleProofs) {
-        let kept = proofs.issued();
+    async fn keep_verified(&self, kept: BTreeMap<ServiceName, ployz_store::VerifiedClaim>) {
         if kept.is_empty() {
             return;
         }
@@ -456,6 +501,19 @@ impl Run {
             .await;
         if let Err(error) = stored {
             tracing::warn!(%error, "could not keep the verified builds the Servers issued");
+        }
+    }
+
+    async fn keep_source_built(&self, built: BTreeMap<ServiceName, SourceBuilt>) {
+        if built.is_empty() {
+            return;
+        }
+        let (deployment, runner) = (self.deployment.clone(), self.runner.clone());
+        let stored = self
+            .store_call(move |store| store.keep_source_built(&deployment, &runner, &built))
+            .await;
+        if let Err(error) = stored {
+            tracing::warn!(%error, "could not keep the source builds the Servers made");
         }
     }
 
@@ -565,6 +623,8 @@ impl Run {
             .options
             .signed
             .extend(rules.services().cloned());
+        let mut source_built = BTreeMap::new();
+        let mut rule_built = BTreeMap::new();
         let prepared = if targets.is_empty() && built.is_empty() {
             self.steps().start(StepName::Planning, None, now_ms());
             self.renewing(session.plan(claimed.intent), || {
@@ -580,6 +640,19 @@ impl Run {
                         steps.start(StepName::Planning, None, at);
                     }
                     receipts.extend(built);
+                    source_built.extend(receipts.iter().filter_map(|(service, receipt)| {
+                        Some((service.clone(), receipt.source.as_deref()?.clone()))
+                    }));
+                    rule_built.extend(receipts.iter().filter_map(|(service, receipt)| {
+                        let built = receipt.rule_built.as_deref()?;
+                        Some((
+                            service.clone(),
+                            ployz_store::VerifiedClaim {
+                                claim: built.claim.clone(),
+                                verified: built.verified,
+                            },
+                        ))
+                    }));
                     rules = rule_proofs(session, &claimed, &receipts, self).await;
                     registry_proofs(&claimed, &mut rules);
                     claimed
@@ -638,7 +711,10 @@ impl Run {
                 || running.abort(),
             )
             .await;
-        self.keep_verified(&issued).await;
+        let mut verified = issued.issued();
+        verified.extend(rule_built);
+        self.keep_verified(verified).await;
+        self.keep_source_built(source_built).await;
         let (outcome, progress, mut warnings) = match outcome {
             Ok(outcome) => outcome,
             Err(error) => return self.runtime_failed(error).await,
@@ -950,6 +1026,7 @@ impl Run {
     ) -> Result<Result<BTreeMap<ServiceName, BuildReceipt>, Unbuilt>, RpcError> {
         let mut builds = Vec::new();
         let mut starts = Vec::new();
+        let mut revokes = Vec::new();
         for (index, target) in targets.iter().enumerate() {
             let service = &target.service;
             let mut input = PreparationInput {
@@ -962,16 +1039,72 @@ impl Run {
                     } => *preferred_machine,
                     Build::Upload { .. } => None,
                 },
-                free: claimed.free.clone(),
                 ..PreparationInput::default()
             };
             target.input(&mut input);
+            let signed = (claimed.ran.get(service)).and_then(|pinned| {
+                Some(SourceAuthority::Signed {
+                    source: pinned.ran.source.clone()?,
+                    versions: pinned.versions.clone(),
+                })
+            });
+            let pinned = match &target.build {
+                Build::Git { commit, .. } => {
+                    ployz_core::authority::CommitSha::parse(commit.as_str()).ok()
+                }
+                Build::Upload { .. } => None,
+            };
+            let revoked = (signed.is_none() && pinned.is_some())
+                .then(|| revoked_source(claimed, service))
+                .flatten();
+            let ruled = pinned.and_then(|pinned| {
+                let (signed, rule) = (claimed.rules.iter())
+                    .filter_map(|signed| Some((signed, signed.open().ok()?)))
+                    .find(|(_, rule)| {
+                        !rule.ended
+                            && rule.service(service).is_some()
+                            && rule.built_by(service) == service
+                    })?;
+                let rule_box = Box::new(signed.clone());
+                if rule.preview.is_none() {
+                    return Some(SourceAuthority::Rule {
+                        rule: rule_box,
+                        pinned,
+                    });
+                }
+                let source = claimed
+                    .sources
+                    .iter()
+                    .find(|source| source.service == *service)?;
+                Some(SourceAuthority::Preview {
+                    rule: rule_box,
+                    pinned,
+                    branch: source
+                        .branch
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .unwrap_or_default(),
+                    authority: claimed.authorities.get(service)?.clone(),
+                })
+            });
+            let revoked = revoked.filter(|_| ruled.is_none());
+            if let Some(authority) = signed.or(ruled) {
+                input.source = Some(ployz_build::remote::SourceBuild {
+                    namespace: claimed.intent.namespace.clone(),
+                    service: service.clone(),
+                    authority,
+                    deployment: signed_deployment(&input.deployment, &claimed.input),
+                    platforms: Vec::new(),
+                    reader: self.reader.clone(),
+                });
+            }
             starts.push(now_ms());
             let running = match session.build(input, None) {
                 Ok(running) => running,
                 Err(error) => return Err(stop_builds(&builds, error).await),
             };
             builds.push((target, running));
+            revokes.push(revoked);
             if let Err(error) = self
                 .report(service, BuildStatus::Building, None, String::new(), None)
                 .await
@@ -979,12 +1112,11 @@ impl Run {
                 return Err(stop_builds(&builds, error).await);
             }
         }
-        let all = futures_util::future::join_all(
-            builds
-                .iter()
-                .zip(&starts)
-                .map(|((target, running), started)| self.follow(target, running, *started)),
-        );
+        let all = futures_util::future::join_all(builds.iter().zip(&starts).zip(&revokes).map(
+            |(((target, running), started), revoked)| {
+                self.follow(target, running, *started, revoked.as_deref())
+            },
+        ));
         let ended = self
             .renewing(all, || {
                 for (_, running) in &builds {
@@ -1028,6 +1160,7 @@ impl Run {
         target: &Target,
         running: &RunningBuild,
         started: i64,
+        revoked: Option<&str>,
     ) -> Result<Result<BuildReceipt, RpcError>, RpcError> {
         let service = &target.service;
         // GitHub can't build uploaded source: the walk skips it, and says so when the
@@ -1084,7 +1217,7 @@ impl Run {
                 } else {
                     BuildStatus::Built
                 };
-                (status, None, Ok(receipt))
+                (status, None, Ok(*receipt))
             }
             Ok(BuildOutcome::Queued) => {
                 let error = RpcError::internal("No Server started the build");
@@ -1094,11 +1227,14 @@ impl Run {
                     Err(error),
                 )
             }
-            Err(error) => (
-                BuildStatus::Failed,
-                Some(error_chain::row(&error)),
-                Err(error),
-            ),
+            Err(error) => {
+                let error = revoked_refusal(error, revoked);
+                (
+                    BuildStatus::Failed,
+                    Some(error_chain::row(&error)),
+                    Err(error),
+                )
+            }
         };
         build_ended(&mut self.steps(), service, started, ended.is_ok());
         self.report(service, status, message, log, server).await?;
@@ -1137,7 +1273,6 @@ impl Run {
                     .map(|(service, receipt)| (service.clone(), vec![receipt.clone()]))
                     .collect(),
                 pins: pins.clone(),
-                free: claimed.free.clone(),
                 ..PreparationInput::default()
             };
             for target in &targets {
@@ -2237,18 +2372,26 @@ async fn rule_proofs(
     run: &Run,
 ) -> crate::deploy::RuleProofs {
     let mut proofs = built_proofs(session, claimed, receipts, run).await;
-    if let Some(rule) = claimed.rule.as_ref().and_then(|signed| signed.open().ok()) {
+    for rule in claimed.rules.iter().filter_map(|signed| signed.open().ok()) {
         proofs.share(&rule);
     }
     proofs
 }
 
-/// The proof each Service built under `claimed`'s automatic deploy rule creates with:
-/// the rule, and the verified build a Server issued for the image it runs, with the claim
-/// that build covers; else the image token and the claim its audience names, rebuilt from
-/// the rule, the pinned commit, the image the Machine received, the Cluster's keys, and
-/// the generation and authority the token was built under. A Service without either
-/// gets none, and a Server refuses it.
+fn naming<'a>(
+    claimed: &'a Claimed,
+    service: &ServiceName,
+) -> Option<(
+    &'a ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    ployz_core::authority::AutoDeployRule,
+)> {
+    let names = (claimed.rules.iter())
+        .filter_map(|signed| Some((signed, signed.open().ok()?)))
+        .filter(|(_, rule)| rule.service(service).is_some());
+    let (live, ended): (Vec<_>, Vec<_>) = names.partition(|(_, rule)| !rule.ended);
+    live.into_iter().next().or_else(|| ended.into_iter().last())
+}
+
 async fn built_proofs(
     session: &Session,
     claimed: &Claimed,
@@ -2260,10 +2403,35 @@ async fn built_proofs(
         RuleProof,
     };
     let mut proofs = crate::deploy::RuleProofs::default();
-    let Some(signed) = &claimed.rule else {
-        return proofs;
-    };
+    for (service, receipt) in receipts {
+        let Some(built) = &receipt.rule_built else {
+            continue;
+        };
+        if let Some(signed) = (claimed.rules.iter()).find(|signed| {
+            signed
+                .open()
+                .is_ok_and(|rule| rule.rule == built.claim.rule)
+        }) {
+            proofs.insert(
+                service.clone(),
+                KeptRule::built(RuleProof {
+                    rule: signed.clone(),
+                    evidence: RuleEvidence::Verified(built.verified),
+                    claim: Some(built.claim.clone()),
+                    reader: None,
+                }),
+            );
+        }
+    }
     for (service, kept) in &claimed.verified {
+        if proofs.contains(service) {
+            continue;
+        }
+        let Some(signed) = (claimed.rules.iter())
+            .find(|signed| signed.open().is_ok_and(|rule| rule.rule == kept.claim.rule))
+        else {
+            continue;
+        };
         let runs = receipts
             .get(service)
             .and_then(|receipt| BuiltImageDigest::parse(&receipt.image.reference).ok());
@@ -2308,9 +2476,6 @@ async fn built_proofs(
     if claimed.image_tokens.is_empty() {
         return proofs;
     }
-    let Ok(rule) = signed.open() else {
-        return proofs;
-    };
     let contract = match session.about().await {
         Ok(contract) => contract,
         Err(error) => {
@@ -2327,7 +2492,10 @@ async fn built_proofs(
         if proofs.contains(service) {
             continue;
         }
-        let approved = rule.build_policy(service);
+        let Some((signed, rule)) = naming(claimed, service) else {
+            continue;
+        };
+        let approved = rule.build_policy(service, &token.authority);
         let receipt = receipts.get(service);
         let commit = claimed
             .sources
@@ -2370,16 +2538,18 @@ async fn built_proofs(
     proofs
 }
 
-/// The proof each image Service `claimed`'s registry rule covers creates with: the signed
-/// rule alone, for a spec that names an image of the rule's repository by digest. Each
-/// Server pulls that digest from the registry itself and checks the rule's settings, so
-/// one the rule no longer approves is refused there. Under a preview rule, each Service it
-/// pins creates with the rule alone, whose template names the image.
 fn registry_proofs(claimed: &Claimed, proofs: &mut crate::deploy::RuleProofs) {
+    for signed in &claimed.rules {
+        registry_proof(claimed, signed, proofs);
+    }
+}
+
+fn registry_proof(
+    claimed: &Claimed,
+    signed: &ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    proofs: &mut crate::deploy::RuleProofs,
+) {
     use ployz_core::authority::{KeptRule, RuleEvidence, RuleProof};
-    let Some(signed) = &claimed.rule else {
-        return;
-    };
     let Some(rule) = signed.open().ok().filter(|rule| !rule.ended) else {
         return;
     };
@@ -2565,6 +2735,9 @@ fn unread_stop(
     error: &ExecutionError,
     stopped: &BTreeMap<ContainerId, (LogText, LastRun)>,
 ) -> Option<ContainerId> {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        return unread_stop(cause, stopped);
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },
@@ -2577,6 +2750,10 @@ fn unread_stop(
 }
 
 fn fill_last_run(error: &mut ExecutionError, stopped: &BTreeMap<ContainerId, (LogText, LastRun)>) {
+    if let ExecutionError::TakenBack { cause, .. } = error {
+        fill_last_run(cause, stopped);
+        return;
+    }
     let ExecutionError::Health {
         container_id,
         failure: HealthFailure::Runtime { .. },

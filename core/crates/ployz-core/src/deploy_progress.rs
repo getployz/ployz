@@ -158,6 +158,8 @@ pub enum FailedAt {
     Stop,
     Remove,
     Volume,
+    /// The Server's disk was full, whichever step ran out of room.
+    DiskFull,
     /// Sent by a newer Ployz than this one.
     #[serde(other)]
     Unrecognized,
@@ -178,6 +180,11 @@ impl FailedAt {
             | None => None,
         };
         match error {
+            ExecutionError::Machine { error, .. }
+                if error.disk_full().is_some() && error.departure().is_none() =>
+            {
+                Some(Self::DiskFull)
+            }
             ExecutionError::Machine { action, error } => {
                 stalled_at(error).or_else(|| match action {
                     MachineAction::PrepareVolumes | MachineAction::RemoveVolume => {
@@ -199,7 +206,10 @@ impl FailedAt {
                 Some(Self::Health)
             }
             ExecutionError::Hook { .. } => Some(Self::Hook),
-            ExecutionError::NewerServing { .. } | ExecutionError::Unrecognized => None,
+            ExecutionError::TakenBack { cause, .. } => Self::of(cause, last),
+            ExecutionError::NewerServing { .. }
+            | ExecutionError::StoppedPartway { .. }
+            | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
     }
@@ -618,14 +628,17 @@ impl Failure {
                 },
                 crate::error_chain::causes(error),
             ),
-            ExecutionError::Machine {
-                action: MachineAction::PullImage,
-                error,
-            } if let Some(full) = error.disk_full() => (
-                match machine {
-                    Some(id) => full.on(&server_of(&id.to_string(), operations)),
-                    None => full.to_string(),
-                },
+            ExecutionError::Machine { error, .. }
+                if let Some(full) = error.disk_full()
+                    && error.departure().is_none() =>
+            (
+                format!(
+                    "{}. Free space there, then deploy again",
+                    match machine {
+                        Some(id) => full.on(&server_of(&id.to_string(), operations)),
+                        None => full.to_string(),
+                    }
+                ),
                 crate::error_chain::causes(error),
             ),
             ExecutionError::Machine {
@@ -841,6 +854,14 @@ impl Failure {
                 format!("A newer deploy is already serving {service}"),
                 Vec::new(),
             ),
+            stopped @ ExecutionError::StoppedPartway { .. } => (stopped.to_string(), Vec::new()),
+            ExecutionError::TakenBack { cause, .. } => {
+                let step = Self::on(cause, operations, machine);
+                (
+                    error.to_string(),
+                    std::iter::once(step.reason).chain(step.cause).collect(),
+                )
+            }
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
             ExecutionError::Unrecognized => (
                 "It failed in a way this version of Ployz can't show. Upgrade Ployz to see why"
@@ -972,32 +993,57 @@ fn container(row: &OperationRow, last: Option<ContainerId>) -> Option<ContainerI
             | OperationPhase::Unrecognized => None,
             OperationPhase::Compensating => last,
         },
-        OperationStatus::Failed { error } => match error {
-            ExecutionError::Health { container_id, .. }
-            | ExecutionError::Hook { container_id, .. } => Some(*container_id),
-            ExecutionError::Machine { action, .. } => match action {
-                MachineAction::StopContainer
-                | MachineAction::RemoveContainer
-                | MachineAction::UpdateContainerLimits
-                | MachineAction::UpdateContainerPlacement => row.operation.container_id(),
-                MachineAction::InspectContainer => last,
-                MachineAction::CreateContainer
-                | MachineAction::StartContainer
-                | MachineAction::PrepareVolumes
-                | MachineAction::RemoveVolume
-                | MachineAction::PullImage
-                | MachineAction::ListContainers
-                | MachineAction::ReadRoutes => None,
-            },
-            ExecutionError::DependencyHealth { .. }
-            | ExecutionError::NewerServing { .. }
-            | ExecutionError::Cancelled
-            | ExecutionError::Unrecognized => None,
-        },
+        OperationStatus::Failed { error } => failed_container(error, row, last),
         OperationStatus::Completed => last,
         OperationStatus::Pending | OperationStatus::Unexecuted | OperationStatus::Unrecognized => {
             None
         }
+    }
+}
+
+fn failed_container(
+    error: &ExecutionError,
+    row: &OperationRow,
+    last: Option<ContainerId>,
+) -> Option<ContainerId> {
+    match error {
+        ExecutionError::Health { container_id, .. } | ExecutionError::Hook { container_id, .. } => {
+            Some(*container_id)
+        }
+        ExecutionError::Machine { action, .. } => match action {
+            MachineAction::StopContainer
+            | MachineAction::RemoveContainer
+            | MachineAction::UpdateContainerLimits
+            | MachineAction::UpdateContainerPlacement => row.operation.container_id(),
+            MachineAction::InspectContainer => last,
+            MachineAction::CreateContainer
+            | MachineAction::StartContainer
+            | MachineAction::PrepareVolumes
+            | MachineAction::RemoveVolume
+            | MachineAction::PullImage
+            | MachineAction::ListContainers
+            | MachineAction::ReadRoutes => None,
+        },
+        ExecutionError::TakenBack { cause, .. } => failed_container(cause, row, last),
+        ExecutionError::DependencyHealth { .. }
+        | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
+        | ExecutionError::Cancelled
+        | ExecutionError::Unrecognized => None,
+    }
+}
+
+fn out_of_memory(error: &ExecutionError) -> Option<OutOfMemory> {
+    match error {
+        ExecutionError::Health { out_of_memory, .. } => *out_of_memory,
+        ExecutionError::TakenBack { cause, .. } => out_of_memory(cause),
+        ExecutionError::Machine { .. }
+        | ExecutionError::DependencyHealth { .. }
+        | ExecutionError::Hook { .. }
+        | ExecutionError::NewerServing { .. }
+        | ExecutionError::StoppedPartway { .. }
+        | ExecutionError::Cancelled
+        | ExecutionError::Unrecognized => None,
     }
 }
 
@@ -1048,15 +1094,7 @@ fn state(
             }),
             unanswered: matches!(error, ExecutionError::Machine { error, .. }
                 if error.target_unanswered() || error.reply_lost()),
-            out_of_memory: match error {
-                ExecutionError::Health { out_of_memory, .. } => *out_of_memory,
-                ExecutionError::Machine { .. }
-                | ExecutionError::DependencyHealth { .. }
-                | ExecutionError::Hook { .. }
-                | ExecutionError::NewerServing { .. }
-                | ExecutionError::Cancelled
-                | ExecutionError::Unrecognized => None,
-            },
+            out_of_memory: out_of_memory(error),
             stopped_by: StoppedBy::Nothing,
         };
     }

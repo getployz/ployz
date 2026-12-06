@@ -1,5 +1,5 @@
 import { refusalFor } from "#/modules/organization/permissions";
-import { regionLabels } from "#/modules/machines/server-regions";
+import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useRegions } from "#/modules/machines/server-regions.hooks";
 import { needsAttention } from "#/modules/machines/server-status";
 import type { Server } from "#/modules/machines/use-servers";

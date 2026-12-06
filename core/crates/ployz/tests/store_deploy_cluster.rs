@@ -474,6 +474,8 @@ async fn builds_git_services_then_retries() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &ployz_store::Trusted::default(),
                 )
@@ -578,8 +580,6 @@ fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_reuses_every_build() 
     big_stack::run(|| redeploys_sharing_a_dockerfile(false));
 }
 
-/// The same, each Service reaching a Volume, so each builds a Full Build: its image loads
-/// under its own name, not under no name as a free Build's does.
 #[test]
 #[ignore = "informing: requires the privileged Ployz testkit image with Buildx"]
 fn a_same_commit_redeploy_of_data_services_sharing_a_dockerfile_reuses_every_build() {
@@ -752,6 +752,8 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &Trusted::default(),
                 )
@@ -818,9 +820,6 @@ async fn redeploys_sharing_a_dockerfile(reaches_data: bool) {
             view
         }
     };
-    // Every Build and BuildFree the Server receives, while the Deployment builds and while
-    // it prepares: a rebuild that lands on the old digest still counts, though the Store
-    // labels it Reused.
     let sent = || rpcs.swap(0, std::sync::atomic::Ordering::SeqCst);
 
     // The image each of the fixture's Services runs on the Machine, read from the containers
@@ -959,8 +958,6 @@ fn service_images(listed: &str, services: &[&str]) -> std::collections::BTreeMap
         .collect()
 }
 
-/// Listens for the runner's connection and forwards each of its requests to the Server at
-/// `to`, counting the Build and BuildFree calls among them.
 async fn counting_builds(
     to: std::net::SocketAddr,
 ) -> (std::net::SocketAddr, Arc<std::sync::atomic::AtomicUsize>) {
@@ -985,10 +982,7 @@ async fn counting_builds(
                 tokio::spawn(connection);
                 let forward = hyper::service::service_fn(
                     move |request: hyper::Request<hyper::body::Incoming>| {
-                        if matches!(
-                            request.uri().path().rsplit('/').next(),
-                            Some("Build" | "BuildFree")
-                        ) {
+                        if matches!(request.uri().path().rsplit('/').next(), Some("Build")) {
                             calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         }
                         let mut server = server.clone();
@@ -1083,9 +1077,10 @@ async fn builds_an_upload_then_reuses_it() {
         source.path().join("Dockerfile.alt"),
     )
     .unwrap();
-    let digest =
-        ployz_core::UploadDigest::parse(ployz::build::content_digest(source.path()).unwrap())
-            .unwrap();
+    let digest = ployz_core::UploadDigest::parse(
+        ployz_build::checkout::content_digest(source.path()).unwrap(),
+    )
+    .unwrap();
 
     let deploy = |n: u8, upload: bool| {
         let store = Arc::clone(&store);
@@ -1103,11 +1098,11 @@ async fn builds_an_upload_then_reuses_it() {
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
-                        upload: upload.then_some(UploadedSource {
+                        upload: upload.then_some(Box::new(UploadedSource {
                             digest,
                             base: None,
                             uploader: None,
-                        }),
+                        })),
                         accept_volume_loss: Vec::new(),
                         message: None,
                         prune: false,
@@ -1116,6 +1111,8 @@ async fn builds_an_upload_then_reuses_it() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &ployz_store::Trusted::default(),
                 )

@@ -9,7 +9,7 @@ name first. The page opens on the card that failed, with its servers and logs. S
 
 ## Following a deploy in the CLI
 
-`ployz deploy` and `ployz up` show progress on stderr. On a terminal, the live block
+`ployz deploy` shows progress on stderr. On a terminal, the live block
 shows one row per Service, grouped under the depth at which it starts. The count on a
 row is Servers, not replicas. A deploy downloads each image only onto the Servers that run it,
 and a Service starts on a Server as soon as its own image is there, so one large image holds
@@ -34,7 +34,7 @@ deploy leaves old replicas running, the row reads like `switched 3/3, 2 left run
 summary adds `2 copies left running`; see
 [Old and new versions answer at once](#old-and-new-versions-answer-at-once). The block
 ends with a summary that counts the Servers involved. When a Service doesn't end up serving its
-new copies, `ployz deploy` and `ployz up` follow the summary with a line per Service on stdout,
+new copies, `ployz deploy` follows the summary with a line per Service on stdout,
 as `ployz deployment show` prints it, such as `a: serves its new copies`,
 `b: not switched to its new copies` and `c: not started`. In CI or redirected output, Ployz
 prints changes as lines and says `still waiting:` after 30 seconds without a change. To capture those lines through a pipe, use `ployz deploy 2>&1 | cat`.
@@ -67,11 +67,8 @@ configuration, such as two of your services claiming the same hostname, two serv
 depend on each other, or a service you asked to remove that your configuration still
 contains. Its message says what to change, and deploying again without a change fails the
 same way. A hostname another service still publishes keeps the retry, even when this
-deploy moves it: a deploy of that service can drop the hostname before you try again. A refused `ployz up` gets no `retry: ployz up` for the same
-reason. An image that won't pull offers `undo: ployz history undo N` to go back
-to the version before it, even when another Server's failure picked the `inspect:` line. A failed `ployz up` retries with `ployz up`, which uploads your fixed
-directory; `ployz deploy` would ship the last upload that built. `up` leaves out the `Open`
-lines when the deploy failed. When a newer deployment, such as a push, takes the place of the
+deploy moves it: a deploy of that service can drop the hostname before you try again. An image that won't pull offers `undo: ployz history undo N` to go back
+to the version before it, even when another Server's failure picked the `inspect:` line. When a newer deployment, such as a push, takes the place of the
 one you were following without shipping all of its services, the CLI says
 `Deployment #3 was superseded by #4 (push bbe4f9e).` and points at `ployz deployment show 4`.
 When a newer deploy takes over the environment while one running on your machine is still going,
@@ -350,6 +347,10 @@ shows up here.
 
   `exited with code 0` means your app stopped on its own without an error. A start command that
   finishes, instead of running a server, does that.
+- **The storage pool on web-2 is missing.** The replica uses a managed volume, and its server's
+  storage pool didn't come back, for example after a reboot with its disk detached. Reconnect the
+  disk; the replica starts again on its own once the pool is back. See
+  [A deploy says a server's storage pool is missing](volumes.md#a-deploy-says-a-servers-storage-pool-is-missing).
 - **Draining.** The replica is out of routing but still running, and too few replicas in routing
   are left. An older Ployz daemon could leave replicas like that after it restarted.
   `ployz deploy api` deploys what is staged for the service. With nothing staged, it starts the
@@ -361,6 +362,22 @@ shows up here.
 
 The line goes away once enough replicas serve. A replica removed outside Ployz, for example with
 `docker rm`, is unseen, so status can't name it.
+
+## Status says a deploy is replacing a service
+
+``web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.``
+
+A **Stop first** or **Rolling** deploy stopped the old replica to start its new one. While that
+deploy runs, the line clears once the new replica takes over. If no deploy is running, the deploy
+ended first. Bring the old version back:
+
+```sh
+ployz service start web
+```
+
+That stops the deploy on those servers, even if it's still running. Then fix what stopped it and
+deploy again. A deploy of `web` also brings the old version back first, then stops and asks you to
+deploy again. See [When a deploy stops partway](../deploy/zero-downtime.md#when-a-deploy-stops-partway).
 
 ## Status says a service runs no copies
 
@@ -502,7 +519,7 @@ answer the same way.
 
 Your connection moves less than about 17 KB/s (140 kbit/s), so the server's answers to the CLI's
 checks wait behind your upload or download for more than a minute, and the CLI gives up as if the
-server had stopped answering. It happens during `ployz up` and builds that upload your code, and
+server had stopped answering. It happens during builds that upload your code, and
 when a busy `ployz logs -f` waits on you, such as while you scroll it in `less`.
 
 Run the command again from a faster connection, such as a CI runner.
@@ -669,6 +686,9 @@ this release. Stop the command and deploy again.
 ## My push didn't deploy
 
 - **Auto-deploy** is off under **Settings → Source**, or the push went to another Git branch.
+  **Deploy** still builds the branch's newest commit.
+- You revoked automatic deploys under **Settings → Automatic deploys**. The next **Deploy** of
+  the service shows `Approves pushes from acme/web on main` and signs the rule again with it.
 - **Watch paths** are set and the push changed none of those files.
 - **Wait for CI** is on: the deployment reads **Waiting for CI** until the checks pass, or
   **CI failed** when one failed. If no checks ran, it waits for your next push. Re-run the check
@@ -723,15 +743,21 @@ server's DNS can't resolve it.
 
 ## My server's disk is full
 
-**Failed at pull**, with `Server machine-3's disk is full: 48 MB free under /var/lib/containerd`
+**Failed at full disk**, with `Server machine-3's disk is full: 48 MB free under /var/lib/containerd. Free space there, then deploy again`
 
-The named server ran out of disk space while it downloaded an image, from its registry or from
-another server that already had it. A deploy downloads every image it
-needs before it changes any service, so none of the deploy's services changed and the versions
-already running keep running. The cause line under it is Docker's own error.
+The named server ran out of disk space during the deploy: while it downloaded an image, created a
+container, or wrote Ployz's own records under `/var/lib/ployz`. A service whose deploy failed
+before it stopped or replaced its old copies keeps running its current version on every server,
+including the servers with room. A Stop first service can be left with its old copy stopped; once
+there's room, deploy it again, as in [A stopped replica won't start](#a-stopped-replica-wont-start).
+The cause line under it is the error that ran out of room. The deploy suggests
+`ployz server show machine-3`, then a retry. `server show` reports free space under Docker's
+root directory; when the named directory is on another disk, check that disk on the server, for
+example with `df -h /var/lib/containerd`.
 
-The directory is the one on the full disk. Docker keeps images under `/var/lib/containerd`, and
-everything else under `/var/lib/docker`. These can be on different disks.
+The directory is the one on the full disk. Docker keeps images under `/var/lib/containerd`,
+everything else under `/var/lib/docker`, and Ployz keeps its records under `/var/lib/ployz`. These
+can be on different disks.
 
 - Free space on that server: remove files you don't need, or remove old images with
   `docker image prune`.
@@ -753,12 +779,11 @@ Cloud instead of your servers, and checks no disk.
 
 ## Deploy says a service has nothing to run
 
-`api has nothing to run yet: add an image, connect a repository, or run ployz up in its directory`
+`api has nothing to run yet: add an image or connect a repository`
 
 The service has no source, and its card shows **No source**. Ployz won't deploy the environment
 until it has one. Open its **Settings → Source** and click **GitHub repository** or **Container
-image**, or delete the service. A service you uploaded with `ployz up` has no source in a new
-copy: run `ployz up --env <copy>` from your app's directory.
+image**, or delete the service.
 
 ## My branch is now an environment of its own
 
@@ -767,38 +792,6 @@ of its own, copied from its old parent: its settings show **Copied from producti
 deployed and no data was deleted. Each value it read from a service of its parent, like the
 database's address, is now staged in it as a plain value. A value that needed one of the
 parent's secrets is **Not set**: choose **Set value** on it, then deploy.
-
-## My uploaded code is gone
-
-`api has no source to build: its last upload is gone and no image is left to reuse. Upload it again or add an image.`
-
-Ployz keeps a service's latest upload, up to 95 MiB, until you upload again or delete the service
-or its environment. You see this when that upload is gone and no image of it is left.
-
-Run `ployz up` again from your app's directory, or click **Add an image to api** on the
-deployment's page.
-
-## Deploy says a service must build again from an earlier upload
-
-`web must build again from an earlier upload than this Deployment's, and a Deployment builds from one upload. Deploy it on its own: ployz deploy web`
-
-You uploaded `api` and `web` separately, and a deploy of both changed something `web`'s build
-reads, such as one of its variables. Each service keeps its own upload, but one deploy builds from
-only one of them. Services that don't need a new build reuse their images, so this only stops when
-the service with the older upload must build again. Run the command it shows, and `web` builds
-from its own upload.
-
-## A waiting deploy says its upload is chosen when it starts
-
-`uploaded by nick, sha256 3f2a9c81b0d4 for now; chosen again when it starts`
-
-In Ployz Cloud: **Uploaded by nick for now; chosen again when it starts**
-
-A deploy without a new upload builds each service from the upload it last ran. If you deploy
-while another deployment is still running, yours waits, and which upload each service ran is
-known only once that one ends. When yours starts, its page and `ployz deployment show` show the
-upload it runs, which can differ from the one it showed while it waited. To ship the code in your
-directory instead, run `ployz up`.
 
 ## A volume change didn't finish when my deploy failed
 

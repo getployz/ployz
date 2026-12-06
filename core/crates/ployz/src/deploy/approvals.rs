@@ -6,14 +6,14 @@ use std::{
 };
 
 use ployz_core::{
-    ContainerLocator, ContainerWant, FreeReceipt, Namespace, NewContainer, ResolvedServiceSpec,
-    RunTarget, ServiceName,
+    ContainerLocator, ContainerWant, Namespace, NewContainer, ResolvedServiceSpec, RunTarget,
+    ServiceName,
     authority::{
-        BuiltImageDigest, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion, Signed,
-        VerifiedBuild, version::MAX_PRESENTED,
+        BuiltImageDigest, CommitAuthority, KeptRule, PayloadDigest, RuleEvidence, ServiceVersion,
+        Signed, SourceBuilt, VerifiedBuild, version::MAX_PRESENTED,
     },
 };
-use ployz_store::{ConfigStore, OrganizationId, Trusted, VersionsQuery};
+use ployz_store::{ConfigStore, OrganizationId, Trusted, VersionsQuery, VersionsView};
 
 use crate::cloud::account::Credential;
 use crate::cluster::Carried;
@@ -26,9 +26,7 @@ pub(crate) struct Approvals {
     /// person's signature.
     proofs: RuleProofs,
     versions: Versions,
-    /// The Free receipt for each Service a Free Build built, which an unsigned creation of
-    /// its image carries.
-    free: BTreeMap<ServiceName, FreeReceipt>,
+    built: BTreeMap<ServiceName, SourceBuilt>,
 }
 
 /// A signed version a Deploy hands its Servers, by the digest it signs and the one it
@@ -90,9 +88,9 @@ impl KeptVersions {
     }
 
     /// Every version kept for the spec `new` asks for, by the digest its Server checks,
-    /// the newest verified build of its image when a rule built it, and the Free receipt
-    /// of its image when a free Build built it. A Store that doesn't answer gives none,
-    /// and a Server that needs one refuses.
+    /// the newest verified build of its image when a rule built it, and a Server's answer
+    /// for its image when a Server built it from a signed source. A Store that doesn't
+    /// answer gives none, and a Server that needs one refuses.
     async fn of(&self, new: &NewContainer) -> Carried {
         self.read(&new.slot.namespace, &new.resolved_spec).await
     }
@@ -101,7 +99,42 @@ impl KeptVersions {
         let Some(query) = kept_query(namespace, spec) else {
             return Carried::default();
         };
-        let read = match self {
+        let read = async {
+            let mut view = self.versions(query.clone()).await?;
+            view.built = view.built.filter(|built| runs_built(built, spec));
+            if let Some(digest) =
+                (view.built.as_ref()).and_then(|built| digest(namespace, spec, Some(built)))
+            {
+                let signed = self
+                    .versions(VersionsQuery {
+                        digest,
+                        image: None,
+                        ..query
+                    })
+                    .await?
+                    .versions;
+                match signed.is_empty() {
+                    true => view.built = None,
+                    false => view.versions = signed,
+                }
+            }
+            Ok::<_, Failure>(view)
+        };
+        match read.await {
+            Ok(view) => Carried {
+                rule: view.rule,
+                versions: view.versions,
+                source_built: view.built.map(|built| *built),
+            },
+            Err(error) => {
+                tracing::warn!(%error, service = %spec.name, "could not read a copy's signed versions");
+                Carried::default()
+            }
+        }
+    }
+
+    async fn versions(&self, query: VersionsQuery) -> Result<VersionsView, Failure> {
+        match self {
             Self::Local {
                 store,
                 organization,
@@ -115,19 +148,24 @@ impl KeptVersions {
                 .read(&query, &Trusted::default())
                 .await
                 .map_err(Failure::from),
-        };
-        match read {
-            Ok(view) => Carried {
-                rule: view.rule,
-                versions: view.versions,
-                free: view.free.filter(|receipt| runs(receipt, spec)),
-            },
-            Err(error) => {
-                tracing::warn!(%error, service = %spec.name, "could not read a copy's signed versions");
-                Carried::default()
-            }
         }
     }
+}
+
+fn digest(
+    namespace: &Namespace,
+    spec: &ResolvedServiceSpec,
+    built: Option<&SourceBuilt>,
+) -> Option<PayloadDigest> {
+    let mut spec = spec.to_requested();
+    if let Some(built) = built {
+        spec.container.image = built.source.image().ok()?;
+    }
+    PayloadDigest::of(&spec, namespace).ok()
+}
+
+fn runs_built(built: &SourceBuilt, spec: &ResolvedServiceSpec) -> bool {
+    BuiltImageDigest::named_by(&spec.container.image) == Some(built.image)
 }
 
 /// What the Config Store keeps for `spec` is read by: the digest a Server checks, and the
@@ -169,6 +207,13 @@ impl RuleProofs {
             else {
                 continue;
             };
+            let picked_elsewhere = kept.proof.claim.as_ref().is_some_and(|claim| {
+                matches!(&claim.authority, CommitAuthority::Selected(selected)
+                    if selected.open().is_ok_and(|picked| !picked.run_services.contains(&service.name)))
+            });
+            if picked_elsewhere {
+                continue;
+            }
             let kept = kept.clone();
             self.rules.entry(service.name.clone()).or_insert(kept);
         }
@@ -267,15 +312,8 @@ impl Approvals {
         Self {
             proofs,
             versions: Versions::ByService(by_service),
-            free: BTreeMap::new(),
+            built: BTreeMap::new(),
         }
-    }
-
-    /// Hand each creation of a Service a Free Build built the Free receipt in `free` for
-    /// the image it runs.
-    #[must_use]
-    pub(crate) fn with_free(self, free: BTreeMap<ServiceName, FreeReceipt>) -> Self {
-        Self { free, ..self }
     }
 
     /// Read each new creation's versions from `kept` by the digest of its own spec.
@@ -283,8 +321,12 @@ impl Approvals {
         Self {
             proofs: RuleProofs::default(),
             versions: Versions::Kept(kept),
-            free: BTreeMap::new(),
+            built: BTreeMap::new(),
         }
+    }
+
+    pub(crate) fn note_source_built(&mut self, service: ServiceName, built: SourceBuilt) {
+        self.built.insert(service, built);
     }
 
     /// Keep the verified build a Server issued for a creation of `service`, when the
@@ -300,10 +342,8 @@ impl Approvals {
         }
     }
 
-    /// What a change of `want` carries. A new creation carries its spec's versions; a
-    /// step on an existing Container carries none.
     pub(super) async fn carried(&self, want: &ContainerWant) -> Carried {
-        let versions = match (want, &self.versions) {
+        let (versions, source_built) = match (want, &self.versions) {
             (
                 ContainerWant::Running {
                     container: RunTarget::New(new),
@@ -311,8 +351,9 @@ impl Approvals {
                 },
                 Versions::ByService(by_service),
             ) => {
-                let digest =
-                    PayloadDigest::of(&new.resolved_spec.to_requested(), &new.slot.namespace).ok();
+                let built = (self.built.get(&new.slot.service))
+                    .filter(|built| runs_built(built, &new.resolved_spec));
+                let digest = digest(&new.slot.namespace, &new.resolved_spec, built);
                 let kept = by_service
                     .get(&new.slot.service)
                     .map_or(&[][..], Vec::as_slice);
@@ -322,14 +363,16 @@ impl Approvals {
                     .filter_map(|kept| kept.parent)
                     .collect();
                 // A Server takes an edit only beside the parentless version it edits.
-                kept.iter()
+                let versions = kept
+                    .iter()
                     .filter(|kept| {
                         Some(kept.digest) == digest
                             || (kept.parent.is_none() && parents.contains(&kept.digest))
                     })
                     .take(MAX_PRESENTED)
                     .map(|kept| kept.version.clone())
-                    .collect()
+                    .collect();
+                (versions, built.cloned())
             }
             (
                 ContainerWant::Running {
@@ -345,54 +388,14 @@ impl Approvals {
                 | ContainerWant::Stopped { .. }
                 | ContainerWant::Gone { .. },
                 _,
-            ) => Vec::new(),
+            ) => (Vec::new(), None),
         };
         Carried {
             rule: self.proofs.carried(want),
             versions,
-            free: self.free_receipt(want),
+            source_built,
         }
     }
-
-    /// The Free receipt a new creation carries: its Service's, when it runs the image that
-    /// receipt names.
-    fn free_receipt(&self, want: &ContainerWant) -> Option<FreeReceipt> {
-        let ContainerWant::Running {
-            container: RunTarget::New(new),
-            ..
-        } = want
-        else {
-            return None;
-        };
-        self.free
-            .get(&new.slot.service)
-            .filter(|receipt| runs(receipt, &new.resolved_spec))
-            .cloned()
-    }
-
-    /// Whether a new creation of `spec` in `namespace` carries a Free receipt, so only a
-    /// Server that takes one may run it.
-    pub(crate) async fn carries_free(
-        &self,
-        namespace: &Namespace,
-        spec: &ResolvedServiceSpec,
-    ) -> bool {
-        match &self.versions {
-            Versions::Kept(kept) => kept.read(namespace, spec).await.free.is_some(),
-            Versions::None | Versions::ByService(_) => self
-                .free
-                .get(&spec.name)
-                .is_some_and(|receipt| runs(receipt, spec)),
-        }
-    }
-}
-
-/// Whether `spec` runs the image `receipt` names.
-fn runs(receipt: &FreeReceipt, spec: &ResolvedServiceSpec) -> bool {
-    spec.container
-        .image
-        .rsplit_once('@')
-        .is_some_and(|(_, image)| image == receipt.image.as_str())
 }
 
 #[cfg(test)]

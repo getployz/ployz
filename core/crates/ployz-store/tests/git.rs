@@ -432,6 +432,8 @@ fn admit(store: &ConfigStore, who: &Actor, n: u8, services: &[&str]) -> Deployme
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -807,12 +809,9 @@ fn the_build_order_and_preferred_builder_apply_at_once_and_shape_each_walk() {
     );
 }
 
-/// A Git Service that reaches no data builds free: only on a Server, whatever its
-/// Preferred Builder, and its runner learns so. Once a Server verified a build of it, it
-/// ran signed and every Server keeps its name, so it walks its Builders again.
 #[test]
-fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() {
-    let (store, who, url, _dir) = own_git_shop();
+fn a_service_that_reaches_no_data_walks_its_builders() {
+    let (store, who, _url, _dir) = own_git_shop();
     store
         .write(
             &who,
@@ -822,7 +821,7 @@ fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() 
     let first = admit(&store, &who, 1, &[]);
     assert_eq!(
         store.sources(&first).unwrap()[0].builders,
-        [Builder::Servers]
+        [Builder::Github, Builder::Servers]
     );
     store
         .pin_as(
@@ -832,28 +831,11 @@ fn a_service_that_reaches_no_data_builds_free_on_a_server_until_it_ran_signed() 
             ATTEMPT,
         )
         .unwrap();
-    let runner = RunnerId::parse("cloud-1").unwrap();
-    let claimed = store.claim(&first, &runner).unwrap();
-    assert_eq!(claimed.sources[0].builders, [Builder::Servers]);
-    assert_eq!(
-        claimed
-            .free
-            .iter()
-            .map(ServiceName::as_str)
-            .collect::<Vec<_>>(),
-        ["web"]
-    );
-    store
-        .record(&first, &runner, report(BuildStatus::Building, None, "#1\n"))
+    let claimed = store
+        .claim(&first, &RunnerId::parse("cloud-1").unwrap())
         .unwrap();
-    backend::execute(
-        &url,
-        &format!("UPDATE config_build SET verified = '{{}}' WHERE deployment_id = '{first}'"),
-    );
-
-    let second = admit(&store, &who, 2, &[]);
     assert_eq!(
-        store.sources(&second).unwrap()[0].builders,
+        claimed.sources[0].builders,
         [Builder::Github, Builder::Servers]
     );
 }
@@ -1225,6 +1207,8 @@ fn admit_numbered(store: &ConfigStore, who: &Actor, n: u64) -> DeploymentId {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -2682,7 +2666,6 @@ fn every_setting_set_must_apply_to_the_source_the_whole_edit_leaves() {
         ("web.buildMethod", json!("railpack")),
         ("web.branch", json!("main")),
         ("web.rootDir", json!("/apps/web")),
-        ("web.autoDeploy", json!(false)),
     ] {
         let named = format!("{}: ", path.trim_start_matches("web."));
         for changes in [
@@ -2709,8 +2692,15 @@ fn every_setting_set_must_apply_to_the_source_the_whole_edit_leaves() {
 
     // Nothing hidden survives the switch: a later repository builds with the defaults.
     store
-        .write(&who, &edit(vec![set("web.image", json!("nginx:4"))]))
+        .write(
+            &who,
+            &edit(vec![
+                set("web.image", json!("nginx:4")),
+                set("web.autoDeploy", json!(false)),
+            ]),
+        )
         .unwrap();
+    assert_eq!(source(&store, &who), SourceKind::Image);
     store
         .write_trusted(
             &who,
@@ -3907,4 +3897,198 @@ fn a_redeploy_of_an_unchanged_git_service_decides_by_its_build() {
         .record(&third, &runner, report(BuildStatus::Reused, None, ""))
         .unwrap();
     assert_eq!(web_rollout(&store, &who), None);
+}
+
+fn signed_source(commit: char) -> ployz_core::authority::SignedSource {
+    ployz_core::authority::SignedSource {
+        repository_id: 11,
+        repository: "acme/web".into(),
+        git_ref: "main".to_owned(),
+        commit: ployz_core::authority::CommitSha::parse(&commit.to_string().repeat(40)).unwrap(),
+        policy: ployz_core::authority::PolicyDigest::from_bytes([7; 32]),
+    }
+}
+
+fn web_digest(
+    store: &ConfigStore,
+    who: &Actor,
+    image: &str,
+) -> ployz_core::authority::PayloadDigest {
+    let plan = store
+        .read(
+            who,
+            &ployz_store::PlanQuery {
+                environment: EnvironmentRef::default(),
+                services: Vec::new(),
+                target: true,
+                deployment: None,
+                at: Default::default(),
+            },
+        )
+        .unwrap();
+    let mut spec = plan
+        .target
+        .unwrap()
+        .into_iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    spec.container.image = image.to_owned();
+    ployz_core::authority::PayloadDigest::of(&spec, &plan.namespace).unwrap()
+}
+
+fn sourced(
+    digest: ployz_core::authority::PayloadDigest,
+    source: ployz_core::authority::SignedSource,
+) -> ployz_store::PostedVersion {
+    use ployz_core::authority::{ServiceVersion, Signed, Signer, SignerKey, Timestamp};
+    let signer = Signer::from_seed(&[7; 32]);
+    let statement = Signed::sign(
+        &ServiceVersion {
+            forget_older: false,
+            cluster: ployz_core::SealingPublicKey::from_bytes([9; 32]),
+            namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+            service: ServiceName::parse("web").unwrap(),
+            digest,
+            signed_at: Timestamp::now(),
+            signer: SignerKey::Device(signer.public().into()),
+            proposal: None,
+            parent: None,
+        },
+        &signer,
+    )
+    .unwrap();
+    ployz_store::PostedVersion {
+        statement,
+        pin: None,
+        births: Default::default(),
+        source: Some(source),
+    }
+}
+
+fn admit_sourced(
+    store: &ConfigStore,
+    who: &Actor,
+    n: u8,
+    versions: Vec<ployz_store::PostedVersion>,
+) -> Result<DeploymentId, ployz_core::RpcError> {
+    let id = DeploymentId::parse(format!("00000000-0000-4000-8000-0000000001{n:02}")).unwrap();
+    store.write_trusted(
+        who,
+        &Admit::Deploy(Deploy {
+            id: id.clone(),
+            environment: EnvironmentRef::default(),
+            services: Vec::new(),
+            version: None,
+            upload: None,
+            accept_volume_loss: Vec::new(),
+            message: None,
+            prune: false,
+            no_prune: false,
+            versions,
+            copies: Vec::new(),
+            recreate: Vec::new(),
+            rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
+        }),
+        &ployz_store::Trusted::default(),
+    )?;
+    Ok(id)
+}
+
+#[test]
+fn a_signed_source_admits_only_the_version_of_its_image_token_and_pins_its_commit() {
+    let (store, who) = shop();
+    store
+        .write_trusted(&who, &create("acme/web", None), &evidence())
+        .unwrap();
+    let source = signed_source('a');
+    let other = web_digest(&store, &who, &signed_source('b').image().unwrap());
+
+    let refused = admit_sourced(&store, &who, 1, vec![sourced(other, source.clone())]).unwrap_err();
+    assert_eq!(refused.code, RpcErrorCode::InvalidArgument, "{refused:?}");
+
+    let token = web_digest(&store, &who, &source.image().unwrap());
+    let id = admit_sourced(&store, &who, 2, vec![sourced(token, source.clone())]).unwrap();
+    assert_eq!(
+        store.sources(&id).unwrap()[0].commit,
+        Some(backend::sha(&"a".repeat(40)))
+    );
+    let claimed = store
+        .claim(&id, &RunnerId::parse("cloud-1").unwrap())
+        .unwrap();
+    let web = &claimed.ran[&ServiceName::parse("web").unwrap()];
+    assert_eq!(web.ran.source, Some(source));
+    assert_eq!(web.versions.len(), 1);
+}
+
+#[test]
+fn a_copy_of_the_image_a_server_built_from_a_signed_source_finds_that_build_and_its_versions() {
+    use ployz_core::authority::{BuiltImageDigest, SourceBuildMac, SourceBuilt};
+    let (store, who) = shop();
+    store
+        .write_trusted(&who, &create("acme/web", None), &evidence())
+        .unwrap();
+    let source = signed_source('a');
+    let token = web_digest(&store, &who, &source.image().unwrap());
+    let id = admit_sourced(&store, &who, 1, vec![sourced(token, source.clone())]).unwrap();
+    let runner = RunnerId::parse("cloud-1").unwrap();
+    store.claim(&id, &runner).unwrap();
+    let image = BuiltImageDigest::parse(&format!("sha256:{}", "b1".repeat(32))).unwrap();
+    let built = |source| SourceBuilt {
+        source,
+        namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+        sealed: None,
+        image,
+        mac: SourceBuildMac::from_bytes([1; 32]),
+    };
+    let web = ServiceName::parse("web").unwrap();
+    store
+        .keep_source_built(
+            &id,
+            &runner,
+            &BTreeMap::from([(web.clone(), built(source.clone()))]),
+        )
+        .unwrap();
+    store
+        .keep_source_built(
+            &id,
+            &runner,
+            &BTreeMap::from([(web.clone(), built(signed_source('b')))]),
+        )
+        .unwrap();
+    applied(&store, &id, &runner);
+
+    let running = store
+        .read(
+            &who,
+            &ployz_store::RunningQuery {
+                environment: EnvironmentRef::default(),
+                services: vec![web.clone()],
+            },
+        )
+        .unwrap();
+    assert_eq!(running.services[&web].built, Some(built(source.clone())));
+    assert_eq!(running.services[&web].versions.len(), 1);
+
+    let copy = ployz_store::VersionsQuery {
+        namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
+        service: web,
+        digest: web_digest(&store, &who, &format!("web@{image}")),
+        image: Some(image),
+    };
+    let found = store.versions(&who.organization, &copy).unwrap();
+    assert_eq!(found.built, Some(Box::new(built(source))));
+    let versions = store
+        .versions(
+            &who.organization,
+            &ployz_store::VersionsQuery {
+                digest: token,
+                image: None,
+                ..copy
+            },
+        )
+        .unwrap()
+        .versions;
+    assert_eq!(versions.len(), 1);
 }

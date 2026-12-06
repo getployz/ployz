@@ -46,7 +46,7 @@ fn on_volume(
     cx: &mut Cx<'_>,
     view: &VolumeView,
     run: VolumeRun,
-    key: Option<RequestKey>,
+    key: (Option<RequestKey>, Option<String>),
     wait_seconds: u32,
 ) -> Result<Value, Stop> {
     let id = view.volume.volume.id.clone();
@@ -184,6 +184,7 @@ tool_input! {
         full: bool,
         @wait,
         @key,
+        @approve,
         @place,
     }
 }
@@ -268,7 +269,13 @@ impl Tool for VolumeMirror {
             }
             (Some(to), None) => VolumeRun::Mirror { to },
         };
-        on_volume(cx, &view, run, self.request_key, self.wait_seconds)
+        on_volume(
+            cx,
+            &view,
+            run,
+            (self.request_key, self.approve),
+            self.wait_seconds,
+        )
     }
 }
 
@@ -279,6 +286,7 @@ tool_input! {
         volume: VolumeName,
         @loss,
         @key,
+        @approve,
         @place,
     }
 }
@@ -307,7 +315,7 @@ impl Tool for VolumeMirrorRemove {
             cx,
             &view,
             VolumeRun::RemoveMirror { loss },
-            self.request_key,
+            (self.request_key, self.approve),
             0,
         )
     }
@@ -323,6 +331,7 @@ tool_input! {
         to: ServerName,
         @wait,
         @key,
+        @approve,
         @place,
     }
 }
@@ -353,7 +362,7 @@ impl Tool for VolumeMove {
             cx,
             &view,
             VolumeRun::Move { to },
-            self.request_key,
+            (self.request_key, self.approve),
             self.wait_seconds,
         )
     }
@@ -367,6 +376,7 @@ tool_input! {
         @loss,
         @wait,
         @key,
+        @approve,
         @place,
     }
 }
@@ -397,7 +407,7 @@ impl Tool for VolumeRelease {
             cx,
             &view,
             VolumeRun::Release { loss },
-            self.request_key,
+            (self.request_key, self.approve),
             self.wait_seconds,
         )
         .map_err(|stop| handed_over(stop, moving))
@@ -414,6 +424,7 @@ tool_input! {
         from: ServerName,
         @wait,
         @key,
+        @approve,
         @place,
     }
 }
@@ -444,7 +455,7 @@ impl Tool for VolumeRestore {
             cx,
             &view,
             VolumeRun::Restore { from },
-            self.request_key,
+            (self.request_key, self.approve),
             self.wait_seconds,
         )
     }

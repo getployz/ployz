@@ -12,7 +12,7 @@ pub(crate) use args::{
     volume_name,
 };
 pub(crate) use hints::{broken_line, fix_broken, next, next_in, scope_args};
-pub(crate) use refusal::{with_next, with_refresh_hint};
+pub(crate) use refusal::{then_run, with_next, with_refresh_hint};
 pub(crate) use render::{
     DomainLine, changed, domain_changes, domain_list, plain, shown, valued, word,
 };
@@ -143,6 +143,20 @@ impl<'m> Store<'m> {
             Backend::Local(..) => Ok(false),
             Backend::Cloud(runtime, credential) => {
                 Ok(runtime.block_on(crate::cloud::account::heard_as_agent(credential))?)
+            }
+        }
+    }
+
+    /// The settings an Environment's unset ones follow: the Organization's, or Ask first
+    /// for the in-process Store, which has no Organization.
+    ///
+    /// # Errors
+    /// Returns a Cloud failure.
+    pub(crate) fn organization_asks(&self) -> Result<super::permissions::OrganizationAsks, Error> {
+        match &self.backend {
+            Backend::Local(..) => Ok(super::permissions::OrganizationAsks::default()),
+            Backend::Cloud(runtime, credential) => {
+                Ok(runtime.block_on(super::permissions::organization_asks(credential))?)
             }
         }
     }
@@ -553,7 +567,7 @@ impl<'m> Store<'m> {
         &self,
         deployment: &DeploymentId,
         dir: &Path,
-        listing: &crate::build::UploadListing,
+        listing: &ployz_build::checkout::UploadListing,
     ) -> Result<(), Error> {
         let Backend::Cloud(runtime, credential) = &self.backend else {
             return Ok(());
@@ -566,26 +580,6 @@ impl<'m> Store<'m> {
                 archive,
             ))
             .map_err(|error| self.fail(error))
-    }
-
-    /// Apply `command`, which Cloud may ask the person about first: they say yes at the
-    /// prompt or with `--yes`, and it goes again carrying their yes. The in-process
-    /// Store asks nobody, so `ask` asks here first.
-    pub(crate) fn write_answered<C: Tell>(
-        &self,
-        command: &C,
-        ask: impl FnOnce() -> Result<(), crate::failure::Failure>,
-    ) -> Result<C::Written, Error> {
-        let Backend::Cloud(runtime, credential) = &self.backend else {
-            ask()?;
-            return self.write(command);
-        };
-        crate::yes::answered(self.matches, &self.again(), |approval| {
-            runtime.block_on(cloud::account::write_approved(
-                credential, command, approval,
-            ))
-        })
-        .map_err(|error| self.fail(error))
     }
 
     pub(crate) const fn backend(&self) -> &Backend {
@@ -623,7 +617,28 @@ pub(crate) fn sweep(store: &ConfigStore, who: &Actor) -> Result<(), ployz_core::
 
 /// The Config Store `root`'s command reads and writes.
 pub(crate) fn store(root: &ArgMatches) -> Result<Store<'_>, Error> {
-    reachable(root)?.ok_or_else(|| LoginError::SignedOut.into())
+    reachable(root)?.ok_or_else(|| signed_out(leaf_matches(root)))
+}
+
+fn signed_out(matches: &ArgMatches) -> Error {
+    let named = (matches.try_get_one::<String>("context").ok().flatten()).cloned();
+    let context = named.or_else(|| {
+        (config_path(matches).ok())
+            .and_then(|path| crate::context::Config::load(path).ok())
+            .and_then(|config| config.current_context().map(str::to_owned))
+    });
+    match context {
+        Some(context) if !cloud::account::only_retired_token_set() => Error::coded(
+            ployz_core::RpcErrorCode::Unauthenticated,
+            format!(
+                "Not signed in to Cloud. Projects and deploys need Ployz Cloud, even with \
+                 context {}.",
+                crate::ui::escaped(&context)
+            ),
+        )
+        .hint(Hint::Next("ployz login".into())),
+        _ => LoginError::SignedOut.into(),
+    }
 }
 
 /// The Store, or `None` when there's none to reach: signed out, no `PLOYZ_KEY`

@@ -159,6 +159,7 @@ function viewRedactions(shows: SupportShows): ViewRedactions {
     new_region: same,
     environments: redact.environments,
     projects: same,
+    trash: same,
     due: same,
     consented: same,
     uploads: same,
@@ -191,7 +192,7 @@ export function writtenForSupport(written: ConfigWritten, shows: SupportShows): 
   switch (written.written) {
     case "deployment": return redactions(shows).summary(written);
     case "default_environment":
-    case "protected": return redactions(shows).environments(written);
+    case "environment_asks": return redactions(shows).environments(written);
     case "removal": return redactions(shows).removal(written);
     case "automated": return redactions(shows).automated(written);
     case "synced": return redactions(shows).synced(written);

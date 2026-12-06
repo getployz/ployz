@@ -107,6 +107,7 @@ fn container(id: &str, display_name: &str) -> ContainerObservation {
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }

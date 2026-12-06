@@ -792,6 +792,7 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                         })
                     }
                     other @ (RpcRequestBody::DescribeContract(_)
+                    | RpcRequestBody::CheckContainer(_)
                     | RpcRequestBody::UpdateContainerLimits(_)
                     | RpcRequestBody::UpdateContainerPlacement(_)
                     | RpcRequestBody::Inspect(_)
@@ -840,15 +841,15 @@ async fn removal_sent(anonymous_volumes: ployz_core::AnonymousVolumes) -> Vec<Co
                     | RpcRequestBody::PruneImages(_)
                     | RpcRequestBody::EnsureImageIngest(_)
                     | RpcRequestBody::PullImage(_)
-                    | RpcRequestBody::PullFreeImage(_)
                     | RpcRequestBody::PullImageFromMachine(_)
+                    | RpcRequestBody::RestoreHandoff(_)
                     | RpcRequestBody::AwaitPeerPullSent(_)
                     | RpcRequestBody::MintBuildGrant(_)
                     | RpcRequestBody::InspectBuildGrant(_)
                     | RpcRequestBody::PublishCertificateMaterial(_)
-                    | RpcRequestBody::ReadRoutes(_)
-                    | RpcRequestBody::ReadRoutesBatch(_)
+                    | RpcRequestBody::ReadLiveRoutes(_)
                     | RpcRequestBody::ReadRoutedAddresses(_)
+                    | RpcRequestBody::ReadRoutedCopies(_)
                     | RpcRequestBody::SetIngressDoors(_)
                     | RpcRequestBody::SetPrivateAccess(_)
                     | RpcRequestBody::ReadClusterName(_)
@@ -1047,8 +1048,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
     use ployz_core::{
         BridgeEndpointCapacity, ContainerDetails, ContainerList, EnsuredContainer, Machine,
         MachineList, MachineName, MachineObservation, MembershipObservation, OpaquePayload,
-        RequestedServiceSpec, RoutesBatch, RpcRequestBody, RpcResponse, ServiceMode, ServiceRoutes,
-        WireGuardPublicKey,
+        RequestedServiceSpec, RpcRequestBody, RpcResponse, ServiceMode, WireGuardPublicKey,
     };
     use std::{collections::BTreeMap, sync::Arc};
     use tonic::{Request, Response};
@@ -1127,20 +1127,19 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                             MembershipObservation::Up,
                         )],
                     }),
-                    RpcRequestBody::ReadRoutesBatch(read) => RpcResponse::from(RoutesBatch {
-                        services: read
-                            .services
-                            .into_iter()
-                            .map(|service| ServiceRoutes {
-                                service,
-                                routes: Default::default(),
-                            })
-                            .collect(),
-                        complete: true,
-                        down: Default::default(),
-                    }),
-                    RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
+                    RpcRequestBody::ReadLiveRoutes(read) => {
+                        RpcResponse::from(ployz_testkit::fake_machine::live_routes(
+                            &read.questions,
+                            true,
+                            Default::default(),
+                            |_| Default::default(),
+                        ))
+                    }
+                    RpcRequestBody::PullImage(_) => {
                         RpcResponse::from(ployz_core::ImagePulled::default())
+                    }
+                    RpcRequestBody::CheckContainer(_) => {
+                        RpcResponse::from(ployz_core::ContainerAdmitted {})
                     }
                     RpcRequestBody::ListContainers(_) => RpcResponse::from(ContainerList {
                         containers: remote.clone(),
@@ -1225,7 +1224,7 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
         containers: state.lock().unwrap().clone(),
         capacity: Some(BTreeMap::from([(
             target.id,
-            BridgeEndpointCapacity::new(2, used, ployz_core::FreeAddresses::each(2)),
+            BridgeEndpointCapacity::new(2, used),
         )])),
         ..Default::default()
     };
@@ -1276,9 +1275,10 @@ async fn global_stop_first_retry_replays_retained_candidate_with_no_free_endpoin
                 answer: ployz_core::AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await

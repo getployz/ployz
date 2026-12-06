@@ -230,6 +230,7 @@ fn admit_kind(
                 kind,
                 spec: &spec,
             },
+            built: None,
         },
         &mut Budget::default(),
     )

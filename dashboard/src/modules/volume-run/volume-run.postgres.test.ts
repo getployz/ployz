@@ -42,7 +42,7 @@ import { configDeploymentAdmitted } from "#/modules/config-store/config-store.ev
 import { createCloseFinishedVolumeRun, createCloseStaleVolumeRuns, createRunVolume } from "#/modules/volume-run/volume-run.inngest";
 import { operationsOn } from "#/modules/operations/operation-history.server";
 import { askCopy, commitAndStart, commitMove, type CopyAnswer, observeVolumeMembers, planVolumeRun, releaseLanesOff, sendSwitch, setVolumeCopy, SwitchAttemptError } from "#/modules/volume-run/volume-run.cluster.server";
-import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
+import { type Caller as RunCaller, closeStaleVolumeRuns, closeVolumeRun, failAndRelease, insertRun, isVolumeOwed, listVolumeRuns, requestVolumeRun, requireOwner, resolveVolume, type RunContext, volumeBusyMessage } from "#/modules/volume-run/volume-run.rows.server";
 import { observeOrganization, observeOrganizationCopies, orphanSlotNames, startOrphanDeletes } from "#/modules/volume-run/volume-run.orphans.server";
 import { deleteLeftover, listLeftovers } from "#/modules/volume-run/volume-run.leftovers.server";
 import { PATIENCE_WAITS } from "#/modules/volume-run/patience";
@@ -52,7 +52,7 @@ import { appliedMirrors, observePlacement } from "#/modules/volume-placement/vol
 import { stampPlacements, writePlacement } from "#/modules/volume-placement/volume-placement.server";
 import { advancePlacement } from "#/modules/volume-placement/volume-placement.deploy.server";
 import { type DeployLane, fenceDeployVolume, finishDeployVolumes, placeDeployVolumes, releaseFollowed } from "#/modules/volume-run/volume-run.deploy.server";
-import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import { runVolume } from "#/modules/operations/operations.server";
 import type { OperationAsked } from "#/modules/operations/asked";
 import { gateOperation } from "#/modules/operations/gate.server";
@@ -251,8 +251,6 @@ describe("volume runs", () => {
   let storeRefuse: ((event: SystemEvent) => InstanceType<typeof RpcError> | null) | null;
   let storeInFlight: { id: string; number: number | null }[];
   let storeLatest: number | null;
-  /** Whether the Store reads production as Protected. */
-  let storeProtected: boolean;
   /** The nodes every Deployment the Store reads back targets. */
   let deployNodes: Array<{ type: "volume" | "service"; id: string; name: string; outcome: "pending"; rows: [] }>;
   /** The status the Store reports for every Deployment. */
@@ -624,7 +622,7 @@ describe("volume runs", () => {
               return answer;
             }
             if (query.query === "deployments") return { in_flight: storeInFlight, latest: storeLatest === null ? null : { number: storeLatest } };
-            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production", protected: storeProtected }] };
+            if (query.query === "environments") return { environments: [{ id: "env-1", name: "production" }] };
             if (query.query === "deployment") {
               return { id: query.id, status: deployStatus, namespace: "shop-production", environment: { id: "env-1", project: storeProject, name: "production" }, nodes: deployNodes };
             }
@@ -744,7 +742,6 @@ describe("volume runs", () => {
     storeRefuse = null;
     storeInFlight = [];
     storeLatest = null;
-    storeProtected = false;
     deployNodes = [{ type: "service", id: "svc-web", name: "web", outcome: "pending", rows: [] }, { type: "volume", id: volumeId, name: "data", outcome: "pending", rows: [] }];
     deployStatus = "running";
     machines = [
@@ -1849,6 +1846,32 @@ describe("volume runs", () => {
       expect(containers.filter((container) => container.running)).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
     });
 
+    it("releases back to A at once when B stops answering during the final copy, and keeps B's copy", async () => {
+      await execute(await move(), "run-1", [{ id: "06-final-pull", handler: () => { throw new Error("set_volume_copy on fsn-2: unavailable: target Machine RPC timed out"); } }]);
+      const { rows: [moved, release] } = await harness.pool.query("select id, kind, state, phase from volume_run order by gen");
+      expect(moved).toMatchObject({ kind: "move", state: "failed", phase: "warm" });
+      expect(release).toMatchObject({ kind: "release", phase: "warm" });
+      const left = named("fsn-2").copy;
+      const silentB = (): Member[] => [
+        { machine: { id: idOf("fsn-1"), name: "fsn-1" }, address: "fdcc::1", answered: true, view: { copy: named("fsn-1").copy }, floorless: false },
+        { machine: { id: idOf("fsn-2"), name: "fsn-2" }, answered: false },
+      ];
+      verbs = [];
+
+      const output = await execute(release.id, "run-2", Array.from({ length: 9 }, (_, check) => ({ id: check === 0 ? "01-observe" : `01-observe-${check}`, handler: silentB })));
+
+      expect(output.result).toEqual({ runId: release.id, released: "fsn-1" });
+      expect(output.ctx.step.sleep).not.toHaveBeenCalledWith("01-wait-0", expect.anything());
+      expect(verbs).toEqual(["floor@fsn-1", "writer@fsn-1(kept)"]);
+      expect(named("fsn-2").copy).toEqual(left);
+      expect(containers.filter((container) => container.running)).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
+      expect((await rows()).at(-1)).toMatchObject({
+        id: release.id,
+        state: "done",
+        message: "kept data-fsn-2, since fsn-2 couldn't be asked to delete it (fsn-2 didn't answer; ployz volume mirror rm data-fsn-2 deletes it)",
+      });
+    });
+
     describe("when the release's start of A's kept Container fails", () => {
       const released = async () => {
         beforeSet.set("cut@fsn-1", () => { checkRefusals.set("fsn-2", refusal); });
@@ -2713,6 +2736,15 @@ describe("volume runs", () => {
       expect(verbs.filter((verb) => !verb.startsWith("floor@"))).toEqual([]);
       expect(containers).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: false }]);
       expect((await rows()).at(-1)).toMatchObject({ id, state: "failed", message: "fsn-3 did not answer; data's copies are unknown" });
+    });
+
+    it("a committed Move that fails names no unstarted Server on its release, since B may have started the Service", async () => {
+      const moved = await owned("committed");
+
+      await runEffect(Effect.exit(failAndRelease(moved, "run-1", "set_volume_copy on fsn-2: unavailable: target Machine RPC timed out", B)));
+
+      expect((await releaseRow())).toMatchObject({ kind: "release", phase: "committed", current: B });
+      expect((await harness.pool.query("select args from volume_run where kind = 'release'")).rows).toEqual([{ args: {} }]);
     });
 
     it("on a committed row finishes on B at the Move's epoch and removes A's stopped Container", async () => {
@@ -4550,50 +4582,6 @@ describe("volume runs", () => {
       expect(await request({ kind: "release", args: {} })).toMatchObject({ ok: true, run: { kind: "release", state: "requested" } });
 
       expect(await rows()).toMatchObject([{ id: run.id, state: "cancelled", message: "volume release took this run over" }, { kind: "release", state: "requested" }]);
-    });
-  });
-
-  describe("in a Protected Environment", () => {
-    const member: Caller = { ...caller, role: "member" };
-    const askers: ReadonlyArray<[string, Caller]> = [
-      ["a member", member],
-      ["a member's token", { ...member, credential: { kind: "token", id: "token-1", grant: FULL_GRANT, made: "cli" } }],
-      ["a member's agent", { ...member, via: "agent" }],
-      ["a member in the dashboard", { ...member, via: "dashboard" }],
-    ];
-    const as = (who: Caller, input: VolumeRunInput, approved: string | null = null) =>
-      runEffect(runVolume(who, { volumeId, environment, ...input }, { key: null, approved }));
-    const ownerOrAdmin = { ok: false, refusal: { code: "forbidden", message: "An owner or admin does this." } };
-    beforeEach(() => {
-      storeProtected = true;
-    });
-
-    it.each(askers)("%s's Release is refused: an owner or admin does it", async (_, asker) => {
-      expect(await as(asker, { kind: "release", args: {} })).toMatchObject(ownerOrAdmin);
-      expect(await rows()).toEqual([]);
-    });
-
-    it("a member seals an older second primary unasked, as Ployz's own sync would", async () => {
-      machines = [{ name: "fsn-1", pool: true, copy: writerCopy(base, 3) }, { name: "fsn-2", pool: true, copy: writerCopy(snap("20"), 5) }];
-
-      expect(await as(member, { kind: "sync", args: { full: true } })).toMatchObject({ ok: true });
-      await harness.pool.query("truncate table volume_run cascade");
-      expect(await as(member, { kind: "mirror", args: { to: "fsn-2" } })).toMatchObject({ ok: true });
-    });
-
-    describe("a grow", () => {
-      const serves = [requirements.volumeFloor.capability, requirements.volumeSize.capability, requirements.volumeShrink.capability];
-      const grow = (gigabytes: number): VolumeRunInput => ({ kind: "resize", args: { maximum_bytes: gigabytes * GB } });
-
-      beforeEach(() => {
-        storeVolumes = [{ id: volumeId, name: "data", storage: { kind: "provisioned", maximumBytes: 10 * GB }, recorded_storage: 10 * GB }];
-        machines = [{ name: "fsn-1", pool: true, copy: writerCopy(), capabilities: serves, bound: 10 * GB }];
-      });
-
-      it.each(askers)("%s's grow is refused: an owner or admin does it", async (_, asker) => {
-        expect(await as(asker, grow(20))).toMatchObject(ownerOrAdmin);
-        expect(await rows()).toEqual([]);
-      });
     });
   });
 

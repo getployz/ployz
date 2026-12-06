@@ -19,7 +19,6 @@ use ployz_core::{
 };
 
 use super::{Error, LocalDocker, Status, classify, containerd_store, project_image};
-use crate::docker_image::UnsignedImage;
 
 /// Unused images kept for rollback.
 const KEEP: usize = 3;
@@ -27,13 +26,11 @@ const KEEP: usize = 3;
 const KEEP_UNDER_PRESSURE: usize = 1;
 /// Beyond [`KEEP`], an unused image goes once this idle.
 const IDLE_SECONDS: i64 = 7 * 24 * 60 * 60;
-/// An untagged image younger than this stays even when the Docker root is nearly full.
-const FRESH_SECONDS: i64 = 60 * 60;
 const HOLD_SECONDS: i64 = 60 * 60;
 /// Below this free share of the Docker root, keep only [`KEEP_UNDER_PRESSURE`].
 const PRESSURE_FREE_PERCENT: u64 = 20;
 /// ENOSPC, as Docker words it.
-const OUT_OF_SPACE: &str = "no space left on device";
+pub(crate) const OUT_OF_SPACE: &str = "no space left on device";
 /// The steps in which containerd writes a pulled layer to disk.
 const LAYER_WRITES: [&str; 3] = [
     "failed to extract layer",
@@ -49,7 +46,6 @@ const DISK_READ_BOUND: std::time::Duration = std::time::Duration::from_secs(3);
 #[derive(Clone)]
 pub struct Images {
     docker: LocalDocker,
-    free: std::sync::Arc<std::sync::Mutex<Free>>,
     held: HeldDigests,
 }
 
@@ -81,85 +77,12 @@ pub(crate) enum ClusterServices {
     Unknown,
 }
 
-/// What this Machine pulled itself, from a public registry with no login, since this
-/// daemon started. Only [`Images::pull_free`] writes it, and only unsigned creations
-/// read it, in place of a Docker tag a caller with Full access may have written.
-#[derive(Default)]
-struct Free {
-    ids: HashSet<String>,
-    /// The image each reference, spelled as [`ployz_core::whole_image_name`] spells it,
-    /// last pulled to.
-    named: HashMap<String, String>,
-}
-
 impl Images {
     pub(super) fn new(docker: LocalDocker) -> Self {
         Self {
             docker,
-            free: std::sync::Arc::default(),
             held: HeldDigests::default(),
         }
-    }
-
-    /// Make `image` one this Machine pulled itself with no login, for a Container of a
-    /// spec nothing signed, and answer its ID. The image this Machine last pulled so for
-    /// `image` comes first, then one here under that name that such a pull placed, so a
-    /// private image is never run for a caller who only knows its name. `policy` pulls
-    /// again under `Always`, and under `Never` runs only what is here. Writes no name.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`Error::UnsignedImage`] when the registry is not public, the pull fails,
-    /// or `policy` is `Never` and no such pull placed the image, and [`Error::DiskFull`]
-    /// when the pull fails on a full disk.
-    pub(crate) async fn pull_free(&self, image: &str, policy: PullPolicy) -> Result<String, Error> {
-        let docker = &self.docker.client;
-        let key = ployz_core::whole_image_name(image).unwrap_or_else(|| image.to_owned());
-        if policy != PullPolicy::Always {
-            let pulled = self.free_ids().named.get(&key).cloned();
-            for reference in pulled.iter().map(String::as_str).chain([image]) {
-                match docker.inspect_image(reference).await {
-                    Ok(local) => {
-                        if let Some(id) = local.id.filter(|id| self.is_free(id)) {
-                            return Ok(id);
-                        }
-                    }
-                    Err(error) if crate::docker_image::is_not_found(&error) => {}
-                    Err(error) => return Err(Error::Docker(error)),
-                }
-            }
-        }
-        if policy == PullPolicy::Never {
-            return Err(Error::UnsignedImage(UnsignedImage::NeverPulled));
-        }
-        match crate::docker_image::pull_public(docker, &self.docker.flights, image).await {
-            Ok(id) => {
-                let mut free = self.free_ids();
-                free.ids.insert(id.clone());
-                free.named.insert(key, id.clone());
-                Ok(id)
-            }
-            Err(UnsignedImage::Pull(error)) => {
-                let failure = self.pull_failure(Error::ImagePull(error)).await;
-                Err(if let Error::ImagePull(error) = failure {
-                    Error::UnsignedImage(UnsignedImage::Pull(error))
-                } else {
-                    failure
-                })
-            }
-            Err(refusal) => Err(Error::UnsignedImage(refusal)),
-        }
-    }
-
-    /// Whether `image_id` is an image [`Self::pull_free`] placed.
-    pub(crate) fn is_free(&self, image_id: &str) -> bool {
-        self.free_ids().ids.contains(image_id)
-    }
-
-    fn free_ids(&self) -> std::sync::MutexGuard<'_, Free> {
-        self.free
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
     /// Make `image` present as `policy` asks, confirm Docker holds it, and answer
@@ -255,20 +178,6 @@ impl Images {
             }
             Err(error) => Err(Error::Docker(error)),
         }
-    }
-
-    /// [`Self::pull_free`] for a Deploy's pull phase: the ports the image it found exposes.
-    ///
-    /// # Errors
-    ///
-    /// As [`Self::pull_free`], and when Docker no longer holds the image it found.
-    pub async fn pull_free_image(
-        &self,
-        image: &str,
-        policy: PullPolicy,
-    ) -> Result<Vec<ExposedPort>, Error> {
-        let id = self.pull_free(image, policy).await?;
-        self.exposed_ports(&id).await
     }
 
     async fn exposed_ports(&self, reference: &str) -> Result<Vec<ExposedPort>, Error> {
@@ -396,7 +305,6 @@ impl Images {
                 now,
             ));
         }
-        references.extend(self.idle_free(now).await?);
         self.remove_unheld(references).await
     }
 
@@ -438,47 +346,12 @@ impl Images {
             }),
         };
         let mut references = swept(&store.images, pressure, now);
-        // Before a Build frees cache, a Server whose Builds are all Free has only these.
-        if matches!(threshold, SweepPressure::BuildFloor(_)) {
-            references.extend(self.idle_free(now).await?);
-        }
         if let ClusterServices::Known(services) = services {
             references.extend(orphaned(&store.images, services, now));
             references.sort();
             references.dedup();
         }
         self.remove_unheld(references).await
-    }
-
-    /// Remove the Free Builds' images that went idle.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker cannot list images or Containers; per-reference failures
-    /// are results.
-    pub async fn prune_free_images(&self) -> Result<ImagesRemoved, Error> {
-        let references = self.idle_free(chrono::Utc::now().timestamp()).await?;
-        if references.is_empty() {
-            return Ok(ImagesRemoved::default());
-        }
-        self.remove_images(&references).await
-    }
-
-    /// The Free Builds' images [`idle_untagged`] removes. Only an image a Free Build
-    /// labelled counts, so an untagged image of the host's own stays.
-    async fn idle_free(&self, now: i64) -> Result<Vec<String>, Error> {
-        let label = format!("{}=true", ployz_build::FREE_IMAGE_LABEL);
-        let untagged = self
-            .listed(
-                &HashMap::from([("dangling", vec!["true"]), ("label", vec![label.as_str()])]),
-                true,
-            )
-            .await?;
-        Ok(idle_untagged(
-            &untagged.images,
-            under_pressure(untagged.docker_root),
-            now,
-        ))
     }
 
     /// Remove each reference without force. A reference whose image any Container
@@ -607,23 +480,6 @@ fn orphaned(images: &[ImageSummary], services: &BTreeSet<String>, now: i64) -> V
         .collect()
 }
 
-/// Untagged images to remove: a Free Build's, which no Container uses and no Build
-/// loaded again for a week, or for an hour when the Docker root is nearly full. The
-/// hour leaves a Free Build's image on the Server until its creation arrives.
-fn idle_untagged(images: &[ImageSummary], pressure: bool, now: i64) -> Vec<String> {
-    let idle = if pressure {
-        FRESH_SECONDS
-    } else {
-        IDLE_SECONDS
-    };
-    images
-        .iter()
-        .filter(|image| image.containers == 0 && image.repo_tags.is_empty())
-        .filter(|image| image.last_tagged.is_some_and(|at| now - at > idle))
-        .map(|image| image.id.clone())
-        .collect()
-}
-
 /// What in a failed pull's output points at a full disk.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum DiskSign {
@@ -685,10 +541,7 @@ fn pull_failure(
             if sign == DiskSign::OutOfSpace || free_bytes < DOCKER_ROOT_NEARLY_FULL_BYTES =>
         {
             Error::DiskFull {
-                full: DiskFull {
-                    docker_root: dir,
-                    free_bytes,
-                },
+                full: DiskFull { dir, free_bytes },
                 source: if let Error::ImagePull(docker) = error {
                     Box::new(docker)
                 } else {
@@ -882,32 +735,6 @@ mod tests {
     }
 
     #[test]
-    fn an_untagged_image_goes_once_idle_and_unused_and_a_fresh_one_stays_under_pressure() {
-        let untagged = |name: &str, hours_ago: Option<i64>, containers| ImageSummary {
-            repo_tags: Vec::new(),
-            last_tagged: hours_ago.map(|hours| NOW - hours * 60 * 60),
-            ..image(name, None, containers)
-        };
-        let images = [
-            untagged("running", Some(30 * 24), 1),
-            untagged("uncounted", Some(30 * 24), -1),
-            untagged("unknown", None, 0),
-            untagged("loaded", Some(0), 0),
-            untagged("hours", Some(2), 0),
-            untagged("week", Some(8 * 24), 0),
-            image("tagged", Some(30), 0),
-        ];
-        let removed = |pressure| {
-            idle_untagged(&images, pressure, NOW)
-                .into_iter()
-                .map(|id| id.trim_start_matches("sha256:").to_owned())
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(removed(false), ["week"]);
-        assert_eq!(removed(true), ["hours", "week"]);
-    }
-
-    #[test]
     fn pressure_keeps_only_the_newest_unused() {
         let images = [
             image("running", Some(30), 1),
@@ -1072,7 +899,7 @@ mod tests {
         let failure = failed_pull(48_000_000);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
@@ -1106,7 +933,7 @@ mod tests {
         let failure = failed_peer_pull(PEER_EXTRACT, 0);
         assert_eq!(
             failure.reason,
-            "The Server's disk is full: 0 MB free under /var/lib/docker"
+            "The Server's disk is full: 0 MB free under /var/lib/docker. Free space there, then deploy again"
         );
         assert_eq!(
             failure.cause,
@@ -1144,7 +971,7 @@ mod tests {
         assert_eq!(
             answered.disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/docker".into(),
+                dir: "/var/lib/docker".into(),
                 free_bytes: 0,
             })
         );
@@ -1164,7 +991,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 0,
             })
         );
@@ -1208,7 +1035,7 @@ mod tests {
         assert_eq!(
             ployz_core::RpcError::from(&error).disk_full(),
             Some(DiskFull {
-                docker_root: "/var/lib/containerd".into(),
+                dir: "/var/lib/containerd".into(),
                 free_bytes: 500_000_000,
             })
         );
@@ -1265,7 +1092,7 @@ mod tests {
                 },
                 48_000_000
             ),
-            "The Server's disk is full: 48 MB free under /var/lib/docker"
+            "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 
@@ -1312,7 +1139,7 @@ mod tests {
     #[test]
     fn docker_saying_the_disk_is_out_of_space_names_the_disk() {
         let out_of_space = "write /var/lib/docker/tmp/GetImageBlob1: no space left on device";
-        let full = "The Server's disk is full: 48 MB free under /var/lib/docker";
+        let full = "The Server's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again";
         assert_eq!(reason(streamed(out_of_space), 48_000_000), full);
         assert_eq!(
             reason(
@@ -1335,7 +1162,7 @@ mod tests {
                 ),
                 74_000_000
             ),
-            "The Server's disk is full: 74 MB free under /var/lib/docker"
+            "The Server's disk is full: 74 MB free under /var/lib/docker. Free space there, then deploy again"
         );
     }
 
@@ -1391,42 +1218,6 @@ mod tests {
             matches!(&error, Error::ImagePull(DockerError::DockerStreamError { error }) if error == MANIFEST_UNKNOWN),
             "{error:?}"
         );
-    }
-
-    /// An unsigned `never` redeploy runs what this Machine last pulled for the name, spelled
-    /// either way, while the registry now serves something else and a Full build holds the
-    /// tag. No pull of the name writes it.
-    #[tokio::test]
-    async fn a_free_pull_is_found_again_by_any_spelling_and_names_nothing() {
-        let (runtime, fake) =
-            crate::docker::test_support::fake_runtime_with(Default::default()).await;
-        let images = runtime.images();
-        let served = format!("sha256:{}", "e".repeat(64));
-        fake.registry
-            .lock()
-            .unwrap()
-            .insert("nginx:latest".into(), served.clone());
-        let pulled = images
-            .pull_free("nginx", PullPolicy::Missing)
-            .await
-            .unwrap();
-        assert_eq!(pulled, served);
-        assert_eq!(fake.images.lock().unwrap().get("nginx:latest"), None);
-
-        let built = format!("sha256:{}", "b".repeat(64));
-        fake.images
-            .lock()
-            .unwrap()
-            .insert("library/nginx:latest".into(), Some(built));
-        fake.registry
-            .lock()
-            .unwrap()
-            .insert("nginx:latest".into(), format!("sha256:{}", "f".repeat(64)));
-        let again = images
-            .pull_free("library/nginx:latest", PullPolicy::Never)
-            .await
-            .unwrap();
-        assert_eq!(again, served);
     }
 
     #[test]

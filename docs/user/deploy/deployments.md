@@ -61,10 +61,10 @@ remove when it runs, it removes none of them and says `Prune skipped: this deplo
 remove that its review didn't cover`; deploy again to review them. A prune that removes a service
 is destructive, like `ployz service rm`:
 
-- Where destructive actions ask first, and for every deploy an agent makes, what you review before
-  you say yes lists each service the prune removes, such as **Removes service extra2**.
+- Where destructive actions ask first, and for an agent's deploy that asks a person, what you
+  review before you say yes lists each service the prune removes, such as **Removes service extra2**.
 - A [CI key](../account/permissions.md#give-ci-one-job) can't remove one. Its deploy is refused with
-  `Needs changes:destroy: this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
+  `You can't destroy anything here, and this deploy removes extra2, running in this environment but not part of it. Deploy with --no-prune to keep them.`
   When nothing else runs, it deploys as usual.
 - When Cloud can't ask every server that should answer, a CI key's deploy is refused the same
   way. Any other deploy asks first where destructive actions do, and what it shows says it also
@@ -91,7 +91,7 @@ Either way the service is removed from the environment. A replica on web-2 may s
 that server is back, until your next deploy of the whole environment removes it.
 
 To keep those other services, pick **Deploy, keep other services** in the bottom bar's **⋮** menu,
-or run `ployz deploy --no-prune` (`ployz up --no-prune` too). It still removes the services you
+or run `ployz deploy --no-prune`. It still removes the services you
 removed, and names each one it keeps, such as `postgres: running, not in this environment; kept.`
 
 Deploying only some services never removes another: after `ployz service rm big`,
@@ -228,11 +228,10 @@ volume. If a server didn't answer, try again when it does, or remove it with `pl
 the service's old container is gone, start it once from its last deploy, or restore the data into
 a new volume.
 
-`ployz deploy` reads your servers' keys and containers over a route whose server answers for
-itself: `--connect`, a context, or the local daemon. Through Ployz Cloud alone it can't, so it
-warns, every mount prints in full and asks, and a volume from before this version is refused.
-Retry with `--connect ssh://<server>`. See
-[Volumes from before 0.4](#volumes-from-before-04).
+`ployz deploy` reads your servers' keys and containers the way it reaches them: through Ployz
+Cloud, as the approval page does, or over `--connect`, a context, or the local daemon. When it
+can't reach them, it warns, every mount prints in full and asks, and a volume from before this
+version is refused. See [Volumes from before 0.4](#volumes-from-before-04).
 
 The signature doesn't cover where a service runs, how many replicas it runs, its
 [count for each region](../services/regions.md#run-a-service-in-more-than-one-region), the order a
@@ -271,8 +270,8 @@ so, check the clock on the device that signed it and on the server, for example 
 Ployz Cloud keeps every version you sign, and each deployment records the image each signed
 service ran. **Roll back** or **Redeploy** runs the images that deployment ran and sends their
 signatures, so every server runs them, even one that never ran that version, and even after
-the tag moved. A service that deployment ran unsigned runs the image its settings named
-then: a digest as written, or a tag as it points now. A deploy that changes only how many
+the tag moved. A service that deployment ran with no signature has none to send, so your
+servers refuse it. A deploy that changes only how many
 copies run, where they run or their CPU and memory limits runs the image the service last
 ran, with its signature, as long as your settings still name the same tag. Change anything else, such as a variable, and it runs the image your
 settings name now. Ployz Cloud can replay a version you signed, but it can't sign one.
@@ -327,11 +326,11 @@ If the registry doesn't answer within 10 seconds, `ployz deploy` stops and names
 A narrowed deploy, such as `ployz deploy web`, checks only the services it ships. A service
 that builds from source builds under its
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push), which `ployz deploy` signs
-with the deploy when it needs to. When no rule can cover it, `ployz deploy` stops before it signs:
-`No automatic deploy rule covers web as it stands, so your servers won't build it. Turn on Deploy every push, then deploy again.`
-It also stops when you turned automatic deploys off, and when it can't read the rule, saying so.
-A Git push that builds from source with no rule, or under one you turned off, fails at its build,
-and so does a dashboard **Deploy** with no rule. Your servers refuse it with
+with the deploy when it needs to. When no rule covers it, your device signs the latest commit of
+its branch instead, and your servers build that commit themselves. After you revoked the rule,
+`ployz deploy` shows it and your yes signs it again with the deploy. It also stops when it can't
+read the rule, saying so. A Git push that builds from source with no rule, or under one you
+revoked, fails at its build. Your servers refuse it with
 `This server runs only builds an approved device starts.`
 
 If `ployz deploy` can't reach your servers before it signs, it warns and deploys
@@ -384,13 +383,15 @@ runs under, so when any other change waits to deploy, in any service, volume or 
 deploy stops before it signs:
 
 ```text
-error: api has a staged change at api.startCommand that no person approved. CI and agent keys ship only the images --image names. Deploy it on a Device. Nothing signed or deployed.
-next: ployz deploy api
+error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
+next: ployz discard api.startCommand --project shop --env production
+retry: ployz deploy web --image web=ghcr.io/acme/web:4f2c1d9 --approve link
 ```
 
-Deploy those changes on a device first, discard them, or run the deploy again with
-`--approve link`: it prints a link for a person to approve with their passkey, and waits for them.
-`--forget-older` always needs a device.
+Deploy that change from a device, discard it with the command `next:` names, or run the deploy
+again with `--approve link`: it prints a link for a person to approve with their passkey, and
+waits for them. Discarding drops the change for everyone in the environment. `--forget-older`
+always needs a device.
 
 If you set an image with `ployz set web.image=...`, deploy it with `--image web=...` in the same
 command: a deploy that ships a saved image `--image` doesn't name stops before it signs. A service
@@ -415,7 +416,7 @@ a person deploys on a device again.
 ### Deploy with no key
 
 A deploy from a computer with no device key or `PLOYZ_KEY` doesn't queue unsigned. When your passkey can sign every service it leaves unsigned,
-`ployz deploy` and `ployz up` print a link to an approval page, and so does a coding agent's
+`ployz deploy` prints a link to an approval page, and so does a coding agent's
 deploy. Open it, check what it destroys and what changes, and tap once. The
 deploy then starts as whoever asked. See [Deploy without a key](../cli/overview.md#deploy-without-a-key)
 for how the CLI waits.
@@ -424,10 +425,6 @@ When a service builds from GitHub and no [automatic deploy rule](github.md#appro
 approves it as it stands, the page shows the rule too, and the same tap signs it. The deploy then
 builds that service, and later pushes to its branch deploy with no prompt. A deploy with only such
 services to sign still gets a link.
-
-A deploy from an upload, as `ployz up` sends one, either queues at once or waits for approval like
-any other deploy. Either way, it then fails at its build with
-`This server runs only builds an approved device starts.`
 
 Otherwise it's refused with what to do, and no link opens. A private tag needs its image written
 by digest. When Ployz
@@ -464,23 +461,22 @@ error: Couldn't reach your servers, so this device can't sign the deploy. Nothin
 inspect: ployz status
 ```
 
-A deploy also confirms its routes with one read per server that covers every service it waits
-on, which a server advertises as `ployz.serving.routes.batch.v1`. Before it changes anything, a
-deploy or `ployz server drain` checks each server it changes and the server it connects through.
-When one runs an older `ployz`, it changes nothing and names the server to upgrade:
+A deploy also confirms its routes by asking each server's web proxy what it sends requests to,
+with one read per server that covers every service it waits on. A server advertises that read
+as `ployz.serving.routes.live.v1`. A server that runs an older `ployz` refuses it, so the deploy
+or `ployz server drain` can't confirm a route through that server and stops there, naming its
+refusal. Upgrade every server together, then deploy again.
 
-```text
-error: Upgrade web-1 first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.
-```
+### After a server upgrade, deploy each unsigned service once
 
-### After a server upgrade, deploy each service once
+Containers already running keep starting, stopping and restarting after the upgrade. The next
+deploy of a service that ran unsigned asks for a signature, even one that only scales it down.
+Deploy each such service once: **Deploy** in the dashboard signs it, and so does `ployz deploy`.
 
-A server starts a container only from a deploy an approved device signed. A container made before the server upgraded has no record of one, so the server won't
-start it again. If a service stops, or a deploy that stops the old copy first fails, the old copy
-stays stopped. The line reads `Could not restore the old Container.`, and a start from the
-dashboard is refused too: `This container was made before this server's upgrade ...`. Deploy
-the service again with a current `ployz`, which signs it, and the new copy runs.
-Deploy each service once after you upgrade its server, so a restart never needs it.
+A container from a release that kept no record of who approved it starts again only over its own
+server's SSH, or from a deploy an approved device signed. A start through any other server says
+`This container was made before this server's upgrade ...`. Run it again with
+`--connect ssh://root@<that server>`, or deploy that service again from an approved device.
 
 Upgrading from 0.4.0-beta.2 or earlier, upgrade every server first, then deploy each environment
 once with your passkey or `ployz deploy`. That deploy restarts each service once, including ones
@@ -497,7 +493,9 @@ ployz deploy --connect ssh://root@<server>
 ```
 
 It asks `Use the data marked above?` for each of those volumes, then `Approve …?`. Answer `y` to
-both. That signed deploy is the version later deploys compare with, so afterwards:
+both. It asks `Approve …?` only on an approved device. If your computer isn't one, approve it first
+with `ployz device approve --this-device --connect ssh://root@<server>`, or the servers you didn't
+connect to refuse the deploy. That signed deploy is the version later deploys compare with, so afterwards:
 
 - Deploys from CI with a key work through Ployz Cloud.
 - **Deploy** in the dashboard works.
@@ -511,8 +509,8 @@ deploys.
 
 ### Deploy from the dashboard
 
-**Deploy** at the bottom of an environment asks for your passkey once for the services a
-server runs only signed. A dialog lists each service with what changes, and **Show** opens its
+**Deploy** at the bottom of an environment asks for your passkey once for the services it
+deploys. A dialog lists each service with what changes, and **Show** opens its
 image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
 tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
 
@@ -528,19 +526,12 @@ fold into one line. Lines that need your yes show under **Needs your yes**, abov
 approving says yes to them. A volume from before this version that nothing vouches for stops the
 deploy before it asks, with the same words as the CLI.
 
-These need no prompt:
-
-- A service that reaches no data: no sealed value, no volume, no login for its image, and nothing
-  of its server beyond a plain container. Once it has run from a signed deploy or an automatic
-  deploy rule, even one that has since ended, it asks like the rest: its name
-  [stays signed](../services/private-networking.md#good-to-know).
-- A version someone already signed: a change of only replicas, placement or limits, and a
-  rollback or redeploy of a signed deployment.
+A version someone already signed needs no prompt: a change of only replicas, placement or
+limits, and a rollback or redeploy of a signed deployment.
 
 Your servers must trust your passkey. Add it under **Account**, **Passkeys**. Before it asks,
 Deploy stops and says why, and deploys nothing, when:
 
-- you turned automatic deploys off: `Automatic deploys are off for web. Turn on Deploy every push to deploy it.`
 - a service pulls a private tag: `web pulls a private tag. Write its image by digest (image@sha256:…).`
 - a server runs an older `ployz`: `Upgrade web-1 first. Its ployz can't check your passkey.`
 - Ployz Cloud can't read your servers: `Couldn't reach your servers. Try again.` A server that
@@ -563,15 +554,22 @@ If Ployz Cloud doesn't answer after you approve, the sheet says
 A [switch to or from a Cloudflare Tunnel](../services/cloudflare-tunnel.md) stops at a service
 that needs your passkey. Deploy that service from the dashboard, then switch again.
 
-A server refuses a container that reaches data from any deploy no person signed, and says what
-the service reaches:
+A server refuses a container from any deploy nothing signed:
 
 ```
-This service mounts a volume, so this server runs it only from a deploy an approved device signed.
+Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule. To approve this computer, run ployz device approve --this-device --connect ssh://root@HOST.
 ```
 
-The deployment page shows why, and what already runs keeps running. That covers an organization
-token, `ployz up`, a restore, a first deploy to a new server, and a redeploy or rollback of a
+The deployment page shows why, and what already runs keeps running. A service with a volume stops
+its old container before it starts the new one, so the deploy asks each server first whether it
+would take the new container. A server that would refuse it keeps the old one running, and no
+other server in that step stops its copy either.
+
+`ployz deploy --connect ssh://root@HOST` from a computer with no approved device signs nothing.
+The server you connect to runs what it deploys, but every other server refuses it. Approve this
+computer once with `ployz device approve --this-device --connect ssh://root@HOST`, which reaches
+every server, then deploy again. That covers an organization
+token, a restore, a first deploy to a new server, and a redeploy or rollback of a
 deployment nobody signed, from its page or by [the agent](../account/agent-sidebar.md). Deploy
 from the dashboard, run `ployz deploy` on an approved device, or push under an
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push). Running
@@ -655,7 +653,7 @@ Work Ployz stopped because the deployment lost its runner reads **Interrupted**.
 another deployment takes the environment over, or when the runner stops reporting in time. The
 deployment then reads **Unknown**. A build reads **Interrupted** when its deployment ended, or lost
 its runner, before the build reported how it ended. Nothing says whether the build itself would
-have failed, so deploy again (`ployz up` for an upload) to build it.
+have failed, so deploy again to build it.
 
 To follow and inspect deployments from the CLI, see
 [Follow and inspect deployments](../cli/overview.md#follow-and-inspect-deployments).

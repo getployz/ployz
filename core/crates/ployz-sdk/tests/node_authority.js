@@ -45,7 +45,7 @@ const saving = (view) => ({
   expires_at: 601000,
   seed: Array.from({ length: 16 }, () => 3),
   against: { trusted: {}, containers: [] },
-  source: { rule: null, sources: view.sources, target: view.target, machines: ["2".repeat(32), "1".repeat(32)], owner_id: 278111222 },
+  source: { rules: [], sources: view.sources, target: view.target, machines: ["2".repeat(32), "1".repeat(32)], owner_id: 278111222 },
 });
 
 test("a rule covers each Service that builds from GitHub, naming no particular passkey", async () => {
@@ -57,10 +57,12 @@ test("a rule covers each Service that builds from GitHub, naming no particular p
 
 test("turning a rule off signs its next generation, and refuses with no rule on", async () => {
   const { autoDeployRuleEndBody, versionSteps } = await authority;
-  const kept = { ...ruleView, rule: { body: versionSteps(saving(ruleView)).source.body, signatures: [] } };
-  const off = JSON.parse(autoDeployRuleEndBody(kept, { issued_at: 2000, signer: "passkey" }).body);
+  const body = versionSteps(saving(ruleView)).source.body;
+  const kept = { ...ruleView, rules: [{ body, signatures: [] }] };
+  const rule = JSON.parse(body).rule;
+  const off = JSON.parse(autoDeployRuleEndBody(kept, { rule, issued_at: 2000, signer: "passkey" }).body);
   assert.deepEqual([off.generation, off.ended, off.issued_at], [2, true, 2000]);
-  assert.throws(() => autoDeployRuleEndBody(ruleView, { issued_at: 2000, signer: "passkey" }), /no automatic deploy rule/);
+  assert.throws(() => autoDeployRuleEndBody(ruleView, { rule, issued_at: 2000, signer: "passkey" }), /no automatic deploy rule/);
 });
 
 test("a rule over 20 Services drafts in under 20 ms", async () => {

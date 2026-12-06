@@ -116,8 +116,8 @@ export function StoreTeardownSection({ organizationSlug, target, environments, n
       const servers = answer.waitingOn.map((waiting): DeletionItem => ({ kind: "server", name: waiting.server, detail: waiting.why }));
       return { items: [...items, ...servers], evidence: answer.ask };
     }
-    if (answer.sent.removal === "removed") onCompleted();
-    else setLeft(answer.sent);
+    if (answer.sent.removal === "removing") setLeft(answer.sent);
+    else onCompleted();
   }
 
   const busy = inScope.some(removing);

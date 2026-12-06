@@ -7,7 +7,7 @@
 
 /// Rows an Organization leaves behind once its Projects are gone: none of them hangs
 /// off a Project or an Environment by a cascading key.
-pub(crate) const ORGANIZATION_TABLES: [&str; 10] = [
+pub(crate) const ORGANIZATION_TABLES: [&str; 9] = [
     "config_create",
     "config_image_observation",
     "config_branch",
@@ -17,18 +17,15 @@ pub(crate) const ORGANIZATION_TABLES: [&str; 10] = [
     "config_removal_mark",
     "config_region_name",
     "config_service_version",
-    "config_free_receipt",
 ];
 
 /// Applied State, Namespaces and signed versions: what a Cluster's Servers hold or
 /// admit, which forgetting the Cluster clears while the Environments stay.
-pub(crate) const CLUSTER_TABLES: [&str; 4] = [
+pub(crate) const CLUSTER_TABLES: [&str; 3] = [
     "config_applied",
     "config_namespace",
     // Each names the Cluster's Sealing key, so no Server of a later Cluster admits one.
     "config_service_version",
-    // Each holds only under the Cluster's Sealing Key.
-    "config_free_receipt",
 ];
 
 #[cfg(test)]
@@ -50,7 +47,7 @@ mod tests {
         "config_migration",
         // Keyed by an Environment no Organization removal can reach: none is left once
         // its Projects are gone.
-        "config_auto_deploy_rule",
+        "config_auto_deploy_rules",
     ];
 
     /// Every `config_*` table is swept by a list, reached by a cascade from the

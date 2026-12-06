@@ -321,7 +321,7 @@ fn service_act(
     service: ServiceName,
     server: Option<ServerName>,
     wait_seconds: u32,
-    key: Option<RequestKey>,
+    (key, approve): (Option<RequestKey>, Option<String>),
     project: Option<&ProjectName>,
     environment: Option<&EnvironmentName>,
 ) -> Result<Value, Stop> {
@@ -357,7 +357,7 @@ fn service_act(
         },
         read: Call::to(ToolId::ServiceState, Value::Object(read)),
     };
-    operate(cx, run, key, wait_seconds)
+    operate(cx, run, (key, approve), wait_seconds)
 }
 
 macro_rules! service_act_tool {
@@ -381,6 +381,7 @@ macro_rules! service_act_tool {
                 server: Option<ServerName>,
                 @wait,
                 @key,
+                @approve,
                 @place,
             }
         }
@@ -409,7 +410,7 @@ macro_rules! service_act_tool {
                     self.service,
                     self.server,
                     self.wait_seconds,
-                    self.request_key,
+                    (self.request_key, self.approve),
                     self.project.as_ref(),
                     self.environment.as_ref(),
                 )

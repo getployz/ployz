@@ -112,12 +112,18 @@ fn rank(
 const UNEXPLAINED_CHECK: &str =
     "its build capability check failed. Check Docker is running on it, and upgrade Ployz there";
 
+#[derive(Clone, Copy, Debug)]
+pub enum BuildRoute {
+    Upload,
+    Source,
+}
+
 /// Select the first capable observed Machine in [`rank`] order.
 /// # Errors
 /// Returns exhausted eligibility evidence.
 pub async fn select_build_machine(
     client: &mut crate::connect::Client,
-    (targets, access): (&[ployz_build::Target], ployz_build::Access),
+    (targets, route): (&[ployz_build::Target], BuildRoute),
     visible: &[MachineObservation],
     preference: BuildPreference,
     cancellation: &tokio_util::sync::CancellationToken,
@@ -165,9 +171,9 @@ pub async fn select_build_machine(
                     "answered as a different Machine",
                 ),
                 Ok(contract)
-                    if !contract.supports(match access {
-                        ployz_build::Access::Full => ployz_core::BUILD_CAPABILITY,
-                        ployz_build::Access::Free => ployz_core::BUILD_FREE_CAPABILITY,
+                    if !contract.supports(match route {
+                        BuildRoute::Upload => ployz_core::BUILD_CAPABILITY,
+                        BuildRoute::Source => ployz_core::BUILD_SOURCE_CAPABILITY,
                     }) =>
                 {
                     (
@@ -175,8 +181,15 @@ pub async fn select_build_machine(
                         "lacks the Build capability",
                     )
                 }
+                Ok(_) if matches!(route, BuildRoute::Source) => {
+                    return Ok(SelectedBuilder {
+                        machine: machine.clone(),
+                        reason,
+                        rejections: reasons,
+                    });
+                }
                 Ok(_) => match client
-                    .check_build_capabilities(machine.id, targets, access, cancellation)
+                    .check_build_capabilities(machine.id, targets, cancellation)
                     .await
                 {
                     Ok(()) => {
@@ -236,13 +249,14 @@ pub async fn select_build_machine(
 }
 
 use crate::{
-    build::{BuiltService, CapturedBuild},
+    build::BuiltService,
     connect::Client,
     deploy::{
         DeployError, DeployPlan,
         pipeline::{DeliveryError, ImageDelivery},
     },
 };
+use ployz_build::checkout::CapturedBuild;
 use ployz_core::DeployIntent;
 use tokio_util::sync::CancellationToken;
 
@@ -372,6 +386,7 @@ pub async fn prepare(
         preference,
         None,
         cancellation,
+        None,
         &progress,
     )
     .await?;
@@ -427,6 +442,7 @@ pub(super) async fn build_images(
     preference: BuildPreference,
     admit_by: Option<tokio::time::Instant>,
     cancellation: &CancellationToken,
+    source: Option<&ployz_build::remote::SourceBuild>,
     progress: &impl Fn(Progress),
 ) -> Result<Vec<BuiltService>, PreparationError> {
     // Receipts with no captured target are uploads that came without source.
@@ -442,22 +458,6 @@ pub(super) async fn build_images(
         return Ok(Vec::new());
     }
     let machines = observe_machines(client, intent, cancellation).await?;
-    let free: Vec<_> = build.free().cloned().collect();
-    let runs_free: Vec<_> = free
-        .iter()
-        .chain(
-            reusable
-                .iter()
-                .filter(|built| built.free.is_some())
-                .map(|built| &built.name),
-        )
-        .flat_map(|name| std::iter::once(name).chain(build.image_runners().runners_of(name)))
-        .cloned()
-        .collect::<std::collections::BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    crate::build::free_destinations(&runs_free, intent, &machines)
-        .map_err(PreparationError::Selection)?;
     let mut builds = if sourceless.is_empty() {
         Vec::new()
     } else {
@@ -470,11 +470,19 @@ pub(super) async fn build_images(
         )
         .await?
     };
-    build.cover_machines(intent, &machines)?;
+    build
+        .cover_machines(intent, &machines)
+        .map_err(crate::build::Error::from)?;
     builds.extend(
-        build
-            .reuse_images(client, intent, &machines, reusable, cancellation)
-            .await,
+        crate::build::reuse_images(
+            &mut build,
+            client,
+            intent,
+            &machines,
+            reusable,
+            cancellation,
+        )
+        .await,
     );
     let targets = build.to_targets();
     let platforms = targets
@@ -483,22 +491,32 @@ pub(super) async fn build_images(
         .collect::<std::collections::BTreeSet<_>>();
     progress(Progress::Platforms(platforms.into_iter().collect()));
     if targets.is_empty() {
-        return Ok(build.image_runners().with_runners(builds));
+        return Ok(crate::build::with_runners(build.image_runners(), builds));
     }
-    // Only the targets reuse left decide whether the Builder must run a Free Build.
-    let builds_free: Vec<_> = build.free().cloned().collect();
+    let ruled = source
+        .and_then(|source| source.authority.ruled())
+        .and_then(|terms| terms.rule.open().ok());
     let arrived: Vec<_> = machines
         .iter()
         .filter(|machine| !machine.unarrived())
+        .filter(|machine| {
+            ruled
+                .as_ref()
+                .is_none_or(|rule| rule.machines.contains(&machine.machine.id))
+        })
         .cloned()
         .collect();
-    let builders = crate::build::free_builders(&builds_free, std::borrow::Cow::Owned(arrived))
-        .map_err(PreparationError::Selection)?;
     let selected = read(cancellation, async {
         select_build_machine(
             client,
-            (&targets, build.access()),
-            &builders,
+            (
+                &targets,
+                match source {
+                    Some(_) => BuildRoute::Source,
+                    None => BuildRoute::Upload,
+                },
+            ),
+            &arrived,
             preference,
             cancellation,
         )
@@ -511,13 +529,18 @@ pub(super) async fn build_images(
     // Await terminal evidence and cleanup; cancelling this future would erase Unknown.
     let image_runners = build.image_runners().clone();
     builds.extend(
-        build
-            .execute_remote_images(client, id, admit_by, cancellation.clone(), |event| {
-                progress(Progress::Build(event))
-            })
-            .await?,
+        crate::build::execute_remote_images(
+            build,
+            client,
+            id,
+            admit_by,
+            cancellation.clone(),
+            source,
+            |event| progress(Progress::Build(event)),
+        )
+        .await?,
     );
-    Ok(image_runners.with_runners(builds))
+    Ok(crate::build::with_runners(&image_runners, builds))
 }
 
 /// Serve each receipt alone, as a Builder outside the Cluster would: its image must

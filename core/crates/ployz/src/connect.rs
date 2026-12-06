@@ -294,6 +294,7 @@ async fn connect_stream(
 ) -> Result<Channel, ConnectError> {
     let mut stream = Some(stream);
     Endpoint::from_static("http://[::]:50051")
+        .user_agent(ployz_core::CLIENT_USER_AGENT)?
         .connect_timeout(timeout)
         .http2_keep_alive_interval(KEEP_ALIVE_INTERVAL)
         .keep_alive_timeout(KEEP_ALIVE_TIMEOUT)
@@ -315,6 +316,7 @@ async fn connect_stream(
 
 async fn connect_endpoint(target: String) -> Result<Channel, ConnectError> {
     Endpoint::from_shared(target)?
+        .user_agent(ployz_core::CLIENT_USER_AGENT)?
         .connect_timeout(Duration::from_secs(5))
         .connect()
         .await
@@ -324,6 +326,7 @@ async fn connect_endpoint(target: String) -> Result<Channel, ConnectError> {
 async fn connect_local(path: &Path) -> Result<Channel, ConnectError> {
     let path = path.to_owned();
     Endpoint::from_static("http://[::]:50051")
+        .user_agent(ployz_core::CLIENT_USER_AGENT)?
         .connect_timeout(Duration::from_secs(5))
         .connect_with_connector(tower::service_fn(move |_| {
             let path = path.clone();

@@ -1,4 +1,5 @@
 import type { VersionsDraft } from "@ployz/sdk";
+import type { PlannedPick } from "./deploy-tap";
 
 export const NEW_SERVICE: VersionsDraft = {
   "bundle": "{\"cluster\":\"CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=\",\"environment\":\"little-finch-production\",\"expires_at\":700000,\"issued_at\":100000,\"operation\":\"0f8fad5bd9cb469fa16570867728950e\",\"signer\":\"passkey\",\"steps\":[{\"digest\":\"18f9283e75056c31f209b52161e9875c049ee4c8a15bf50a10ffde89db06c6a1\",\"index\":0,\"kind\":\"deploy\"}]}",
@@ -547,3 +548,24 @@ export const THREE_SERVICES: VersionsDraft = {
     }
   ]
 };
+
+export const NEW_SOURCE: VersionsDraft = {
+  ...NEW_SERVICE,
+  summaries: NEW_SERVICE.summaries.map((summary) => ({
+    ...summary,
+    source: {
+      repository: "acme/postgres",
+      source: { repository_id: 4243, repository: "acme/postgres", git_ref: "main", commit: "fb91d1365a9a917736dbcba6200ed9e082bd9958", policy: "0".repeat(64) },
+    },
+  })),
+};
+
+export const PICKED: readonly PlannedPick[] = [{
+  builder_service: "web",
+  commit: "3f2a91c8e0b4d7a6c5f1e2d3b4a5968778695a4b",
+  running: "9c1d0e47a2b3c4d5e6f708192a3b4c5d6e7f8091",
+  run_services: ["web", "worker"],
+  signs: false,
+  refresh: false,
+  auto_deploy: true,
+}];

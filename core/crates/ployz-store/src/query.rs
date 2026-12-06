@@ -226,7 +226,8 @@ queries! {
     /// What a finished removal left on old servers.
     Removed(crate::RemovedQuery) -> crate::RemovedView
         => crate::removal::mark::residuals(tx, who, &q.id)
-            .map(|residuals| crate::RemovedView { residuals });
+            .map(|(residuals, deletes_at)| crate::RemovedView { residuals, deletes_at });
+    Trash(crate::TrashQuery) -> crate::TrashView => crate::removal::trash(tx, who);
     /// A Project's PR plans.
     PrPlans(crate::PrPlansQuery) -> crate::PrPlansView
         => crate::pull_request::plans(tx, who, q);

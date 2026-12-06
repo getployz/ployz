@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { disconnectGithub } from "#/modules/config-store/store-github-repositories.server";
-import { githubBranches, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
+import { githubBranches, githubCommit, githubCommits, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import type { CliRoutes } from "#/modules/commands/cli-call.server";
 import { cliRefusalResponse, NotFound } from "#/server/public-error";
@@ -24,6 +24,13 @@ export const githubCliRoutes = {
         switch (id) {
           case "branches":
             return yield* githubBranches(caller, repository);
+          case "commits":
+            return yield* githubCommits(caller, repository, query.get("branch"));
+          case "commit": {
+            const ref = query.get("ref");
+            if (ref === null) return yield* new NotFound({ message: "Not found." });
+            return yield* githubCommit(caller, repository, ref);
+          }
           case "tree":
             return yield* github.tree(caller, { repository, path: optional("path"), ref: optional("ref"), match: optional("match") });
           case "file":

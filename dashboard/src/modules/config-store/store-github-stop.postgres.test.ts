@@ -8,7 +8,7 @@ import { failStoreDeploymentUnrun, recordStoreDeploymentRun, type StoreServices 
 import type { EffectRunner } from "#/modules/inngest/run.server";
 import { disconnectGithub } from "#/modules/config-store/store-github-repositories.server";
 import { executeProcessGithubInstallationReceived } from "#/modules/github/inngest-sync/webhook";
-import { type Caller, FULL_GRANT } from "#/modules/identity/actor";
+import type { Caller } from "#/modules/identity/actor";
 import type { PloyzStepTools } from "#/modules/inngest/client";
 import { githubBuildRunCompleted, githubInstallationReceived } from "#/modules/github/github.events";
 import { fakeGithubApi, fakeGithubAuthority } from "#/test/fake-github";
@@ -68,7 +68,7 @@ for (const { stop, failed } of cases) {
       yield* provided(recordStoreDeploymentRun("walk-1", { organizationId: ORGANIZATION, environmentId: "00000000-0000-4000-8000-00000000c003", deploymentId: DEPLOYMENT }));
 
       if (stop === "disconnect") {
-        const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "token", id: "token-1", grant: FULL_GRANT, made: "cli" }, role: "owner", support: null, via: "cli" };
+        const caller: Caller = { userId, organization: { id: ORGANIZATION, slug: "shop" }, credential: { kind: "session", id: "session-1" }, role: "owner", support: null, via: "cli" };
         yield* provided(disconnectGithub(caller, "shop", "acme"));
       } else {
         yield* Effect.promise(() => executeProcessGithubInstallationReceived({ event: webhook(stop), step }, run, run));

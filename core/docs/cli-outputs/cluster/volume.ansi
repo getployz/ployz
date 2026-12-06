@@ -6,7 +6,7 @@ data     Docker volume (no size limit)   off             api:/data    no        
 === volume ls --json :: $ ployz volume ls --json
 {
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 12
@@ -16,7 +16,7 @@ data     Docker volume (no size limit)   off             api:/data    no        
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "f3340eab-40f9-4c84-b483-3c1dea79342e",
+      "id": "cb37d15c-9941-4a45-ab2b-fcfb7dc50a72",
       "mounts": [
         {
           "path": "/cache",
@@ -35,7 +35,7 @@ data     Docker volume (no size limit)   off             api:/data    no        
       "born": true,
       "change": "create",
       "deployed": false,
-      "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
+      "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
       "mounts": [
         {
           "path": "/data",
@@ -67,13 +67,13 @@ data     Docker volume (no size limit)   off             api:/data    no        
   "change": "create",
   "deployed": false,
   "environment": {
-    "id": "0368a78f-79fc-4f14-a26f-96f29a13db9a",
+    "id": "bd2d1817-9635-4ad1-85d5-b9658aabc6cf",
     "name": "production",
     "project": "shop",
     "revision": 12
   },
-  "id": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
-  "lineage": "de6cedfc-808b-4f30-bb0b-353c87d5fc72",
+  "id": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
+  "lineage": "9b7cd2ed-9493-4049-af47-532a1e3f48d5",
   "mounts": [
     {
       "path": "/data",

@@ -64,12 +64,13 @@ const CALLS: &[Call] = &[
     call("domain ls", &["domain", "ls"]),
     call("domain rm", &["domain", "rm", "example.com"]),
     call("domain set", &["domain", "set", "web", "shop"]),
+    call("env asks", &["env", "asks", "preview"]),
     call("env default", &["env", "default", "preview"]),
     call("env ls", &["env", "ls"]),
     call("env new", &["env", "new", "preview"]),
     call("env pr", &["env", "pr"]),
-    call("env protect", &["env", "protect", "preview"]),
     call("env region", &["env", "region", "fsn"]),
+    call("env restore", &["env", "restore", "preview"]),
     call("env rm", &["env", "rm", "preview"]),
     call("env shutdown", &["env", "shutdown", "preview"]),
     call("env sync", &["env", "sync", "--from", "preview", "--plan"]),
@@ -104,11 +105,7 @@ const CALLS: &[Call] = &[
     call("org rm", &["org", "rm", "acme", "--yes"]),
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
-    call("permissions allow", &["permissions", "allow", "deploy"]),
-    call("permissions ask", &["permissions", "ask", "deploy"]),
     call("permissions check", &["permissions", "check", "deploy"]),
-    call("permissions deny", &["permissions", "deny", "deploy"]),
-    call("permissions rm", &["permissions", "rm", "rule"]),
     call("private-access", &["private-access"]),
     call("private-access off", &["private-access", "off"]),
     call(
@@ -118,6 +115,7 @@ const CALLS: &[Call] = &[
     call("project ls", &["project", "ls"]),
     call("project new", &["project", "new", "shop"]),
     call("project rename", &["project", "rename", "shop", "store"]),
+    call("project restore", &["project", "restore", "shop"]),
     call("project rm", &["project", "rm", "shop"]),
     call("ps", &["ps"]),
     call("recover", &["recover", "--code-stdin"]),
@@ -215,7 +213,6 @@ const CALLS: &[Call] = &[
     call("logs", &["logs", "web"]),
     call("server logs", &["server", "logs"]),
     call("exec", &["exec", "web", "--", "true"]),
-    call("up", &["up"]),
 ];
 
 const SHOWS_JSON: &[&str] = &["schema"];

@@ -202,13 +202,18 @@ fn remove(
         Err(Stop::Refuse(refusal)) => return Err(named(cx, *refusal)?.into()),
         Err(step) => return Err(step),
     };
-    let (id, left, waiting_on, mut residuals) = match removal {
-        Removal::Removed { residuals } => (None, Vec::new(), Vec::new(), residuals),
+    let (id, left, waiting_on, mut residuals, mut deletes_at) = match removal {
+        Removal::Removed { residuals } => (None, Vec::new(), Vec::new(), residuals, None),
+        Removal::Trashed {
+            deletes_at,
+            residuals,
+            ..
+        } => (None, Vec::new(), Vec::new(), residuals, Some(deletes_at)),
         Removal::Removing {
             id,
             left,
             waiting_on,
-        } => (Some(id), left, waiting_on, Vec::new()),
+        } => (Some(id), left, waiting_on, Vec::new(), None),
     };
     let query = EnvironmentsQuery {
         project: Some(command.project.clone()),
@@ -237,19 +242,25 @@ fn remove(
         },
     )?;
     if let (Some(id), true) = (id, left.is_empty()) {
-        residuals = cx.one(&RemovedQuery { id })?.residuals;
+        let removed = cx.one(&RemovedQuery { id })?;
+        residuals = removed.residuals;
+        deletes_at = removed.deletes_at;
     }
     let names = names(cx, &waiting_on)?;
     let mut shown = Map::new();
     let removing = !left.is_empty();
     shown.insert(
         "state".into(),
-        match removing {
-            true => "removing",
-            false => "removed",
+        match (removing, deletes_at) {
+            (true, _) => "removing",
+            (false, Some(_)) => "in_trash",
+            (false, None) => "removed",
         }
         .into(),
     );
+    if let (false, Some(deletes_at)) = (removing, deletes_at) {
+        shown.insert("deletes_at".into(), json!(deletes_at));
+    }
     shown.insert("left".into(), left.iter().map(self::left).collect());
     shown.insert(
         "waiting_on".into(),
@@ -309,7 +320,7 @@ tool_input! {
 impl Tool for EnvironmentRemove {
     const NAME: &'static str = "environment_remove";
     const TITLE: &'static str = "Remove an Environment";
-    const DESCRIPTION: &'static str = "Remove an Environment right away. Its Services come off the Servers, then it is deleted with its Volumes and their data, which cannot be undone. A Server that doesn't answer holds up its part until it answers or is removed. Returns removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Environment has the name and the same call is refused.
@@ -373,7 +384,7 @@ tool_input! {
 impl Tool for ProjectRemove {
     const NAME: &'static str = "project_remove";
     const TITLE: &'static str = "Remove a Project";
-    const DESCRIPTION: &'static str = "Remove a Project right away. Its Services come off the Servers, then it is deleted with every Environment, Volume and their data, which cannot be undone. A Server that doesn't answer holds up its part until it answers or is removed. Returns removed or removing, with what is left and the Servers it waits on.";
+    const DESCRIPTION: &'static str = "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on.";
     const GATE: Gate = Gate::Store;
     // A second call goes on with the removal under way; once it is gone, no
     // Project has the name and the same call is refused.

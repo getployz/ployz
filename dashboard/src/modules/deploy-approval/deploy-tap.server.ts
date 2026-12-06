@@ -1,20 +1,22 @@
 import "@tanstack/react-start/server-only";
 import type { EnvironmentRef, JsonValue, Parent, PlanView, RuleView } from "@ployz/sdk";
-import { type Against, sourceNeed } from "@ployz/sdk/authority";
+import { type Against, type CommitAsked, reopens, sourceNeed } from "@ployz/sdk/authority";
 import { Effect } from "effect";
 import { callStore } from "#/modules/config-store/config-store.server";
+import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
-import { beyondEnvironment } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
-import { environmentProtected } from "#/modules/config-store/store-lookup.server";
+import { sourcesQuery } from "#/modules/config-store/store-freshness";
+import { listGithubCommits } from "#/modules/github/github.server";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkeyCode } from "@ployz/sdk/authority";
 import { listOrganizationServers } from "#/modules/runtime/connections.server";
 import { firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
-import { underRule } from "#/modules/deploy-approval/deploy-tap";
+import { type PlannedPick, picksToSign, underRule } from "#/modules/deploy-approval/deploy-tap";
+import type { SourceOn } from "#/modules/deploy-approval/source-step";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 
 /** What a Server needs to check a passkey's versions. */
@@ -22,6 +24,16 @@ const SIGNS = ["ployz.container.signed-version.proposal.v1", "ployz.authority.sc
 
 /** What it also needs to take an automatic deploy rule a passkey signed as a step of a bundle. */
 const SIGNS_RULE = [...SIGNS, "ployz.container.deploy-rule.v1"];
+
+export const SIGNS_PICK = [...SIGNS_RULE, "ployz.container.selected-commit.v1"];
+
+const runsPloyz03 = ({ device_enforcement }: { readonly device_enforcement?: boolean | null }) => device_enforcement === false;
+
+export function outdated(servers: readonly { readonly name: string; readonly runtime: { readonly capabilities?: readonly string[]; readonly device_enforcement?: boolean | null } }[], needs: readonly string[]) {
+  const older = servers.find(({ runtime }) =>
+    runsPloyz03(runtime) || needs.some((needed) => !(runtime.capabilities ?? []).includes(needed)));
+  return older?.name ?? null;
+}
 
 const UNREACHED = "Couldn't reach your servers. Try again.";
 
@@ -44,18 +56,13 @@ export type DeployTap =
     readonly members: readonly string[];
   };
 
-/**
- * The automatic deploy rule a Deploy may sign with its tap when the kept rule doesn't approve what it saves: the staged
- * rule view to draft it from, or why the tap can't sign it, so the Deploy goes without it and pushes wait. `unchecked`
- * marks a rule only the Servers it names may leave behind, or one Cloud couldn't check: a push may not wait.
- */
 export type DeploySource =
-  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean }
+  | { readonly kind: "sign"; readonly view: RuleView; readonly unchecked: boolean; readonly on?: SourceOn }
   | { readonly kind: "held"; readonly reason: string; readonly unchecked: boolean };
 
 /** The plan Cloud read for a Deploy, with what asking for it needs, or the Store's refusal of the read. */
 export type DeployPlan =
-  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource }
+  | { readonly kind: "plan"; readonly plan: PlanView; readonly tap: DeployTap; readonly source?: DeploySource; readonly commits?: readonly CommitAsked[] }
   | { readonly kind: "refused"; readonly message: string; readonly details?: JsonValue };
 
 /**
@@ -70,20 +77,27 @@ type TapInput = {
   readonly classify?: true;
   /** Read whether the Deploy's own tap signs the automatic deploy rule with it. */
   readonly rule?: boolean;
+  readonly at?: AdmitDeploy["at"];
 };
 
 export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor: Actor, input: TapInput) {
   // The Store holds the read to an Environment-bound token's own Environment.
   const access = yield* requireAccess(actor, input.organizationSlug, "changes:deploy", "store");
+  const at = input.at === undefined || Object.keys(input.at).length === 0 ? {} : { at: { ...input.at } };
+  const query = { query: "plan" as const, environment: input.environment, services: [...input.services], target: true, ...at };
   const read = yield* callStore(access.organization.id, actor.userId, {
-    operation: "read",
-    query: { query: "plan", environment: input.environment, services: [...input.services], target: true },
+    operation: "read", query,
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment });
   if (!read.ok) return { kind: "refused", message: read.refusal.message, details: read.refusal.details } satisfies DeployPlan;
   const plan = read.value;
   const unsigned = (plan.unsigned ?? []).filter((entry) => !underRule(entry));
+  const built = plan.sources ?? [];
+  const picks = picksToSign(plan.picks ?? [], new Set());
+  if (picks.length < (plan.picks ?? []).length) {
+    const refusal = yield* cannotCheckPicks(access.organization.id);
+    if (refusal !== null) return { kind: "refused", message: refusal } satisfies DeployPlan;
+  }
   const signs = new Set(unsigned.filter((entry) => entry.needs === "version").map((entry) => entry.service));
-  // A Service only a digest or Deploy every push can cover refuses before any lookup, unless nothing enforces.
   const tags = signs.size < unsigned.length ? [] : (plan.target ?? []).filter((spec) => signs.has(spec.name))
     .map((spec) => spec.container.image).filter((image) => !image.includes("@sha256:"));
   // The Store keeps each Service's last approved version with its Sealed values, so support never reads it. A Store that
@@ -92,19 +106,13 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
     operation: "read", query: { query: "parent", environment: input.environment, services: [...signs] },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment })
     .pipe(Effect.map((read): Readonly<Record<string, Parent>> => read.ok ? read.value.services : {}));
-  // A member who can't protect this Protected Environment signs nothing here: their Deploy becomes a proposal, and the
-  // owner or admin who approves it signs it there.
-  const asks = input.classify !== true && access.kind === "member" && unsigned.length > 0 && !mayProtect(access, plan.environment.id)
-    && (yield* environmentProtected(access.organization.id, plan.environment.project, plan.environment.id).pipe(
-      Effect.catchTag("StoreRefused", () => Effect.succeed(false)),
-    ));
   const signer = input.classify === true ? null : actor.userId;
   // Only a member who signs here may sign the rule with the Deploy. Classified, it says whether whoever approves it signs one.
-  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan.version, actor.userId, signer === null);
-  const versions = unsigned.length === 0 || asks ? Effect.succeed<DeployTap>({ kind: "off" })
-    : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS });
+  let source = input.rule !== true || access.kind !== "member" ? null : yield* sourceOf(access, input.environment, plan, actor.userId, picks);
+  const versions = unsigned.length + built.length === 0 && picks.length === 0 ? Effect.succeed<DeployTap>({ kind: "off" })
+    : gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: picks.length > 0 ? SIGNS_PICK : SIGNS });
   let tap: DeployTap;
-  if (source?.kind === "sign") {
+  if (source?.kind === "sign" && picks.length === 0) {
     const ruled = yield* gate(signer, access.organization.id, tags, { namespace: plan.namespace, parents, needs: SIGNS_RULE });
     // A Deploy that can't sign the rule still deploys what it can.
     if (ruled.kind === "refused") source = { kind: "held", reason: ruled.message, unchecked: source.unchecked };
@@ -116,37 +124,72 @@ export const prepareDeployTap = Effect.fn("DeployTap.prepare")(function* (actor:
   // Support never signs, and reads a plan only as its own view of it allows.
   if (access.kind === "support") {
     if (tap.kind !== "off") return { kind: "refused", message: "Support can't approve this Deploy. Ask a member to deploy it." } satisfies DeployPlan;
-    const shown = answerForSupport({ operation: "read", query: { query: "plan", environment: input.environment, services: [...input.services], target: true } }, read, access.shows);
+    const shown = answerForSupport({ operation: "read", query }, read, access.shows);
     if (!shown.ok) return { kind: "refused", message: shown.refusal.message } satisfies DeployPlan;
     return { kind: "plan", plan: shown.value, tap } satisfies DeployPlan;
   }
-  const planned: DeployPlan = { kind: "plan", plan, tap };
+  const commits = signer === null || tap.kind !== "ready" || built.length === 0 ? []
+    : yield* commitsOf(access, actor, input, built);
+  const planned: DeployPlan = { kind: "plan", plan, tap, commits };
   return source === null ? planned : { ...planned, source };
 });
 
-/**
- * What a Deploy at review `version` of `environment` needs for its Source step, read from the staged rule view alone,
- * before any Server or passkey is reached: null when it needs none, when nothing builds from GitHub, when the review
- * moved, or when a protector decides the member's writes here, unless `classify`: someone else approves it then.
- */
-const sourceOf = Effect.fn("DeployTap.source")(function* (access: Access, environment: EnvironmentRef, version: string, userId: string, classify: boolean) {
+const commitsOf = Effect.fn("DeployTap.commits")(function* (
+  access: Access, actor: Actor, input: Pick<TapInput, "organizationSlug" | "environment">, services: readonly string[],
+) {
+  const gate = { approval: "not_required", permissions: access.permissions, environment: access.environment } as const;
+  const [rule, heads] = yield* Effect.all([
+    callStore(access.organization.id, actor.userId, { operation: "read", query: { query: "rule", environment: input.environment, staged: true } }, gate),
+    callStore(access.organization.id, actor.userId, { operation: "read", query: sourcesQuery(input.environment) }, gate),
+  ], { concurrency: 2 });
+  if (!rule.ok || !heads.ok) return [];
+  const asked = rule.value.sources.filter((source) => services.includes(source.service) && source.branch !== null && source.branch !== undefined);
+  return yield* Effect.forEach(asked, (source) => Effect.gen(function* () {
+    const latest = heads.value.sources.find((state) => state.service === source.service
+      && state.repository_id === source.repository_id && state.branch === source.branch)?.latest?.sha
+      ?? (yield* listGithubCommits(actor, {
+        organizationSlug: input.organizationSlug, repositoryId: source.repository_id, installationId: null, branch: source.branch ?? "",
+      }).pipe(Effect.map(({ commits }) => commits[0]?.sha), Effect.orElseSucceed(() => undefined)));
+    return latest === undefined ? [] : [{ source, commit: latest } satisfies CommitAsked];
+  }), { concurrency: 4 }).pipe(Effect.map((found) => found.flat()));
+});
+
+const sourceOf = Effect.fn("DeployTap.source")(function* (
+  access: Access, environment: EnvironmentRef, plan: Pick<PlanView, "version" | "sources" | "target">, userId: string,
+  picks: readonly PlannedPick[],
+) {
   const read = yield* callStore(access.organization.id, userId, {
     operation: "read", query: { query: "rule", environment, staged: true },
   }, { approval: "not_required", permissions: access.permissions, environment: access.environment });
   const unread: DeploySource = { kind: "held", reason: "Couldn't check automatic deploys.", unchecked: true };
   if (!read.ok) return unread;
   const view = read.value;
-  // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || view.version !== version || (!classify && view.protected !== false && !mayProtect(access, view.environment.id))) return null;
+  const images = view.images ?? [];
+  if ((view.sources.length === 0 && images.length === 0) || view.version !== plan.version) return null;
   let need: ReturnType<typeof sourceNeed>;
+  let on: SourceOn | null;
   try {
+    on = reopens(view, plan.sources ?? []) ?? pausedSource(view, (plan.target ?? []).map((spec) => spec.name));
     need = sourceNeed(view);
   } catch {
     return unread;
   }
-  if (need === "none") return null;
+  const refreshed = picks.find((pick) => pick.refresh);
+  const followed = refreshed === undefined ? undefined : view.sources.find((source) => source.service === refreshed.builder_service);
+  on ??= followed?.branch === null || followed?.branch === undefined ? null : { repository_id: followed.repository_id, branch: followed.branch };
+  if (on !== null) return { kind: "sign", view, unchecked: false, on } satisfies DeploySource;
+  if (need === "none" && picks.length === 0) return null;
   return { kind: "sign", view, unchecked: need === "servers" } satisfies DeploySource;
 });
+
+function pausedSource(view: RuleView, shipped: readonly string[]): SourceOn | null {
+  const ships = (name: string) => shipped.includes(name);
+  const built = view.sources.find((source) => source.paused === true && source.branch
+    && (ships(source.service) || (source.shared_by ?? []).some(ships)));
+  if (built?.branch) return { repository_id: built.repository_id, branch: built.branch };
+  const image = (view.images ?? []).find((candidate) => candidate.paused === true && candidate.registry !== undefined && ships(candidate.service));
+  return image?.registry === undefined ? null : { registry: image.registry };
+}
 
 type Access = {
   readonly organization: { readonly id: string };
@@ -164,7 +207,7 @@ export type SaveTap =
 
 /**
  * What a person's Save of `environment` reads before it can sign the automatic deploy rule for what it saves: nothing
- * when they can't deploy here or a protector decides their writes here, else the staged rule view and, with `gate`,
+ * when they can't deploy here, else the staged rule view and, with `gate`,
  * what the Deploy tap reads for a passkey. Only a failed staged read refuses.
  */
 export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Actor, input: {
@@ -182,19 +225,26 @@ export const prepareSaveTap = Effect.fn("SaveTap.prepare")(function* (actor: Act
   // Only a Save that could carry a rule waits on the read.
   if (!read.ok) return deploys ? { kind: "refused", message: read.refusal.message } satisfies SaveTap : { kind: "off" } satisfies SaveTap;
   const view = read.value;
-  // Read with the view: a protection Cloud couldn't read never reads as none.
-  if (view.sources.length === 0 || (view.protected !== false && !mayProtect(access, view.environment.id))) {
-    return { kind: "off" } satisfies SaveTap;
-  }
+  if (view.sources.length === 0 && (view.images ?? []).length === 0) return { kind: "off" } satisfies SaveTap;
   if (!deploys) return { kind: "unsigned", view } satisfies SaveTap;
   const tap = input.gate ? yield* gate(actor.userId, access.organization.id, [], { namespace: view.namespace, parents: Effect.succeed({}), needs: SIGNS_RULE }) : null;
   return { kind: "view", view, tap } satisfies SaveTap;
 });
 
-const mayProtect = (access: Omit<Access, "organization">, environment: string) =>
-  access.permissions.includes("environments:protect") && beyondEnvironment(access.environment, { environment }) === null;
-
 /** `userId` null only classifies a Deploy someone else signs: no one's passkeys, and no digest lookups. */
+/** A paired Server that can't check a pick that reuses a verified build, which asks no passkey. */
+const cannotCheckPicks = Effect.fn("DeployTap.cannotCheckPicks")(function* (organizationId: string) {
+  const paired = yield* listOrganizationServers(organizationId);
+  if (paired.length === 0) return null;
+  const frame = yield* firstRuntimeRows(organizationId).pipe(Effect.orElseSucceed(() => null));
+  if (frame === null || incompleteKeys(frame, "machine").length > 0) return UNREACHED;
+  const seen = new Set(frame.machines.map(({ machine }) => machine.id));
+  const unseen = paired.find(({ id }) => !seen.has(id));
+  if (unseen !== undefined) return `Couldn't reach ${unseen.name ?? unseen.id}. Try again.`;
+  const older = outdated(frame.machines.map(({ machine }) => machine), ["ployz.container.selected-commit.v1"]);
+  return older === null ? null : `Upgrade ${older} first. Its ployz can't check your passkey.`;
+});
+
 export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string | null, organizationId: string, tags: readonly string[], asked: {
   readonly namespace: string;
   /** Read only once the gate would ask. */
@@ -214,10 +264,8 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   const unseen = paired.find(({ id }) => !seen.has(id));
   if (unseen !== undefined) return refused(`Couldn't reach ${unseen.name ?? unseen.id}. Try again.`);
   const servers = frame.machines.map(({ machine }) => machine);
-  // A Server that says it doesn't enforce runs Ployz 0.3, which refuses every signed version.
-  const older = servers.find(({ runtime: { capabilities = [], device_enforcement } }) =>
-    device_enforcement === false || asked.needs.some((needed) => !capabilities.includes(needed)));
-  if (older !== undefined) return refused(`Upgrade ${older.name} first. Its ployz can't check your passkey.`);
+  const older = outdated(servers, asked.needs);
+  if (older !== null) return refused(`Upgrade ${older} first. Its ployz can't check your passkey.`);
   const keyed = servers.flatMap(({ id, runtime }) => runtime.sealing?.kind === "held" ? [{ id, cluster: runtime.sealing.public_key }] : [])[0];
   if (keyed === undefined) return refused("Your servers didn't report the cluster's key. Try again.");
   const { cluster } = keyed;

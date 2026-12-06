@@ -306,7 +306,7 @@ jobs:
       - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
         with:
           tool: cargo-nextest@0.9.143
-      - run: cargo nextest run -p ployz-verify --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
+      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' -p ployz-verify --partition hash:${{ matrix.half }}/2 --all-features --locked --no-fail-fast
 
   # Trial of the models' path selection: a full run on every change that left them out, outside CI ready. A failure
   # here is a change MODEL_INPUTS missed.
@@ -330,7 +330,7 @@ jobs:
       - uses: taiki-e/install-action@c3ec0de9ae7f1019cea21aa96aa0a895b9552063 # v2
         with:
           tool: cargo-nextest@0.9.143
-      - run: cargo nextest run -p ployz-verify --all-features --locked --no-fail-fast
+      - run: cargo nextest run --config 'profile.dev.package.ployz-core.opt-level=3' -p ployz-verify --all-features --locked --no-fail-fast
 
   uptime:
     defaults:

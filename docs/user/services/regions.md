@@ -33,7 +33,7 @@ record, such as the one that started the cluster, comes first. The others follow
 approved them to join, which can differ from the order they finished joining. When two servers tie, the one with the lowest subnet comes first.
 `ployz get @environment.region` shows the region.
 
-This holds however you make the environment: in Ployz Cloud, with `ployz env new` or `ployz up`,
+This holds however you make the environment: in Ployz Cloud, with `ployz env new`,
 as a new project's first environment, or through the [Ployz agent](../account/agent-sidebar.md).
 
 A server with no region counts as `default`. An environment you made before regions runs in
@@ -79,8 +79,8 @@ and `ployz discard @environment.region` drops it. In Ployz Cloud, the environmen
 counts it and **Details** lists it as **Region**, where you can discard it. To deploy it, run
 `ployz deploy` on an approved device: your servers refuse **Deploy** in the dashboard in this
 version of Ployz, see [Deploy from the dashboard](../deploy/deployments.md#deploy-from-the-dashboard). The
-[Ployz agent](../account/agent-sidebar.md) can stage a region too. Its deploy waits for your
-approval, which shows the region.
+[Ployz agent](../account/agent-sidebar.md) can stage a region too. When its deploy asks for your
+approval, the page shows the region.
 
 Ployz refuses a region none of your servers is in, and stages nothing:
 

@@ -6,20 +6,22 @@ use super::{
     cleanup,
 };
 use super::{
-    GroupRecord, OperationFailure, Ran, Shared, health_error, inspect, machine_error, operation_at,
-    remove_by_id, stop,
+    GroupRecord, OperationFailure, Ran, Shared, Slots, health_error, inspect, machine_error,
+    operation_at, remove_by_id, stop,
 };
 use crate::deploy::cleanup::{EmptyPolicy, NotIn, ProxyWait, RotationFailure};
-use crate::deploy::machine_calls::MachineOperations;
+use crate::deploy::machine_calls::{MachineOperations, Observer, naming_machine};
 use crate::deploy::progress::Progress;
 use crate::deploy::schedule::ServiceGroup;
 use futures_util::future::join_all;
 use ployz_core::deploy_steps::StepName;
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerLocator, ContainerObservation, ContainerRefusalReason,
-    ContainerRuntimeObservation, ContainerWant, CopyRotation, Drain, ExecutionError, MachineAction,
-    MachineId, OperationPhase, QualifiedService, RemoveContainerPurpose, ResolvedServiceSpec,
-    RpcError, RpcErrorCode, RunRotation, RunTarget,
+    AnonymousVolumes, AnswerWhen, CHECK_CONTAINER_CAPABILITY, ContainerId, ContainerKind,
+    ContainerLocator, ContainerObservation, ContainerRefusal, ContainerRefusalReason,
+    ContainerRuntimeObservation, ContainerWant, CopyRotation, DeploymentLogId, Drain,
+    ExecutionError, MachineAction, MachineId, NewContainer, OperationPhase, QualifiedService,
+    RemoveContainerPurpose, ResolvedServiceSpec, RpcError, RpcErrorCode, RunRotation, RunTarget,
+    SlotKey,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use tokio_util::sync::CancellationToken;
@@ -34,7 +36,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
     service: Option<&QualifiedService>,
     record: GroupRecord,
     shared: &Shared<'_>,
-) {
+) -> bool {
     let GroupRecord {
         started,
         stopped,
@@ -61,7 +63,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
             }))
             .await;
         }
-        return;
+        return false;
     }
     // Unconfirmed new copies may serve, so they stay and block their Machine.
     let withdrawn = if unread {
@@ -112,7 +114,8 @@ pub(super) async fn restore_group<C: MachineOperations>(
                 Some(
                     RestoreAttempt::Restored
                     | RestoreAttempt::NotServing
-                    | RestoreAttempt::NewerServing,
+                    | RestoreAttempt::NewerServing
+                    | RestoreAttempt::TakenBack,
                 ) => None,
                 Some(RestoreAttempt::LeftHeld) => Some("another Deploy holds it".to_owned()),
                 Some(RestoreAttempt::Failed { error }) => Some(error.to_string()),
@@ -124,15 +127,16 @@ pub(super) async fn restore_group<C: MachineOperations>(
                     Left::NotRestored(Box::new(Left::DeployFailed), why),
                 );
             }
-            (
-                old.machine_id,
-                matches!(attempt, Some(RestoreAttempt::Restored)),
-                may_run,
-            )
+            (old.machine_id, attempt, may_run)
         }
     }))
     .await;
-    let restored = restores.iter().any(|(_, restored, _)| *restored);
+    let restored = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::Restored)));
+    let taken_back = restores
+        .iter()
+        .any(|(_, attempt, _)| matches!(attempt, Some(RestoreAttempt::TakenBack)));
     let may_run: BTreeSet<MachineId> = restores
         .iter()
         .filter(|(_, _, may_run)| *may_run)
@@ -178,6 +182,7 @@ pub(super) async fn restore_group<C: MachineOperations>(
         })
     }))
     .await;
+    taken_back
 }
 
 pub(super) enum Withdrawn {
@@ -210,8 +215,15 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
                 | ContainerRuntimeObservation::Restarting
                 | ContainerRuntimeObservation::Unknown { .. } => true,
             };
-            let stopped =
-                stop_old_copy(client, index, progress, &old, shared, cancellation).await?;
+            let stopped = stop_old_copy(
+                client,
+                (index, progress),
+                &old,
+                Some(&run.slot),
+                shared,
+                cancellation,
+            )
+            .await?;
             // A copy that was neither serving nor running has nothing to restore.
             (was_running || stopped.rotation != CopyRotation::Pending)
                 .then(|| (old.resolved_spec.clone(), stopped))
@@ -252,19 +264,21 @@ pub(super) async fn replace_stop_first<C: MachineOperations>(
 pub(super) async fn withdraw<C: MachineOperations>(
     client: &C,
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Option<(cleanup::Copy, Result<cleanup::Rotated, RpcError>)> {
     let mut copy = cleanup::Copy::observed(old);
+    let run = shared.plan.run();
     let (step, now) = match &copy.rotation {
         CopyRotation::Pending | CopyRotation::Out => return None,
         _ if !shared.plan.routed(&old.identity()) => return None,
         CopyRotation::In => (
-            cleanup::hold(client, &copy, shared.plan.run().clone(), cancellation).await,
-            CopyRotation::Held(shared.plan.run().clone()),
+            cleanup::hold(client, &copy, run.clone(), handoff.cloned(), cancellation).await,
+            CopyRotation::Held(run.clone()),
         ),
-        CopyRotation::Held(run) if run == shared.plan.run() => (
-            cleanup::hold(client, &copy, shared.plan.run().clone(), cancellation).await,
+        CopyRotation::Held(held) if held == run => (
+            cleanup::hold(client, &copy, run.clone(), handoff.cloned(), cancellation).await,
             copy.rotation.clone(),
         ),
         CopyRotation::Held(_) => (
@@ -370,7 +384,7 @@ pub(super) async fn remove_container<C: MachineOperations>(
         .plan
         .proxy_wait(
             client,
-            Some(&copy.machine_id),
+            Observer::Machine(copy.machine_id),
             &copy.service,
             &shared.listed.get(&copy.service).unwrap_or_default(),
         )
@@ -432,11 +446,8 @@ pub(super) async fn remove_container<C: MachineOperations>(
             shared.report.leave_unreached(progress, unreached.copies());
             Ok(Ran::default())
         }
-        // The run already ends with its Service's publish gapped, and no In copy
-        // the gap proxy routes is acked by every proxy: the owner keeps this one In
-        // for the next Deploy.
         Ok(Err(RotationFailure::Refused(refusal)))
-            if gapped.is_some() && refusal.reason == ContainerRefusalReason::LastIn =>
+            if kept_in_for_the_next_deploy(gapped.is_some(), &refusal) =>
         {
             shared
                 .report
@@ -461,16 +472,28 @@ pub(super) async fn remove_container<C: MachineOperations>(
     }
 }
 
+fn kept_in_for_the_next_deploy(publish_gapped: bool, refusal: &ContainerRefusal) -> bool {
+    publish_gapped && refusal.reason == ContainerRefusalReason::LastIn
+}
+
 pub(super) async fn stop_old_copy<C: MachineOperations>(
     client: &C,
-    index: usize,
-    progress: &Progress,
+    (index, progress): (usize, &Progress),
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Result<cleanup::Copy, ExecutionError> {
     let stopping = progress.step(StepName::StoppingOld, Some(&old.resolved_spec.name));
-    let stopped = stop_old_copy_now(client, index, progress, old, shared, cancellation).await;
+    let stopped = stop_old_copy_now(
+        client,
+        (index, progress),
+        old,
+        handoff,
+        shared,
+        cancellation,
+    )
+    .await;
     if stopped.is_ok() {
         stopping.done();
     }
@@ -479,9 +502,9 @@ pub(super) async fn stop_old_copy<C: MachineOperations>(
 
 async fn stop_old_copy_now<C: MachineOperations>(
     client: &C,
-    index: usize,
-    progress: &Progress,
+    (index, progress): (usize, &Progress),
     old: &ContainerObservation,
+    handoff: Option<&SlotKey>,
     shared: &Shared<'_>,
     cancellation: &CancellationToken,
 ) -> Result<cleanup::Copy, ExecutionError> {
@@ -493,7 +516,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
         Claim::Own => {}
     }
     let mut copy = cleanup::Copy::observed(old);
-    if let Some((withdrawn, step)) = withdraw(client, old, shared, cancellation).await {
+    if let Some((withdrawn, step)) = withdraw(client, old, handoff, shared, cancellation).await {
         let now = withdrawn.rotation;
         progress.set_running(
             index,
@@ -524,7 +547,7 @@ async fn stop_old_copy_now<C: MachineOperations>(
         leave_unstopped(client, progress, &copy, shared, left).await;
         return Err(error);
     }
-    stop_withdrawn(client, index, progress, &copy).await?;
+    stop_withdrawn(client, index, progress, &copy, shared.plan.run()).await?;
     Ok(copy)
 }
 
@@ -535,7 +558,7 @@ pub(super) async fn stop_held<C: MachineOperations>(
     shared: &Shared<'_>,
     copy: cleanup::Copy,
 ) -> Result<cleanup::Copy, ExecutionError> {
-    match stop_withdrawn(client, index, progress, &copy).await {
+    match stop_withdrawn(client, index, progress, &copy, shared.plan.run()).await {
         Ok(()) => Ok(copy),
         Err(error) => {
             let left = left_by(error.clone());
@@ -550,6 +573,7 @@ pub(super) async fn stop_withdrawn<C: MachineOperations>(
     index: usize,
     progress: &Progress,
     copy: &cleanup::Copy,
+    run: &DeploymentLogId,
 ) -> Result<(), ExecutionError> {
     progress.set_running(index, OperationPhase::StoppingContainer);
     Row { progress, index }
@@ -559,6 +583,7 @@ pub(super) async fn stop_withdrawn<C: MachineOperations>(
             &copy.container_id,
             Drain::DEFAULT,
             None,
+            Some(run),
         ))
         .await
 }
@@ -575,8 +600,8 @@ pub(super) async fn leave_unstopped<C: MachineOperations>(
         shared.report.leave_running(progress, copy, left);
         return;
     }
-    let not_restored = match cleanup::bring_in(client, copy, Some(shared.plan.run().clone())).await
-    {
+    let run = shared.plan.run();
+    let not_restored = match cleanup::bring_in(client, copy, Some(run.clone()), Some(run)).await {
         Ok(brought) => match brought.not_in() {
             Ok(()) => None,
             Err(NotIn::Health(_)) => Some("it failed health".to_owned()),
@@ -635,7 +660,7 @@ pub(super) async fn compensate<C: MachineOperations>(
     if held_old.is_none() && new_container.is_none() {
         return unstarted.into();
     }
-    let error = unstarted.error;
+    let mut error = unstarted.error;
     let Row { progress, .. } = row;
     row.running(OperationPhase::Compensating);
     let stop_new_container = match new_container {
@@ -645,12 +670,19 @@ pub(super) async fn compensate<C: MachineOperations>(
         None => None,
     };
     let compensation = match held_old {
-        Some((spec, old)) => ReplacementCompensation::OldStopped {
-            stop_new_container,
-            restore_old_container: restore_old(client, progress, &old, &spec, shared, cancellation)
-                .await
-                .attempt,
-        },
+        Some((spec, old)) => {
+            let restore_old_container =
+                restore_old(client, progress, &old, &spec, shared, cancellation)
+                    .await
+                    .attempt;
+            if matches!(restore_old_container, RestoreAttempt::TakenBack) {
+                error = error.taken_back(operation.spec.name.clone());
+            }
+            ReplacementCompensation::OldStopped {
+                stop_new_container,
+                restore_old_container,
+            }
+        }
         None => match stop_new_container {
             Some(stop_new_container) => {
                 ReplacementCompensation::OldUntouched { stop_new_container }
@@ -688,6 +720,7 @@ pub(super) async fn restore_old<C: MachineOperations>(
             let want = ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(old.container_id)),
                 rotation: RunRotation::Pending,
+                run: Some(shared.plan.run().clone()),
             };
             return match client.ensure_container(&old.machine_id, want).await {
                 Ok(_) => ended(RestoreAttempt::Restored, true),
@@ -699,7 +732,8 @@ pub(super) async fn restore_old<C: MachineOperations>(
         }
         CopyRotation::In | CopyRotation::Held(_) => {}
     }
-    match cleanup::bring_in(client, old, Some(shared.plan.run().clone()))
+    let run = shared.plan.run();
+    match cleanup::bring_in(client, old, Some(run.clone()), Some(run))
         .await
         .map(cleanup::BroughtIn::not_in)
     {
@@ -715,6 +749,11 @@ pub(super) async fn restore_old<C: MachineOperations>(
         Ok(Err(NotIn::OlderThanIn(_))) => {
             retire_older(client, progress, old, shared).await;
             return ended(RestoreAttempt::NewerServing, false);
+        }
+        Ok(Err(NotIn::Refused(refusal)))
+            if refusal.reason == ContainerRefusalReason::RunRestored =>
+        {
+            return ended(RestoreAttempt::TakenBack, true);
         }
         Ok(Err(NotIn::Refused(refusal))) => {
             return ended(
@@ -817,7 +856,7 @@ impl<'a> StopFirstSteps<'a> {
     pub(super) async fn inspect<C: MachineOperations>(
         &self,
         client: &C,
-        progress: &Progress,
+        (progress, slots): (&Progress, &Slots<'_>),
         shared: &Shared<'_>,
         index: usize,
         cancellation: &CancellationToken,
@@ -829,7 +868,17 @@ impl<'a> StopFirstSteps<'a> {
             .ready
             .get_or_init(|| async {
                 let mut old = BTreeMap::new();
+                let mut handoffs = BTreeMap::new();
                 for (task, operation) in &step.tasks {
+                    handoffs.insert(
+                        *task,
+                        slots.slot(
+                            ContainerKind::ServiceContainer,
+                            &operation.spec,
+                            *task,
+                            Some(operation.old_container_id),
+                        ),
+                    );
                     let observed =
                         match inspect(client, &operation.machine_id, &operation.old_container_id)
                             .await
@@ -844,7 +893,16 @@ impl<'a> StopFirstSteps<'a> {
                         };
                     old.insert(*task, observed);
                 }
-                withdraw_step(client, progress, shared, old, cancellation).await
+                if let Some(refused) =
+                    refused_replacement(client, shared, &step.tasks, &handoffs).await
+                {
+                    return Inspected {
+                        old,
+                        failed: Some(refused),
+                        withdrawn: std::sync::Mutex::new(BTreeMap::new()),
+                    };
+                }
+                withdraw_step(client, progress, shared, old, &handoffs, cancellation).await
             })
             .await;
         if let Some(error) = &inspected.failed {
@@ -904,6 +962,85 @@ impl<'a> StopFirstSteps<'a> {
     }
 }
 
+fn upgrade_first(shared: &Shared<'_>, machine_id: &MachineId) -> RpcError {
+    let name = shared
+        .plan
+        .facts
+        .machine_names
+        .get(machine_id)
+        .map_or_else(|| machine_id.to_string(), ToString::to_string);
+    let target = shared.plan.facts.chosen_ssh.get(machine_id).map_or_else(
+        || format!("ssh://root@<{name}'s address>"),
+        ToString::to_string,
+    );
+    let next = format!(
+        "ployz server upgrade {} {name} --connect {target}",
+        env!("CARGO_PKG_VERSION")
+    );
+    RpcError::new(
+        RpcErrorCode::Unsupported,
+        format!(
+            "Upgrade {name} first: its Ployz can't check a new container before this deploy stops the old one, so nothing stopped. Run {next}."
+        ),
+    )
+    .with_details(serde_json::json!({
+        "capability": CHECK_CONTAINER_CAPABILITY,
+        "next": next,
+    }))
+}
+
+async fn refused_replacement<C: MachineOperations>(
+    client: &C,
+    shared: &Shared<'_>,
+    tasks: &[(usize, &ReplacementOperation)],
+    handoffs: &BTreeMap<usize, SlotKey>,
+) -> Option<ExecutionError> {
+    let r#gen = match shared.gens.r#gen() {
+        Ok(r#gen) => r#gen,
+        Err(error) => return Some(error),
+    };
+    let checks = join_all(tasks.iter().map(|(task, operation)| {
+        let want = ContainerWant::Running {
+            container: RunTarget::New(NewContainer {
+                r#gen,
+                slot: handoffs[task].clone(),
+                resolved_spec: operation.spec.clone(),
+                deployment_id: Some(shared.plan.run().clone()),
+                registry_auth: None,
+                registry_login: None,
+                image_prepared: true,
+                answer: AnswerWhen::Started,
+                image_id: None,
+                replaces: Some(operation.old_container_id),
+                source_built: None,
+            }),
+            rotation: RunRotation::Pending,
+            run: None,
+        };
+        client.check_new(&operation.machine_id, want)
+    }))
+    .await;
+    tasks
+        .iter()
+        .zip(checks)
+        .find_map(|((_, operation), checked)| {
+            checked.err().map(|error| {
+                let error = if error
+                    .refusal()
+                    .is_some_and(|refusal| refusal.capability == CHECK_CONTAINER_CAPABILITY)
+                {
+                    upgrade_first(shared, &operation.machine_id)
+                } else {
+                    error
+                };
+                machine_error(
+                    MachineAction::CreateContainer,
+                    naming_machine(error, &operation.machine_id),
+                )
+            })
+        })
+}
+
 /// Withdraw every old copy of a stop-first step together. If one is not
 /// withdrawn, bring back each one this run Held, before any copy starts.
 async fn withdraw_step<C: MachineOperations>(
@@ -911,6 +1048,7 @@ async fn withdraw_step<C: MachineOperations>(
     progress: &Progress,
     shared: &Shared<'_>,
     mut old: BTreeMap<usize, Result<Option<ContainerObservation>, ExecutionError>>,
+    handoffs: &BTreeMap<usize, SlotKey>,
     cancellation: &CancellationToken,
 ) -> Inspected {
     // A dead run's Pending copies were never routed, so when the step
@@ -961,7 +1099,8 @@ async fn withdraw_step<C: MachineOperations>(
     let withdrawals = join_all(old.iter().filter_map(|(task, observed)| {
         let observed = observed.as_ref().ok()?.as_ref()?;
         Some(async move {
-            let (copy, step) = withdraw(client, observed, shared, cancellation).await?;
+            let (copy, step) =
+                withdraw(client, observed, handoffs.get(task), shared, cancellation).await?;
             Some((*task, observed, copy, step))
         })
     }))

@@ -9,6 +9,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ployz_core::authority::PinnedService;
 use ployz_core::config::SavedEnvironmentIntent;
 use ployz_core::{DockerVolumeName, MachineId, Namespace, PreviewNamespace, RpcError, VolumeBirth};
 use serde_json::json;
@@ -23,6 +24,7 @@ pub(crate) struct Opening {
     pub(crate) parent: EnvironmentId,
     parent_saved: SavedEnvironmentIntent,
     preview: PreviewNamespace,
+    pinned: Vec<PinnedService>,
 }
 
 /// A preview's Saved revision as its Parent's copy, and what [`super::lower`] reads beside
@@ -53,22 +55,22 @@ impl Opening {
             return Ok(None);
         };
         let parent_saved = crate::review::latest_saved(tx, &parent)?
-            .ok_or_else(|| {
-                error::invalid(
-                    "The environment previews start from has nothing saved, so a preview has nothing to copy",
-                    json!({}),
-                )
-            })?
+            .ok_or_else(nothing_saved)?
             .intent;
+        let pinned = crate::pull_request::preview::rule(tx, environment)?
+            .and_then(|rule| rule.open().ok())
+            .and_then(|rule| rule.preview)
+            .map(|preview| preview.pinned)
+            .unwrap_or_default();
         Ok(Some(Self {
             parent,
             parent_saved,
             preview,
+            pinned,
         }))
     }
 
-    /// The opening of the Parent's own latest Saved revision as a preview in `preview`: what
-    /// a preview rule is drafted from.
+    /// The opening of the Parent's own latest Saved revision as a preview in `preview`.
     pub(crate) fn sample(
         parent: EnvironmentId,
         parent_saved: SavedEnvironmentIntent,
@@ -78,6 +80,7 @@ impl Opening {
             parent,
             parent_saved,
             preview,
+            pinned: Vec::new(),
         }
     }
 
@@ -108,6 +111,7 @@ impl Opening {
             service.config.source = ours.config.source.clone();
             true
         });
+        crate::auto_rule::pin_covered_images(&self.pinned, &mut intent);
         intent.volumes.retain(|volume| {
             let ours = (saved.volumes.iter())
                 .find(|ours| ours.resource_lineage_id == volume.resource_lineage_id);
@@ -153,6 +157,13 @@ impl Opening {
                 .collect(),
         }
     }
+}
+
+pub(crate) fn nothing_saved() -> RpcError {
+    error::invalid(
+        "The environment previews start from has nothing saved, so a preview has nothing to copy",
+        json!({}),
+    )
 }
 
 /// The label a generated domain `prefix` takes in preview `namespace`: the prefix, cut to

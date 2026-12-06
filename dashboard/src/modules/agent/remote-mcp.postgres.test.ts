@@ -71,7 +71,6 @@ const Structured = Schema.Struct({
   ok: Schema.Boolean,
   request_key: Schema.String,
   approval_required: Schema.optional(Schema.Struct({ approval_id: Schema.String, url: Schema.String })),
-  claim_required: Schema.optional(Schema.Struct({ message: Schema.String, url: Schema.String })),
   refusal: Schema.optional(Schema.Record(Schema.String, Schema.Unknown)),
   value: Schema.optional(Schema.Unknown),
 });
@@ -512,19 +511,6 @@ it.live("a call refused before it runs is recorded once as a failed call under t
     expect(clients).toEqual(["test agent", "test agent", "test agent", "test agent"]);
   }).pipe(Effect.scoped), 60_000);
 
-it.live("an anonymous Organization's agent hears the claim URL when it adds a custom domain", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
-    yield* shop.provided(Effect.gen(function* () {
-      const { drizzle } = yield* Database;
-      yield* drizzle.execute(sql`update "user" set is_anonymous = true where id = ${shop.ada.userId}`);
-    }));
-    const refused = yield* agent.call("domain_add", { ...SHOP, service: "web", hostname: "app.example.com" });
-    expect(refused).toMatchObject({ isError: true, body: { ok: false, claim_required: { message: "Claim this Organization to add a custom domain." } } });
-    expect(refused.body.claim_required?.url).toMatch(/^http:\/\/localhost:3000\/claim\/[\w-]{43}$/);
-  }).pipe(Effect.scoped), 30_000);
-
 it.live("a destroying Deploy waits on one approval link, and the person's approval deploys it once", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
@@ -544,7 +530,7 @@ it.live("a destroying Deploy waits on one approval link, and the person's approv
 /** A JSON key a person's approval would leave behind: the signed bundle, a grant, a signature or the browser's key. */
 const SECRET_KEY = /"(bundle|grant|signature|browserKey|approvals)":/;
 
-it.live("a remote agent reaches a restart through a proposal's link, alone or staged, and no answer holds a bundle, grant, signature or key", () =>
+it.live("a remote agent's restart runs at once, a stop it stages waits in the proposal it presents, and no answer holds a bundle, grant, signature or key", () =>
   Effect.gen(function* () {
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
@@ -561,7 +547,7 @@ it.live("a remote agent reaches a restart through a proposal's link, alone or st
     const call = (name: string, args: JsonObject) => agent.call(name, args).pipe(Effect.tap((answer) => Effect.sync(() => answers.push(answer))));
 
     const single = yield* call("service_restart", { ...SHOP, service: "web" });
-    expect(single).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) } } });
+    expect(single).toMatchObject({ isError: false, body: { ok: true, value: { run: "restart web", state: "accepted" } } });
 
     const created = yield* call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(created.body).value.proposal_id;

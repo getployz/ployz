@@ -19,6 +19,7 @@ use crate::storage::{Row, Tx};
 #[serde(rename_all = "snake_case")]
 pub(crate) enum State {
     Removing,
+    Trashed,
     /// A tombstone: idle close and a repeated PR close leave its target be.
     Cancelled,
 }
@@ -72,6 +73,7 @@ pub(crate) struct Mark {
     pub(crate) members: Vec<EnvironmentId>,
     pub(crate) evidence: BTreeMap<EnvironmentId, Evidence>,
     pub(crate) residuals: Vec<Residual>,
+    pub(crate) deletes_at: Option<i64>,
 }
 
 impl Mark {
@@ -97,12 +99,18 @@ impl Mark {
             members,
             evidence: BTreeMap::new(),
             residuals: Vec::new(),
+            deletes_at: None,
         }
+    }
+
+    pub(crate) fn kept_for(mut self, seconds: Option<i64>) -> Self {
+        self.deletes_at = seconds.map(|seconds| self.at.saturating_add(seconds));
+        self
     }
 }
 
 const COLUMNS: &str = "id, environment_id, project_id, target_name, by, at, retried, state, \
-     accepted, members, evidence, residuals";
+     accepted, members, evidence, residuals, deletes_at";
 
 fn read(row: &Row) -> Result<Mark, RpcError> {
     let target = match (
@@ -126,12 +134,14 @@ fn read(row: &Row) -> Result<Mark, RpcError> {
         members: row.json(9, "Removal")?,
         evidence: row.json(10, "Removal")?,
         residuals: row.json(11, "Removal")?,
+        deletes_at: row.optional_int(12)?,
     })
 }
 
 fn state_text(state: State) -> &'static str {
     match state {
         State::Removing => "removing",
+        State::Trashed => "trashed",
         State::Cancelled => "cancelled",
     }
 }
@@ -168,17 +178,32 @@ pub(crate) fn of(tx: &mut dyn Tx, target: &Target) -> Result<Option<Mark>, RpcEr
     .transpose()
 }
 
-/// The live mark that names `environment`, itself or its Project.
+pub(crate) fn trashed_naming(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+) -> Result<bool, RpcError> {
+    Ok(!tx
+        .query(
+            &format!(
+                "SELECT 1 FROM config_removal_mark WHERE state = '{}' AND \
+                 (environment_id = ?1 OR project_id = \
+                  (SELECT project_id FROM config_environment WHERE id = ?1))",
+                state_text(State::Trashed)
+            ),
+            &[environment.as_str().into()],
+        )?
+        .is_empty())
+}
+
 pub(crate) fn naming(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
 ) -> Result<Option<Mark>, RpcError> {
     tx.query(
         &format!(
-            "SELECT {COLUMNS} FROM config_removal_mark WHERE state = '{}' AND \
+            "SELECT {COLUMNS} FROM config_removal_mark WHERE {UNFINISHED} AND \
              (environment_id = ?1 OR project_id = \
-              (SELECT project_id FROM config_environment WHERE id = ?1))",
-            state_text(State::Removing)
+              (SELECT project_id FROM config_environment WHERE id = ?1))"
         ),
         &[environment.as_str().into()],
     )?
@@ -187,13 +212,11 @@ pub(crate) fn naming(
     .transpose()
 }
 
-/// Every live mark of `who`'s Organization, oldest first.
-pub(crate) fn live(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcError> {
+pub(crate) fn unfinished(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcError> {
     tx.query(
         &format!(
             "SELECT {COLUMNS} FROM config_removal_mark \
-             WHERE organization_id = ?1 AND state = '{}' ORDER BY at, id",
-            state_text(State::Removing)
+             WHERE organization_id = ?1 AND {UNFINISHED} ORDER BY at, id"
         ),
         &[who.organization.as_str().into()],
     )?
@@ -202,22 +225,49 @@ pub(crate) fn live(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcError> 
     .collect()
 }
 
-/// What `who`'s finished removal `id` left on old servers.
+pub(crate) fn in_trash(tx: &mut dyn Tx, who: &Actor) -> Result<Vec<Mark>, RpcError> {
+    tx.query(
+        &format!(
+            "SELECT {COLUMNS} FROM config_removal_mark \
+             WHERE organization_id = ?1 AND {UNFINISHED} AND deletes_at IS NOT NULL \
+             ORDER BY at DESC, id"
+        ),
+        &[who.organization.as_str().into()],
+    )?
+    .iter()
+    .map(read)
+    .collect()
+}
+
+pub(crate) fn untrashed(target: &str, column: &str) -> String {
+    format!(
+        "NOT EXISTS (SELECT 1 FROM config_removal_mark trashed_mark \
+         WHERE trashed_mark.{target} = {column} AND trashed_mark.state = '{}')",
+        state_text(State::Trashed)
+    )
+}
+
 pub(crate) fn residuals(
     tx: &mut dyn Tx,
     who: &Actor,
     id: &RemovalId,
-) -> Result<Vec<Residual>, RpcError> {
-    tx.query(
+) -> Result<(Vec<Residual>, Option<i64>), RpcError> {
+    let rows = tx.query(
         &format!(
-            "SELECT residuals FROM config_removal_mark \
-             WHERE organization_id = ?1 AND id = ?2 AND state = '{REMOVED}'"
+            "SELECT residuals, state, deletes_at FROM config_removal_mark \
+             WHERE organization_id = ?1 AND id = ?2 AND state IN ('{REMOVED}', '{}')",
+            state_text(State::Trashed)
         ),
         &[who.organization.as_str().into(), id.as_str().into()],
-    )?
-    .first()
-    .ok_or_else(|| error::not_found("No finished removal with that ID", serde_json::json!({})))?
-    .json(0, "Removal")
+    )?;
+    let row = rows.first().ok_or_else(|| {
+        error::not_found("No finished removal with that ID", serde_json::json!({}))
+    })?;
+    let trashed = row.text(1)? == state_text(State::Trashed);
+    Ok((
+        row.json(0, "Removal")?,
+        if trashed { row.optional_int(2)? } else { None },
+    ))
 }
 
 pub(crate) fn save(tx: &mut dyn Tx, who: &Actor, mark: &Mark) -> Result<(), RpcError> {
@@ -228,7 +278,7 @@ pub(crate) fn save(tx: &mut dyn Tx, who: &Actor, mark: &Mark) -> Result<(), RpcE
     tx.execute(
         &format!(
             "INSERT INTO config_removal_mark (organization_id, {COLUMNS}) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) \
              ON CONFLICT (id) DO UPDATE SET retried = excluded.retried, state = excluded.state, \
              accepted = excluded.accepted, evidence = excluded.evidence, \
              residuals = excluded.residuals"
@@ -247,41 +297,82 @@ pub(crate) fn save(tx: &mut dyn Tx, who: &Actor, mark: &Mark) -> Result<(), RpcE
             json_text(&mark.members).as_str().into(),
             json_text(&mark.evidence).as_str().into(),
             json_text(&mark.residuals).as_str().into(),
+            mark.deletes_at.into(),
         ],
     )?;
     Ok(())
 }
 
-/// Whether [`finish`] moved the mark.
 #[must_use]
 pub(crate) enum Finished {
-    /// It read `removing`, and now reads `removed`.
     Moved,
-    /// It no longer reads `removing`: a cancel committed after the caller read it.
-    NotRemoving,
+    Stayed,
 }
 
-/// Move live mark `id` to `removed` with what its removal left on old servers. Only
-/// a `removing` mark moves, so a tombstone a cancel committed since the caller read
-/// the mark stays one.
+const UNFINISHED: &str = "state IN ('removing', 'trashed')";
+
 pub(crate) fn finish(
+    tx: &mut dyn Tx,
+    id: &RemovalId,
+    residuals: &[Residual],
+    now: i64,
+) -> Result<Finished, RpcError> {
+    let moved = tx.execute(
+        &format!(
+            "UPDATE config_removal_mark SET state = '{REMOVED}', residuals = ?2 \
+             WHERE id = ?1 AND {UNFINISHED} AND (deletes_at IS NULL OR deletes_at <= ?3)"
+        ),
+        &[
+            id.as_str().into(),
+            json_text(&residuals).as_str().into(),
+            now.into(),
+        ],
+    )?;
+    Ok(if moved == 0 {
+        Finished::Stayed
+    } else {
+        Finished::Moved
+    })
+}
+
+pub(crate) fn trash(
     tx: &mut dyn Tx,
     id: &RemovalId,
     residuals: &[Residual],
 ) -> Result<Finished, RpcError> {
     let moved = tx.execute(
         &format!(
-            "UPDATE config_removal_mark SET state = '{REMOVED}', residuals = ?2 \
+            "UPDATE config_removal_mark SET state = '{}', residuals = ?2 \
              WHERE id = ?1 AND state = '{}'",
+            state_text(State::Trashed),
             state_text(State::Removing)
         ),
         &[id.as_str().into(), json_text(&residuals).as_str().into()],
     )?;
     Ok(if moved == 0 {
-        Finished::NotRemoving
+        Finished::Stayed
     } else {
         Finished::Moved
     })
+}
+
+pub(crate) fn expire(tx: &mut dyn Tx, id: &RemovalId, now: i64) -> Result<(), RpcError> {
+    tx.execute(
+        &format!("UPDATE config_removal_mark SET deletes_at = ?2 WHERE id = ?1 AND {UNFINISHED}"),
+        &[id.as_str().into(), now.into()],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn finish_members(tx: &mut dyn Tx, project: &ProjectId) -> Result<(), RpcError> {
+    tx.execute(
+        &format!(
+            "UPDATE config_removal_mark SET state = '{REMOVED}' WHERE {UNFINISHED} AND environment_id IN \
+             (SELECT id FROM config_environment WHERE project_id = ?1)"
+        ),
+        &[project.as_str().into()],
+    )?;
+    Ok(())
 }
 
 /// Drop `environment`'s tombstone: a reopen, a push or a new `remove` brings it back.

@@ -3,7 +3,7 @@
 //! repository: each copies the start-from Environment, its Parent, into a preview Namespace
 //! of its own and opens the Parent's Sealed values.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -11,7 +11,7 @@ use uuid::Uuid;
 
 use super::{
     canonical::{self, CanonicalError},
-    deploy::content_addressed,
+    deploy::{content_addressed, pins_tag},
     keys::Signed,
     rule::{
         AutoDeployRule, BuildPolicy, GithubSource, PinnedService, PolicyCache, PreviewTerms,
@@ -47,6 +47,10 @@ pub struct PreviewBasis {
     pub target: Vec<RequestedServiceSpec>,
     #[serde(default)]
     pub volumes: super::PlannedVolumes,
+    /// The image each tag in `target` runs as, by the whole tag reference, as Cloud
+    /// looked it up.
+    #[serde(default)]
+    pub pins: BTreeMap<String, String>,
 }
 
 impl PreviewBasis {
@@ -62,7 +66,7 @@ impl PreviewBasis {
     pub fn rule_basis(&self) -> RuleBasis {
         RuleBasis {
             namespace: self.sample.clone(),
-            rule: self.rule.clone(),
+            rules: self.rule.iter().cloned().collect(),
             sources: self.sources.clone(),
             images: self.images.clone(),
             target: self.target.clone(),
@@ -137,15 +141,23 @@ impl AutoDeployRule {
                     image_from: Some(source.service.clone()),
                 });
             } else if basis.images.iter().any(|image| image.service == *name) {
-                if !content_addressed(&spec.container.image) {
-                    return Err(RuleDraftError::Unpinned {
-                        service: name.clone(),
-                        image: spec.container.image.clone(),
-                    });
-                }
+                let saved = &spec.container.image;
+                let image = match basis.pins.get(saved) {
+                    _ if content_addressed(saved) => saved.clone(),
+                    Some(pin) if pins_tag(saved, pin) => pin.clone(),
+                    _ => {
+                        return Err(RuleDraftError::Unpinned {
+                            service: name.clone(),
+                            image: saved.clone(),
+                        });
+                    }
+                };
+                let mut runs = spec.clone();
+                runs.container.image.clone_from(&image);
                 pinned.push(PinnedService {
                     name: name.clone(),
-                    template: preview_template(spec, &basis.sample, true)?,
+                    template: preview_template(&runs, &basis.sample, true)?,
+                    image,
                 });
             } else {
                 return Err(RuleDraftError::Uncovered(name.clone()));

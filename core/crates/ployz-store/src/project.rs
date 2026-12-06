@@ -108,13 +108,17 @@ fn name_free(tx: &mut dyn Tx, who: &Actor, name: &ProjectName) -> Result<(), Rpc
         "SELECT id FROM config_project WHERE organization_id = ?1 AND name = ?2",
         &[who.organization.as_str().into(), name.as_str().into()],
     )?;
-    if taken.is_empty() {
+    let Some(row) = taken.first() else {
         return Ok(());
-    }
-    Err(error::conflict(
-        format!("A Project named {name} already exists"),
-        json!({ "project": name }),
-    ))
+    };
+    let id = row.parse::<ProjectId>(0, "Project")?;
+    let message = match crate::removal::trashed(tx, crate::removal::Target::Project(id))? {
+        true => {
+            format!("A Project named {name} is in Trash: restore it, or delete it for good first")
+        }
+        false => format!("A Project named {name} already exists"),
+    };
+    Err(error::conflict(message, json!({ "project": name })))
 }
 
 pub(crate) fn create_project(
@@ -150,13 +154,6 @@ pub(crate) fn create_project(
         name,
         create.region.clone(),
     )?;
-    crate::storage::ranked::unordered(crate::storage::ranked::Lock::environment(
-        &create.default_environment,
-    ));
-    tx.execute(
-        "UPDATE config_environment SET protected = 1, protections = 1 WHERE id = ?1",
-        &[create.default_environment.as_str().into()],
-    )?;
     Ok(ProjectCreated {
         project: ProjectSummary {
             id: create.id.clone(),
@@ -186,12 +183,20 @@ pub(crate) fn create_environment(
         "SELECT id FROM config_environment WHERE project_id = ?1 AND name = ?2",
         &[project.id.as_str().into(), create.name.as_str().into()],
     )?;
-    if !taken.is_empty() {
-        return Err(error::conflict(
-            format!(
+    if let Some(row) = taken.first() {
+        let id = row.parse::<EnvironmentId>(0, "Environment")?;
+        let message = match crate::removal::trashed(tx, crate::removal::Target::Environment(id))? {
+            true => format!(
+                "Project {} has an Environment named {} in Trash: restore it, or delete it for good first",
+                project.name, create.name
+            ),
+            false => format!(
                 "Project {} already has an Environment named {}",
                 project.name, create.name
             ),
+        };
+        return Err(error::conflict(
+            message,
             json!({ "project": project.name, "environment": create.name }),
         ));
     }
@@ -308,6 +313,7 @@ pub(crate) fn rename_project(
     rename: &RenameProject,
 ) -> Result<ProjectSummary, RpcError> {
     let project = scope::project(tx, who, Some(&rename.project))?;
+    crate::removal::project_marked(tx, &project.id, &project.name)?;
     if rename.name != project.name {
         name_free(tx, who, &rename.name)?;
         crate::storage::ranked::take(crate::storage::ranked::Lock::project(&project.id));

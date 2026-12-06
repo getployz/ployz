@@ -1,13 +1,14 @@
 //! Admission and lifetime of one connection-scoped remote Build.
 
 mod queue;
+pub(crate) mod source;
 mod worker;
 pub(crate) use queue::Runner;
 
 use crate::logs::RpcStream;
 use crate::sealed_env::{SealedRecord, SealingKeyStore};
 use ployz_build::{
-    Access, Admission, BuildError, HostPolicy, Output, Progress, Stage,
+    Admission, BuildError, HostPolicy, Output, Progress, Stage,
     remote::{self, BuildBlocker, Definition, Event, Input, Outcome},
 };
 use ployz_core::{BuildConcurrency, MachineId, OpaquePayload, OpenedSealed};
@@ -31,8 +32,6 @@ struct Unconfirmed(String);
 struct AttemptState {
     evidence: Mutex<ployz_build::WorkEvidence>,
     retained: Mutex<Option<RetainedBuild>>,
-    /// Set once the Build runs Docker, from which point it may have loaded an image.
-    ran: std::sync::atomic::AtomicBool,
 }
 
 struct RetainedBuild {
@@ -46,27 +45,50 @@ struct ExecutionAdmission {
     installation: crate::mutation::MutationGuard,
 }
 
-/// Run one Build with `access`: a Full caller's, or a free one that any caller may start.
+#[derive(Clone, Debug)]
+pub(crate) enum Caller {
+    Full,
+    Source(Box<SourceCaller>),
+    Rule(Box<CheckedRuleBuild>),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct SourceCaller {
+    pub(crate) source: ployz_core::authority::SignedSource,
+    pub(crate) namespace: ployz_core::Namespace,
+    pub(crate) sealed: Option<ployz_core::authority::SealedDigest>,
+    pub(crate) resolved: ployz_core::ResolvedServiceSpec,
+    pub(crate) versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct CheckedRuleBuild {
+    pub(crate) namespace: ployz_core::Namespace,
+    pub(crate) rule: ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    pub(crate) service: ployz_core::ServiceName,
+    pub(crate) policy: ployz_core::authority::PolicyDigest,
+    pub(crate) commit: ployz_core::authority::CommitSha,
+    pub(crate) authority: ployz_core::authority::CommitAuthority,
+}
+
 pub(crate) fn start(
     local: crate::machine::LocalMachine,
     requests: impl Stream<Item = Result<OpaquePayload, Status>> + Send + Unpin + 'static,
     runner: std::sync::Arc<Runner>,
     sealing: SealingKeyStore,
-    access: Access,
+    caller: Caller,
 ) -> RpcStream {
     let (events, receiver) = mpsc::channel(8);
     tokio::spawn(async move {
         let shutdown = runner.shutdown.clone();
         let state = Arc::new(AttemptState::default());
-        let cleanup = local.clone();
-        let free = access == Access::Free;
         let outcome = attempt(
             local,
             requests,
             &events,
             runner,
             state.clone(),
-            (sealing, access),
+            (sealing, caller),
         )
         .await;
         let message = "Build terminal report exceeds the response size limit";
@@ -85,7 +107,8 @@ pub(crate) fn start(
             },
             Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
-            | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. } => {
                 failed(Stage::Output, format!("Build completed; {message}"))
@@ -95,17 +118,6 @@ pub(crate) fn start(
             remote::encode(&Event::Finished(fallback)).expect("bounded terminal fallback")
         });
         let _ = tokio::time::timeout(Duration::from_secs(5), events.send(Ok(payload))).await;
-        // A Free Build that ran may have loaded images whatever its outcome, one target at
-        // a time, and nothing else removes them on a Server only Cloud deploys to.
-        if free
-            && state.ran.load(std::sync::atomic::Ordering::Acquire)
-            && let Err(error) = cleanup.prune_free_images().await
-        {
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(&error),
-                "Free Build image cleanup failed"
-            );
-        }
         // Installation exclusion follows retained image cleanup because
         // releasing temporary tags mutates Docker.
         if state
@@ -170,7 +182,7 @@ async fn attempt(
     events: &mpsc::Sender<Result<OpaquePayload, Status>>,
     runner: Arc<Runner>,
     state: Arc<AttemptState>,
-    (sealing, access): (SealingKeyStore, Access),
+    (sealing, caller): (SealingKeyStore, Caller),
 ) -> Outcome {
     let start = tokio::time::timeout(Duration::from_secs(10), requests.next()).await;
     let request = match start {
@@ -195,7 +207,8 @@ async fn attempt(
         | Input::Entry { .. }
         | Input::Data(_)
         | Input::Finish
-        | Input::Cancel => {
+        | Input::Cancel
+        | Input::Source(_) => {
             return failed(
                 Stage::Admission,
                 "invalid Build capability request or too many image contexts",
@@ -212,33 +225,19 @@ async fn attempt(
     if let Err(reason) = require_build_acceptance(&local) {
         return failed(Stage::Admission, reason.to_string()).with_work(work);
     }
-    let full =
-        (matches!(request, Input::Start(_)) && access == Access::Full).then(|| runner.full_build());
-    let bound = match access {
+    let full = matches!(request, Input::Start(_)).then(|| runner.full_build());
+    let bound = match caller {
         // Only a Full caller builds with Sealed build values, logins and other Services'
         // images. Bound before it queues, so a key change that leaves the key short of
         // Full ends it queued or running, and returns only once it stopped.
-        Access::Full => match local.bind_full(crate::machine::Work::Build) {
+        Caller::Full => match local.bind_full(crate::machine::Work::Build) {
             Ok(bound) => bound,
             Err(error) => {
                 return failed(Stage::Admission, ployz_core::error_chain::inline(&error))
                     .with_work(work);
             }
         },
-        // A Free Build reads none of those, so no key's scope bounds it. It is refused
-        // before it queues when it asks for another Service's image or a tag.
-        Access::Free => {
-            if let Input::Start(definition) = &request
-                && let Some(refusal) = definition.free_refusal()
-            {
-                return failed(
-                    Stage::Admission,
-                    format!("{refusal}; execution was not attempted"),
-                )
-                .with_work(work);
-            }
-            crate::machine::Bound::unbound()
-        }
+        Caller::Source(..) | Caller::Rule(_) => crate::machine::Bound::unbound(),
     };
     // One deadline from arrival to admission: the permit, startup cleanup, the
     // gate and any slot's recovery all wait within it.
@@ -306,7 +305,6 @@ async fn attempt(
                 Admission::try_acquire_waiting(&policy, concurrency, &cancellation, move || {
                     let _ = waiting.send(());
                 })
-                .map(|admission| admission.with_access(access))
             }
         });
         let mut heard = false;
@@ -356,6 +354,10 @@ async fn attempt(
             return outcome;
         }
     };
+    if let Err(message) = still_approved(&local, &caller).await {
+        bound.stopped(crate::machine::Seen::NeverSent);
+        return failed(Stage::Admission, message);
+    }
     let turns = full.is_some().then(|| runner.cache_turns());
     let slot = admission.slot();
     let admission = {
@@ -398,7 +400,10 @@ async fn attempt(
     // The execution holds the Build bound until it has returned, which may be after this
     // attempt reported it Unknown: a key change that ends it waits for the execution
     // itself, and hears when its builder didn't confirm it stopped.
+    let runtime = tokio::runtime::Handle::current();
+    let standing_on = local.clone();
     let mut execution = tokio::task::spawn_blocking(move || {
+        let still = |caller: &Caller| runtime.block_on(still_approved(&standing_on, caller));
         let outcome = match request {
             Input::Start(definition) => receive_and_execute(
                 machine_id,
@@ -409,7 +414,7 @@ async fn attempt(
                     installation,
                 },
                 policy.clone(),
-                (&sealing, access),
+                (&sealing, &caller, &still),
                 &bound,
                 &output,
                 &observed,
@@ -423,7 +428,11 @@ async fn attempt(
                     Err(error) => failure(Stage::Preparation, error),
                 }
             }
-            Input::Entry { .. } | Input::Data(_) | Input::Finish | Input::Cancel => {
+            Input::Entry { .. }
+            | Input::Data(_)
+            | Input::Finish
+            | Input::Cancel
+            | Input::Source(_) => {
                 unreachable!("only Build starts and capability checks reach admission")
             }
         };
@@ -460,7 +469,8 @@ async fn attempt(
             Outcome::Failed { .. }
             | Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
-            | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. } => bound.stopped(crate::machine::Seen::Joined),
         }
@@ -496,7 +506,8 @@ async fn attempt(
             outcome @ Outcome::Unknown { .. } => outcome,
             Outcome::CapabilitiesChecked { .. }
             | Outcome::Images { .. }
-            | Outcome::FreeImages { .. }
+            | Outcome::Source { .. }
+            | Outcome::RuleBuilt { .. }
             | Outcome::Validated { .. }
             | Outcome::Published { .. } => failed(
                 Stage::Cleanup,
@@ -572,7 +583,7 @@ fn receive_and_execute(
     mut source: mpsc::Receiver<OpaquePayload>,
     admission: ExecutionAdmission,
     policy: HostPolicy,
-    (sealing, access): (&SealingKeyStore, Access),
+    (sealing, caller, still): (&SealingKeyStore, &Caller, &StillApproved<'_>),
     bound: &crate::machine::Bound,
     events: &mpsc::Sender<Result<OpaquePayload, Status>>,
     state: &AttemptState,
@@ -606,13 +617,11 @@ fn receive_and_execute(
             break;
         }
     }
-    // A Free Build's upload refused any Sealed record as it arrived; none is looked for.
-    let record = match access {
-        Access::Full => upload.private_file(ployz_build::capture::SEALED_RECORD),
-        Access::Free => Ok(None),
-    };
-    let sealed = match record {
+    let sealed = match upload.private_file(ployz_build::capture::SEALED_RECORD) {
         Ok(None) => None,
+        Ok(Some(_)) if let Err(message) = still(caller) => {
+            return failed(Stage::Admission, message);
+        }
         Ok(Some(record)) => match bound.read(|| open_sealed(&record, sealing)) {
             Ok(Ok(opened)) => {
                 let scrub = ployz_build::OutputScrub::new(&opened);
@@ -669,7 +678,6 @@ fn receive_and_execute(
         context.source.port = proxy.port;
         proxies.push(proxy);
     }
-    state.ran.store(true, std::sync::atomic::Ordering::Release);
     let result = upload.execute(
         &definition,
         Some(&policy.docker),
@@ -688,10 +696,12 @@ fn receive_and_execute(
                     _installation: installation,
                 });
             }
-            // A Free Build only loads: its definition was refused otherwise.
-            match access {
-                Access::Free => free_images(machine_id, completed.images, sealing),
-                Access::Full => match definition.output {
+            match caller {
+                Caller::Source(source) => {
+                    source_image(machine_id, completed.images, source, sealing)
+                }
+                Caller::Rule(build) => rule_image(machine_id, completed.images, build, sealing),
+                Caller::Full => match definition.output {
                     Output::Load => Outcome::Images {
                         machine_id,
                         images: completed.images,
@@ -709,30 +719,106 @@ fn receive_and_execute(
     }
 }
 
-/// A Free Build's images, each with this Cluster's receipt for its ID.
-fn free_images(
+fn source_image(
     machine_id: MachineId,
     images: Vec<ployz_build::BuiltImage>,
+    source: &SourceCaller,
     sealing: &SealingKeyStore,
 ) -> Outcome {
-    let receipts = images
-        .into_iter()
-        .map(|image| {
-            let id = ployz_core::ImageDigest::parse(&image.reference).map_err(|error| {
-                format!("the free Build's image ID can't be vouched for: {error}")
-            })?;
-            let receipt = sealing.free_receipt(&id).map_err(|error| {
-                format!(
-                    "this Server can't vouch for its free Build's image: {}",
-                    ployz_core::error_chain::inline(&error)
-                )
-            })?;
-            Ok(remote::FreeImage { image, receipt })
-        })
-        .collect::<Result<Vec<_>, String>>();
-    match receipts {
-        Ok(images) => Outcome::FreeImages { machine_id, images },
-        Err(message) => failed(Stage::Output, message),
+    let Ok([image]) = <[_; 1]>::try_from(images) else {
+        return failed(Stage::Output, "a source Build makes exactly one image");
+    };
+    let Some(digest) = ployz_core::authority::BuiltImageDigest::named_by(&image.reference) else {
+        return failed(
+            Stage::Output,
+            "the source Build's image has no content digest",
+        );
+    };
+    match sealing.source_built(
+        (
+            source.source.clone(),
+            source.namespace.clone(),
+            source.sealed,
+        ),
+        digest,
+    ) {
+        Ok(Some(built)) => Outcome::Source {
+            machine_id,
+            image,
+            built: Box::new(built),
+        },
+        Ok(None) => failed(Stage::Output, "the signed source has no canonical form"),
+        Err(error) => failed(
+            Stage::Output,
+            format!(
+                "this Server can't vouch for its source Build's image: {}",
+                ployz_core::error_chain::inline(&error)
+            ),
+        ),
+    }
+}
+
+type StillApproved<'a> = dyn Fn(&Caller) -> Result<(), String> + 'a;
+
+async fn still_approved(
+    local: &crate::machine::LocalMachine,
+    caller: &Caller,
+) -> Result<(), String> {
+    match caller {
+        Caller::Rule(build) => local
+            .check_rule_build(
+                (&build.rule, &build.authority),
+                &build.namespace,
+                (&build.service, build.commit),
+                ployz_core::authority::Timestamp::now(),
+            )
+            .await
+            .map(drop)
+            .map_err(|error| ployz_core::error_chain::inline(&error)),
+        Caller::Source(source) => match local
+            .source_versions_admit(&source.namespace, &source.resolved, &source.versions)
+            .await
+        {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(refusal)) => Err(format!("{} {refusal}", source::UNSIGNED)),
+            Err(error) => Err(ployz_core::error_chain::inline(&error)),
+        },
+        Caller::Full => Ok(()),
+    }
+}
+
+fn rule_image(
+    machine_id: MachineId,
+    images: Vec<ployz_build::BuiltImage>,
+    build: &CheckedRuleBuild,
+    sealing: &SealingKeyStore,
+) -> Outcome {
+    let Ok([image]) = <[_; 1]>::try_from(images) else {
+        return failed(Stage::Output, "a rule's Build makes exactly one image");
+    };
+    let Some(digest) = ployz_core::authority::BuiltImageDigest::named_by(&image.reference) else {
+        return failed(
+            Stage::Output,
+            "the rule's Build image has no content digest",
+        );
+    };
+    match sealing.rule_built(build, digest) {
+        Ok(Some(built)) => Outcome::RuleBuilt {
+            machine_id,
+            image,
+            built: Box::new(built),
+        },
+        Ok(None) => failed(
+            Stage::Output,
+            "the rule's build claim has no canonical form",
+        ),
+        Err(error) => failed(
+            Stage::Output,
+            format!(
+                "this Server can't vouch for its rule's Build image: {}",
+                ployz_core::error_chain::inline(&error)
+            ),
+        ),
     }
 }
 

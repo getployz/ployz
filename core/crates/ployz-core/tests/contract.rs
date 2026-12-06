@@ -1564,9 +1564,10 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
                 answer: AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     };
     assert_eq!(
@@ -1607,6 +1608,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
             container: ContainerLocator::Id(id),
             drain: Drain::try_from(250).unwrap(),
             stop: StopOptions::default(),
+            run: None,
         }
     );
     let gone: EnsureContainerRequest = serde_json::from_value(json!({
@@ -1683,6 +1685,7 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
             reason: ContainerRefusalReason::NotFound,
             message: "no Container at the slot".into(),
             capability: None,
+            last_in: None,
         },
     };
     assert_eq!(
@@ -1712,6 +1715,37 @@ fn ensure_container_names_the_want_the_observation_and_the_refusal_on_the_wire()
     assert_eq!(later.reason, ContainerRefusalReason::Unrecognized);
     assert_eq!(later.capability, None);
     assert_eq!(ENSURE_CONTAINER_CAPABILITY, "ployz.container.ensure.v1");
+}
+
+#[test]
+fn a_last_in_refusal_names_the_check_it_failed() {
+    let copy = "ab".repeat(32);
+    let wire = json!({
+        "reason": "last_in",
+        "message": "no other In copy is routed by every live proxy",
+        "last_in": { "check": "routes", "siblings": [copy] }
+    });
+    let refusal: ployz_core::ContainerRefusal = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        refusal.last_in,
+        Some(ployz_core::LastInRefused::Routes {
+            siblings: std::collections::BTreeSet::from([
+                ployz_core::ContainerId::parse(&copy).unwrap()
+            ]),
+        })
+    );
+    assert_eq!(serde_json::to_value(&refusal).unwrap(), wire);
+
+    let owners: ployz_core::ContainerRefusal = serde_json::from_value(json!({
+        "reason": "last_in",
+        "message": "no other copy is In and routed",
+        "last_in": { "check": "sibling_owners" }
+    }))
+    .unwrap();
+    assert_eq!(
+        owners.last_in,
+        Some(ployz_core::LastInRefused::SiblingOwners)
+    );
 }
 
 #[test]

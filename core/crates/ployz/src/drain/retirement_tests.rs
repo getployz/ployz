@@ -8,12 +8,12 @@ use ployz_core::service::proxy_routes;
 use ployz_core::{
     ContainerAddress, ContainerDetails, ContainerId, ContainerLocator, ContainerNow,
     ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant, CopyRotation,
-    EnsuredContainer, HealthVerdict, Machine, MachineId, ProxyRoutes, QualifiedService,
-    RoutesBatch, RpcError, ServiceContainer, ServiceRoutes,
+    EnsuredContainer, HealthVerdict, Machine, MachineId, ProxyRoutes, QualifiedService, RpcError,
+    ServiceContainer,
 };
 
 use super::*;
-use crate::deploy::Session;
+use crate::deploy::{Observer, Session};
 use crate::global_fixtures::{machine, running_on};
 use crate::global_slot::retire_ingress_proxy;
 
@@ -143,6 +143,14 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement settles nothing: {want:?}")
     }
 
+    async fn check_new(
+        &self,
+        _machine_id: &MachineId,
+        want: ContainerWant,
+    ) -> Result<(), RpcError> {
+        panic!("a retirement creates nothing: {want:?}")
+    }
+
     async fn ensure_new(
         &self,
         _machine_id: &MachineId,
@@ -187,6 +195,7 @@ impl CopyLifecycle for Cluster {
                             reason: ContainerRefusalReason::LastIn,
                             message: "it is the last copy in rotation".into(),
                             capability: None,
+                            last_in: None,
                         },
                     });
                 }
@@ -228,23 +237,34 @@ impl CopyLifecycle for Cluster {
         unreachable!("retirement inspects nothing")
     }
 
-    async fn read_routes_batch(
+    async fn restore_and_fence_handoff(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
+        _machine_id: &MachineId,
+        run: &ployz_core::DeploymentLogId,
+        _service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        unreachable!("retirement restores nothing: {run}")
+    }
+
+    async fn read_live_routes(
+        &self,
+        observer: Observer,
+        questions: &[ployz_core::RouteQuestion],
+        _within: std::time::Duration,
+    ) -> Result<ployz_core::LiveRoutesRead, RpcError> {
         assert!(
-            observer.is_some(),
+            observer != Observer::Entry,
             "retirement reads routes through the copy's own Machine"
         );
         if let Some(cancellation) = &self.cancel_on_read {
             cancellation.cancel();
         }
-        let services = services
-            .iter()
-            .map(|service| {
-                let routes = self
-                    .proxies
+        Ok(ployz_testkit::fake_machine::live_routes(
+            questions,
+            true,
+            self.down.clone(),
+            |service| {
+                self.proxies
                     .iter()
                     .map(|proxy| {
                         let routed = self
@@ -259,18 +279,9 @@ impl CopyLifecycle for Cluster {
                             .unwrap_or_default();
                         (*proxy, Some(routed))
                     })
-                    .collect();
-                ServiceRoutes {
-                    service: service.clone(),
-                    routes,
-                }
-            })
-            .collect();
-        Ok(RoutesBatch {
-            services,
-            complete: true,
-            down: self.down.clone(),
-        })
+                    .collect()
+            },
+        ))
     }
 }
 

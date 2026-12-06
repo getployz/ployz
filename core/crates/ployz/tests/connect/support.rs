@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     net::SocketAddr,
     num::NonZeroU64,
     sync::{
@@ -19,9 +19,8 @@ use ployz_core::{
     MACHINE_RPC_MESSAGE_SIZE_LIMIT, Machine, MachineDetails, MachineId, MachineList, MachineName,
     MachineObservation, MachinePath, MachineRpcServer, MachineStorageObservation,
     MembershipObservation, ObservedDataLoss, OpaquePayload, PROTOCOL_MAJOR, QualifiedService,
-    Registered, RoutesRead, RowOp, RpcError, RpcRequestBody, RpcResponse, RuntimeChange,
-    RuntimeChangesRequest, VolumeInventory, VolumeObservationFailure, VolumeRemoved,
-    WireGuardPublicKey, labels, op,
+    Registered, RowOp, RpcError, RpcRequestBody, RpcResponse, RuntimeChange, RuntimeChangesRequest,
+    VolumeInventory, VolumeObservationFailure, VolumeRemoved, WireGuardPublicKey, labels, op,
 };
 use ployz_testkit::fake_machine::{Fake, FakeMachine, FakeStream, Proxies, reply, target};
 use tokio::net::TcpListener;
@@ -409,7 +408,10 @@ impl DiscoveryService {
     }
 
     /// Each Machine's proxy routes by the real proxy rule, seeing every copy.
-    fn routes(&self, service: &QualifiedService) -> RoutesRead {
+    fn routes(
+        &self,
+        service: &QualifiedService,
+    ) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>> {
         let mut copies: BTreeMap<ContainerId, ployz_core::ContainerObservation> = self
             .listed_containers
             .lock()
@@ -494,7 +496,11 @@ impl FakeMachine for DiscoveryService {
             let targets = match &frame {
                 Input::Start(definition) => &definition.targets,
                 Input::Check(targets) => targets,
-                Input::Entry { .. } | Input::Data(_) | Input::Finish | Input::Cancel => {
+                Input::Entry { .. }
+                | Input::Data(_)
+                | Input::Finish
+                | Input::Cancel
+                | Input::Source(_) => {
                     panic!("expected Build start or capability check")
                 }
             };
@@ -1020,6 +1026,13 @@ impl FakeMachine for DiscoveryService {
         reply(response)
     }
 
+    async fn check_container(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::ContainerAdmitted {})
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
@@ -1236,51 +1249,31 @@ impl FakeMachine for DiscoveryService {
         })
     }
 
-    async fn read_routes(
+    async fn read_live_routes(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutes(read) = request.into_inner().decode_request().unwrap().body
-        else {
-            panic!("expected a routes read");
-        };
-        // real-wait: a slow routes reply is what a CLI process under test must wait out.
-        tokio::time::sleep(self.routes_delay).await;
-        reply(self.routes(&read.service))
-    }
-    async fn read_routes_batch(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutesBatch(read) =
+        let RpcRequestBody::ReadLiveRoutes(read) =
             request.into_inner().decode_request().unwrap().body
         else {
-            panic!("expected a routes batch read");
+            panic!("expected a live routes read");
         };
         // real-wait: a slow routes reply is what a CLI process under test must wait out.
         tokio::time::sleep(self.routes_delay).await;
-        let reads: Vec<_> = read
-            .services
-            .into_iter()
-            .map(|service| (self.routes(&service), service))
-            .collect();
-        let (complete, down) = reads
-            .first()
-            .map(|(read, _)| (read.complete, read.down.clone()))
-            .unwrap_or((true, Default::default()));
-        reply(ployz_core::RoutesBatch {
-            services: reads
-                .into_iter()
-                .map(|(read, service)| ployz_core::ServiceRoutes {
-                    service,
-                    routes: read.routes,
-                })
-                .collect(),
-            complete,
-            down,
-        })
+        reply(ployz_testkit::fake_machine::live_routes(
+            &read.questions,
+            true,
+            BTreeSet::new(),
+            |service| self.routes(service),
+        ))
     }
     async fn read_routed_addresses(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        Err(Status::unimplemented("unused"))
+    }
+    async fn read_routed_copies(
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
@@ -1498,6 +1491,7 @@ fn created_container(
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }
@@ -1592,7 +1586,7 @@ pub(super) fn test_description() -> ContractDescription {
         machine_id: MachineId::parse("0123456789abcdef0123456789abcdef").unwrap(),
         protocol_major: PROTOCOL_MAJOR,
         daemon_version: "test".into(),
-        capabilities: [ployz_core::READ_ROUTES_BATCH_CAPABILITY.parse().unwrap()].into(),
+        capabilities: BTreeSet::new(),
         sealing: None,
     }
 }

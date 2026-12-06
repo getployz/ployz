@@ -156,15 +156,21 @@ pub(super) fn signed(rule: &Signed<AutoDeployRule>, trusted: &Trusted) -> Result
     Ok(())
 }
 
-/// The terms of `rule` when it fits `plan` for `repository_id`: a preview rule of that
-/// repository whose Parent is the plan's start-from, in its Namespace, and that Parent can't
-/// be production. Servers can't tell production, so the Store refuses here what could be:
-/// a Project without a Protected Environment, which hasn't said which one production is,
-/// and a Parent that is Protected or a Branch.
+pub(super) const PRODUCTION: &str = "Previews never start from the Project's default Environment";
+
+pub(super) fn production(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<bool, RpcError> {
+    Ok(!tx
+        .query(
+            "SELECT id FROM config_project WHERE default_environment_id = ?1",
+            &[environment.as_str().into()],
+        )?
+        .is_empty())
+}
+
 pub(super) fn fit(
     tx: &mut dyn Tx,
     who: &Actor,
-    (project, plan, repository_id): (&crate::id::ProjectId, &Stored, RepositoryId),
+    (plan, repository_id): (&Stored, RepositoryId),
     rule: &Signed<AutoDeployRule>,
 ) -> Result<AutoDeployRule, RpcError> {
     let refuse = |message: &str| Err(error::invalid(message, json!({})));
@@ -189,17 +195,8 @@ pub(super) fn fit(
             "The preview rule's Parent isn't the Environment previews start from: sign it again",
         );
     }
-    let protects = tx.query(
-        "SELECT id FROM config_environment WHERE project_id = ?1 AND protected <> 0",
-        &[project.as_str().into()],
-    )?;
-    if protects.is_empty() {
-        return refuse(
-            "Protect production first: previews need a Project that has a Protected Environment",
-        );
-    }
-    if scope::protected(tx, parent)? {
-        return refuse("Previews never start from a Protected Environment");
+    if production(tx, parent)? {
+        return refuse(PRODUCTION);
     }
     if crate::pr_environment::of(tx, parent)?.is_some() {
         return refuse("Previews never start from a preview");
@@ -596,7 +593,7 @@ fn open_one(
     let Some(preview) = plan.preview.as_ref() else {
         return Err(off());
     };
-    let terms = fit(tx, who, (project, plan, repository_id), &preview.rule)?;
+    let terms = fit(tx, who, (plan, repository_id), &preview.rule)?;
     if terms.ended {
         return Err(off());
     }
@@ -914,12 +911,15 @@ pub(super) fn not_covered(
     let Some(parent) = &plan.start_from else {
         return Ok(None);
     };
-    let Some(saved) = crate::review::latest_saved(tx, parent)? else {
+    let Some(mut saved) = crate::review::latest_saved(tx, parent)? else {
         return Ok(None);
     };
     let Some(home) = rule.machines.first() else {
         return Ok(None);
     };
+    if let Some(preview) = &rule.preview {
+        crate::auto_rule::pin_covered_images(&preview.pinned, &mut saved.intent);
+    }
     let sample = PreviewNamespace::mint(&rule.rule, home, [0; 4]);
     let target = match deployment::query::preview_target(tx, who, (parent, &saved.intent), &sample)
     {

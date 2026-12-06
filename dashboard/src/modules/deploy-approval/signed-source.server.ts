@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { PostedVersion, SavedRule } from "@ployz/sdk";
+import type { PostedVersion, RuleSourceView, SavedRule } from "@ployz/sdk";
 import { Option, Schema } from "effect";
 
 const SourceRef = Schema.Struct({
@@ -11,7 +11,13 @@ const BundleSteps = Schema.Struct({
   operation: Schema.String,
   steps: Schema.Array(Schema.Struct({ index: Schema.Number, kind: Schema.String, digest: Schema.String })),
 });
+const BranchRule = Schema.Struct({
+  ended: Schema.optional(Schema.Boolean),
+  source: Schema.Struct({ repository_id: Schema.Number, branch: Schema.String }),
+  services: Schema.Array(Schema.Struct({ name: Schema.String })),
+});
 const decodeSource = Schema.decodeUnknownOption(Schema.fromJsonString(SourceRef));
+const decodeBranchRule = Schema.decodeUnknownOption(Schema.fromJsonString(BranchRule));
 const decodeBundle = Schema.decodeUnknownOption(Schema.fromJsonString(BundleSteps));
 
 /**
@@ -30,4 +36,13 @@ export function sourceServices({ rule }: SavedRule, versions: readonly PostedVer
   const step = bundle.steps[index];
   const digest = createHash("sha256").update(rule.body).digest("hex");
   return step?.index === index && step.kind === "source" && step.digest === digest ? new Set(body.services.map(({ name }) => name)) : null;
+}
+
+/** The Services a rule a Device signed builds: each it names whose source is still the rule's repository and branch. */
+export function deviceRuleCovers({ rule }: SavedRule, sources: readonly RuleSourceView[]): ReadonlySet<string> {
+  const body = Option.getOrNull(decodeBranchRule(rule.body));
+  if (body === null || body.ended === true) return new Set();
+  const tracks = (name: string) => sources.some((source) => (source.service === name || (source.shared_by ?? []).includes(name))
+    && source.repository_id === body.source.repository_id && source.branch === body.source.branch);
+  return new Set(body.services.map(({ name }) => name).filter(tracks));
 }

@@ -343,9 +343,7 @@ fn plain_rows() -> Vec<Row> {
         row("plan/capacity-unknown", PlanError::CapacityUnknown),
         row(
             "plan/insufficient-capacity",
-            PlanError::InsufficientCapacity {
-                part: ployz_core::AddressPart::Open,
-            },
+            PlanError::InsufficientCapacity,
         ),
         row(
             "plan/service-mode-cannot-change",
@@ -420,6 +418,7 @@ fn plain_rows() -> Vec<Row> {
             PlanError::CopiesUnknown {
                 name: "v".into(),
                 machine: machine_name(),
+                unread: crate::deploy::Unread::Unheard(ployz_core::Unheard::NoAnswer),
             },
         ),
         row(
@@ -427,12 +426,14 @@ fn plain_rows() -> Vec<Row> {
             PlanError::VolumeHolderUnknown {
                 name: "v".into(),
                 machine: machine_name(),
+                unheard: ployz_core::Unheard::NoAnswer,
             },
         ),
         row(
             "plan/storage-unknown",
             PlanError::ProvisionedVolumeStorageUnknown {
                 names: vec![machine_name()],
+                pool_missing: None,
             },
         ),
         row(

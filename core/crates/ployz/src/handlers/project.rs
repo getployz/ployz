@@ -4,8 +4,8 @@
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
 use ployz_store::{
-    CreateProject, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectId, ProjectName,
-    RenameProject,
+    CancelRemoval, CreateProject, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectId,
+    ProjectName, RenameProject,
 };
 use serde_json::json;
 
@@ -47,14 +47,41 @@ pub(super) fn rm_command(command: Command) -> Command {
         .long_about(
             "Remove a Project. Each Environment that ran is taken off the Servers by \
                  a removal Deployment, Branches before their Parents and the Default \
-                 Environment last, deleting their deployed Volumes; then the Project, \
-                 its configuration and history go. It lists what goes and asks first; \
-                 without a terminal, pass --yes. If a removal doesn't apply, the same \
-                 command finishes it.",
+                 Environment last, deleting their deployed Volumes; then the Project \
+                 waits in Trash, where ployz project restore brings it back, until its \
+                 configuration and history go for good. It lists what goes and asks \
+                 first; without a terminal, pass --yes. If a removal doesn't apply, the \
+                 same command finishes it.",
         )
         .arg(positional("name", true).help("The Project to remove"))
         .arg(crate::cli::yes("Remove without asking"))
         .arg(crate::cli::reviewed_version()),
+    )
+}
+
+pub(super) fn restore_command(command: Command) -> Command {
+    command
+        .about("Restore a Project from Trash")
+        .long_about(
+            "Restore a Project someone removed, while it is in Trash, with every \
+             Environment it had. Deploy them to run their Services again.",
+        )
+        .arg(positional("name", true).help("The Project to restore"))
+}
+
+pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let project = ProjectName::parse(required(matches, "name")?)?;
+    let restored = store(root)?.write(&CancelRemoval {
+        project,
+        environment: None,
+    })?;
+    out.done(
+        &restored,
+        format_args!(
+            "Restored Project {}. Deploy its Environments to run their Services again.",
+            restored.project
+        ),
     )
 }
 
@@ -179,10 +206,13 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
         removed: &removed,
     };
     let done = out.reply(&removal, || {
-        removed.say(&format!(
-            "Project {name} and its Environments ({})",
-            super::joined(&environments)
-        ));
+        removed.say(
+            &format!(
+                "Project {name} and its Environments ({})",
+                super::joined(&environments)
+            ),
+            &format!("ployz project restore {name}"),
+        );
     })?;
     removed.ended(matches).map(|()| done)
 }
@@ -215,7 +245,7 @@ fn unconfirmed(
         .collect::<Result<Vec<_>, _>>()?;
     let retry = store.again();
     let loss = Tree::new(
-        format!("Removing Project {project} deletes, for good:"),
+        format!("Removing Project {project} takes these off your Servers:"),
         environments
             .iter()
             .map(|inventory| {
@@ -230,9 +260,9 @@ fn unconfirmed(
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
-                "Removing Project {project} deletes every Environment in it ({named}) with its \
-                 configuration, history, Services and Volumes, for good. It needs your yes, \
-                 and {why}. Nothing was removed."
+                "Removing Project {project} takes every Environment in it ({named}) off your \
+                 Servers, with their Services and Volumes. It needs your yes, and {why}. \
+                 Nothing was removed."
             ),
             json!({ "project": project, "environments": environments }),
         )

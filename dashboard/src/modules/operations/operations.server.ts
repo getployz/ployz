@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { Effect } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, operationDigest, hasApprover } from "#/modules/operations/gate.server";
-import { proposeCall, type ProposalPlace, proposeServiceAct } from "#/modules/proposals/proposal-link.server";
+import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
+import { proposeCall, type ProposalPlace } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, type Caller } from "#/modules/identity/actor";
 import { hasActiveMachineRemoveAttempt, machineRemovalInProgress } from "#/modules/machines/machine-removal.repository";
 import { startMachineRemove } from "#/modules/machines/machine-removal.server";
@@ -13,19 +13,19 @@ import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
-import { admitOperation, type Admission, replayed } from "#/modules/operations/keyed.server";
-import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
+import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
+import { OPERATIONS, type OperationTool, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
-import { decide, kindOf, type Lands, landsIn } from "#/modules/policy/decide";
+import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
-import { environmentIdOf, environmentProtected } from "#/modules/config-store/store-lookup.server";
-import { protectorOnly } from "#/modules/config-store/protected.server";
+import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
 import { planCliServerUpgrade } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
-import { admitRun, type VolumeRunPlan } from "#/modules/volume-run/volume-run.rows.server";
+import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
+import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { Conflict, Forbidden, NotFound } from "#/server/public-error";
 
 export type OperationCall = {
@@ -42,29 +42,33 @@ const refused = (refusal: Extract<Admission, { ok: false }>["refusal"]) => ({ ok
 const lossVersion = (effects: readonly DestructiveEffect[]) =>
   createHash("sha256").update(effects.map(({ node }) => node).sort().join("\n")).digest("hex").slice(0, 16);
 
+const deletedVolumes = (asked: Pick<OperationAsked, "effects">) => asked.effects.filter(({ kind }) => kind === "deletes_volume");
+
+const coveringLoss = (asked: Pick<OperationAsked, "effects">): AcceptedLoss | null => {
+  const effects = deletedVolumes(asked);
+  if (effects.length === 0) return null;
+  return { volumes: [...new Set(effects.map(({ name, node }) => name ?? node))].sort(), version: lossVersion(effects) };
+};
+
 function uncovered(asked: OperationAsked, call: OperationCall) {
   if (call.loss === undefined) return null;
-  const effects = asked.effects.filter(({ kind }) => kind === "deletes_volume");
-  if (effects.length === 0) return null;
-  const accept = [...new Set(effects.map(({ name, node }) => name ?? node))].sort();
-  const version = lossVersion(effects);
+  const covering = coveringLoss(asked);
+  if (covering === null) return null;
   const named = [...new Set(call.loss?.volumes ?? [])].sort();
-  if (call.loss?.version === version && named.join("\n") === accept.join("\n")) return null;
+  if (call.loss?.version === covering.version && named.join("\n") === covering.volumes.join("\n")) return null;
   return refused({
     code: "confirmation_required",
-    message: `This deletes the data in ${accept.join(", ")}. Nothing changed.`,
-    details: { effects, accept, version, writes: "none" },
+    message: `This deletes the data in ${covering.volumes.join(", ")}. Nothing changed.`,
+    details: { effects: deletedVolumes(asked), accept: covering.volumes, version: covering.version, writes: "none" },
   });
 }
 
-/**
- * Whether `asked` runs now for `caller`. An agent's act that needs a person becomes a proposal holding it, in `place`,
- * and the agent hears the link to it.
- */
 const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place: ProposalPlace = null) => Effect.gen(function* () {
   const loss = uncovered(asked, call);
   if (loss !== null) return loss;
-  const gated = yield* gateOperation(caller, call.approved, asked);
+  const gated = yield* place === null
+    ? gateOperation(caller, call.approved, asked)
+    : gateOperation(caller, call.approved, asked, { environment: place.environmentId }, kindOf(caller) === "agent" ? (yield* environmentAsks(caller.organization.id, place.project, place.environmentId)) ?? {} : {});
   if (gated.ok || gated.asksPerson === undefined || call.act === undefined) return gated;
   return refused(yield* proposeCall(caller, place, {
     verb: "call",
@@ -72,9 +76,9 @@ const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place:
     title: operationTitle(asked.verb, asked.name),
     effects: asked.effects,
     digest: operationDigest(asked),
-    ...(asked.protected !== undefined && { protected: true }),
   }));
 });
+
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
 /**
@@ -90,14 +94,13 @@ export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) =
     : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
-/**
- * `run`, unless `caller` may not run an operation that `requires` a permission: checked before a request key replays
- * what it started, which never reaches the gate.
- */
-const holding = <A, E, R>(caller: Caller, requires: Permission, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
+const holding = <A, E, R>(caller: Caller, action: Operation & keyof typeof OPERATIONS, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
-    const refusal = refusedFor(caller, requires, landsIn(environment));
-    return refusal ?? (yield* run);
+    const lands = landsIn(environment);
+    const refusal = refusedFor(caller, OPERATIONS[action].requires, lands);
+    if (refusal !== null) return refusal;
+    const decision = decide(caller, action, { lands });
+    return decision.effect === "deny" ? refused({ code: "forbidden", message: decision.reason, details: null }) : yield* run;
   });
 
 /**
@@ -105,7 +108,7 @@ const holding = <A, E, R>(caller: Caller, requires: Permission, environment: str
  * the Server's name in the frame it planned from.
  */
 export const drainServer = (caller: Caller, machineId: MachineId, call: OperationCall, serverName?: MachineName) =>
-  holding(caller, OPERATIONS["server.drain"].requires, undefined, Effect.gen(function* () {
+  holding(caller, "server.drain", undefined, Effect.gen(function* () {
     const request = { tool: OPERATIONS["server.drain"].idempotency, key: call.key, body: { machineId } };
     const answered = yield* replayed(caller.organization.id, request);
     if (answered !== undefined) return answered;
@@ -126,23 +129,26 @@ export const drainServer = (caller: Caller, machineId: MachineId, call: Operatio
 export const upgradeServer = (
   caller: Caller, input: { readonly machineId: MachineId; readonly channel: string | undefined }, call: OperationCall, serverName?: MachineName,
 ) =>
-  holding(caller, OPERATIONS["server.upgrade"].requires, undefined,
+  holding(caller, "server.upgrade", undefined,
     admitOperation(caller.organization.id, { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: input }, Effect.gen(function* () {
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
-  holding(caller, OPERATIONS["server.set"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
-    const plan = change.acceptsIngress === false ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
+  holding(caller, "server.set", undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
+    const servicesOff = change.acceptsServices === false;
+    const plan = change.acceptsIngress === false || servicesOff ? yield* planIngressOff(caller.organization.id, machineId, change) : null;
+    if (plan === null && servicesOff) return refused({ code: "conflict", message: SERVERS_UNANSWERED_MESSAGE, details: null });
     if (plan !== null) {
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} --accepts-ingress=false` });
+      const off = [change.acceptsIngress === false && "--accepts-ingress=false", change.acceptsServices === false && "--accepts-services=false"].filter((flag) => flag !== false);
+      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server set ${plan.name} ${off.join(" ")}` });
       if (!gated.ok) return refused(gated.refusal);
     }
     return yield* planKeyedServerPolicyChange(caller, machineId, change);
   })));
 
 export const cleanNamespace = (caller: Caller, namespace: string, call: OperationCall) =>
-  holding(caller, OPERATIONS["namespace.clean"].requires, undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["namespace.clean"].idempotency, key: call.key, body: { namespace } }, Effect.gen(function* () {
+  holding(caller, "namespace.clean", undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["namespace.clean"].idempotency, key: call.key, body: { namespace } }, Effect.gen(function* () {
     const plan = yield* planClean(caller.organization.id, namespace);
     const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server clean ${namespace}` });
     if (!gated.ok) return refused(gated.refusal);
@@ -168,6 +174,11 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
   });
 
+const removalActOf = (tool: OperationTool, forget: boolean, server: ServerRef, plan: Pick<OperationAsked, "effects">): NonNullable<OperationCall["act"]> => ({
+  digest: bodyDigest(tool, { server }),
+  action: forget ? { action: "forget_server", server } : { action: "remove_server", server, loss: coveringLoss(plan) },
+});
+
 /**
  * Takes Server `machineId` out of the Cluster and revokes its keys. The Volumes only it holds are lost: the caller
  * `confirmed` each of them, or, with `null` (a Forget), confirmed forgetting the Server, as the dashboard's dialog
@@ -177,7 +188,7 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
 export const removeServer = (
   caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[] | null, call: OperationCall, serverName?: MachineName,
 ) =>
-  holding(caller, OPERATIONS[confirmed === null ? "server.forget" : "server.remove"].requires, undefined, Effect.gen(function* () {
+  holding(caller, confirmed === null ? "server.forget" : "server.remove", undefined, Effect.gen(function* () {
     const forget = confirmed === null;
     const tool = forget ? OPERATIONS["server.forget"].idempotency : OPERATIONS["server.remove"].idempotency;
     const body = forget ? { machineId } : { machineId, confirmed };
@@ -190,8 +201,9 @@ export const removeServer = (
     }
     const plan = yield* planRemove(organizationId, machineId, confirmed);
     if (plan === null) return null;
+    const act = call.act ?? (kindOf(caller) === "agent" ? removalActOf(tool, forget, { machine: machineId, name: serverName || plan.name }, plan) : undefined);
     return yield* admitOperation(organizationId, request, Effect.gen(function* () {
-      const gated = yield* gate(caller, call, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
+      const gated = yield* gate(caller, { ...call, act }, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
       if (!gated.ok) return refused(gated.refusal);
       return (id: string) => startMachineRemove({
         id,
@@ -204,20 +216,6 @@ export const removeServer = (
     }));
   }));
 
-/**
- * The ask a Volume Run makes: in a Protected Environment, one that interrupts or takes off what runs there is an owner's
- * or admin's to make, as it is refused to anyone who can't protect it.
- */
-const guardedVolume = Effect.fn("Operations.guardedVolume")(function* (
-  caller: Caller,
-  { asked, guard, volume, environment }: Pick<Extract<VolumeRunPlan, { ok: true }>, "asked" | "guard" | "volume" | "environment">,
-) {
-  if (guard === null) return asked;
-  if (protectorOnly(caller, volume.environmentId) === null) return asked;
-  if (!(yield* environmentProtected(caller.organization.id, environment.project, volume.environmentId))) return asked;
-  return { ...guard, protected: environment.name } satisfies OperationAsked;
-});
-
 /** The ID of the Environment `environment` names, or null when the Store finds none, which only an unlimited caller passes. */
 export const knownEnvironmentId = (organizationId: string, environment: EnvironmentRef) =>
   environmentIdOf(organizationId, environment).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed(null)));
@@ -228,19 +226,14 @@ export const runVolume = (
   input: { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput,
   call: OperationCall,
 ) =>
-  Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_OPERATIONS[input.kind].requires, environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
+  Effect.flatMap(knownEnvironmentId(caller.organization.id, input.environment), (environmentId) => holding(caller, VOLUME_ACTIONS[input.kind], environmentId, admitOperation(caller.organization.id, { tool: VOLUME_OPERATIONS[input.kind].idempotency, key: call.key, body: input }, Effect.gen(function* () {
     const planned = yield* planVolumeRun(caller.organization.id, input);
     if (!planned.ok) return refused(planned.refusal);
-    // A restore drops the writes since its copy's last sync, and a release or a mirror removal can discard a copy's own
-    // writes, though none may delete a copy outright, so each asks a person.
-    const guarded = yield* guardedVolume(caller, planned);
-    const restore = input.kind === "restore" && planned.guard !== null
-      ? { ...planned.guard, ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` } satisfies OperationAsked
-      : null;
-    const chosen = guarded ?? restore;
-    const asked = chosen !== null && (input.kind === "restore" || input.kind === "release" || input.kind === "delete_mirror")
-      ? { ...chosen, alwaysAsks: true } satisfies OperationAsked
-      : chosen;
+    const asked = planned.asked === null ? null : {
+      ...planned.asked,
+      alwaysAsks: true,
+      ...(input.kind === "restore" && { ployz: `ployz volume restore ${planned.volume.volumeName} --from ${input.args.from}` }),
+    } satisfies OperationAsked;
     if (asked !== null) {
       const place = { environmentId: planned.volume.environmentId, project: planned.environment.project, environment: planned.environment.name, namespace: null };
       const gated = yield* gate(caller, call, asked, place);
@@ -268,6 +261,7 @@ const interrupts = (input: {
   if (input.verb === "start") return null;
   return {
     subject: `service:${input.environmentId}/${input.service}`,
+    action: `service.${input.verb}`,
     verb: input.verb,
     name: `${input.service} in ${input.place}${input.only === null ? "" : ` on ${input.only.name}`}`,
     preview: {
@@ -284,22 +278,6 @@ const interrupts = (input: {
     }],
   };
 };
-
-/**
- * Whether a stop or restart becomes a proposal a person decides rather than running: an agent's, unless only agents
- * own the Organization, and anyone's in a Protected Environment they can't protect. A step of an approved proposal runs.
- */
-const proposes = Effect.fn("Operations.proposes")(function* (
-  caller: Caller,
-  input: { readonly environmentId: string; readonly project: string; readonly environment: string; readonly verb: ServiceVerb; readonly proposal?: unknown },
-) {
-  if (input.verb === "start" || input.proposal !== undefined) return false;
-  const lands = { environment: input.environmentId };
-  const isProtected = decide(caller, "environments:protect", { lands }).effect === "deny"
-    && (yield* environmentProtected(caller.organization.id, input.project, input.environmentId));
-  const approver = caller.via === "agent" && !isProtected && (yield* hasApprover(caller.organization.id));
-  return decide(caller, `service.${input.verb}`, { lands, protected: isProtected, guarded: true, approver, destroys: true }).effect === "ask";
-});
 
 export const actService = (
   caller: Caller,
@@ -318,7 +296,7 @@ export const actService = (
   },
   call: OperationCall,
 ) =>
-  holding(caller, OPERATIONS[`service.${input.verb}`].requires, input.environmentId, admitOperation(
+  holding(caller, `service.${input.verb}`, input.environmentId, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS[`service.${input.verb}`].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, only: input.only } },
     Effect.gen(function* () {
@@ -328,11 +306,8 @@ export const actService = (
       if (interrupted === null) return run;
       const busy = yield* activeServiceAct(caller.organization.id, input);
       if (busy !== null) return refused(busyRefusal(input.service, busy));
-      if (yield* proposes(caller, input)) {
-        const step = { verb: input.verb, service: input.service, only: input.only, namespace: input.namespace, runtime: input.runtime };
-        return refused(yield* proposeServiceAct(caller, input, step));
-      }
-      const gated = yield* gate(caller, call, interrupted);
+      const place = { environmentId: input.environmentId, project: input.project, environment: input.environment, namespace: input.namespace };
+      const gated = yield* gate(caller, call, interrupted, place);
       if (!gated.ok) return refused(gated.refusal);
       return run;
     }),
@@ -343,7 +318,7 @@ export const moveService = (
   input: Omit<ServiceMoveInput, "attemptId"> & { readonly runtime: string },
   call: OperationCall,
 ) =>
-  holding(caller, OPERATIONS["service.move"].requires, input.environmentId, admitOperation(
+  holding(caller, "service.move", input.environmentId, admitOperation(
     caller.organization.id,
     { tool: OPERATIONS["service.move"].idempotency, key: call.key, body: { environmentId: input.environmentId, service: input.service, from: input.from, to: input.to } },
     Effect.succeed((attemptId: string) => requestServiceMove(actor(caller), { attemptId, ...input })),

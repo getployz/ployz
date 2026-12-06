@@ -71,6 +71,7 @@ fn opened_for(rule: &AutoDeployRule, service: &ServiceName) -> Opened {
     open(
         &Signed::sign(rule, &Signer::from_seed(&[7; 32])).unwrap(),
         service,
+        &CommitAuthority::Head,
     )
     .unwrap()
 }
@@ -84,6 +85,7 @@ fn checked_in(rule: &AutoDeployRule, deployment: Value) -> CheckedIn {
         service: web(),
         deployment,
         approval: None,
+        selected: None,
     }
 }
 
@@ -122,7 +124,7 @@ fn snapshot(env: Value, build: Value) -> Value {
 
 /// `deployment` frozen as the rule build freezes it, before any token.
 fn prepared(deployment: Value) -> Result<Prepared, ployz_core::RpcError> {
-    crate::sdk::preparation::prepare(crate::sdk::preparation::PreparationInput {
+    ployz_build::preparation::prepare(ployz_build::preparation::PreparationInput {
         deployment,
         source_commits: BTreeMap::from([(web(), "a".repeat(40))]),
         ..Default::default()
@@ -541,4 +543,69 @@ async fn a_refused_check_in_carries_the_reason_cloud_names() {
     let report = error.report();
     assert_eq!(report.code, RpcErrorCode::NotFound);
     assert_eq!(report.details.get("reason"), Some(&json!("no_build")));
+}
+
+#[tokio::test]
+async fn a_token_request_on_a_dropped_connection_is_sent_again() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stub = tokio::spawn(async move {
+        let mut request = [0; 4096];
+        let (mut dropped, _) = listener.accept().await.unwrap();
+        let _ = dropped.read(&mut request).await.unwrap();
+        drop(dropped);
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let _ = stream.read(&mut request).await.unwrap();
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: 15\r\nconnection: close\r\n\r\n{\"value\":\"jwt\"}")
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+    });
+    let oidc = Oidc {
+        url: format!("{origin}/token"),
+        token: "request".to_owned(),
+        client: client().unwrap(),
+    };
+    let token = oidc.token(&origin).await.unwrap();
+    stub.await.unwrap();
+
+    assert_eq!(token.as_str(), "jwt");
+}
+
+#[test]
+fn a_picked_commits_build_reads_and_writes_no_cache() {
+    let rule = rule(golden_policy());
+    let signer = Signer::from_seed(&[7; 32]);
+    let signed = Signed::sign(&rule, &signer).unwrap();
+    let pick = ployz_core::authority::SelectedCommit {
+        cluster: rule.cluster,
+        namespace: rule.namespace.clone(),
+        rule: rule.rule,
+        generation: rule.generation,
+        rule_body_sha256: ployz_core::authority::RuleBodyDigest::of(&signed),
+        repository_id: rule.source.github().unwrap().repository_id,
+        commit: CommitSha::parse(&"f".repeat(40)).unwrap(),
+        builder_service: web(),
+        run_services: vec![web()],
+        issued_at: rule.issued_at,
+        signer: SignerKey::Device(signer.public().into()),
+        proposal: None,
+    };
+    let picked = CommitAuthority::Selected(Signed::sign(&pick, &signer).unwrap());
+    let policy = opened(&rule).policy.unwrap();
+    assert_eq!(policy.cache, PolicyCache::Actions);
+    let attest = X25519Secret::generate().attest();
+    assert_eq!(scope(&policy, &picked, &attest).unwrap(), None);
+    assert_eq!(
+        open(&signed, &web(), &picked)
+            .unwrap()
+            .policy
+            .unwrap()
+            .cache,
+        PolicyCache::Off,
+        "the grant's audience binds the cache off"
+    );
 }

@@ -5,21 +5,20 @@ import type { ToolOutcome } from "#/modules/agent/agent";
 import { agentResume, agentStart, CATALOG, finish, GATED, COMPILED_TOOLS, untilWrite } from "#/modules/agent/agent-tools";
 import { callCloud } from "#/modules/agent/call-cloud.server";
 import { type PagePlace, placeForCall } from "#/modules/agent/page-context";
-import { approvalAsks } from "#/modules/config-store/store-asks";
-import { gateOperation, hasApprover, needsPerson } from "#/modules/operations/gate.server";
-import { approvalUrl, proposeStoreWrite, proposeUnprotect } from "#/modules/proposals/proposal-link.server";
+import { approvalAsks, writeDecided } from "#/modules/config-store/store-asks";
+import { hasApprover, needsPerson } from "#/modules/operations/gate.server";
+import { approvalUrl, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { AppConfig } from "#/server/config.server";
 import type { Called } from "#/modules/commands/define";
 import { runCommand } from "#/modules/commands/commands.server";
 import { callStore } from "#/modules/config-store/config-store.server";
 import { agentSecretRefusal } from "#/modules/agent/agent-secrets";
-import { protectorOnly, unprotectAsked } from "#/modules/config-store/protected.server";
 import type { StoreAnswer, StoreCall, StoreResult } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal } from "#/lib/refusal";
 import type { JsonObject } from "#/db/tables";
 import { type AgentCaller, callerEnvironment, callerPermissions } from "#/modules/identity/actor";
 import { type DeployLinked, linkDeploy } from "#/modules/deploy-approval/deploy-link.server";
-import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
+import { changeDecision } from "#/modules/policy/asks.server";
 import { createProposal, presentProposal, proposalStatus, stageStep } from "#/modules/proposals/proposals.server";
 import type { ProposalStatus } from "#/modules/proposals/proposal";
 import { answerForSupport } from "#/modules/support-access/support-view";
@@ -109,7 +108,7 @@ const PROPOSAL_STEPS: ReadonlyArray<AgentTool> = [
   {
     name: "proposal_status",
     title: "Show a proposal's status",
-    description: "Show where a proposal stands: waiting on a human, denied with their reason, or how far each step got.",
+    description: "Show where a proposal stands: waiting on a human, denied with their reason, or how far each step got, with the number of the Deployment it started.",
     inputSchema: { type: "object", additionalProperties: false, properties: { proposal: { ...PROPOSAL_ID, description: "The proposal's ID, from the call that opened it." } }, required: ["proposal"] },
     gated: false,
     readOnly: true,
@@ -176,23 +175,22 @@ export const runGated = Effect.fn("Agent.runGated")(function* (caller: AgentCall
   if (secret !== null) return { result: { ok: false, refusal: secret }, nothingDestroyed: false } satisfies Gated;
   const approver = yield* hasApprover(caller.organization.id);
   const decision = yield* changeDecision(caller.organization.id, caller, asked, { approver });
-  const ruled = ruleRefusal(decision);
-  if (ruled !== null) return { result: { ok: false, refusal: ruled }, nothingDestroyed: false } satisfies Gated;
   // A Deploy a person must approve becomes one proposal with one link.
   if (asked.command === "admit" && asked.admit === "deploy") {
     const link = yield* linkDeploy(caller, asked);
     if (link !== null) return "refused" in link ? { result: { ok: false, refusal: link.refused }, nothingDestroyed: false } satisfies Gated : { linked: link.linked } satisfies Gated;
   }
-  const approval = approver && (decision === null || decision.effect === "ask") ? "required" : "not_required";
+  const required = approver && (decision === null || decision.effect === "ask");
   const call = { operation: "write", command: asked } as const;
-  const stored = yield* callStore(caller.organization.id, caller.userId, call, { approval, asks: approvalAsks(caller.via, asked), permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
+  const gate = { asks: approvalAsks(decision), permissions: callerPermissions(caller), environment: callerEnvironment(caller) };
+  const { result: stored, confirmed } = yield* writeDecided(decision, (approval) => callStore(caller.organization.id, caller.userId, call, { ...gate, approval }), required);
   if (!stored.ok && stored.refusal.code === "approval_required") {
     const proposed = yield* proposeStoreWrite(caller, asked, stored.refusal);
     const linked = proposed === null ? null : linkedOf(proposed);
-    return linked === null ? { result: { ok: false, refusal: needsPerson(asked, stored.refusal) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
+    return linked === null ? { result: { ok: false, refusal: needsPerson(asked) }, nothingDestroyed: false } satisfies Gated : { linked } satisfies Gated;
   }
   const result = shownTo(caller, call, stored);
-  return { result, nothingDestroyed: result.ok && approval === "required" } satisfies Gated;
+  return { result, nothingDestroyed: result.ok && required && !confirmed } satisfies Gated;
 });
 
 const LinkedAct = Schema.Struct({ proposal_id: Schema.String, url: Schema.String });
@@ -211,12 +209,6 @@ const linkedAnswer = (linked: Linked, again = "call it"): AgentResult => ({
   outcome: { ok: true, value: { ...linked, next: `Don't ${again} again. Call proposal_status with proposal ${linked.proposal_id} to follow it.` } },
   held: { proposal_id: linked.proposal_id, url: linked.url, status: linked.status },
 });
-
-/** A refusal as the model hears it: the link to follow when it names a proposal. */
-const refusedOrLinked = (refusal: StoreRefusal): AgentResult => {
-  const linked = linkedOf(refusal);
-  return linked === null ? done({ ok: false, refusal }) : linkedAnswer(linked);
-};
 
 /** A Cloud act as `caller`. One a person must approve answers the link to its proposal, as a Deploy does. */
 const runGatedAct = Effect.fn("Agent.runGatedAct")(function* (caller: AgentCaller, act: Act) {
@@ -255,8 +247,6 @@ const ran = (caller: AgentCaller, run: CommandRun) => Effect.gen(function* () {
 const storeAnswer = <C extends StoreCall>(caller: AgentCaller, call: C) => Effect.gen(function* () {
   const secret = call.operation === "write" ? agentSecretRefusal(call.command) : null;
   if (secret !== null) return answered({ ok: false, refusal: secret });
-  const ruled = call.operation === "write" ? ruleRefusal(yield* changeDecision(caller.organization.id, caller, call.command)) : null;
-  if (ruled !== null) return answered({ ok: false, refusal: ruled });
   const result = yield* callStore(caller.organization.id, caller.userId, call, { approval: "not_required", permissions: callerPermissions(caller), environment: callerEnvironment(caller) });
   return answered(shownTo(caller, call, result));
 });
@@ -392,23 +382,6 @@ const runTool = Effect.fn("Agent.runTool")(function* (caller: AgentCaller, call:
   const { step, state } = paused;
   if (step.step !== "write" || step.write.at === "command") return heard(yield* finish(paused, read, agentWrite(caller)));
   const { write } = step;
-  // Protecting asks no one; unprotecting needs a person, so an agent is refused with where one does it.
-  if (write.at === "store" && write.write.command === "set_environment_protected") {
-    const unprotect = yield* unprotectAsked(caller.organization.id, write.write).pipe(
-      Effect.catchTag("StoreRefused", (error) => Effect.succeed({ refused: error.refusal })),
-    );
-    if ("refused" in unprotect) return done({ ok: false, refusal: unprotect.refused });
-    const { asked, command, place } = unprotect;
-    if (asked !== null) {
-      const refused = protectorOnly(caller, place.environmentId);
-      if (refused !== null) return done({ ok: false, refusal: refused });
-      const gated = yield* gateOperation(caller, null, { ...asked, ployz: `ployz env protect ${asked.preview.environment} --off` }, { environment: place.environmentId });
-      if (!gated.ok && gated.asksPerson !== undefined) return refusedOrLinked(yield* proposeUnprotect(caller, asked, command, place));
-      if (!gated.ok) return done({ ok: false, refusal: gated.refusal });
-    }
-    const written = yield* storeAnswer(caller, { operation: "write", command });
-    return done(yield* finish(agentResume(state, [written]), read, agentWrite(caller)));
-  }
   if (write.at === "store") {
     const gated: Gated = yield* runGated(caller, write.write);
     const deploys = write.write.command === "admit" && write.write.admit === "deploy";

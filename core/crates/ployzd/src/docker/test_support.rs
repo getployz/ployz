@@ -68,6 +68,7 @@ pub(crate) struct FakeDocker {
     /// Named mode: every stop fails and leaves the Container as it was.
     pub(crate) refuse_stop: Arc<AtomicBool>,
     pub(crate) refuse_start: Arc<AtomicBool>,
+    pub(crate) refuse_next_start: Arc<AtomicBool>,
     pub(crate) refuse_update: Arc<AtomicBool>,
     /// Named mode: a stop lands and the next inspect sees it, then a restart policy
     /// brings the Container back for every inspect after that.
@@ -81,9 +82,7 @@ pub(crate) struct FakeDocker {
     /// Named mode: each removal's Container ID, and whether it took the Container's
     /// anonymous volumes.
     pub(crate) removals: Arc<Mutex<Vec<(String, bool)>>>,
-    /// Named mode: where every new Container gets a fresh anonymous volume, as an image's
-    /// `VOLUME` declares one. A removal with `v=true` takes them; Docker marks each.
-    pub(crate) anonymous_mounts: Arc<Mutex<Vec<String>>>,
+    pub(crate) image_volumes: Arc<Mutex<Vec<String>>>,
     pub(crate) stopped_once: Arc<Mutex<BTreeSet<String>>>,
     /// Named mode: each start of a stopped Container stamps a new `StartedAt`, and a
     /// stop keeps it and stamps `FinishedAt`, as Docker does.
@@ -390,7 +389,13 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                     })
                 })
                 .collect();
-            for destination in fake.anonymous_mounts.lock().unwrap().iter() {
+            for destination in fake.image_volumes.lock().unwrap().iter() {
+                if mounts
+                    .iter()
+                    .any(|mount| mount["Destination"].as_str() == Some(destination))
+                {
+                    continue;
+                }
                 let volume = format!("{}{}", MachineId::random(), MachineId::random());
                 fake.volumes.lock().unwrap().insert(
                     volume.clone(),
@@ -553,7 +558,10 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
                 );
             }
             if method == Method::POST && (path.ends_with("/start") || path.ends_with("/stop")) {
-                if fake.refuse_start.load(Ordering::SeqCst) && path.ends_with("/start") {
+                if path.ends_with("/start")
+                    && (fake.refuse_start.load(Ordering::SeqCst)
+                        || fake.refuse_next_start.swap(false, Ordering::SeqCst))
+                {
                     return (
                         StatusCode::INTERNAL_SERVER_ERROR,
                         Json(serde_json::json!({"message":"cannot start container"})),
@@ -807,13 +815,24 @@ async fn answer(fake: FakeDocker, method: Method, uri: Uri, body: Bytes) -> Resp
             .iter()
             .find(|listed| listed["Id"] == image)
             .map(|listed| listed["LastTagTime"].clone());
+        let volumes: serde_json::Map<String, serde_json::Value> = fake
+            .image_volumes
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|path| (path.clone(), serde_json::json!({})))
+            .collect();
         match tagged {
             Some(time) => (
                 StatusCode::OK,
-                serde_json::json!({"Id": image, "Metadata": {"LastTagTime": time}}),
+                serde_json::json!({"Id": image, "Metadata": {"LastTagTime": time},
+                    "Config": {"Volumes": volumes}}),
             ),
             None => match fake.image(image) {
-                Some(id) => (StatusCode::OK, serde_json::json!({"Id": id})),
+                Some(id) => (
+                    StatusCode::OK,
+                    serde_json::json!({"Id": id, "Config": {"Volumes": volumes}}),
+                ),
                 None => (
                     StatusCode::NOT_FOUND,
                     serde_json::json!({"message": format!("No such image: {image}")}),

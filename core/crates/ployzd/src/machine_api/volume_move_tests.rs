@@ -923,6 +923,43 @@ async fn created_preview(
     (service, namespace, spec, volume)
 }
 
+#[tokio::test]
+async fn a_preview_runs_an_image_whose_volume_sits_above_its_own_with_a_tmpfs_there() {
+    let fleet = Fleet::start().await;
+    let node = fleet.node(0);
+    node.fake
+        .image_volumes
+        .lock()
+        .unwrap()
+        .extend(["/data".to_owned(), "/data/0".to_owned()]);
+    let (namespace, spec, volume) = preview_on(node);
+    let service = fleet.with_plugin(0, &preview_plugin(&spec, &volume));
+    create_in(&service, &namespace, &spec).await.unwrap();
+    let containers = node.fake.named_containers.as_ref().unwrap().lock().unwrap();
+    let [created] = containers.values().collect::<Vec<_>>()[..] else {
+        panic!("one Container: {containers:?}");
+    };
+    let mounts = created["Mounts"].as_array().unwrap();
+    let at = |path: &str| {
+        mounts
+            .iter()
+            .filter(|mount| mount["Destination"] == path)
+            .map(|mount| mount["Type"].as_str().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(at("/data"), ["tmpfs"]);
+    assert_eq!(at("/data/0"), ["volume"]);
+    assert!(fake_volumes_are_all_named(node), "{mounts:?}");
+}
+
+fn fake_volumes_are_all_named(node: &Node) -> bool {
+    !node.fake.volumes.lock().unwrap().values().any(|volume| {
+        volume["Labels"]
+            .get("com.docker.volume.anonymous")
+            .is_some()
+    })
+}
+
 async fn create_in(
     service: &MachineService,
     namespace: &Namespace,
@@ -1308,7 +1345,7 @@ async fn a_container_a_close_left_behind_starts_no_more() {
     assert_eq!(calls_to(&plugin, PREVIEW_CLOSE_ROUTE), 0);
     let start = service
         .local
-        .start_container(only_container(node), None)
+        .start_container(only_container(node), None, None)
         .await
         .map_err(|error| ployz_core::error_chain::inline(&error));
     assert!(

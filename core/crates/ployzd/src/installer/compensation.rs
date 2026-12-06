@@ -56,8 +56,7 @@ pub(super) async fn install_or_compensate(
         .into_iter()
         .filter(|unit| super::systemctl("check unit", ["is-active", "--quiet", unit]).is_ok())
         .collect();
-    let units = UnitSnapshot::take(&paths.systemd_dir, paths.layout.data_dir())
-        .map_err(UpgradeFailure::NotRestored)?;
+    let units = UnitSnapshot::take(&paths.systemd_dir).map_err(UpgradeFailure::NotRestored)?;
     let request = InstallRequest {
         release: MachineRelease::Exact(target.clone()),
         mode: InstallMode::SoftwareOnly,
@@ -104,28 +103,20 @@ async fn soak(paths: &InstallPaths, target: &MachineVersion) -> Result<(), Insta
         .map(drop)
 }
 
-/// The unit files `install-units` writes, and the fence file a downgrade removes, as an attempt
-/// found them, each with its mode: `None` for a file that was not there. Compensation owns these
-/// files, because the release that failed rewrote them.
 struct UnitSnapshot(Vec<(PathBuf, Option<Vec<u8>>, u32)>);
 
 impl UnitSnapshot {
-    const WRITTEN: [Unit; 5] = [
+    const WRITTEN: [Unit; 4] = [
         Unit::Ployz,
         Unit::PloyzSocket,
         Unit::VolumePluginSocket,
         Unit::VolumePluginService,
-        Unit::Fence,
     ];
 
-    fn take(systemd_dir: &Path, data_dir: &Path) -> Result<Self, InstallError> {
+    fn take(systemd_dir: &Path) -> Result<Self, InstallError> {
         Self::WRITTEN
             .into_iter()
             .map(|unit| (systemd_dir.join(unit.name()), 0o644))
-            .chain([
-                (super::host::docker_fence_drop_in(systemd_dir), 0o644),
-                (data_dir.join(crate::network::FENCE_FILE), 0o600),
-            ])
             .map(|(path, mode)| {
                 let content = read_unit(&path).map_err(|source| InstallError::Io {
                     stage: "read systemd unit before the upgrade",
@@ -221,7 +212,6 @@ async fn restore(
         super::systemctl("restart unit", ["restart", unit])?;
     }
     super::host::verify_running_daemon(paths, previous).await?;
-    super::host::remove_unknown_fence(paths.layout.data_dir())?;
     units_restored
 }
 
@@ -239,7 +229,6 @@ mod tests {
     #[test]
     fn the_snapshot_covers_every_unit_file_install_units_writes() {
         let root = tempfile::tempdir().unwrap();
-        let data = tempfile::tempdir().unwrap();
         super::super::host::write_units(
             &root.path().join("bin"),
             &root.path().join("run"),
@@ -258,36 +247,11 @@ mod tests {
                 }
             }
         }
-        written.push(data.path().join(crate::network::FENCE_FILE));
         written.sort();
-        let snapshot = UnitSnapshot::take(root.path(), data.path()).unwrap();
+        let snapshot = UnitSnapshot::take(root.path()).unwrap();
         let mut snapshot: Vec<_> = snapshot.0.into_iter().map(|(path, ..)| path).collect();
         snapshot.sort();
         assert_eq!(written, snapshot);
-    }
-
-    /// A downgrade takes the fence's boot files away once the older binaries are in. When it
-    /// fails after that, the release put back keeps its fence at the next boot.
-    #[test]
-    fn a_failed_downgrade_puts_the_fence_boot_files_back() {
-        let root = tempfile::tempdir().unwrap();
-        let data = tempfile::tempdir().unwrap();
-        super::super::host::write_units(
-            &root.path().join("bin"),
-            &root.path().join("run"),
-            root.path(),
-        )
-        .unwrap();
-        let fence = data.path().join(crate::network::FENCE_FILE);
-        fs::write(&fence, "rules").unwrap();
-        let snapshot = UnitSnapshot::take(root.path(), data.path()).unwrap();
-
-        super::super::host::remove_fence_files(root.path(), data.path()).unwrap();
-        let (_, result) = snapshot.restore();
-        result.unwrap();
-        assert_eq!(fs::read_to_string(&fence).unwrap(), "rules");
-        assert!(root.path().join(Unit::Fence.name()).is_file());
-        assert!(super::super::host::docker_fence_drop_in(root.path()).is_file());
     }
 
     #[test]
@@ -298,7 +262,7 @@ mod tests {
         let added = root.path().join(Unit::VolumePluginSocket.name());
         fs::write(&kept, "kept").unwrap();
         fs::write(&changed, "old").unwrap();
-        let snapshot = UnitSnapshot::take(root.path(), root.path()).unwrap();
+        let snapshot = UnitSnapshot::take(root.path()).unwrap();
 
         let (any, result) = snapshot.restore();
         assert!(!any, "nothing changed yet");
@@ -324,7 +288,7 @@ mod tests {
         let last = root.path().join(Unit::VolumePluginSocket.name());
         fs::write(&first, "old").unwrap();
         fs::write(&last, "old").unwrap();
-        let snapshot = UnitSnapshot::take(root.path(), root.path()).unwrap();
+        let snapshot = UnitSnapshot::take(root.path()).unwrap();
 
         fs::write(&first, "new").unwrap();
         fs::create_dir(&stuck).unwrap();

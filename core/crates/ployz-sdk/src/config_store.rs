@@ -434,11 +434,10 @@ impl ConfigStore {
         #[napi(ts_arg_type = "Connections")] connections: serde_json::Value,
         #[napi(ts_arg_type = "ExpectedCluster | null")] expect: Option<serde_json::Value>,
     ) -> Result<serde_json::Value> {
-        let who = actor(organization, None)?;
+        actor(organization, None)?;
         let connections = parse_connections(connections)?;
         let expect = parse_expect(expect)?;
-        let kept = (Arc::clone(&self.store), who.organization);
-        to_json(ployz::sdk::move_choices_kept(connections, expect, kept, &service).await)
+        to_json(ployz::sdk::move_choices(connections, expect, &service).await)
     }
 
     /// What admits the start of a moved Volume's Service on its new Server
@@ -668,6 +667,19 @@ impl ConfigStore {
         let recipient: ployz_store::SealingRecipient =
             decode(recipient, "Expected a Sealing recipient")?;
         self.run(move |store| store.reseal(&environment, &recipient))
+            .await
+    }
+
+    /// Each public image tag a Service with Auto-deploy on follows in the Organization,
+    /// once, whose next digest lookup is due at `now`, seconds since the epoch. Only
+    /// Cloud's tag poller calls this.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<string[]>")]
+    pub async fn followed_tags(&self, organization: String, now: i64) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        self.run(move |store| store.followed_tags(&who.organization, now))
             .await
     }
 

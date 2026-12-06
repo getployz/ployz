@@ -10,9 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
 use ployz_core::{
-    Claim, DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation,
-    MachineTarget, Namespace, ObservedDataLoss, PortPublication, READ_ROUTES_BATCH_CAPABILITY,
-    RpcError, UnconfirmedDataLoss,
+    DataLossConfirmation, DeploymentLogId, IngressHost, MachineId, MachineObservation, Namespace,
+    ObservedDataLoss, PortPublication, RpcError, UnconfirmedDataLoss,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -177,7 +176,6 @@ impl Client {
         let machines = self.machines().await?;
         let snapshot = self.deploy_snapshot(machines).await?;
         let plan = planning::prepare_namespace_removal(namespace, &snapshot, volumes)?;
-        require_route_batches(self, &snapshot.machines, &plan).await?;
         Ok(plan)
     }
 
@@ -327,91 +325,6 @@ impl Approved {
     }
 }
 
-/// Refuse, before anything changes, a plan that waits on route acks through a Server
-/// whose daemon can't read them for several Services at once: each Server it changes,
-/// whose copy owners read their own view, and the entry, which reads the shared one.
-async fn require_route_batches(
-    client: &Client,
-    machines: &[MachineObservation],
-    plan: &DeployPlan,
-) -> Result<(), PlanError> {
-    if plan.operations().is_empty() {
-        return Ok(());
-    }
-    let mut changed: BTreeSet<MachineId> = plan
-        .operations()
-        .iter()
-        .map(super::DeployOperation::machine_id)
-        .collect();
-    changed.extend(client.entry_machine());
-    let names = lacking(
-        client,
-        READ_ROUTES_BATCH_CAPABILITY,
-        machines
-            .iter()
-            .map(|observed| &observed.machine)
-            .filter(|machine| changed.contains(&machine.id)),
-    )
-    .await;
-    if names.is_empty() {
-        return Ok(());
-    }
-    Err(PlanError::RouteReadsUnbatched { names })
-}
-
-/// Of `machines`, each whose row lacks `capability`, or whose row claims nothing and
-/// whose daemon, asked, says it lacks it. One that doesn't answer isn't named: a read
-/// through it fails on its own, as any read of a Server away does.
-pub(crate) async fn lacking(
-    client: &Client,
-    capability: &str,
-    machines: impl Iterator<Item = &ployz_core::Machine>,
-) -> Vec<ployz_core::MachineName> {
-    let asks = machines.map(|machine| async move {
-        let lacks = match machine.runtime.claim(capability) {
-            Claim::Advertises => false,
-            Claim::Lacks => true,
-            Claim::Unclaimed => client
-                .supports(Some(&MachineTarget::from(&machine.id)), capability)
-                .await
-                .is_ok_and(|supports| !supports),
-        };
-        lacks.then(|| machine.name.clone())
-    });
-    futures_util::future::join_all(asks)
-        .await
-        .into_iter()
-        .flatten()
-        .collect()
-}
-
-fn capacity_unknown(error: &PlanError) -> bool {
-    matches!(error, PlanError::CapacityUnknown)
-        || matches!(error, PlanError::Service { source, .. } if capacity_unknown(source))
-}
-
-/// A Server whose daemon counts no free addresses by part reports no capacity a Deploy
-/// can place against: name the Servers the Deploy found without capacity when each of
-/// them lacks that count.
-async fn address_parts_unreported(client: &Client, snapshot: &DeploySnapshot) -> Option<PlanError> {
-    let capacity = snapshot.capacity.as_ref()?;
-    let unreported = snapshot
-        .machines
-        .iter()
-        .map(|observed| &observed.machine)
-        .filter(|machine| !capacity.contains_key(&machine.id))
-        .collect::<Vec<_>>();
-    let names = lacking(
-        client,
-        ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
-        unreported.iter().copied(),
-    )
-    .await;
-    // Only when no Server is missing for another reason does an upgrade answer the refusal.
-    (!names.is_empty() && names.len() == unreported.len())
-        .then_some(PlanError::AddressPartsUnreported { names })
-}
-
 fn observed_destroy_loss(
     preview: &DeployPreview,
     volumes: super::VolumeFate,
@@ -519,7 +432,7 @@ pub(crate) async fn push_namespace_images(
             let architecture = machines.iter().find(|machine| machine.machine.id == *target)
                 .map(|machine| machine.machine.runtime.architecture.as_str());
             let compatible = architecture.is_some_and(|architecture|
-                service.built.platforms.iter().any(|platform| crate::image::platform_compatible(platform, architecture)));
+                service.built.platforms.iter().any(|platform| ployz_build::checkout::platform_compatible(platform, architecture)));
             if !compatible {
                 return Err(DeliveryError(format!("Build for Service {} contains {}; destination Machine {target} reports architecture {}. No Service, hook, or volume change was attempted; rerun once the Build covers that Machine.", service.name, service.built.platforms.join(", "), architecture.unwrap_or("unknown"))));
             }
@@ -628,6 +541,15 @@ async fn plan_gathered(
     machines: Vec<MachineObservation>,
     intent: &DeployIntent,
 ) -> Result<(DeployPlan, CensusTail), DeployError> {
+    let (plan, tail) = Box::pin(planned(client, machines, intent)).await?;
+    Ok((plan.with_chosen_ssh(client.ssh_named()), tail))
+}
+
+async fn planned(
+    client: &mut Client,
+    machines: Vec<MachineObservation>,
+    intent: &DeployIntent,
+) -> Result<(DeployPlan, CensusTail), DeployError> {
     let widened = |widen: &planning::Widen| {
         tracing::debug!(namespace = %intent.namespace, reason = %widen, "planning from every Server's listing");
     };
@@ -668,7 +590,7 @@ async fn plan_gathered(
         pruning_through,
     ))
     .await?;
-    let mut plan = Box::pin(preview_gathered(client, &snapshot, intent)).await?;
+    let mut plan = Box::pin(preview_gathered(&snapshot, intent)).await?;
     plan.hint_images(hints);
     Ok((plan, CensusTail::default()))
 }
@@ -733,7 +655,7 @@ async fn plan_scoped(
             why: Box::new(why.clone()),
         });
     }
-    let mut plan = finish_preview(client, &snapshot, intent, plan)
+    let mut plan = finish_preview(&snapshot, intent, plan)
         .await
         .map_err(refused)?;
     plan.hint_images(crate::image::ImageHints::of(view));
@@ -1101,29 +1023,18 @@ impl CensusTail {
 }
 
 async fn preview_gathered(
-    client: &Client,
     snapshot: &DeploySnapshot,
     intent: &DeployIntent,
 ) -> Result<DeployPlan, DeployError> {
-    let preview = match plan_deploy(intent, snapshot) {
-        Err(error) if capacity_unknown(&error) => {
-            return Err(address_parts_unreported(client, snapshot)
-                .await
-                .unwrap_or(error)
-                .into());
-        }
-        planned => planned?,
-    };
-    finish_preview(client, snapshot, intent, preview).await
+    let preview = plan_deploy(intent, snapshot)?;
+    finish_preview(snapshot, intent, preview).await
 }
 
 async fn finish_preview(
-    client: &Client,
     snapshot: &DeploySnapshot,
     intent: &DeployIntent,
     mut preview: DeployPlan,
 ) -> Result<DeployPlan, DeployError> {
-    require_route_batches(client, &snapshot.machines, &preview).await?;
     let warnings = hostname_warnings(&preview, snapshot, intent.cluster_domain.as_ref()).await;
     preview.prepend_warnings(warnings);
     Ok(preview)
@@ -1191,8 +1102,10 @@ async fn read_live(
         }
         client.observe_machine_storage(&mut machines).await;
     }
+    let down_with_full_disk = client.down_with_full_disk(&machines).await;
     let mut snapshot = client.deploy_snapshot(machines).await?;
     snapshot.storage_capacity = storage_capacity;
+    snapshot.down_with_full_disk = down_with_full_disk;
     Ok(snapshot)
 }
 

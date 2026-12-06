@@ -26,6 +26,7 @@ pub mod rule;
 pub mod rule_draft;
 pub mod scope;
 pub mod shown;
+pub mod source;
 pub mod summary;
 pub mod trash;
 pub mod trusted_key;
@@ -61,8 +62,9 @@ pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,
     KeptRule, PREVIEW_NAMESPACE, PinnedService, PolicyDigest, PreviewTerms, RecipientKey,
-    RegistryPin, RegistrySource, RuleEvidence, RuleFacts, RuleId, RuleIdentity, RuleProof,
-    RuleService, RuleSource, SealedDigest, VerifiedBuild, preview_template,
+    RegistryPin, RegistrySource, RuleBodyDigest, RuleEvidence, RuleFacts, RuleId, RuleIdentity,
+    RuleProof, RuleService, RuleSource, SealedDigest, SelectedCommit, SelectedFacts, SelectedRole,
+    VerifiedBuild, preview_template,
 };
 pub use rule_draft::{
     RuleBasis, RuleDraft, RuleDraftError, RuleImageView, RuleSummary, RuleTerms, SourceSummary,
@@ -70,6 +72,9 @@ pub use rule_draft::{
 pub use scope::{
     Ask, Cap, CapSet, Grant, GrantKind, GrantVolume, KeyKind, KeyName, KeyPlace, KeyPlaces,
     KeyScope, PlaceService, Reach, TrustedGrant, ValueReach,
+};
+pub use source::{
+    ReviewedSource, SOURCE_IMAGE_PREFIX, SignedSource, SourceBuildMac, SourceBuilt, SourceError,
 };
 pub use summary::{
     ChangeSummary, ImageView, SummaryBase, VariableChange, VariablePart, VariableView,

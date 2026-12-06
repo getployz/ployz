@@ -3,7 +3,7 @@ import { asTestDouble } from "#/lib/test-double";
 import { type Caller, FULL_GRANT, READ_GRANT, ciGrant, type TokenGrant } from "#/modules/identity/actor";
 import { type MemberRole, PERMISSIONS, type Permission, refusalFor } from "#/modules/organization/permissions";
 import { SUPPORT_SHOWS_NONE } from "#/modules/support-access/support-access";
-import { beyondEnvironment, decide, denied, type Lands, type OrganizationRule, OWNER_OR_ADMIN, type Who } from "./decide";
+import { beyondEnvironment, decide, denied, type Lands, PERSON_ONLY_REFUSAL, type Who } from "./decide";
 
 const SHOP_PRODUCTION = "00000000-0000-4000-8000-0000000000a1";
 const SHOP_STAGING = "00000000-0000-4000-8000-0000000000a2";
@@ -24,7 +24,7 @@ describe("decide on a permission", () => {
     for (const role of ["member", "admin", "owner"] as const) expect(refusal(member(role), permission)).toBeNull();
   });
 
-  it.each(["members:manage", "servers:add", "servers:shell", "servers:remove", "github:connect", "environments:protect"] as const)(
+  it.each(["members:manage", "servers:add", "servers:shell", "servers:remove", "github:connect", "environments:approvals"] as const)(
     "allows admins and owners %s but not members",
     (permission) => {
       expect(refusal(member("member"), permission)).toBe(refusalFor(permission));
@@ -39,9 +39,9 @@ describe("decide on a permission", () => {
     expect(refusal(member("owner"), permission)).toBeNull();
   });
 
-  it("allows support an admin's work but not an owner's or protecting Environments", () => {
+  it("allows support an admin's work but not an owner's or changing what asks first", () => {
     expect(refusal(SUPPORT, "servers:shell")).toBeNull();
-    for (const permission of ["environments:protect", "org:billing", "org:delete"] as const) {
+    for (const permission of ["environments:approvals", "org:billing", "org:delete"] as const) {
       expect(refusal(SUPPORT, permission)).toBe(refusalFor(permission));
     }
   });
@@ -94,81 +94,75 @@ describe("decide on a change", () => {
     expect(decide(caller("member", "agent"), "deploy", { approver: false }).effect).toBe("allow");
   });
 
-  it("asks an owner or admin before a member's Deploy into a Protected Environment, and refuses the member's other writes there", () => {
-    const place = { lands: { environment: SHOP_PRODUCTION }, protected: true, approver: true };
-    expect(decide(caller("member", "cli"), "deploy", place)).toMatchObject({ effect: "ask", who: "protector" });
-    expect(decide(caller("member", "cli"), "save", place)).toMatchObject({ effect: "deny", reason: OWNER_OR_ADMIN });
-    expect(decide(caller("admin", "cli"), "deploy", place).effect).toBe("allow");
+  it("lets an agent deploy without asking only where Agent deploys allows it", () => {
+    const at = { lands: { environment: SHOP_STAGING }, approver: true, destroys: false };
+    expect(decide(caller("owner", "agent"), "deploy", at)).toMatchObject({ effect: "ask", who: "person", rule: { id: "agent:deploys" } });
+    expect(decide(caller("owner", "agent"), "deploy", { ...at, asks: { agent_deploys: "allow" } }))
+      .toMatchObject({ effect: "allow", rule: { id: "agent:deploys", source: "setting" } });
+    expect(decide(caller("owner", "agent"), "retry", { ...at, asks: { agent_deploys: "allow" } }).effect).toBe("allow");
   });
 
-  it("refuses a member's cancel of another member's Deploy in a Protected Environment, never of their own (removal/mod.rs cancel)", () => {
-    const place = { lands: { environment: SHOP_PRODUCTION }, protected: true, approver: true };
-    expect(decide(caller("member", "cli"), "cancel", { ...place, guarded: true })).toMatchObject({ effect: "deny", reason: OWNER_OR_ADMIN });
-    expect(decide(caller("member", "cli"), "cancel", { ...place, guarded: false }).effect).toBe("allow");
-  });
-});
-
-describe("decide with the Organization's rules", () => {
-  const rule = (effect: OrganizationRule["effect"], action: OrganizationRule["action"], environment: string | null = null, kind: OrganizationRule["kind"] = null): OrganizationRule =>
-    ({ id: `${effect}-${action}`, effect, action, environment, kind, token: null, setterProtects: true });
-  const ci: Who = { ...member("owner", FULL_GRANT), via: "cli" };
-  const at = (environment: string, rules: ReadonlyArray<OrganizationRule>) => ({ lands: { environment }, approver: true, rules });
-
-  it("refuses only the kind and Environment a deny names", () => {
-    const rules = [rule("deny", "deploy", SHOP_PRODUCTION, "ci")];
-    expect(decide(ci, "deploy", at(SHOP_PRODUCTION, rules))).toMatchObject({ effect: "deny", rule: { source: "organization" } });
-    expect(decide({ ...ci, via: "agent" }, "deploy", at(SHOP_PRODUCTION, rules)).effect).toBe("deny");
-    expect(decide(ci, "deploy", at(SHOP_STAGING, rules)).effect).toBe("allow");
-    expect(decide(caller("owner", "cli"), "deploy", at(SHOP_PRODUCTION, rules)).effect).toBe("allow");
+  it("asks a person before an agent's change destroys something unless Destructive deploys allows it", () => {
+    const at = { lands: { environment: SHOP_STAGING }, approver: true, asks: { agent_deploys: "allow" } } as const;
+    expect(decide(caller("member", "agent"), "deploy", { ...at, destroys: true })).toMatchObject({ effect: "ask", rule: { id: "agent:destroys" } });
+    expect(decide(caller("member", "agent"), "deploy", at)).toMatchObject({ effect: "ask", destroys: true });
+    expect(decide(caller("member", "agent"), "save", { ...at, destroys: false }).effect).toBe("allow");
+    expect(decide(caller("member", "agent"), "deploy", { ...at, destroys: true, asks: { ...at.asks, destructive_deploys: "allow" } }).effect).toBe("allow");
+    expect(decide(caller("member", "agent"), "service.stop", { ...at, destroys: false }).effect).toBe("allow");
+    expect(decide(caller("member", "agent"), "volume.restore", { ...at, destroys: true })).toMatchObject({ effect: "ask", who: "person" });
   });
 
-  it("asks before a signed-in person's or a token's change, but the dashboard's own click answers it", () => {
-    const rules = [rule("ask", "deploy")];
-    expect(decide(caller("owner", "cli"), "deploy", at(SHOP_STAGING, rules))).toMatchObject({ effect: "ask", who: "person", rule: { source: "organization" } });
-    expect(decide(ci, "deploy", at(SHOP_STAGING, rules)).effect).toBe("ask");
-    expect(decide(caller("owner", "dashboard"), "deploy", at(SHOP_STAGING, rules)).effect).toBe("allow");
+  it("never asks before a person's own change, whatever it destroys, nor a CI key's that destroys nothing", () => {
+    const at = { lands: { environment: SHOP_STAGING }, approver: true, destroys: true };
+    expect(decide(caller("member", "cli"), "deploy", at).effect).toBe("allow");
+    expect(decide(caller("member", "dashboard"), "deploy", at).effect).toBe("allow");
+    expect(decide({ ...member("owner", ciGrant(SHOP_STAGING)), via: "cli" }, "deploy", { ...at, destroys: false }).effect).toBe("allow");
   });
 
-  it("lets an allow lift an agent's built-in ask, never a member's in a Protected Environment, a deny's, or a role's", () => {
-    const allow = [rule("allow", "deploy", SHOP_STAGING, "agent")];
-    expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, allow)).effect).toBe("allow");
-    expect(decide(caller("member", "agent"), "deploy", at(SHOP_PRODUCTION, allow)).effect).toBe("ask");
-    expect(decide(caller("member", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
-    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, allow), protected: true }).effect).toBe("allow");
-    expect(decide(caller("owner", "agent"), "save", { ...at(SHOP_STAGING, [rule("allow", "save", SHOP_STAGING, "agent")]), protected: true }).effect).not.toBe("allow");
-    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, [rule("allow", "deploy", SHOP_STAGING)]), protected: true }).effect).toBe("allow");
-    const leftAdmin = [{ ...rule("allow", "deploy", SHOP_STAGING, "agent"), setterProtects: false }];
-    expect(decide(caller("owner", "agent"), "deploy", { ...at(SHOP_STAGING, leftAdmin), protected: true })).toMatchObject({ effect: "ask", who: "protector" });
-    expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("ask", "deploy")])).effect).toBe("ask");
-    expect(decide(caller("member", "agent"), "deploy", at(SHOP_STAGING, [...allow, rule("deny", "deploy", null, "agent")])).effect).toBe("deny");
+  it("counts a CLI session an agent drives and an agent login token as an agent, never a CI key", () => {
+    const at = { lands: { environment: SHOP_STAGING }, approver: true };
+    expect(decide({ ...member("owner"), via: "agent" }, "deploy", at).effect).toBe("ask");
+    expect(decide({ ...member("owner", ciGrant(SHOP_STAGING)), via: "agent" }, "deploy", at).effect).toBe("allow");
+    const login: Who = { role: "owner", support: null, via: "cli", credential: { kind: "token", id: "login", grant: FULL_GRANT, made: "agent" } };
+    expect(decide(login, "deploy", at).effect).toBe("ask");
   });
 
-  describe("a CI key an owner or admin made for a Protected Environment", () => {
-    const key: Who = { ...member("owner", ciGrant(SHOP_PRODUCTION)), via: "cli" };
-    const allow = { ...rule("allow", "deploy", SHOP_PRODUCTION), token: "token" };
-    const allowed = [allow];
-    const production = (rules: ReadonlyArray<OrganizationRule>, destroys = false) => ({ ...at(SHOP_PRODUCTION, rules), protected: true, destroys });
-
-    it("deploys there without asking, and still can't destroy", () => {
-      expect(decide(key, "deploy", production([]))).toMatchObject({ effect: "ask", who: "protector" });
-      expect(decide(key, "deploy", production(allowed))).toMatchObject({ effect: "allow", rule: { source: "organization" } });
-      expect(decide(key, "deploy", production(allowed, true)).effect).toBe("deny");
-      expect(decide(key, "retry", production(allowed, true)).effect).toBe("deny");
-    });
-
-    it("asks again once its maker can't protect it, for another token, or through an agent", () => {
-      expect(decide(key, "deploy", production([{ ...allow, setterProtects: false }]))).toMatchObject({ effect: "ask", who: "protector" });
-      expect(decide({ ...key, credential: { kind: "token", id: "other", grant: ciGrant(SHOP_PRODUCTION), made: "cli" } }, "deploy", production(allowed)).effect).toBe("ask");
-      expect(decide({ ...key, via: "agent" }, "deploy", production(allowed)).effect).toBe("ask");
-      expect(decide({ ...member("member", ciGrant(SHOP_PRODUCTION)), via: "cli" }, "deploy", production(allowed))).toMatchObject({ effect: "ask", who: "protector" });
-      expect(decide(key, "deploy", production([rule("allow", "deploy", SHOP_PRODUCTION, "ci")]))).toMatchObject({ effect: "ask", who: "protector" });
-      expect(decide(key, "deploy", production([...allowed, rule("deny", "deploy", SHOP_PRODUCTION, "ci")])).effect).toBe("deny");
-    });
+  it("asks a person before an agent removes a Server unless Server removals allows it, and lets it drain one", () => {
+    const at = { lands: "organization", approver: true, destroys: true, confirms: true } as const;
+    expect(decide(caller("admin", "agent"), "server.remove", at)).toMatchObject({ effect: "ask", who: "person", rule: { id: "agent:server_removals" } });
+    expect(decide(caller("admin", "agent"), "server.forget", { ...at, asks: { server_removals: "allow" } })).toMatchObject({ effect: "ask", who: "you" });
+    expect(decide(caller("admin", "agent"), "server.drain", { ...at, destroys: false, confirms: false }).effect).toBe("allow");
+    expect(decide(caller("admin", "agent"), "server.set", { ...at, destroys: false, confirms: false }).effect).toBe("allow");
   });
 
-  it("shows an Organization deny or ask over a built-in one, so a surface enforcing only the Organization's still sees it", () => {
-    const protectedAt = (rules: ReadonlyArray<OrganizationRule>) => ({ ...at(SHOP_PRODUCTION, rules), protected: true });
-    expect(decide(caller("member", "cli"), "deploy", protectedAt([rule("deny", "deploy", SHOP_PRODUCTION)])).rule.source).toBe("organization");
-    expect(decide(caller("member", "agent"), "deploy", protectedAt([rule("ask", "deploy")]))).toMatchObject({ effect: "ask", who: "protector", rule: { source: "organization" } });
+  it("asks whoever runs ployz to confirm an operation that destroys something, and lets the dashboard's dialog confirm it", () => {
+    const at = { lands: "organization", approver: true, destroys: true, confirms: true } as const;
+    expect(decide(caller("admin", "cli"), "server.remove", at)).toMatchObject({ effect: "ask", who: "you", rule: { id: "you:destroys" } });
+    expect(decide(caller("admin", "dashboard"), "server.remove", at).effect).toBe("allow");
+  });
+
+  it("refuses an agent or a key what only a person does, whatever its role or grant", () => {
+    const key: Who = { ...member("owner", { permissions: ["environments:approvals", "members:manage", "tokens:create", "github:connect"], environment: null }), via: "cli" };
+    for (const permission of ["environments:approvals", "members:manage", "tokens:create", "github:connect"] as const) {
+      expect(decide(caller("owner", "agent"), permission)).toMatchObject({ effect: "deny", reason: PERSON_ONLY_REFUSAL, rule: { id: "person:only" } });
+      expect(decide(key, permission)).toMatchObject({ effect: "deny", rule: { id: "person:only" } });
+      expect(decide(caller("owner", "cli"), permission).effect).toBe("allow");
+    }
+  });
+
+  it("refuses a key anything that destroys, even what its grant holds, and lets it run what destroys nothing", () => {
+    const key: Who = { ...member("owner", { permissions: null, environment: null }), via: "cli" };
+    const at = { lands: "organization", approver: true, destroys: true, confirms: true } as const;
+    for (const action of ["server.forget", "namespace.clean", "servers.forget_all"] as const) {
+      expect(decide(key, action, at)).toMatchObject({ effect: "deny", rule: { id: "key:destroys" } });
+    }
+    expect(decide(key, "remove", { lands: { environment: SHOP_STAGING }, destroys: true })).toMatchObject({ effect: "deny", rule: { id: "key:destroys" } });
+    expect(decide(key, "server.forget", { lands: "organization", approver: true, destroys: false }).effect).toBe("allow");
+  });
+
+  it("asks a person's passkey for a Deploy nothing its caller holds signs, whatever the settings say", () => {
+    const at = { lands: { environment: SHOP_STAGING }, approver: true, unsigned: true, asks: { agent_deploys: "allow" } } as const;
+    expect(decide(caller("owner", "cli"), "deploy", at)).toMatchObject({ effect: "ask", who: "person", rule: { id: "unsigned:deploy" } });
+    expect(decide(caller("owner", "agent"), "deploy", at)).toMatchObject({ effect: "ask", rule: { id: "unsigned:deploy" } });
   });
 });

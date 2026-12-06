@@ -229,7 +229,7 @@ fn on_server(
     cx: &mut Cx<'_>,
     name: &ServerName,
     action: impl FnOnce(super::step::ServerRef) -> Action,
-    key: Option<RequestKey>,
+    key: (Option<RequestKey>, Option<String>),
     wait_seconds: u32,
 ) -> Result<Value, Stop> {
     let mut answers = cx.read(vec![servers()])?.into_iter();
@@ -334,6 +334,7 @@ tool_input! {
         server: ServerName,
         @wait,
         @key,
+        @approve,
     }
 }
 
@@ -341,7 +342,7 @@ impl Tool for ServerDrain {
     const NAME: &'static str = "server_drain";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Drain a Server";
-    const DESCRIPTION: &'static str = "Move Services off a Server right away and stop it accepting new ones. A Service with a Volume there stays. A Service that runs on every Server stops running there, which asks a human to approve when no other Server runs it. Returns the run and what stayed.";
+    const DESCRIPTION: &'static str = "Move Services off a Server right away and stop it accepting new ones. A Service with a Volume there stays. A Service that runs on every Server stops running there. Returns the run and what stayed.";
     const GATE: Gate = Gate::Cloud;
     // A second call joins the Drain still running, and after it finds nothing
     // left to move.
@@ -354,7 +355,13 @@ impl Tool for ServerDrain {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let drain = |server| Action::Drain { server };
-        on_server(cx, &self.server, drain, self.request_key, self.wait_seconds)
+        on_server(
+            cx,
+            &self.server,
+            drain,
+            (self.request_key, self.approve),
+            self.wait_seconds,
+        )
     }
 }
 
@@ -383,6 +390,7 @@ tool_input! {
         #[serde(default)]
         pool: Option<String>,
         @key,
+        @approve,
     }
 }
 
@@ -460,7 +468,7 @@ impl Tool for ServerSet {
             region: region.clone(),
             pool: pool.clone(),
         };
-        on_server(cx, &self.server, set, self.request_key, 0)
+        on_server(cx, &self.server, set, (self.request_key, self.approve), 0)
     }
 }
 
@@ -471,6 +479,7 @@ tool_input! {
         server: ServerName,
         @wait,
         @key,
+        @approve,
     }
 }
 
@@ -497,7 +506,7 @@ impl Tool for ServerUpgrade {
             cx,
             &self.server,
             upgrade,
-            self.request_key,
+            (self.request_key, self.approve),
             self.wait_seconds,
         )
     }
@@ -510,6 +519,7 @@ tool_input! {
         leftover: Namespace,
         @loss,
         @key,
+        @approve,
     }
 }
 
@@ -578,7 +588,7 @@ impl Tool for ServerClean {
             },
             read: server_show(None),
         };
-        operate(cx, run, self.request_key, 0)
+        operate(cx, run, (self.request_key, self.approve), 0)
     }
 }
 
@@ -589,6 +599,7 @@ tool_input! {
         server: ServerName,
         @loss,
         @key,
+        @approve,
     }
 }
 
@@ -623,7 +634,7 @@ impl Tool for ServerRemove {
             },
             read: server_show(None),
         };
-        operate(cx, run, self.request_key, 0)
+        operate(cx, run, (self.request_key, self.approve), 0)
     }
 }
 
@@ -633,6 +644,7 @@ tool_input! {
         #[schemars(with = "String", pattern(NODE_NAME))]
         server: ServerName,
         @key,
+        @approve,
     }
 }
 
@@ -664,6 +676,6 @@ impl Tool for ServerForget {
             },
             read: server_show(None),
         };
-        operate(cx, run, self.request_key, 0)
+        operate(cx, run, (self.request_key, self.approve), 0)
     }
 }

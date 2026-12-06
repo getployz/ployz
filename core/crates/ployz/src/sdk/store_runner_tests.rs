@@ -69,7 +69,7 @@ fn admitted_in(
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -78,6 +78,8 @@ fn admitted_in(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -121,6 +123,8 @@ fn take_over(run: &Run, actor: &ployz_store::Actor) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -672,7 +676,7 @@ async fn a_queued_build_says_so_in_its_log_while_it_waits() {
         release.send(()).unwrap();
         shown
     };
-    let (followed, shown) = tokio::join!(run.follow(&target, &running, 0), watch);
+    let (followed, shown) = tokio::join!(run.follow(&target, &running, 0, None), watch);
     assert!(followed.unwrap().is_err());
     assert!(
         shown.is_ok(),
@@ -706,7 +710,12 @@ async fn a_failed_build_leaves_the_deployment_in_the_step_it_failed_in() {
             }
             Err(RpcError::internal("the build failed"))
         });
-    assert!(run.follow(&target, &running, 1).await.unwrap().is_err());
+    assert!(
+        run.follow(&target, &running, 1, None)
+            .await
+            .unwrap()
+            .is_err()
+    );
     let view = run
         .store
         .read(
@@ -780,7 +789,12 @@ async fn a_build_reports_the_server_it_runs_on_by_name() {
             )));
             Err(RpcError::internal("the build failed"))
         });
-    assert!(run.follow(&target, &running, 0).await.unwrap().is_err());
+    assert!(
+        run.follow(&target, &running, 0, None)
+            .await
+            .unwrap()
+            .is_err()
+    );
     let build = run
         .store
         .read(
@@ -981,9 +995,10 @@ fn creation(
             image_id: None,
             answer: ployz_core::AnswerWhen::Started,
             replaces: None,
-            free_receipt: None,
+            source_built: None,
         }),
         rotation: ployz_core::RunRotation::Pending,
+        run: None,
     }
 }
 
@@ -1405,10 +1420,12 @@ fn separately_uploaded() -> Claimed {
                         .map(|name| ServiceName::parse(*name).unwrap())
                         .collect(),
                     version: None,
-                    upload: digest.map(|digest| UploadedSource {
-                        digest: UploadDigest::parse(digest.to_string().repeat(64)).unwrap(),
-                        base: None,
-                        uploader: None,
+                    upload: digest.map(|digest| {
+                        Box::new(UploadedSource {
+                            digest: UploadDigest::parse(digest.to_string().repeat(64)).unwrap(),
+                            base: None,
+                            uploader: None,
+                        })
                     }),
                     accept_volume_loss: Vec::new(),
                     message: None,
@@ -1418,6 +1435,8 @@ fn separately_uploaded() -> Claimed {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &ployz_store::Trusted::default(),
             )
@@ -1702,6 +1721,8 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
                 copies: Vec::new(),
                 recreate: vec![web.clone()],
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -1738,16 +1759,8 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
     runs.machine.accepts_builds = false;
     builder.machine.runtime.architecture = "x86_64".into();
     runs.machine.runtime.architecture = "x86_64".into();
-    builder.machine.runtime.capabilities = [
-        ployz_core::BUILD_FREE_CAPABILITY.to_owned(),
-        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
-    ]
-    .into();
-    runs.machine.runtime.capabilities = [
-        ployz_core::FREE_RECEIPT_CAPABILITY.to_owned(),
-        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
-    ]
-    .into();
+    builder.machine.runtime.capabilities = [ployz_core::BUILD_CAPABILITY.to_owned()].into();
+    runs.machine.runtime.capabilities.clear();
     let mut service = support::DeployService::new(builder.clone())
         .with_machines(vec![builder, runs.clone()])
         .with_exec_exit(0);
@@ -1771,15 +1784,11 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
     )
     .await
     .unwrap();
-    // The image an earlier Deployment built for `api`, as its receipt names it. `api` reaches
-    // no data, so it built free.
-    assert_eq!(claimed.free, [api.clone()].into());
     let built = session
         .prepare(PreparationInput {
             deployment: claimed.input.clone(),
             sources: BTreeMap::from([(api.clone(), root.clone())]),
             source_commits: BTreeMap::from([(api.clone(), commit)]),
-            free: claimed.free.clone(),
             ..PreparationInput::default()
         })
         .unwrap()
@@ -1787,7 +1796,6 @@ async fn a_deploy_with_a_reused_build_still_recreates_the_services_its_claim_lis
         .await
         .unwrap();
     let receipt = built.build_receipts().get(&api).unwrap().clone();
-    assert!(receipt.free.is_some());
     built.close();
 
     let ran = pins(&claimed.ran);
@@ -1846,6 +1854,8 @@ async fn redeploy(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -1968,16 +1978,8 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
     runs.machine.accepts_builds = false;
     builder.machine.runtime.architecture = "x86_64".into();
     runs.machine.runtime.architecture = "x86_64".into();
-    builder.machine.runtime.capabilities = [
-        ployz_core::BUILD_FREE_CAPABILITY.to_owned(),
-        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
-    ]
-    .into();
-    runs.machine.runtime.capabilities = [
-        ployz_core::FREE_RECEIPT_CAPABILITY.to_owned(),
-        ployz_core::READ_ROUTES_BATCH_CAPABILITY.to_owned(),
-    ]
-    .into();
+    builder.machine.runtime.capabilities = [ployz_core::BUILD_CAPABILITY.to_owned()].into();
+    runs.machine.runtime.capabilities.clear();
     let mut service = support::DeployService::new(builder.clone())
         .with_machines(vec![builder, runs])
         .with_exec_exit(0);
@@ -1997,8 +1999,6 @@ async fn a_same_commit_redeploy_of_services_sharing_a_dockerfile_builds_nothing(
             .collect(),
         ..Sources::default()
     };
-    // Every Build and BuildFree call the Server gets while the Deployment builds and then
-    // prepares: a rebuild that lands on the same digest still counts.
     let sent = |commit: String, id: u128| {
         let (store, actor, services, session, checkouts, builds) =
             (&store, &actor, &services, &session, &checkouts, &builds);
@@ -2823,5 +2823,31 @@ async fn a_phase_queued_seconds_before_its_completion_keeps_its_own_span() {
             )
         ),
         1
+    );
+}
+
+#[test]
+fn a_build_refused_after_its_rule_ended_says_the_rule_was_revoked() {
+    let refused = || {
+        RpcError::unavailable("No eligible Build Machine was selected; no build was started.")
+            .with_causes(vec![format!(
+                "Server machine-1 (m1): {}",
+                ployz_core::BUILD_REFUSED_BY_ENFORCEMENT
+            )])
+    };
+    let shown = revoked_refusal(refused(), Some("acme/web:main"));
+    assert_eq!(
+        error_chain::row(&shown),
+        "Automatic deploys from acme/web:main are revoked, so your servers refuse this build. Run ployz deploy to approve them again."
+    );
+    let unchanged = error_chain::row(&refused());
+    assert_eq!(
+        error_chain::row(&revoked_refusal(refused(), None)),
+        unchanged
+    );
+    let other = RpcError::unavailable("builds are turned off");
+    assert_eq!(
+        error_chain::row(&revoked_refusal(other, Some("acme/web:main"))),
+        "builds are turned off"
     );
 }

@@ -52,10 +52,47 @@ and says to choose **Stop first** or allow shared writes.
 If a new replica fails, Ployz starts the old replicas it stopped again, whichever order you chose.
 
 Whichever order you pick, a server keeps each old replica's address until the deploy's traffic
-switch, so it needs a free address for every new replica too. A server has 126 addresses for
-most services, so it can replace about 60 of them in one deploy. Before it starts anything, a
-deploy that wouldn't fit is refused, naming the address range that's short. Add a server to make
-room.
+switch, so it needs a free address for every new replica too. A server has 253 addresses for
+all its containers, so it can replace about 125 in one deploy. Before it starts anything, a
+deploy that wouldn't fit is refused. Add a server to make room.
+
+## When a deploy stops partway
+
+With **Stop first** or **Rolling**, a deploy stops the old replica before its new one takes over.
+If the deploy stops too, for example because the computer running `ployz deploy` lost its
+connection, the old replica stays stopped. `ployz status` can't tell a running deploy from one that
+stopped, so it says:
+
+```text
+web = A deploy is replacing it on web-2, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.
+```
+
+To bring the old version back:
+
+```sh
+ployz service start web
+```
+
+On each of those servers, Ployz removes the deploy's new replica, starts the old one, and sends it
+requests once it's healthy. That stops the deploy on those servers, even if it's still running.
+Where the deploy already switched to its new replica, the new replica stays. `ployz service
+restart` never does this.
+
+A deploy that was still running ends with:
+
+```text
+`ployz service start` took web back while this deploy ran. This deploy stopped.
+```
+
+Your next deploy of `web` brings the old version back the same way, then stops before it changes
+anything else:
+
+```text
+web's last deploy stopped partway. Its old version is back. Deploy again.
+```
+
+Deploy again to replace it. If a server couldn't bring the old version back, the message names it
+and says why. When several services stopped partway, it names each one.
 
 ## When a server is cut off during a deploy
 

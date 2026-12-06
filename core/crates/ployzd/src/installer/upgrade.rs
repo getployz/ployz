@@ -407,6 +407,23 @@ async fn work(
     result.map_err(Error::Upgrade)
 }
 
+pub(crate) fn record_services_down(
+    data_dir: &Path,
+    attempt: MachineUpgradeAttempt,
+    error: String,
+) -> Result<MachineUpgradeAttempt, Error> {
+    let mut stored = read(data_dir)?;
+    if stored.attempt != attempt {
+        return Ok(stored.attempt);
+    }
+    stored.attempt.outcome = MachineUpgradeOutcome::Failed {
+        stage: MachineUpgradeStage::Readiness,
+        error,
+    };
+    write(data_dir, &stored)?;
+    Ok(stored.attempt)
+}
+
 /// Reconcile a retained receipt before serving requests after daemon restart.
 pub(crate) async fn reconcile(data_dir: &Path, run_dir: &Path) -> Result<(), Error> {
     latest(data_dir, run_dir).await.map(drop)
@@ -483,8 +500,7 @@ async fn launch_worker(
         .arg("--property=ProtectKernelTunables=yes")
         .arg("--property=PrivateTmp=yes")
         .arg("--property=RestrictNamespaces=yes")
-        // Netlink for iptables-nft, which takes the fence down before an older release.
-        .arg("--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK")
+        .arg("--property=RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX")
         .arg(format!("--property={writable}"))
         .args(
             ployz_core::release_mirror_overrides()

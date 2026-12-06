@@ -475,6 +475,7 @@ pub(super) struct CarriedVersion {
     pub(super) version: ServiceVersion,
     pub(super) image: String,
     pub(super) pin: Option<TagPin>,
+    pub(super) source: Option<ployz_core::authority::SignedSource>,
 }
 
 /// What the old key signed that runs now, in each place its grant names, checked here.
@@ -549,6 +550,7 @@ fn carried(store: &Store, old: &TrustedGrant, applied: &Applied) -> Result<Vec<C
                 version,
                 image: ran.spec.container.image.clone(),
                 pin: ran.pin.clone(),
+                source: ran.built.as_ref().map(|built| built.source.clone()),
             });
         }
         if !versions.is_empty() {
@@ -773,6 +775,7 @@ fn redeploy(
         services: services.clone(),
         target: true,
         deployment: None,
+        at: Default::default(),
     })?;
     let target = plan.target.unwrap_or_default();
     let signer = SignerKey::Device(resigner.device_key());
@@ -790,6 +793,9 @@ fn redeploy(
                         return None;
                     }
                     spec.container.image.clone_from(&pin.image);
+                }
+                if let Some(source) = &service.source {
+                    spec.container.image = source.image().ok()?;
                 }
                 Some(spec)
             });
@@ -812,6 +818,7 @@ fn redeploy(
             statement,
             pin: service.pin.clone(),
             births: BTreeMap::new(),
+            source: service.source.clone(),
         });
     }
     let admitted = store
@@ -833,6 +840,8 @@ fn redeploy(
                 .map(|service| service.version.service.clone())
                 .collect(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }))
         .map_err(|error| store.fail(error))?;
     let shipped = deploy::execute(leaf, store, &admitted, None, events, out)?;

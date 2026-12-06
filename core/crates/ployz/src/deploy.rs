@@ -24,10 +24,10 @@ pub(crate) use approvals::{Approvals, KeptVersions, RuleProofs, kept_query};
 pub(crate) use exec::{MoveEnd, MoveError, health_error, move_container};
 pub(crate) use machine_calls::{
     Answer, Approved, CopyLifecycle, MachineOperations, ProxyPlacement, RestartTolerant,
-    StartedReplica, StartedReplicas, set_each,
+    StartedReplica, StartedReplicas, answer_of, set_each,
 };
 #[cfg(test)]
-pub(crate) use machine_calls::{RedialFailure, Session};
+pub(crate) use machine_calls::{Observer, RedialFailure, Session};
 pub(crate) mod pipeline;
 mod planning;
 mod progress;
@@ -545,6 +545,7 @@ pub struct DeploySnapshot {
     /// Servers the entry's rows say take calls that this full snapshot's listing didn't
     /// cover, or the entry when those rows are unread. A prune skips on any.
     pub prune_unread: BTreeMap<MachineId, RpcError>,
+    pub down_with_full_disk: BTreeSet<MachineId>,
 }
 
 /// A read of a Namespace on every Server that invites a call, made alongside a plan that
@@ -560,6 +561,35 @@ pub struct Census {
 }
 
 impl DeploySnapshot {
+    pub(crate) fn unheard_on(&self, machine: &MachineId) -> Option<ployz_core::Unheard> {
+        if self.down_with_full_disk.contains(machine) {
+            return Some(ployz_core::Unheard::DiskFull);
+        }
+        let link_down = dead_links(&self.machines, None)
+            .iter()
+            .any(|link| link.machine == *machine);
+        let storage = match self.storage_capacity.get(machine) {
+            Some(Err(error)) => Some(error),
+            Some(Ok(_)) | None => None,
+        };
+        let failures = (self.container_failures.iter())
+            .chain(&self.volume_snapshot.machine_failures)
+            .filter(|failure| failure.machine_id == *machine)
+            .map(|failure| &failure.error);
+        let reported_full = (self.machines.iter())
+            .find(|observed| observed.machine.id == *machine)
+            .and_then(|observed| observed.machine.runtime.docker_disk())
+            .is_some_and(|disk| disk.nearly_full);
+        let unheard = ployz_core::Unheard::most_telling(
+            (storage.into_iter().chain(failures))
+                .map(|error| ployz_core::Unheard::of(error, link_down)),
+        );
+        match unheard {
+            None if reported_full => Some(ployz_core::Unheard::ReportedFull),
+            unheard => unheard.map(|unheard| unheard.or_reported_full(reported_full)),
+        }
+    }
+
     pub(crate) fn census_misses(&self) -> impl Iterator<Item = (MachineId, &RpcError)> {
         self.census
             .iter()
@@ -576,6 +606,7 @@ impl DeploySnapshot {
         self.container_failures.extend(read.container_failures);
         self.container_omissions.extend(read.container_omissions);
         self.volume_snapshot.take_in(read.volume_snapshot);
+        self.down_with_full_disk.extend(read.down_with_full_disk);
         if let (Some(capacity), Some(read)) = (&mut self.capacity, read.capacity) {
             capacity.extend(read);
         }
@@ -687,6 +718,13 @@ impl DeploySnapshot {
             large_packets: false,
         });
         failed.chain(omitted)
+    }
+
+    pub(crate) fn pool_missing(&self, machine: MachineId) -> bool {
+        matches!(
+            self.storage_capacity.get(&machine),
+            Some(Err(error)) if ployz_core::StorageCapacityError::pool_missing(error)
+        )
     }
 
     /// Whether `machine` left this snapshot's Container listing unanswered as a
@@ -1094,11 +1132,10 @@ pub enum PlanError {
     HostPortConflict { service: ServiceName },
     #[error("capacity unknown: an eligible Machine did not return fresh bridge telemetry")]
     CapacityUnknown,
-    /// The eligible Servers lack free addresses in the Service's part for its new copies.
     #[error(
-        "Not enough free {part} addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
+        "Not enough free addresses on the Servers this Service can run on to start its new copies. A Deploy keeps each copy it replaces until traffic switches, so a Server needs a free address for every new copy as well. Add a Server, or run fewer copies. Nothing changed."
     )]
-    InsufficientCapacity { part: ployz_core::AddressPart },
+    InsufficientCapacity,
     #[error("no machines available that satisfy all constraints: {constraints}")]
     NoEligibleMachines { constraints: EliminatingConstraints },
     #[error("service mode cannot be changed")]
@@ -1155,37 +1192,6 @@ pub enum PlanError {
     VolumeOriginsUnchecked {
         service: ServiceName,
         /// The Servers left out for it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// The Service's new Containers carry a Free receipt, and every Server it could run on
-    /// is too old to take one.
-    #[error(
-        "Upgrade {} first. {service} builds without approval, which needs a newer Ployz on the server it runs on.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    FreeReceiptsUntaken {
-        service: ServiceName,
-        /// The Servers left out for it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// A Server this Deploy waits on route acks through runs a ployz that can't read
-    /// them for several Services at once.
-    #[error(
-        "Upgrade {} first. Deploys and drains now confirm routes with a read only a newer Ployz serves. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    RouteReadsUnbatched {
-        /// The Servers that lack it, in snapshot order. Never empty.
-        names: Vec<MachineName>,
-    },
-    /// A Server this Deploy could place on runs a ployz that doesn't count its free
-    /// addresses by part, so the Deploy can't tell whether a new copy fits there.
-    #[error(
-        "Upgrade {} first. Deploys now check each Server's free addresses before they start anything, which only a newer Ployz reports. Nothing changed.",
-        all_of(names.iter().map(ToString::to_string))
-    )]
-    AddressPartsUnreported {
-        /// The Servers that lack it, in snapshot order. Never empty.
         names: Vec<MachineName>,
     },
     /// No Server in a region the Service runs in can run it.
@@ -1245,25 +1251,24 @@ pub enum PlanError {
         /// Where they all have to run.
         home: Box<SharedHome>,
     },
-    /// No observed copy is a writer, and a silent Machine may hold it.
-    #[error(
-        "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    /// No observed copy is a writer, or the Volume is new, and a Machine whose storage
+    /// was not read may hold it.
+    #[error("{}", .unread.copies_unknown(.name, .machine))]
     CopiesUnknown {
         /// The Volume, as its owner named it.
         name: String,
         /// The Machine whose storage was not read.
         machine: MachineName,
+        unread: Unread,
     },
     /// A Docker Volume this Deploy would create, which a Machine that did not answer
     /// its listing may already hold.
-    #[error(
-        "{machine} did not answer, so whether it holds Docker volume {name} is unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
-    )]
+    #[error("{}", holder_unknown(.name, .machine, *.unheard))]
     VolumeHolderUnknown {
         /// The Volume, as its owner named it.
         name: String,
         machine: MachineName,
+        unheard: ployz_core::Unheard,
     },
     /// The selected Machine has no usable ZFS storage preparation.
     #[error(
@@ -1279,13 +1284,12 @@ pub enum PlanError {
     )]
     ProvisionedVolumeStorageUnavailable,
     /// Storage capability was unavailable for every otherwise eligible Machine.
-    #[error(
-        "storage could not be checked on {}; retry after those Machines can report storage capability",
-        MachineNames(.names)
-    )]
+    #[error("{}", storage_unknown(.names, .pool_missing.as_ref()))]
     ProvisionedVolumeStorageUnknown {
         /// Placement-matching Machines without storage evidence.
         names: Vec<MachineName>,
+        /// One of them, whose storage pool is missing.
+        pool_missing: Option<MachineName>,
     },
     /// An ordinary Docker Volume already owns the requested machine-local name.
     #[error(
@@ -1424,6 +1428,86 @@ impl fmt::Display for MachineNames<'_> {
     }
 }
 
+/// Why a Deploy could not read a Machine's storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Unread {
+    Unheard(ployz_core::Unheard),
+    /// The Machine is up, but its storage pool isn't imported, so it can't tell what it
+    /// holds.
+    PoolMissing,
+}
+
+impl Unread {
+    fn copies_unknown(self, name: &str, machine: &MachineName) -> String {
+        match self {
+            Self::Unheard(ployz_core::Unheard::NoAnswer) => format!(
+                "{machine} did not answer, so Volume {name}'s copies are unknown. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. Until then, deploy the other services by name"
+            ),
+            Self::PoolMissing => format!(
+                "The storage pool on {machine} is missing, so whether it holds Volume {name} is unknown. {}",
+                reconnect_disk_advice(machine)
+            ),
+            Self::Unheard(ployz_core::Unheard::DockerDown) => format!(
+                "Docker isn't running on {machine}, so Volume {name}'s copies are unknown. Start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_DOCKER
+            ),
+            Self::Unheard(ployz_core::Unheard::DiskFull) => format!(
+                "{machine}'s disk is full, so Volume {name}'s copies are unknown. Free space there, then deploy again. Until then, deploy the other services by name"
+            ),
+            Self::Unheard(ployz_core::Unheard::ReportedFull) => format!(
+                "{machine} did not answer, and its disk was nearly full when it last reported, so Volume {name}'s copies are unknown. If that's why, free space there, then deploy again. Until then, deploy the other services by name"
+            ),
+            Self::Unheard(ployz_core::Unheard::DaemonSilent) => format!(
+                "{machine} is up, but its ployzd isn't answering, so Volume {name}'s copies are unknown. If ployzd stopped, start it there with {}, then deploy again. Until then, deploy the other services by name",
+                ployz_core::START_PLOYZD
+            ),
+        }
+    }
+}
+
+fn holder_unknown(name: &str, machine: &MachineName, unheard: ployz_core::Unheard) -> String {
+    let unknown = format!("whether it holds Docker volume {name} is unknown");
+    let until = "Until then, deploy the other services by name";
+    match unheard {
+        ployz_core::Unheard::NoAnswer => format!(
+            "{machine} did not answer, so {unknown}. Bring {machine} back, or forget it with ployz server forget {machine} if it's gone for good. {until}"
+        ),
+        ployz_core::Unheard::DockerDown => format!(
+            "Docker isn't running on {machine}, so {unknown}. Start it there with {}, then deploy again. {until}",
+            ployz_core::START_DOCKER
+        ),
+        ployz_core::Unheard::DaemonSilent => format!(
+            "{machine} is up, but its ployzd isn't answering, so {unknown}. If ployzd stopped, start it there with {}, then deploy again. {until}",
+            ployz_core::START_PLOYZD
+        ),
+        ployz_core::Unheard::DiskFull => format!(
+            "{machine}'s disk is full, so {unknown}. Free space there, then deploy again. {until}"
+        ),
+        ployz_core::Unheard::ReportedFull => format!(
+            "{machine} did not answer, and its disk was nearly full when it last reported, so {unknown}. If that's why, free space there, then deploy again. {until}"
+        ),
+    }
+}
+
+fn storage_unknown(names: &[MachineName], pool_missing: Option<&MachineName>) -> String {
+    match pool_missing {
+        Some(machine) => format!(
+            "The storage pool on {machine} is missing. {}",
+            reconnect_disk_advice(machine)
+        ),
+        None => format!(
+            "storage could not be checked on {}; retry after those Machines can report storage capability",
+            MachineNames(names)
+        ),
+    }
+}
+
+fn reconnect_disk_advice(machine: &MachineName) -> String {
+    format!(
+        "Reconnect its disk, then deploy again. Services on {machine} start again on their own once the pool is back"
+    )
+}
+
 /// Why the Server a Volume's first copy was placed on can't take it now.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Unfit {
@@ -1506,9 +1590,7 @@ impl PlanError {
 
     /// This refusal's row: its code on each surface and whether it holds again.
     pub(crate) fn refusal(&self) -> Refusal {
-        use RpcErrorCode::{
-            Conflict, Internal, InvalidArgument as Invalid, Unavailable, Unsupported,
-        };
+        use RpcErrorCode::{Conflict, Internal, InvalidArgument as Invalid, Unavailable};
         use ployz_core::CodedRefusal as _;
         let row = |cli, rpc, preparation, same_again| Refusal {
             cli,
@@ -1537,7 +1619,7 @@ impl PlanError {
             // Rests on the Service holding the Volume today, which another Deploy can change.
             Self::VolumeHandoverCycle { .. } => row(Conflict, Invalid, Invalid, false),
             Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1558,11 +1640,7 @@ impl PlanError {
             ),
             Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
-            | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. } => row(Conflict, Conflict, Internal, false),
-            Self::RouteReadsUnbatched { .. } | Self::AddressPartsUnreported { .. } => {
-                row(Unsupported, Unsupported, Unsupported, false)
-            }
+            | Self::VolumeOriginsUnchecked { .. } => row(Conflict, Conflict, Internal, false),
             Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1613,7 +1691,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }
@@ -1627,9 +1705,6 @@ impl PlanError {
             | Self::VolumeServerTakesNoServices { .. }
             | Self::FirstCopyUnfit { .. }
             | Self::VolumeOriginsUnchecked { .. }
-            | Self::FreeReceiptsUntaken { .. }
-            | Self::RouteReadsUnbatched { .. }
-            | Self::AddressPartsUnreported { .. }
             | Self::RegionUnmatched { .. }
             | Self::VolumeOutsideRegion { .. }
             | Self::VolumeOutsideRows { .. }
@@ -1654,20 +1729,9 @@ impl PlanError {
                 serde_json::json!({ "reason": "volume_server_takes_no_services" })
             }
             Self::FirstCopyUnfit { .. } => serde_json::json!({ "reason": "first_copy_unfit" }),
-            Self::VolumeOriginsUnchecked { names, .. }
-            | Self::FreeReceiptsUntaken { names, .. } => serde_json::json!({
+            Self::VolumeOriginsUnchecked { names, .. } => serde_json::json!({
                 "reason": "upgrade_required",
                 "servers": names,
-            }),
-            Self::RouteReadsUnbatched { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-            }),
-            Self::AddressPartsUnreported { names } => serde_json::json!({
-                "reason": "upgrade_required",
-                "servers": names,
-                "capability": ployz_core::BRIDGE_ADDRESS_PARTS_CAPABILITY,
             }),
             Self::RegionUnmatched { regions } => {
                 let mut details = serde_json::json!({
@@ -1746,7 +1810,7 @@ impl PlanError {
             | Self::HostnameConflict { .. }
             | Self::VolumeHandoverCycle { .. }
             | Self::HostPortConflict { .. }
-            | Self::InsufficientCapacity { .. }
+            | Self::InsufficientCapacity
             | Self::NoEligibleMachines { .. }
             | Self::ServiceModeCannotChange
             | Self::ProvisionedVolumeStorageRequired { .. }

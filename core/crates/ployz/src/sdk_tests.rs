@@ -232,9 +232,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::ConflictingHostPublications { service: service() },
         PlanError::HostPortConflict { service: service() },
         PlanError::CapacityUnknown,
-        PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open,
-        },
+        PlanError::InsufficientCapacity,
         PlanError::NoEligibleMachines {
             constraints: crate::deploy::EliminatingConstraints::new(Vec::new()),
         },
@@ -245,6 +243,7 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::ProvisionedVolumeStorageUnavailable,
         PlanError::ProvisionedVolumeStorageUnknown {
             names: vec![machine()],
+            pool_missing: None,
         },
         PlanError::ExistingPlainVolume {
             name: volume(),
@@ -298,10 +297,12 @@ fn every_plan_refusals_code_and_retry_through_preparation() {
         PlanError::CopiesUnknown {
             name: "app_data".into(),
             machine: machine(),
+            unread: crate::deploy::Unread::Unheard(ployz_core::Unheard::NoAnswer),
         },
         PlanError::VolumeHolderUnknown {
             name: "app_data".into(),
             machine: machine(),
+            unheard: ployz_core::Unheard::NoAnswer,
         },
     ];
     let through_preparation =
@@ -367,9 +368,7 @@ fn a_refusal_a_retry_may_get_past_does_not_claim_to_fail_the_same_way_again() {
     use ployz_core::{DockerVolumeName, IngressHost, QualifiedService, ServiceName};
     for refusal in [
         PlanError::CapacityUnknown,
-        PlanError::InsufficientCapacity {
-            part: ployz_core::AddressPart::Open,
-        },
+        PlanError::InsufficientCapacity,
         PlanError::NoEligibleMachines {
             constraints: crate::deploy::EliminatingConstraints::new(Vec::new()),
         },

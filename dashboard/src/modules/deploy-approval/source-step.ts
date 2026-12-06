@@ -1,9 +1,5 @@
-/**
- * The Source step a tap signs: the Environment's automatic deploy rule, drafted in this browser with the ployz-core code
- * the Servers check, from the Store's staged rule view, as the last step of the bundle a Save or a Deploy signs.
- */
 import type { AutoDeployRule, RuleDraft, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
-import { type PushBranch, type PushImages, type SourceAsked, versionSteps } from "@ployz/sdk/authority";
+import type { PushBranch, PushImages, SourceAsked, versionSteps } from "@ployz/sdk/authority";
 import type { QueryClient } from "@tanstack/react-query";
 import { githubRepositoryOwnerQueryOptions } from "#/modules/github/github.queries";
 
@@ -38,9 +34,10 @@ export type SourceDrafted =
  * owner. `on` turns the rule on for that branch or repository.
  */
 export async function draftSource(asked: Asked, view: RuleView, members: readonly string[], ownerOf: OwnerOf, on?: SourceOn): Promise<SourceDrafted> {
+  const { versionSteps } = await import("@ployz/sdk/authority");
   const draft = (ownerId: number) => {
     const source: SourceAsked = {
-      rule: view.rule ?? null, sources: view.sources, images: view.images ?? [], target: view.target, machines: [...members], owner_id: ownerId,
+      rules: view.rules ?? [], sources: view.sources, images: view.images ?? [], target: view.target, machines: [...members], owner_id: ownerId,
     };
     if (on !== undefined) source.on = on;
     return versionSteps({ ...asked, source });
@@ -64,22 +61,35 @@ export async function draftSource(asked: Asked, view: RuleView, members: readonl
   }
 }
 
-/** The rule `view` keeps, as a Save or Deploy that signs another names it: the Store refuses either if it moved. */
-export function priorOf(view: RuleView): SavedRule["prior"] {
-  const kept = view.rule === null || view.rule === undefined ? null : parsed(view.rule.body);
-  return kept === null ? null : { rule: kept.rule, generation: kept.generation };
+export function keptRules(view: Pick<RuleView, "rules">): AutoDeployRule[] {
+  return (view.rules ?? []).flatMap((rule) => {
+    try {
+      return [parsed(rule.body)];
+    } catch {
+      return [];
+    }
+  });
 }
 
-/** The branch or repository that stops deploying when `drafted` moves the rule `view` keeps on to another. */
-export function movedFrom(view: RuleView, drafted: RuleDraft): string | null {
-  const kept = view.rule === null || view.rule === undefined ? null : parsed(view.rule.body);
-  if (kept === null || kept.ended) return null;
-  const next = parsed(drafted.body).source;
-  const same = "branch" in kept.source && "branch" in next
-    ? kept.source.repository_id === next.repository_id && kept.source.branch === next.branch
-    : !("branch" in kept.source) && !("branch" in next) && kept.source.host === next.host && kept.source.repository === next.repository;
-  return same ? null : "branch" in kept.source ? `${kept.source.branch} in ${kept.source.repository}` : sourceName(kept.source);
+export const sameSource = (a: AutoDeployRule["source"], b: SourceOn | AutoDeployRule["source"]) => {
+  const other = "registry" in b ? b.registry : b;
+  return "branch" in a && "branch" in other ? a.repository_id === other.repository_id && a.branch === other.branch
+    : !("branch" in a) && !("branch" in other) && a.host === other.host && a.repository === other.repository;
+};
+
+export function priorOf(view: Pick<RuleView, "rules">, source: SourceOn | AutoDeployRule["source"]): SavedRule["prior"] {
+  const kept = keptRules(view).find((rule) => sameSource(rule.source, source));
+  return kept === undefined ? null : { rule: kept.rule, generation: kept.generation };
 }
+
+export const priorFor = (view: Pick<RuleView, "rules">, drafted: RuleDraft) => priorOf(view, parsed(drafted.body).source);
+
+export const withdrawnFrom = (draft: Pick<VersionsDraft, "source" | "withdrawals">) =>
+  [...(draft.source === undefined ? [] : [draft.source]), ...(draft.withdrawals ?? [])].filter((withdrawal) => (withdrawal.summary.withdrawn ?? []).length > 0)
+    .map((withdrawal) => sourceName(parsed(withdrawal.body).source));
+
+export const withdrawalsOf = (draft: Pick<VersionsDraft, "withdrawals">, proposal: SavedRule["rule"]["proposal"]) =>
+  (draft.withdrawals ?? []).map((withdrawal) => ({ body: withdrawal.body, signatures: [], proposal }));
 
 /** The repository owner's GitHub ID as this organization's GitHub connection reads it. */
 export const ownerLookup = (queryClient: QueryClient, organizationSlug: string): OwnerOf => async (repository, repositoryId) => {

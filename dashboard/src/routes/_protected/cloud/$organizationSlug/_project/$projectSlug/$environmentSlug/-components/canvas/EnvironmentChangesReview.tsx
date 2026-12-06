@@ -21,8 +21,7 @@ export type EnvironmentChangesReviewProps = {
   unsavedChanges?: number;
   waits?: readonly DeployWait[];
   canDeploy: boolean;
-  /** Deploy asks an owner or admin first. */
-  asks?: boolean;
+  pausedServices?: readonly string[];
   /** Working State differs from Saved State: Save only saves it without deploying. */
   canSave: boolean;
   /** The latest Save when every Deploy of it ran nothing, so its changes never reached a Server. */
@@ -50,8 +49,8 @@ export type EnvironmentChangesReviewProps = {
  * Save only in the footer.
  */
 export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
-  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null } = props;
-  const staged = canSave || totalChanges > 0;
+  const { environment, canSave, canDeploy, totalChanges, unsavedChanges = totalChanges, waits = [], onClose, after, message, onMessageChange, ranNothingSave = null, pausedServices = [] } = props;
+  const staged = canSave || totalChanges > 0 || pausedServices.length > 0;
   const saving = !canSave ? "saved, not deployed" : unsavedChanges > 0 && unsavedChanges < totalChanges ? `${unsavedChanges} not yet saved` : "not yet saved";
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -60,6 +59,7 @@ export function EnvironmentChangesReview(props: EnvironmentChangesReviewProps) {
           <DialogTitle>Environment changes</DialogTitle>
           <DialogDescription>
             {!staged ? "Nothing staged here"
+              : totalChanges === 0 && !canSave ? `Auto-deploy paused for ${listNames([...pausedServices])}.`
               : `${plural(totalChanges, "change")} in ${environment}, ${saving}.`}
             {staged && ranNothingSave !== null ? ` Save #${ranNothingSave}'s deploy ran nothing, so none of its changes reached a server.` : null}
           </DialogDescription>
@@ -240,7 +240,7 @@ export function Value({ kind, before, after }: { kind: ChangeKind; before: strin
 }
 
 /** Discard all, quiet on the left; Save only and Deploy on the right. */
-function Footer({ groups, canDeploy, asks = false, canSave, onSave, onDiscardAll, onDeploy, busy = new Set() }: EnvironmentChangesReviewProps) {
+function Footer({ groups, canDeploy, canSave, onSave, onDiscardAll, onDeploy, busy = new Set() }: EnvironmentChangesReviewProps) {
   return (
     <DialogFooter>
       {onDiscardAll && groups.some((group) => group.canDiscard) ? (
@@ -251,7 +251,7 @@ function Footer({ groups, canDeploy, asks = false, canSave, onSave, onDiscardAll
       </Button>
       {canDeploy ? (
         <Button disabled={busy.has("saving") || busy.has("deploying")} onClick={onDeploy}>
-          {busy.has("deploying") ? <><Spinner data-icon="inline-start" />Deploying…</> : asks ? "Request deploy" : "Deploy changes"}
+          {busy.has("deploying") ? <><Spinner data-icon="inline-start" />Deploying…</> : "Deploy changes"}
         </Button>
       ) : null}
     </DialogFooter>

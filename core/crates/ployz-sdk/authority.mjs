@@ -1,7 +1,7 @@
-import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, preview_rule_body, private_access_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, source_need, trash_approval_body, version_steps } from './generated/config-wasm.mjs';
+import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, preview_rule_body, private_access_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, version_steps } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
-  return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, issued_at: terms.issued_at, signer: terms.signer })));
+  return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, rule: terms.rule, issued_at: terms.issued_at, signer: terms.signer })));
 }
 
 export function previewRuleBody(view, terms) {
@@ -9,7 +9,9 @@ export function previewRuleBody(view, terms) {
 }
 
 export function previewRuleEndBody(view, terms) {
-  return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, issued_at: terms.issued_at, signer: terms.signer })));
+  const rules = view.rule === null || view.rule === undefined ? [] : [view.rule];
+  const rule = rules.length === 0 ? null : JSON.parse(rules[0].body).rule;
+  return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view: { ...view, rules }, rule, issued_at: terms.issued_at, signer: terms.signer })));
 }
 
 export function commitApprovalBody(approval) {
@@ -38,6 +40,10 @@ export function versionSteps(asked) {
 
 export function sourceNeed(view) {
   return JSON.parse(source_need(JSON.stringify(view)));
+}
+
+export function reopens(view, building) {
+  return JSON.parse(reopens_branch(JSON.stringify(view), JSON.stringify(building)));
 }
 
 export function installKey(passkey) {

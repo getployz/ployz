@@ -126,6 +126,48 @@ fn only_cancelled_work_is_stopped_and_a_real_failure_names_the_row() {
     );
 }
 
+/// A run a Restore took back after its new copy ran out of memory keeps that copy
+/// as the row's failed Container, so the runner still reads its log.
+#[test]
+fn a_run_taken_back_keeps_its_failed_container_and_step() {
+    let machine_id = "a".repeat(32);
+    let container_id = ContainerId::parse("b".repeat(64)).unwrap();
+    let taken = ExecutionError::Health {
+        container_id,
+        failure: HealthFailure::Runtime {
+            observation: ContainerRuntimeObservation::Exited { code: 137 },
+            last_check: None,
+        },
+        out_of_memory: Some(crate::OutOfMemory { memory_bytes: None }),
+        last_run: None,
+        departing: None,
+    }
+    .taken_back(crate::ServiceName::parse("web").unwrap());
+    let rows: Vec<OperationRow> = serde_json::from_value(serde_json::json!([{
+        "index": 0, "machine_id": machine_id, "machine_name": "prod-1", "service_name": "web",
+        "operation": {"type": "remove_container", "machine_id": machine_id, "container_id": "c".repeat(64)},
+        "status": OperationStatus::Failed { error: taken.clone() },
+    }]))
+    .unwrap();
+    let mut tracker = super::RowTracker::default();
+    let row = tracker.changes(&rows).remove(0);
+    assert_eq!(tracker.container(&row), Some(container_id));
+    let RowState::Failed {
+        reason,
+        step,
+        log,
+        out_of_memory,
+        ..
+    } = row.state
+    else {
+        panic!("expected a failed row, got {:?}", row.state);
+    };
+    assert_eq!(reason, taken.to_string());
+    assert_eq!(step, Some(super::FailedAt::Health));
+    assert!(log.is_some(), "the runner reads the failed Container's log");
+    assert!(out_of_memory.is_some());
+}
+
 fn any_machine() -> crate::MachineId {
     crate::MachineId::parse("1".repeat(32)).unwrap()
 }

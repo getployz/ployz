@@ -202,8 +202,9 @@ fn leave(
             .await?
             .machine_id;
         // Another Server forgets this one. The CLI asks it as a Device, so only the last
-        // Server goes through Cloud.
-        let by_device = machines.len() > 1;
+        // Server goes through Cloud. A coding agent's removal always goes through Cloud,
+        // whose Server removals setting decides whether a person says yes first.
+        let by_device = machines.len() > 1 && !crate::ui::unattended();
         let mut switched = false;
         if by_device {
             (client, current, switched) = super::super::route::connect_full_avoiding(
@@ -232,6 +233,18 @@ fn leave(
         return already_forgotten(&chosen.selected, out);
     }
     let surveyed = runtime.block_on(survey(removal, matches, &mut client, &chosen))?;
+    if crate::ui::unattended() && surveyed.cloud.is_none() {
+        return Err(Error::detailed(
+            RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+            format!(
+                "{} Server {} needs a person here, since Ployz Cloud doesn't manage this \
+                 cluster to ask one. A person runs this. No changes made.",
+                removal.doing(),
+                chosen.selected.name
+            ),
+            json!({ "server": { "id": chosen.selected.id, "name": chosen.selected.name } }),
+        ));
+    }
     warn_before(matches, &chosen, &surveyed);
     // The Store reads block on their own runtime, so they run between the two.
     let confirmed = confirm(removal, root, &client, &chosen, &surveyed)?;
@@ -250,6 +263,9 @@ fn leave(
         &confirmed,
         &run,
     ))?;
+    if chosen.by_device && *client.connection_source() == crate::context::ConnectionSource::Cloud {
+        runtime.block_on(drop_from_cloud(matches, &chosen.selected));
+    }
     report(
         removal, &options, &chosen, &surveyed, &confirmed, release, out,
     )
@@ -422,7 +438,8 @@ fn start(
                 }
             }
         })
-    })?;
+    })
+    .map_err(|error| crate::handlers::deploy::linked::held(error, leaf_matches(root)))?;
     Ok(match started {
         Ok(id) => Started::Run(Some(id)),
         Err(refused) => Started::CloudHasNone(refused),
@@ -487,6 +504,23 @@ async fn depart(
             error.hint(confirmed.retry.clone())
         })?;
     Ok(None)
+}
+
+async fn drop_from_cloud(matches: &ArgMatches, selected: &Machine) {
+    let dropped = async {
+        let store = CredentialStore::beside(&crate::handlers::config_path(matches)?);
+        let credential = cloud::account::from_env(&store).await?;
+        Ok::<_, Error>(cloud::account::drop_departed_row(&credential, &selected.id).await?)
+    };
+    let still_listed = format!(
+        "Cloud still lists Server {} until it next reads the Cluster without it",
+        selected.name
+    );
+    match dropped.await {
+        Ok(true) => {}
+        Ok(false) => crate::ui::warn(format!("{still_listed}.")),
+        Err(error) => crate::ui::warn(format!("{still_listed}: {}", error.report().message)),
+    }
 }
 
 /// Say how it went, before local cleanup can fail: the removal is committed.
@@ -1097,6 +1131,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { type MemberRole, PERMISSIONS, type Permission, permissionsOf, reads, type SupportShows } from "#/modules/organization/permissions";
+import { type MemberRole, PERMISSIONS, PERSON_ONLY, type Permission, permissionsOf, reads, type SupportShows } from "#/modules/organization/permissions";
 
 /** What a token may do: the permissions it keeps of its maker's, all when null, and the one Environment it may write, by ID. */
 export type TokenGrant = {
@@ -79,10 +79,14 @@ export type Caller = Actor & {
 /** A Caller acting through an agent: the sidebar, or a remote MCP client. */
 export type AgentCaller = Omit<Caller, "via"> & { readonly via: "agent" };
 
-type Holder = Pick<Caller, "role" | "support"> & Partial<Pick<Caller, "credential">>;
+type Holder = Pick<Caller, "role" | "support"> & Partial<Pick<Caller, "credential" | "via">>;
+
+export const throughAgent = (caller: Partial<Pick<Caller, "credential" | "via">>) =>
+  caller.credential?.kind === "token" ? caller.credential.made === "agent" : caller.via === "agent";
 
 const heldBy = (caller: Holder): Permission[] => {
-  const held = caller.role !== null ? permissionsOf(caller.role) : caller.support !== null ? permissionsOf("support") : [];
+  const role = caller.role !== null ? permissionsOf(caller.role) : caller.support !== null ? permissionsOf("support") : [];
+  const held = throughAgent(caller) || caller.credential?.kind === "token" ? role.filter((permission) => !PERSON_ONLY.includes(permission)) : role;
   return caller.credential?.kind === "token" ? granted(held, caller.credential.grant) : held;
 };
 

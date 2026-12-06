@@ -120,6 +120,11 @@ enum Cloud {
 
 fn no_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
+        Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
+            "decision": "ask",
+            "reason": "This deploy waits for a person to approve it by link.",
+            "rule": "agent:deploys (built-in)",
+        })),
         Cloud::Ask(query) => panic!("no Cloud in this test: {query:?}"),
         Cloud::Act(act) => panic!("no Cloud in this test: {act:?}"),
     }
@@ -255,7 +260,6 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
             ("deployment_retry".to_owned(), Gate::Store),
-            ("environment_protect".to_owned(), Gate::Cloud),
             ("environment_remove".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
@@ -813,7 +817,7 @@ fn a_service_goes_from_staged_to_deployed() {
     let review = call(&store, "review", json!({}), "review-1");
     assert_eq!(review.writes, 0);
     let review = review.ok();
-    assert_eq!(review["asks_approval"], true);
+    assert_eq!(review["decision"], "ask");
     assert!(
         review["lines"]
             .as_array()
@@ -1865,6 +1869,71 @@ fn a_server_that_does_not_answer_is_forgotten_without_a_reset() {
 }
 
 #[test]
+fn a_removal_cloud_asks_the_member_about_runs_again_carrying_their_yes() {
+    let store = shop();
+    let mut acted: Vec<Act> = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.clone());
+            match act.approved.as_deref() {
+                Some("d1") => Ok(operation(&act, "done")),
+                _ => Err(rpc_error(
+                    "approval_required",
+                    json!({
+                        "who": "you", "approval": "d1", "asked": "this removal of web-2",
+                        "effects": [{ "kind": "removes_server", "name": "web-2", "node": "m", "path": "servers.web-2" }],
+                    }),
+                )),
+            }
+        }
+    };
+
+    let asked = drive(
+        &store,
+        in_org(),
+        "server_remove",
+        json!({ "server": "web-2", "request_key": "remove-web-2" }),
+        "remove-1",
+        &mut cloud,
+    )
+    .refused();
+    assert!(
+        asked.message.contains("It removes server web-2."),
+        "{}",
+        asked.message
+    );
+    assert_eq!(
+        asked.retry,
+        Call::new(
+            "server_remove",
+            json!({ "server": "web-2", "request_key": "remove-web-2", "approve": "d1" })
+        )
+    );
+    let removed = drive(
+        &store,
+        in_org(),
+        "server_remove",
+        asked.retry.input,
+        "remove-2",
+        &mut cloud,
+    )
+    .ok();
+
+    assert_eq!(removed["at"], "web-2");
+    let [first, again] = acted.as_slice() else {
+        panic!("the removal acts once per call: {acted:?}");
+    };
+    assert_eq!(first.approved, None);
+    assert_eq!(
+        (&again.attempt, &again.digest),
+        (&first.attempt, &first.digest),
+        "the yes keeps the call's key and body, so Cloud never takes it for another call"
+    );
+}
+
+#[test]
 fn a_name_checked_while_no_server_answers_says_it_went_unchecked() {
     let store = shop();
     let mut cloud = |cloud: Cloud| match cloud {
@@ -2307,6 +2376,8 @@ fn deploying() -> (ConfigStore, DeploymentId) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -2375,6 +2446,8 @@ fn a_deployment_shows_what_it_left_out_and_what_its_servers_warned() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -2726,6 +2799,8 @@ fn deployed_shop() -> ConfigStore {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -3351,6 +3426,8 @@ fn rolled_back_volume() -> (ConfigStore, Trusted) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -3651,6 +3728,8 @@ fn a_deployments_metrics_refuse_a_service_it_did_not_deploy() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
             )
             .unwrap();
@@ -3940,6 +4019,8 @@ fn service_update_seals_a_secret_it_generates_and_refuses_one_it_is_sent() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -4482,7 +4563,7 @@ fn review_says_every_agent_deploy_asks_on_cloud_and_none_does_locally() {
     let service = json!({ "name": "web", "image": "traefik/whoami" });
     call(&store, "service_add", service, "add-1").ok();
     let on_cloud = call(&store, "review", json!({}), "review-1").ok();
-    assert_eq!(on_cloud["asks_approval"], json!(true), "{on_cloud}");
+    assert_eq!(on_cloud["decision"], json!("ask"), "{on_cloud}");
     assert_eq!(on_cloud["destroys"], json!([]), "{on_cloud}");
     let local = drive(
         &store,
@@ -4493,7 +4574,25 @@ fn review_says_every_agent_deploy_asks_on_cloud_and_none_does_locally() {
         &mut no_cloud,
     )
     .ok();
-    assert_eq!(local["asks_approval"], json!(false), "{local}");
+    assert_eq!(local["decision"], json!("allow"), "{local}");
+}
+
+#[test]
+fn review_asks_for_a_deploy_that_turns_on_automatic_deploys_even_where_rules_allow() {
+    let store = shop();
+    ployz_store::testing::shop::add_git_service(&store, &who(), 3, "web");
+    let allowed = &mut |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::DeployDecision { .. }) => Ok(json!({
+            "decision": "allow",
+            "reason": "This deploy is allowed.",
+            "rule": "r (organization)",
+        })),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("unexpected act: {act:?}"),
+    };
+    let review = drive(&store, in_org(), "review", json!({}), "review-1", allowed).ok();
+    assert_eq!(review["automatic_deploys"], json!("creates"), "{review}");
+    assert_eq!(review["decision"], json!("ask"), "{review}");
 }
 
 /// `server_show` for `web-1` when Cloud keeps `runs` on it, newest first,

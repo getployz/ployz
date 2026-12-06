@@ -6,8 +6,8 @@ use crate::{
         ApiClient, CertificateMaterial, CertificateRow, Error as CorrosionError, ReplicatedStore,
         fake_cluster::events,
     },
-    ingress::caddy::{CONFIG_FILE, CaddyAdmin, Error as CaddyError, Marker, run},
-    ingress::{WATCH_DEBOUNCE, watch_caddy},
+    ingress::caddy::{CONFIG_FILE, CaddyAdmin, CaddyHost, Error as CaddyError, Marker, run},
+    ingress::{PublishedRoutes, WATCH_DEBOUNCE, watch_caddy},
 };
 use axum::{
     Router,
@@ -19,9 +19,9 @@ use axum::{
 };
 use futures_util::StreamExt;
 use ployz_core::{
-    AdvertisedEndpoint, ContainerAddress, ContainerId, ContainerObservation,
+    AdvertisedEndpoint, Asked, ContainerAddress, ContainerId, ContainerObservation,
     ContainerRuntimeObservation, CopyRotation, HttpProtocol, MACHINE_API_PORT, Machine, MachineId,
-    MachineName, WireGuardPublicKey,
+    MachineName, QualifiedService, Routed, WireGuardPublicKey,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -62,7 +62,7 @@ async fn reconciles_resnapshots_and_retries_protocol_failures() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -530,7 +530,7 @@ async fn a_trace_only_change_does_not_reload_caddy() {
 }
 
 #[tokio::test]
-async fn a_failed_admin_probe_holds_back_acks_until_the_admin_confirms_the_loaded_config() {
+async fn a_failed_admin_probe_settles_nothing_until_the_admin_confirms_the_loaded_config() {
     let WatcherFixture {
         machine,
         state,
@@ -542,16 +542,14 @@ async fn a_failed_admin_probe_holds_back_acks_until_the_admin_confirms_the_loade
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
     let probes = Arc::new(AtomicUsize::new(0));
-    state
-        .lose_next_transaction_response
-        .store(true, Ordering::SeqCst);
+    let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         {
             let probes = Arc::clone(&probes);
@@ -566,7 +564,7 @@ async fn a_failed_admin_probe_holds_back_acks_until_the_admin_confirms_the_loade
     ));
 
     next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     state.mutate(|container| {
         container
             .labels
@@ -574,11 +572,11 @@ async fn a_failed_admin_probe_holds_back_acks_until_the_admin_confirms_the_loade
     });
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
 
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
+    passes(&mut published, 2).await;
+    settles_on(&mut published, &[&first]).await;
     assert!(
         probes.load(Ordering::SeqCst) >= 3,
-        "acks waited for an admin that confirms the loaded config"
+        "the routes waited for an admin that confirms the loaded config"
     );
     assert!(
         load_rx.try_recv().is_err(),
@@ -771,7 +769,7 @@ async fn rotation_flips_reload_caddy_with_in_upstreams() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -821,7 +819,7 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
         load_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
+        CaddyHost::NoContainers,
         tokio::sync::watch::channel(Default::default()).0,
         shutdown.clone(),
     ));
@@ -840,7 +838,45 @@ async fn a_down_machine_leaves_caddy_while_another_copy_serves() {
 }
 
 #[tokio::test]
-async fn ingress_reads_only_which_services_it_left_rows_for() {
+async fn a_certificate_change_reloads_caddy_and_settles_the_same_routes() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let first = state.api_container();
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let admin = TestAdmin::new(load_tx);
+    let (route_publishes, mut published) = watch::channel(Default::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine,
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        route_publishes,
+        shutdown.clone(),
+        move || std::future::ready(Ok(Some(admin.clone()))),
+    ));
+    next_load(&mut load_rx).await;
+    passes(&mut published, 1).await;
+
+    state.write_certificate("example.com", CHALLENGE);
+    let challenged = next_load(&mut load_rx).await;
+    assert!(challenged.contains("acme-challenge"), "{challenged}");
+    passes(&mut published, 2).await;
+    settles_on(&mut published, &[&first]).await;
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn an_emptied_route_settles_on_no_copy() {
     let WatcherFixture {
         machine,
         state,
@@ -862,161 +898,13 @@ async fn ingress_reads_only_which_services_it_left_rows_for() {
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
-
     next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
-
-    let second = observation(
-        2,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 3]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    );
-    state.containers.lock().unwrap().push(second.clone());
-    state.set_rotation(first.container_id, CopyRotation::Out);
-    let flipped = next_load(&mut load_rx).await;
-    assert!(flipped.contains("10.210.1.3:80"), "{flipped}");
-    assert!(!flipped.contains("10.210.1.2:80"), "{flipped}");
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&second])]);
-
-    state.write_certificate("example.com", CHALLENGE);
-    let challenged = next_load(&mut load_rx).await;
-    assert!(challenged.contains("acme-challenge"), "{challenged}");
-
-    let passes = timeout(
-        Duration::from_secs(5),
-        published.wait_for(|published| published.count == 3),
-    )
-    .await
-    .expect("the challenge pass never finished")
-    .unwrap()
-    .count;
-    let queries = state.container_queries();
-    pause();
-    advance(Duration::from_secs(5)).await;
-    settle().await;
-    resume();
-    state.wait_for_container_queries(queries + 1).await;
-    timeout(
-        Duration::from_secs(5),
-        published.wait_for(|published| published.count > passes),
-    )
-    .await
-    .expect("the resnapshot pass never finished")
-    .unwrap();
-
-    assert_eq!(state.ack_transactions(), 2);
-    let statements = state.statements.lock().unwrap().clone();
-    assert!(
-        statements
-            .iter()
-            .any(|(kind, sql)| *kind == Sent::Transaction
-                && sql.starts_with("INSERT INTO ingress_routes")),
-        "{statements:?}"
-    );
-    let reads = statements
-        .iter()
-        .filter(|(kind, sql)| *kind != Sent::Transaction && sql.contains("ingress_routes"))
-        .collect::<Vec<_>>();
-    assert_eq!(
-        reads,
-        vec![&(
-            Sent::Query,
-            "SELECT service_id FROM ingress_routes WHERE machine_id = ?".to_owned()
-        )],
-        "the ingress read its acks beyond the Services it left rows for"
-    );
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn certificate_only_reload_writes_no_ack() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let (route_publishes, mut published) = watch::channel(Default::default());
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        route_publishes,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    let first_pass = timeout(
-        Duration::from_secs(5),
-        published.wait_for(|publishes| publishes.count >= 1),
-    )
-    .await
-    .expect("startup's publish pass never finished")
-    .unwrap()
-    .count;
-
-    state.write_certificate("example.com", CHALLENGE);
-    let challenged = next_load(&mut load_rx).await;
-    assert!(challenged.contains("acme-challenge"), "{challenged}");
-    timeout(
-        Duration::from_secs(5),
-        published.wait_for(|publishes| publishes.count > first_pass),
-    )
-    .await
-    .expect("the reload's publish pass never finished")
-    .unwrap();
-    assert_eq!(state.ack_transactions(), 1);
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn empty_route_writes_empty_ack() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let first = state.api_container();
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
+    settles_on(&mut published, &[&first]).await;
 
     state.set_rotation(first.container_id, CopyRotation::Out);
     let emptied = next_load(&mut load_rx).await;
     assert!(emptied.contains(r#""error":"NOT_RUNNING""#), "{emptied}");
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[])]);
+    settles_on(&mut published, &[]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1050,7 +938,8 @@ impl CaddyAdmin for RestartsMidApply {
 }
 
 #[tokio::test]
-async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_before_any_ack() {
+async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_before_its_routes_settle()
+ {
     let WatcherFixture {
         machine,
         state,
@@ -1065,13 +954,14 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
         running: Arc::default(),
         restart_next: Arc::default(),
     };
+    let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         {
             let admin = admin.clone();
@@ -1079,7 +969,7 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
         },
     ));
     next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
+    settles_on(&mut published, &[&first]).await;
 
     let second = observation(
         2,
@@ -1093,12 +983,16 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let lost = next_load(&mut load_rx).await;
     assert!(lost.contains("10.210.1.3:80"), "{lost}");
-    assert_eq!(state.ack_transactions(), 1);
+    assert_ne!(
+        api_routes(&published.borrow())
+            .and_then(|routes| routes.get(&second.container_id).copied()),
+        Some(Routed::In),
+        "a load Caddy lost to a restart confirmed the copy"
+    );
 
     let again = next_load(&mut load_rx).await;
     assert!(again.contains("10.210.1.3:80"), "{again}");
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first, &second])]);
+    settles_on(&mut published, &[&first, &second]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1107,7 +1001,7 @@ async fn a_caddy_restarted_before_its_config_file_was_written_is_loaded_again_be
 }
 
 #[tokio::test]
-async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
+async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_routes() {
     let WatcherFixture {
         machine,
         state,
@@ -1118,18 +1012,19 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
     let first = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
     let admin = TestAdmin::new(load_tx);
+    let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
     next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
+    settles_on(&mut published, &[&first]).await;
 
     // How a Volume move's cut leaves its sole copy before it stops: withdrawn, still In.
     state.mutate(|parts| {
@@ -1144,8 +1039,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
         "{withdrawn}"
     );
     assert!(!withdrawn.contains("10.210.1.2:80"), "{withdrawn}");
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[])]);
+    settles_on(&mut published, &[]).await;
 
     state.mutate(|parts| {
         parts.runtime = ContainerRuntimeObservation::Running {
@@ -1155,8 +1049,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
     let running = next_load(&mut load_rx).await;
     assert!(running.contains("10.210.1.2:80"), "{running}");
-    state.wait_for_ack_transactions(3).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
+    settles_on(&mut published, &[&first]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1165,115 +1058,7 @@ async fn a_sole_copy_withdrawn_for_its_stop_leaves_caddy_and_its_ack() {
 }
 
 #[tokio::test]
-async fn removed_service_deletes_its_ack() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let first = state.api_container();
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-
-    state
-        .containers
-        .lock()
-        .unwrap()
-        .retain(|container| container.container_id != first.container_id);
-    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    state.wait_for_ack_transactions(2).await;
-    let transactions = state.transactions.lock().unwrap().clone();
-    let [_, deletes] = transactions.as_slice() else {
-        panic!("expected two ack transactions: {}", transactions.len());
-    };
-    let [deleted] = deletes.as_slice() else {
-        panic!("expected one delete statement: {}", deletes.len());
-    };
-    assert!(
-        deleted.query.starts_with("DELETE FROM ingress_routes"),
-        "{}",
-        deleted.query
-    );
-    assert_eq!(
-        deleted.params,
-        vec![json!(machine.id), json!(first.identity().to_string())]
-    );
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn committed_ack_with_a_lost_response_is_rewritten_when_the_route_returns() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let first = state.api_container();
-    let mut second = observation(
-        2,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 3]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    );
-    second
-        .try_update(|parts| parts.rotation = Some(CopyRotation::Pending))
-        .unwrap();
-    state.containers.lock().unwrap().push(second.clone());
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-
-    state
-        .lose_next_transaction_response
-        .store(true, Ordering::SeqCst);
-    state.set_rotation(second.container_id, CopyRotation::In);
-    state.wait_for_ack_transactions(2).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first, &second])]);
-
-    state.set_rotation(second.container_id, CopyRotation::Out);
-    state.wait_for_ack_transactions(3).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn ack_written_without_a_caddy_admin() {
+async fn routes_settle_without_a_caddy_admin() {
     let WatcherFixture {
         machine,
         state,
@@ -1283,6 +1068,7 @@ async fn ack_written_without_a_caddy_admin() {
     } = watcher_fixture().await;
     let first = state.api_container();
     let caddyfile = directory.join(CONFIG_FILE);
+    let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(run(
         machine.clone(),
@@ -1290,14 +1076,13 @@ async fn ack_written_without_a_caddy_admin() {
         no_down,
         caddyfile.clone(),
         directory.join("missing-admin.sock"),
-        None,
-        tokio::sync::watch::channel(Default::default()).0,
+        CaddyHost::NoContainers,
+        route_publishes,
         shutdown.clone(),
     ));
 
     wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
-    state.wait_for_ack_transactions(1).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
+    settles_on(&mut published, &[&first]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1306,7 +1091,44 @@ async fn ack_written_without_a_caddy_admin() {
 }
 
 #[tokio::test]
-async fn no_ack_when_the_caddy_load_fails() {
+async fn a_silent_admin_settles_nothing_while_docker_is_unavailable() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let caddyfile = directory.join(CONFIG_FILE);
+    let (route_publishes, published) = watch::channel(Default::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(run(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        caddyfile.clone(),
+        directory.join("missing-admin.sock"),
+        CaddyHost::DockerUnavailable,
+        route_publishes,
+        shutdown.clone(),
+    ));
+
+    state.wait_for_container_queries(2).await;
+    assert_eq!(
+        api_routes(&published.borrow()),
+        None,
+        "a Caddy an earlier daemon started may still serve its last load"
+    );
+    assert!(!caddyfile.exists());
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_caddy_load_settles_no_routes() {
     let WatcherFixture {
         machine,
         state,
@@ -1324,13 +1146,14 @@ async fn no_ack_when_the_caddy_load_fails() {
         release: Some(Arc::clone(&release)),
         running: Arc::default(),
     };
+    let (route_publishes, mut published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        tokio::sync::watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
@@ -1340,162 +1163,13 @@ async fn no_ack_when_the_caddy_load_fails() {
         .expect("failed load was not retried")
         .unwrap();
     assert_eq!(*attempts.borrow(), 2);
-    // The retry is held, so only the failed load could have written an ack yet.
-    assert_eq!(state.ack_transactions(), 0, "a failed load wrote an ack");
+    assert_eq!(
+        published.borrow().count,
+        0,
+        "a failed load settled the routes"
+    );
     release.notify_one();
-    state.wait_for_ack_transactions(1).await;
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn route_publishes_count_only_this_process() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let first = state.api_container();
-    let stale = observation(
-        3,
-        &machine.id,
-        "api",
-        Some([10, 210, 1, 4]),
-        vec![ingress("example.com", 80, HttpProtocol::Http)],
-    );
-    state.transactions.lock().unwrap().push(vec![Statement {
-        query: "INSERT INTO ingress_routes (machine_id, service, containers) VALUES (?, ?, ?)"
-            .into(),
-        params: ack(&machine, &[&stale]),
-    }]);
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let attempts = Arc::new(watch::Sender::new(0));
-    let admin = RetryAdmin {
-        attempts: Arc::clone(&attempts),
-        loads: load_tx,
-        release: None,
-        running: Arc::default(),
-    };
-    let (route_publishes, mut published) =
-        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        route_publishes,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-
-    timeout(
-        Duration::from_millis(500),
-        attempts.subscribe().wait_for(|attempts| *attempts > 0),
-    )
-    .await
-    .expect("first load was not attempted")
-    .unwrap();
-    assert_eq!(state.ack_transactions(), 1, "only the stale row exists");
-    assert_eq!(
-        *published.borrow_and_update(),
-        crate::ingress::PublishedRoutes::default(),
-        "a stale row is not this process's publish"
-    );
-
-    timeout(Duration::from_secs(2), load_rx.recv())
-        .await
-        .expect("failed load was not retried")
-        .unwrap();
-    let first_count = timeout(
-        Duration::from_secs(5),
-        published.wait_for(|published| published.count >= 1),
-    )
-    .await
-    .expect("the first publish counts")
-    .unwrap()
-    .count;
-    assert_eq!(
-        published.borrow().routes,
-        BTreeMap::from([(first.identity(), BTreeSet::from([first.container_id]))]),
-        "the publish carries what this process acked"
-    );
-    assert_eq!(state.ack_transactions(), 2);
-    assert_eq!(state.last_acks(), vec![ack(&machine, &[&first])]);
-
-    state.set_rotation(first.container_id, CopyRotation::Out);
-    state.wait_for_ack_transactions(3).await;
-    timeout(
-        Duration::from_secs(5),
-        published.wait_for(|published| published.count > first_count),
-    )
-    .await
-    .expect("a later publish counts again")
-    .unwrap();
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn routed_addresses_follow_the_applied_config_even_when_the_ack_write_fails() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let api = state.api_container();
-    state.containers.lock().unwrap().push(observation(
-        4,
-        &machine.id,
-        "db",
-        Some([10, 210, 1, 5]),
-        Vec::new(),
-    ));
-    state
-        .lose_next_transaction_response
-        .store(true, Ordering::SeqCst);
-    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
-    let (route_publishes, published) =
-        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine.clone(),
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        route_publishes,
-        shutdown.clone(),
-        move || std::future::ready(Ok(Some(admin.clone()))),
-    ));
-
-    next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    settle().await;
-    let published = published.borrow().clone();
-    assert_eq!(
-        published.count, 0,
-        "the lost ack write counted as a publish"
-    );
-    assert_eq!(
-        published.addresses,
-        Some(BTreeMap::from([(
-            api.identity(),
-            BTreeMap::from([(api.container_id, api.address.unwrap())])
-        )])),
-        "Caddy routes the API copy, and the db copy has no ingress to route"
-    );
+    settles_on(&mut published, &[&first]).await;
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1545,10 +1219,7 @@ async fn routed_addresses_follow_a_loaded_config_even_when_the_caddyfile_write_f
             BTreeMap::from([(api.container_id, api.address.unwrap())])
         )]))
     );
-    assert_eq!(
-        published.count, 0,
-        "nothing was acked after the failed write"
-    );
+    assert_eq!(published.count, 0, "nothing settled after the failed write");
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -1581,7 +1252,7 @@ async fn returning_to_the_last_written_config_reloads_caddy_after_a_failed_caddy
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
     assert!(next_load(&mut load_rx).await.contains("10.210.1.2:80"));
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
 
     std::fs::remove_file(directory.join(CONFIG_FILE)).unwrap();
     std::fs::create_dir_all(directory.join(CONFIG_FILE)).unwrap();
@@ -1710,7 +1381,7 @@ async fn routed_addresses_claim_nothing_while_caddy_may_serve_a_config_written_w
         },
     ));
     assert!(next_load(&mut load_rx).await.contains("10.210.1.2:80"));
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
 
     admin_up.store(false, Ordering::SeqCst);
     state.set_address(api.container_id, [10, 210, 1, 7]);
@@ -1881,7 +1552,7 @@ async fn routed_addresses_claim_nothing_without_the_admin_on_a_machine_that_take
     } = watcher_fixture().await;
     state.containers.lock().unwrap().remove(1);
     let caddyfile = directory.join(CONFIG_FILE);
-    let (route_publishes, published) =
+    let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -1895,7 +1566,7 @@ async fn routed_addresses_claim_nothing_without_the_admin_on_a_machine_that_take
     ));
 
     wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     settle().await;
     assert_eq!(
         published.borrow().addresses,
@@ -2180,7 +1851,7 @@ async fn routed_addresses_claim_nothing_while_this_machine_has_no_row() {
     *state.machine.lock().unwrap() = None;
     state.containers.lock().unwrap().remove(1);
     let caddyfile = directory.join(CONFIG_FILE);
-    let (route_publishes, published) =
+    let (route_publishes, mut published) =
         tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
@@ -2194,7 +1865,7 @@ async fn routed_addresses_claim_nothing_while_this_machine_has_no_row() {
     ));
 
     wait_for_caddyfile(&caddyfile, "10.210.1.2:80").await;
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     settle().await;
     assert_eq!(
         published.borrow().addresses,
@@ -2234,7 +1905,7 @@ async fn routed_addresses_claim_nothing_once_a_new_caddy_replaces_the_one_that_l
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
     assert!(next_load(&mut loads).await.contains("10.210.1.2:80"));
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     let first = std::fs::read_to_string(&caddyfile).unwrap();
 
     std::fs::create_dir(caddyfile.with_extension("tmp")).unwrap();
@@ -2309,7 +1980,7 @@ async fn routed_addresses_stand_while_the_caddy_that_loaded_them_refuses_a_new_l
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
     assert!(next_load(&mut loads).await.contains("10.210.1.2:80"));
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     let id = api.identity();
     let copy = api.container_id;
     let routes_api_at = move |published: &crate::ingress::PublishedRoutes| {
@@ -2790,7 +2461,7 @@ async fn a_refused_load_claims_nothing_once_the_same_caddy_failed_to_write_its_c
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
     assert!(next_load(&mut loads).await.contains("10.210.1.2:80"));
-    state.wait_for_ack_transactions(1).await;
+    passes(&mut published, 1).await;
     let first = std::fs::read_to_string(&caddyfile).unwrap();
 
     std::fs::create_dir(caddyfile.with_extension("tmp")).unwrap();
@@ -2987,17 +2658,39 @@ fn no_down() -> std::future::Ready<Result<BTreeSet<MachineId>, CorrosionError>> 
     std::future::ready(Ok(BTreeSet::new()))
 }
 
-fn ack(machine: &Machine, routed: &[&ContainerObservation]) -> Vec<Value> {
-    let mut ids: Vec<_> = routed
+fn api_routes(published: &PublishedRoutes) -> Option<BTreeMap<ContainerId, Routed>> {
+    let api = QualifiedService::parse("app/api").unwrap();
+    published
+        .evidence
+        .answer(&BTreeMap::from([(api.clone(), Asked::Every)]))
+        .map(|mut answer| answer.remove(&api).unwrap_or_default())
+}
+
+async fn settles_on(
+    published: &mut watch::Receiver<PublishedRoutes>,
+    routed: &[&ContainerObservation],
+) {
+    let want: BTreeMap<_, _> = routed
         .iter()
-        .map(|container| container.container_id)
+        .map(|copy| (copy.container_id, Routed::In))
         .collect();
-    ids.sort_unstable();
-    vec![
-        json!(machine.id),
-        json!("app/api"),
-        json!(serde_json::to_string(&ids).unwrap()),
-    ]
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| api_routes(published).as_ref() == Some(&want)),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("the proxy never settled on {want:?}"))
+    .unwrap();
+}
+
+async fn passes(published: &mut watch::Receiver<PublishedRoutes>, count: u64) {
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| published.count >= count),
+    )
+    .await
+    .unwrap_or_else(|_| panic!("pass {count} never settled"))
+    .unwrap();
 }
 
 async fn next_load(loads: &mut mpsc::UnboundedReceiver<String>) -> String {
@@ -3053,14 +2746,11 @@ async fn watcher_fixture() -> WatcherFixture {
         kept_subscriptions: Arc::new(Mutex::new(Vec::new())),
         certificates: Arc::new(Mutex::new(Vec::new())),
         statements: Arc::new(Mutex::new(Vec::new())),
-        transactions: Arc::new(Mutex::new(Vec::new())),
-        lose_next_transaction_response: Arc::new(AtomicBool::new(false)),
         fail_queries: Arc::new(AtomicBool::new(false)),
         machine: Arc::new(Mutex::new(Some(machine.clone()))),
         proxy: Arc::new(Mutex::new(None)),
         config_file: Arc::new(Mutex::new(None)),
         at_disable: Arc::new(Mutex::new(None)),
-        own_rows: Arc::new(Mutex::new(Vec::new())),
     };
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
@@ -3240,14 +2930,11 @@ struct WatchState {
     kept_subscriptions: Arc<Mutex<Vec<mpsc::UnboundedSender<Bytes>>>>,
     certificates: Arc<Mutex<Vec<(String, String)>>>,
     statements: Arc<Mutex<Vec<(Sent, String)>>>,
-    transactions: Arc<Mutex<Vec<Vec<Statement>>>>,
-    lose_next_transaction_response: Arc<AtomicBool>,
     fail_queries: Arc<AtomicBool>,
     machine: Arc<Mutex<Option<Machine>>>,
     proxy: Arc<Mutex<Option<String>>>,
     config_file: Arc<Mutex<Option<PathBuf>>>,
     at_disable: Arc<Mutex<Option<AtDisable>>>,
-    own_rows: Arc<Mutex<Vec<String>>>,
 }
 
 impl WatchState {
@@ -3334,28 +3021,6 @@ impl WatchState {
             .count()
     }
 
-    fn ack_transactions(&self) -> usize {
-        self.transactions.lock().unwrap().len()
-    }
-
-    fn last_acks(&self) -> Vec<Vec<Value>> {
-        self.transactions
-            .lock()
-            .unwrap()
-            .last()
-            .expect("an ack transaction was written")
-            .iter()
-            .map(|statement| {
-                assert!(
-                    statement.query.contains("ingress_routes"),
-                    "{}",
-                    statement.query
-                );
-                statement.params.clone()
-            })
-            .collect()
-    }
-
     async fn wait_until(&self, what: &str, mut done: impl FnMut(&Self) -> bool) {
         let mut recorded = self.recorded.subscribe();
         timeout(Duration::from_secs(5), recorded.wait_for(|()| done(self)))
@@ -3368,14 +3033,6 @@ impl WatchState {
         self.wait_until(
             &format!("container query {count} was never sent"),
             |state| state.container_queries() >= count,
-        )
-        .await;
-    }
-
-    async fn wait_for_ack_transactions(&self, count: usize) {
-        self.wait_until(
-            &format!("ack transaction {count} was never written"),
-            |state| state.ack_transactions() >= count,
         )
         .await;
     }
@@ -3464,12 +3121,6 @@ async fn query(State(state): State<WatchState>, body: Bytes) -> Response {
                 ]
             }),
         )
-    } else if statement.query == "SELECT service_id FROM ingress_routes WHERE machine_id = ?" {
-        let services = state.own_rows.lock().unwrap();
-        events(
-            &["service_id"],
-            services.iter().map(|service| vec![json!(service)]),
-        )
     } else if statement.query == "SELECT hostname, body FROM certificates ORDER BY hostname" {
         let certificates = state.certificates.lock().unwrap();
         events(
@@ -3557,14 +3208,7 @@ async fn transact(State(state): State<WatchState>, body: Bytes) -> Response {
         }
     }
     let results = vec![json!({"rows_affected": 1, "time": 0.0}); statements.len()];
-    state.transactions.lock().unwrap().push(statements);
     state.recorded.send_replace(());
-    if state
-        .lose_next_transaction_response
-        .swap(false, Ordering::SeqCst)
-    {
-        return StatusCode::GATEWAY_TIMEOUT.into_response();
-    }
     serde_json::to_vec(&json!({ "results": results, "time": 0.0 }))
         .unwrap()
         .into_response()
@@ -3616,17 +3260,6 @@ fn without_ingress(state: &WatchState, served: BTreeSet<String>) {
         .retain(|container| !container.is_system_ingress());
 }
 
-fn written(state: &WatchState) -> Vec<String> {
-    state
-        .transactions
-        .lock()
-        .unwrap()
-        .iter()
-        .flatten()
-        .map(|statement| statement.query.clone())
-        .collect()
-}
-
 fn proxy_disabled(state: &WatchState) -> Option<bool> {
     let row = state.proxy.lock().unwrap().clone()?;
     serde_json::from_str::<Value>(&row).unwrap()["disabled"].as_bool()
@@ -3667,51 +3300,7 @@ async fn a_server_without_ingress_closes_its_caddy_config_before_saying_its_prox
         "{config}"
     );
     assert!(!config.contains("10.210.1.2:80"), "{config}");
-    assert!(
-        transaction
-            .iter()
-            .any(|query| query == "DELETE FROM ingress_routes WHERE machine_id = ?"),
-        "{transaction:?}"
-    );
-
-    shutdown.cancel();
-    watcher.await.unwrap().unwrap();
-    server.abort();
-    std::fs::remove_dir_all(directory).unwrap();
-}
-
-#[tokio::test]
-async fn a_disabled_proxy_keeps_acking_its_routes_while_a_server_lacks_the_disable() {
-    let WatcherFixture {
-        machine,
-        state,
-        address,
-        server,
-        directory,
-    } = watcher_fixture().await;
-    let mut older = ployz_core::served_capabilities();
-    older.remove(ployz_core::INGRESS_DISABLE_CAPABILITY);
-    without_ingress(&state, older);
-    let shutdown = CancellationToken::new();
-    let watcher = tokio::spawn(watch_caddy(
-        machine,
-        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
-        no_down,
-        directory.join(CONFIG_FILE),
-        watch::channel(Default::default()).0,
-        shutdown.clone(),
-        || std::future::ready(Ok(None::<TestAdmin>)),
-    ));
-
-    state.wait_for_ack_transactions(1).await;
-    assert_eq!(proxy_disabled(&state), Some(true));
-    let written = written(&state);
-    assert!(
-        !written
-            .iter()
-            .any(|query| query == "DELETE FROM ingress_routes WHERE machine_id = ?"),
-        "{written:?}"
-    );
+    assert_eq!(transaction.len(), 1, "{transaction:?}");
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();
@@ -3732,27 +3321,31 @@ async fn a_re_enabled_server_keeps_its_doors_closed_until_its_admin_loads() {
     let config_file = directory.join(CONFIG_FILE);
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(&config_file, crate::ingress::caddy::closed_config(&machine)).unwrap();
+    let (route_publishes, published) = watch::channel(Default::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
         machine,
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         config_file.clone(),
-        watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         || std::future::ready(Ok(None::<TestAdmin>)),
     ));
 
-    state.wait_for_ack_transactions(1).await;
+    state
+        .wait_until("the proxy never counted again", |state| {
+            proxy_disabled(state) == Some(false)
+        })
+        .await;
+    let queried = state.container_queries();
     state.send(b"{\"change\":[\"update\",1,[],1]}\n");
-    // real-wait: proves no ack lands across the watcher's real 1 s retry
-    tokio::time::sleep(Duration::from_millis(1500)).await;
+    state.wait_for_container_queries(queried + 2).await;
 
-    assert_eq!(proxy_disabled(&state), Some(false));
     assert_eq!(
-        state.ack_transactions(),
-        1,
-        "a closed Caddy acked routes it doesn't serve"
+        published.borrow().count,
+        0,
+        "a closed Caddy settled routes it doesn't serve"
     );
     assert_eq!(
         crate::ingress::caddy::read_closed(&config_file),
@@ -3811,8 +3404,53 @@ async fn a_re_enabled_proxy_counts_again_before_its_first_load() {
     std::fs::remove_dir_all(directory).unwrap();
 }
 
+#[derive(Clone)]
+struct HeldAdmin {
+    inner: RefusingAdmin,
+    loads: Arc<tokio::sync::Semaphore>,
+    probes: Arc<tokio::sync::Semaphore>,
+}
+
+impl CaddyAdmin for HeldAdmin {
+    async fn load(&self, caddyfile: &str) -> Result<(), CaddyError> {
+        let loaded = self.inner.load(caddyfile).await;
+        if loaded.is_ok() {
+            self.loads.acquire().await.unwrap().forget();
+        }
+        loaded
+    }
+
+    async fn loaded_certificates(&self) -> Result<BTreeSet<String>, CaddyError> {
+        self.probes.acquire().await.unwrap().forget();
+        self.inner.loaded_certificates().await
+    }
+
+    async fn marker(&self) -> Result<Option<Marker>, CaddyError> {
+        self.inner.marker().await
+    }
+}
+
+fn evidence_of(
+    published: &crate::ingress::PublishedRoutes,
+    copies: &[&ContainerObservation],
+) -> Option<BTreeMap<ContainerId, ployz_core::Routed>> {
+    let mut asked = BTreeMap::<_, BTreeSet<_>>::new();
+    for copy in copies {
+        asked
+            .entry(copy.identity())
+            .or_default()
+            .insert(copy.container_id);
+    }
+    let asked = asked
+        .into_iter()
+        .map(|(service, copies)| (service, ployz_core::Asked::Copies(copies)))
+        .collect();
+    let answer = published.evidence.answer(&asked)?;
+    Some(answer.into_values().flatten().collect())
+}
+
 #[tokio::test]
-async fn a_proxy_acks_only_services_with_a_hostname() {
+async fn a_proxy_knows_nothing_until_a_load_confirms_and_doubts_only_what_a_load_changes() {
     let WatcherFixture {
         machine,
         state,
@@ -3820,45 +3458,150 @@ async fn a_proxy_acks_only_services_with_a_hostname() {
         server,
         directory,
     } = watcher_fixture().await;
-    state.containers.lock().unwrap().push(observation(
-        2,
-        &machine.id,
-        "worker",
-        Some([10, 210, 1, 3]),
-        Vec::new(),
-    ));
-    state.own_rows.lock().unwrap().push("app/worker".to_owned());
+    let api = state.api_container();
     let (load_tx, mut load_rx) = mpsc::unbounded_channel();
-    let admin = TestAdmin::new(load_tx);
+    let held = HeldAdmin {
+        inner: RefusingAdmin {
+            refused: "never refused",
+            loads: load_tx,
+            running: Arc::default(),
+        },
+        loads: Arc::new(tokio::sync::Semaphore::new(0)),
+        probes: Arc::new(tokio::sync::Semaphore::new(0)),
+    };
+    let admin = held.clone();
+    let (route_publishes, mut published) =
+        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
     let shutdown = CancellationToken::new();
     let watcher = tokio::spawn(watch_caddy(
-        machine,
+        machine.clone(),
         ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
         no_down,
         directory.join(CONFIG_FILE),
-        watch::channel(Default::default()).0,
+        route_publishes,
         shutdown.clone(),
         move || std::future::ready(Ok(Some(admin.clone()))),
     ));
 
     next_load(&mut load_rx).await;
-    state.wait_for_ack_transactions(1).await;
-    let written = state.transactions.lock().unwrap().last().unwrap().clone();
-    let services = |prefix: &str| {
-        written
-            .iter()
-            .filter(|statement| statement.query.starts_with(prefix))
-            .map(|statement| statement.params.get(1).cloned().unwrap())
-            .collect::<Vec<_>>()
+    assert_eq!(
+        evidence_of(&published.borrow(), &[&api]),
+        None,
+        "Caddy may still serve what an earlier daemon loaded"
+    );
+    held.loads.add_permits(1);
+    let settled = BTreeMap::from([(api.container_id, ployz_core::Routed::In)]);
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| evidence_of(published, &[&api]) == Some(settled.clone())),
+    )
+    .await
+    .expect("a confirmed load settles what the proxy routes")
+    .unwrap();
+
+    let second = observation(
+        3,
+        &machine.id,
+        "api",
+        Some([10, 210, 1, 3]),
+        vec![ingress("example.com", 80, HttpProtocol::Http)],
+    );
+    state.containers.lock().unwrap().push(second.clone());
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    assert!(next_load(&mut load_rx).await.contains("10.210.1.3:80"));
+    assert_eq!(
+        evidence_of(&published.borrow(), &[&api, &second]),
+        Some(BTreeMap::from([
+            (api.container_id, ployz_core::Routed::In),
+            (second.container_id, ployz_core::Routed::PossiblyIn),
+        ])),
+        "while the load is in doubt only the copy it adds is in doubt"
+    );
+    held.loads.add_permits(1);
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| {
+            evidence_of(published, &[&api, &second])
+                == Some(BTreeMap::from([
+                    (api.container_id, ployz_core::Routed::In),
+                    (second.container_id, ployz_core::Routed::In),
+                ]))
+        }),
+    )
+    .await
+    .expect("the confirmed load settles both copies")
+    .unwrap();
+
+    shutdown.cancel();
+    watcher.await.unwrap().unwrap();
+    server.abort();
+    std::fs::remove_dir_all(directory).unwrap();
+}
+
+#[tokio::test]
+async fn a_certificate_probe_leaves_the_proxy_unknown_until_a_load_confirms() {
+    let WatcherFixture {
+        machine,
+        state,
+        address,
+        server,
+        directory,
+    } = watcher_fixture().await;
+    let api = state.api_container();
+    let (load_tx, mut load_rx) = mpsc::unbounded_channel();
+    let held = HeldAdmin {
+        inner: RefusingAdmin {
+            refused: r#""sni":["bad.example.com"]"#,
+            loads: load_tx,
+            running: Arc::default(),
+        },
+        loads: Arc::new(tokio::sync::Semaphore::new(100)),
+        probes: Arc::new(tokio::sync::Semaphore::new(0)),
     };
-    assert_eq!(
-        services("INSERT INTO ingress_routes"),
-        vec![json!("app/api")]
-    );
-    assert_eq!(
-        services("DELETE FROM ingress_routes"),
-        vec![json!("app/worker")]
-    );
+    let admin = held.clone();
+    let (route_publishes, mut published) =
+        tokio::sync::watch::channel(crate::ingress::PublishedRoutes::default());
+    let shutdown = CancellationToken::new();
+    let watcher = tokio::spawn(watch_caddy(
+        machine.clone(),
+        ReplicatedStore::new(ApiClient::http1(address, &"a".repeat(64)).unwrap()),
+        no_down,
+        directory.join(CONFIG_FILE),
+        route_publishes,
+        shutdown.clone(),
+        move || std::future::ready(Ok(Some(admin.clone()))),
+    ));
+    let settled = |published: &crate::ingress::PublishedRoutes| {
+        evidence_of(published, &[&api])
+            == Some(BTreeMap::from([(api.container_id, ployz_core::Routed::In)]))
+    };
+    next_load(&mut load_rx).await;
+    timeout(Duration::from_secs(5), published.wait_for(settled))
+        .await
+        .unwrap()
+        .unwrap();
+
+    state.containers.lock().unwrap().push(observation(
+        4,
+        &machine.id,
+        "web",
+        Some([10, 210, 1, 5]),
+        vec![ingress("bad.example.com", 8443, HttpProtocol::Https)],
+    ));
+    state.write_certificates(&[("bad.example.com", material_body("bad.example.com"))]);
+    state.send(b"{\"change\":[\"update\",1,[],1]}\n");
+    timeout(
+        Duration::from_secs(5),
+        published.wait_for(|published| evidence_of(published, &[&api]).is_none()),
+    )
+    .await
+    .expect("a probe loads configs the proxy doesn't track, so it answers unknown")
+    .unwrap();
+    held.probes.add_permits(100);
+    timeout(Duration::from_secs(5), published.wait_for(settled))
+        .await
+        .expect("the load after the probe confirms the route again")
+        .unwrap();
 
     shutdown.cancel();
     watcher.await.unwrap().unwrap();

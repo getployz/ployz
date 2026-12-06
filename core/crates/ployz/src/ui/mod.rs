@@ -25,12 +25,13 @@ pub use mode::{Mode, Surroundings, mode};
 pub(crate) use out::{Answer, Done, Follow, Item, Lines, Output, Raw, Run, Std};
 pub(crate) use ployz_core::userinfo::mask;
 pub(crate) use prompt::{
-    CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm, input, secret, select,
+    ALLOWED_NEEDS_CONFIRM, CHOICE_REQUIRED, SECRET_REQUIRED, Unasked, agree, can_prompt, confirm,
+    input, secret, select, unasked,
 };
 pub use result::json;
 pub(crate) use result::{
-    Gaps, Next, captured, emitted, hint, interactive, note, note_inline, printed, record,
-    record_warning, rows, stream, unanswered, warn, write_fields,
+    FULL_DISK_REMEDY, Gaps, Next, REPORTED_FULL_REMEDY, captured, emitted, hint, interactive, note,
+    note_inline, printed, record, record_warning, rows, stream, unanswered, warn, write_fields,
 };
 use result::{emit, emit_committed, emit_line, event, finish, finish_fanout, show};
 pub use stream::mask_panics;

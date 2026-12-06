@@ -7,24 +7,25 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
+    time::Duration,
 };
 
 use ployz_core::{
     CapabilityAdvertisement, CertificateMaterialChange, CertificateMaterialPublished, ClientKey,
     ClusterDoorsDeclared, ClusterNamed, ContainerId, ContainerList, ContainerObservation,
     ContractDescription, EndpointSelected, EnvironmentValues, Evidence, Gate, GateReason,
-    LiveLogTarget, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService, MachineRpc,
-    OpaquePayload, PROTOCOL_MAJOR, RoutedAddresses, RoutesBatch, RoutesRead, Rpc, RpcError,
-    RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest, ServiceRoutes,
+    LiveLogTarget, LiveRoutesRead, LocalMachinePhase, LogMetadata, LogOrigin, MachineLogService,
+    MachineRpc, OpaquePayload, PROTOCOL_MAJOR, RouteAnswer, RoutedAddresses, RoutedCopies, Rpc,
+    RpcError, RpcErrorCode, RpcRequestBody, RpcResponse, SelectEndpointRequest,
     metrics::MetricsLiveReply, op,
 };
 use tonic::{Request, Response, Status};
-use tracing::Instrument as _;
 
 use super::provenance::Provenance;
 use crate::{
     corrosion::{CertificateMaterial, ReplicatedStore},
     docker::{ContainerRuntime, ImageIngest},
+    live_routes::Heard,
     logs::{RpcStream, open_journal_logs, serve_logs},
     machine::{
         AdmittedSpec, Caller, LocalMachine, LocalMachineError, LocalMachineRecord, RecoveryError,
@@ -33,7 +34,7 @@ use crate::{
     management::build_grant::Minter,
     network::{ChoiceRefused, EndpointChoice, MACHINE_API_PORT},
     progress::ProgressStream,
-    route_acks::{Ackers, routed, routed_by_service},
+    route_acks::Ackers,
     runtime_changes::{RuntimeChanges, RuntimeChangesStream},
     sealed_env::SealedRecord,
 };
@@ -48,7 +49,6 @@ pub struct MachineService {
     pub(crate) grants: Arc<crate::management::BuildGrants>,
     pub(crate) endpoint_chooser: Option<crate::network::EndpointChooser>,
     pub(crate) published_routes: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
-    /// This Machine's observation of its mesh path to each peer.
     pub(crate) paths: crate::network::PathBook,
     /// The daemon's shared Machines view, which ListMachines answers from.
     pub(crate) machines: Option<crate::corrosion::MachineView>,
@@ -323,7 +323,7 @@ macro_rules! pass_through {
 impl MachineRpc for MachineService {
     type ExecStream = RpcStream;
     type BuildStream = RpcStream;
-    type BuildFreeStream = RpcStream;
+    type BuildSourceStream = RpcStream;
     type TailLogsStream = RpcStream;
     type RuntimeChangesStream = RuntimeChangesStream;
     type EnsureContainerStream = ProgressStream;
@@ -332,8 +332,8 @@ impl MachineRpc for MachineService {
     type RemoveVolumeStream = ProgressStream;
     type RemoveVolumeExactStream = ProgressStream;
     type PullImageStream = ProgressStream;
-    type PullFreeImageStream = ProgressStream;
     type PullImageFromMachineStream = ProgressStream;
+    type RestoreHandoffStream = ProgressStream;
 
     pass_through! {
         enroll,
@@ -540,6 +540,15 @@ impl MachineRpc for MachineService {
         }))
     }
 
+    async fn restore_handoff(&self, request: Request<OpaquePayload>) -> Progressed {
+        let local = self.at(&request);
+        let asked = request.get_ref().asks_progress();
+        let request = expect::<op::RestoreHandoff>(request)?;
+        Ok(served(&local.clone(), asked, async move {
+            finish(local.restore_handoff(request).await)
+        }))
+    }
+
     async fn update_container_limits(&self, request: Request<OpaquePayload>) -> Answer {
         let local = self.at(&request);
         let request = expect::<op::UpdateContainerLimits>(request)?;
@@ -707,23 +716,22 @@ impl MachineRpc for MachineService {
             request.into_inner(),
             self.builds.clone(),
             containers.sealing().clone(),
-            ployz_build::Access::Full,
+            crate::build::Caller::Full,
         )))
     }
 
-    async fn build_free(
+    async fn build_source(
         &self,
         request: Request<tonic::Streaming<OpaquePayload>>,
-    ) -> Result<Response<Self::BuildFreeStream>, Status> {
+    ) -> Result<Response<Self::BuildSourceStream>, Status> {
         let containers = self
             .containers()
             .map_err(|error| Status::unavailable(error.message))?;
-        Ok(Response::new(crate::build::start(
+        Ok(Response::new(crate::build::source::start(
             self.at(&request),
             request.into_inner(),
             self.builds.clone(),
             containers.sealing().clone(),
-            ployz_build::Access::Free,
         )))
     }
 
@@ -754,6 +762,37 @@ impl MachineRpc for MachineService {
             .await
             .map_err(|error| Status::unavailable(ployz_core::error_chain::inline(&error)))?;
         respond(MetricsLiveReply { containers })
+    }
+
+    async fn check_container(&self, request: Request<OpaquePayload>) -> Answer {
+        let local = self.at(&request);
+        let request = expect::<op::CheckContainer>(request)?;
+        if !matches!(
+            request.want,
+            ployz_core::ContainerWant::Running {
+                container: ployz_core::RunTarget::New(_),
+                ..
+            }
+        ) {
+            return respond(RpcError::invalid_argument(
+                "a check names a new Container to create",
+            ));
+        }
+        if let Some(refusal) = pin_on_ensure(&request.want) {
+            return respond(refusal);
+        }
+        match local
+            .admit_spec(
+                &request.want,
+                request.rule.as_deref(),
+                &request.versions,
+                crate::machine::Admit::CheckWithoutPull,
+            )
+            .await
+        {
+            Ok(_) => respond(ployz_core::ContainerAdmitted {}),
+            Err(error) => local_error(error),
+        }
     }
 
     async fn tail_logs(
@@ -866,18 +905,6 @@ impl MachineRpc for MachineService {
                 return respond(RpcError::invalid_argument("image is required"));
             }
             finish(local.pull_image(request).await)
-        }))
-    }
-
-    async fn pull_free_image(&self, request: Request<OpaquePayload>) -> Progressed {
-        let local = self.at(&request);
-        let asked = request.get_ref().asks_progress();
-        let request = expect::<op::PullFreeImage>(request)?;
-        Ok(served(&local.clone(), asked, async move {
-            if request.image.is_empty() {
-                return respond(RpcError::invalid_argument("image is required"));
-            }
-            finish(local.pull_free_image(request).await)
         }))
     }
 
@@ -1003,73 +1030,61 @@ impl MachineRpc for MachineService {
         }
     }
 
-    async fn read_routes(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::ReadRoutes>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        let rows = match replicated.service_ingress_routes(&request.service).await {
-            Ok(rows) => rows,
-            Err(error) => return respond(cluster_store_error(error)),
+    async fn read_live_routes(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::ReadLiveRoutes>(request)?;
+        let Some(waits) = self.local.route_waits() else {
+            return respond(RpcError::unavailable(
+                "This Server can't read its proxies' routes yet.",
+            ));
         };
         let membership = match self.local.viewed_route_membership().await {
             Ok(membership) => membership,
             Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
             Err(error) => return local_error(error),
         };
-        let mut routed = routed(rows, &request.service);
-        let routes = listed(&membership.ackers)
-            .map(|machine| (machine, routed.remove(&machine)))
+        let roster: BTreeSet<_> = listed(&membership.ackers)
+            .chain(membership.down.iter().copied())
             .collect();
-        respond(RoutesRead {
-            routes,
-            complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
-            down: membership.down,
-        })
-    }
-
-    async fn read_routes_batch(&self, request: Request<OpaquePayload>) -> Answer {
-        let request = expect::<op::ReadRoutesBatch>(request)?;
-        let replicated = match self.ready_replicated() {
-            Ok(replicated) => replicated,
-            Err(error) => return respond(error),
-        };
-        let span = tracing::info_span!(
-            target: crate::trace::TARGET,
-            "routes.rows",
-            routes.services = request.services.len(),
-            routes.rows = tracing::field::Empty,
-        );
-        let rows = match replicated
-            .services_ingress_routes(&request.services)
-            .instrument(span.clone())
-            .await
-        {
-            Ok(rows) => rows,
-            Err(error) => return respond(cluster_store_error(error)),
-        };
-        span.record("routes.rows", rows.len());
-        // As in `read_routes`, the rows come before the membership sample they are judged by.
-        let membership = match self.local.viewed_route_membership().await {
-            Ok(membership) => membership,
-            Err(LocalMachineError::Cluster(error)) => return respond(cluster_store_error(error)),
-            Err(error) => return local_error(error),
-        };
-        let mut routed = routed_by_service(rows);
-        let services = request
-            .services
-            .into_iter()
-            .map(|service| {
-                let mut routed = routed.remove(&service).unwrap_or_default();
-                let routes = listed(&membership.ackers)
-                    .map(|machine| (machine, routed.remove(&machine)))
-                    .collect();
-                ServiceRoutes { service, routes }
+        let services: Vec<_> = request
+            .questions
+            .iter()
+            .map(|question| {
+                let listed = if question.proxies.is_empty() {
+                    roster.clone()
+                } else {
+                    question.proxies.clone()
+                };
+                (question.service.clone(), listed)
             })
             .collect();
-        respond(RoutesBatch {
-            services,
+        let heard = waits
+            .read(
+                request.questions,
+                &membership.proxies(),
+                Duration::from_millis(u64::from(request.within_ms)),
+            )
+            .await;
+        let answers = heard
+            .into_iter()
+            .zip(services)
+            .map(|((token, mut heard), (service, listed))| RouteAnswer {
+                token,
+                routes: listed
+                    .iter()
+                    .map(|machine| {
+                        let routes = match heard.remove(machine) {
+                            Some(Heard::Answered(mut answer)) => {
+                                Some(answer.remove(&service).unwrap_or_default())
+                            }
+                            _ => None,
+                        };
+                        (*machine, routes)
+                    })
+                    .collect(),
+            })
+            .collect();
+        respond(LiveRoutesRead {
+            answers,
             complete: matches!(membership.ackers, Ackers::Known(_) | Ackers::NoneMustAck),
             down: membership.down,
         })
@@ -1079,6 +1094,19 @@ impl MachineRpc for MachineService {
         expect::<op::ReadRoutedAddresses>(request)?;
         respond(RoutedAddresses {
             routes: self.published_routes.borrow().addresses.clone(),
+        })
+    }
+
+    async fn read_routed_copies(&self, request: Request<OpaquePayload>) -> Answer {
+        let request = expect::<op::ReadRoutedCopies>(request)?;
+        let routes = self
+            .published_routes
+            .borrow()
+            .evidence
+            .answer(&request.asked);
+        respond(RoutedCopies {
+            machine: self.local.record().id(),
+            routes,
         })
     }
 
@@ -1167,7 +1195,7 @@ impl MachineService {
             Err(error) => return local_error(error),
         };
         let issued = admitted.as_ref().and_then(AdmittedSpec::verified);
-        let ensured = local.ensure_container(request.want, admitted).await;
+        let ensured = Box::pin(local.ensure_container(request.want, admitted)).await;
         finish(ensured.map(|ensured| match ensured {
             ployz_core::EnsuredContainer::Ensured {
                 now,
@@ -1207,6 +1235,7 @@ fn pinned_shape(want: &ployz_core::ContainerWant) -> Option<RpcError> {
     let ployz_core::ContainerWant::Running {
         container: ployz_core::RunTarget::New(new),
         rotation: ployz_core::RunRotation::Pending,
+        ..
     } = want
     else {
         return Some(pinned_refusal(
@@ -1259,8 +1288,103 @@ fn local_status(error: LocalMachineError) -> Status {
     }
 }
 
+fn docker_explains(error: &LocalMachineError) -> bool {
+    matches!(error, LocalMachineError::DockerUnavailable) || corrosion_in_docker_explains(error)
+}
+
+fn corrosion_in_docker_explains(error: &LocalMachineError) -> bool {
+    matches!(
+        error,
+        LocalMachineError::Cluster(_)
+            | LocalMachineError::ClusterStoreUnavailable
+            | LocalMachineError::ClusterUnavailable
+    )
+}
+
+/// The directories a write that ran out of room may have gone to.
+fn full_dirs(error: &LocalMachineError) -> Option<Vec<std::path::PathBuf>> {
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(error);
+    while let Some(error) = source {
+        if let Some(sqlite) = error.downcast_ref::<rusqlite::Error>()
+            && sqlite.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull)
+        {
+            return Some(vec![data]);
+        }
+        let io_full = error
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io| io.kind() == std::io::ErrorKind::StorageFull);
+        let docker_full = error
+            .downcast_ref::<bollard::errors::Error>()
+            .is_some_and(|docker| docker.to_string().contains(crate::docker::OUT_OF_SPACE));
+        if io_full || docker_full {
+            return Some(vec![
+                crate::docker::CONTAINERD_ROOT.into(),
+                "/var/lib/docker".into(),
+                data,
+            ]);
+        }
+        source = error.source();
+    }
+    None
+}
+
+fn corrosion_out_of_room(error: &crate::corrosion::Error) -> Option<ployz_core::DiskFull> {
+    if !matches!(error, crate::corrosion::Error::Http(http) if http.is_connect()) {
+        return None;
+    }
+    let data = ployz_core::MachineLayout::production()
+        .data_dir()
+        .to_path_buf();
+    let (_, free_bytes) = crate::host_capacity::filesystem_space(&data).ok()?;
+    (free_bytes < ployz_core::DOCKER_ROOT_NEARLY_FULL_BYTES).then(|| ployz_core::DiskFull {
+        dir: data.display().to_string(),
+        free_bytes,
+    })
+}
+
+fn disk_full(error: &LocalMachineError) -> Option<RpcError> {
+    if let LocalMachineError::Cluster(corrosion) = error
+        && let Some(full) = corrosion_out_of_room(corrosion)
+    {
+        return Some(RpcError::caused(RpcErrorCode::Unavailable, error).with_evidence(&full));
+    }
+    if let LocalMachineError::Departing { .. }
+    | LocalMachineError::Docker(
+        crate::docker::Error::DiskFull { .. }
+        | crate::docker::Error::ImagePull(_)
+        | crate::docker::Error::PeerPull(_),
+    ) = error
+    {
+        return None;
+    }
+    let (dir, free_bytes) = full_dirs(error)?
+        .into_iter()
+        .filter_map(|dir| {
+            dir.ancestors().find_map(|on| {
+                let (_, free_bytes) = crate::host_capacity::filesystem_space(on).ok()?;
+                Some((on.to_path_buf(), free_bytes))
+            })
+        })
+        .min_by_key(|(_, free_bytes)| *free_bytes)?;
+    Some(
+        RpcError::caused(RpcErrorCode::Internal, error).with_evidence(&ployz_core::DiskFull {
+            dir: dir.display().to_string(),
+            free_bytes,
+        }),
+    )
+}
+
 /// `error` as the [`RpcError`] it answers, or the [`Status`] it fails the call with.
 fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
+    if docker_explains(&error) && crate::docker::unix_socket_down() {
+        return Ok(RpcError::docker_down());
+    }
+    if let Some(full) = disk_full(&error) {
+        return Ok(full);
+    }
     match error {
         // A source that fails the call outright has no details to mark.
         LocalMachineError::Departing { server, source } => {
@@ -1406,7 +1530,8 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
         | LocalMachineError::DeviceIsPasskey(_)
         | LocalMachineError::KeyHeld { .. }
         | LocalMachineError::KeyIsClient(_)
-        | LocalMachineError::CredentialHeld { .. } => {
+        | LocalMachineError::CredentialHeld { .. }
+        | LocalMachineError::RunRestored(_) => {
             Ok(RpcError::caused(RpcErrorCode::Conflict, &error))
         }
         LocalMachineError::JoinerCannotFollowDoors { ref joiner } => Ok(RpcError::unsupported(
@@ -1659,6 +1784,12 @@ fn store_error(error: StoreError) -> RpcError {
 }
 
 fn cluster_store_error(error: crate::corrosion::Error) -> RpcError {
+    if error.transient() && crate::docker::unix_socket_down() {
+        return RpcError::docker_down();
+    }
+    if let Some(full) = corrosion_out_of_room(&error) {
+        return RpcError::caused(RpcErrorCode::Unavailable, &error).with_evidence(&full);
+    }
     let code = if error.transient() {
         RpcErrorCode::Unavailable
     } else {

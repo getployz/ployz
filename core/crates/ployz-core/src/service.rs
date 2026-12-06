@@ -18,8 +18,8 @@ pub use eligibility::{
     ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
 };
 pub use serving::{
-    ProxyRoutes, ServingContainer, SlotOccupancy, carried_in_view, is_route_acked, proxy_routes,
-    reachable_routes, route_acked_services, serving_containers,
+    ProxyRoutes, ServingContainer, SlotOccupancy, carried_in_view, proxy_routes,
+    publishes_hostname_anywhere, reachable_routes, serving_containers,
 };
 pub use signed::{KeptNames, SIGNED_SERVICE_KEY_PREFIX, signed_service_key, signed_view};
 
@@ -878,6 +878,7 @@ mod tests {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }

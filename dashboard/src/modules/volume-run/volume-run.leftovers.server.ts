@@ -87,6 +87,7 @@ const askedDelete = (copy: LeftoverCopy, confirms: ConfirmedCopy): OperationAske
   const node = `${copy.machine_id}/${copy.docker_volume}`;
   return {
     subject: `leftover:${node}`,
+    action: "volume.remove_mirror",
     verb: "remove_mirror",
     name: named,
     preview: { docker_volume: copy.docker_volume, server: copy.server, confirms: [confirms] },

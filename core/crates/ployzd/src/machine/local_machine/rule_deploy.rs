@@ -31,12 +31,13 @@ use ployz_core::{
     ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, Budget, BuildClaim, ChargedAuthority, CommitAuthority,
-        MismatchField, RegistryPin, RuleEvidence, RuleFacts, RuleProof, RuleSource, Signed,
-        Timestamp, VerifiedBuild, deploy::Creation, rule::verify_signature,
+        MismatchField, PreviewTerms, RegistryPin, RuleBodyDigest, RuleEvidence, RuleFacts,
+        RuleProof, RuleSource, SelectedFacts, SelectedRole, Signed, Timestamp, VerifiedBuild,
+        deploy::Creation, rule::verify_signature,
     },
 };
 
-use super::{Admit, AdmittedBy, Error, LocalMachine, rule_grant::Github};
+use super::{Admit, AdmittedBy, Error, KeptSelected, LocalMachine, rule_grant::Github};
 use crate::sealing_key::SealingKey;
 
 /// Why a Machine refused a deploy under a rule.
@@ -130,7 +131,7 @@ impl RuleDeployRefusal {
                 | AuthorityRefusal::UnknownKey { .. }
                 | AuthorityRefusal::UnknownPasskey
                 | AuthorityRefusal::Forgotten { .. },
-            ) => Some("Approve again under Automatic deploys in Ployz Cloud"),
+            ) => Some("Deploy again to sign a new rule"),
             Self::Rule(_) | Self::Proof(_) | Self::Head(_) | Self::Pull(_) => None,
         }
     }
@@ -315,12 +316,13 @@ impl LocalMachine {
         self.rule_floor(cluster, &service, &rule, now)
             .await?
             .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
-        let by = AdmittedBy::Rule {
-            service,
+        let mut by = AdmittedBy::Rule {
+            service: service.clone(),
             signer: signer.into(),
             rule: rule.rule,
             generation: rule.generation,
             issued_at: rule.issued_at,
+            selected: None,
         };
         let facts = RuleFacts {
             cluster,
@@ -361,6 +363,14 @@ impl LocalMachine {
                 let pin = rule
                     .verify_registry_creation(&facts, creation)
                     .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+                if admit == Admit::CheckWithoutPull {
+                    return Ok(RuleAdmitted {
+                        by,
+                        verified: None,
+                        hook: None,
+                        pin: None,
+                    });
+                }
                 let pulled = registry
                     .pull(&pin, new.registry_login.as_ref())
                     .await
@@ -423,8 +433,8 @@ impl LocalMachine {
                     return Err(held(MismatchField::Audience));
                 }
                 match claim.authority {
-                    // The approval names the commit: Cloud's dispatch ran on another.
-                    CommitAuthority::Approved(_) => None,
+                    // The approval or pick names the commit: Cloud's dispatch ran on another.
+                    CommitAuthority::Approved(_) | CommitAuthority::Selected(_) => None,
                     CommitAuthority::Head => {
                         // GitHub's `sha` is the commit the push built.
                         if claims.sha != claim.commit {
@@ -447,8 +457,37 @@ impl LocalMachine {
             RuleEvidence::Verified(_) | RuleEvidence::Pinned => None,
             RuleEvidence::Registry => return Err(held(MismatchField::RuleSource)),
         };
-        rule.verify_authority(authority, cluster, claim.commit, Some(&new.slot.namespace))
-            .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+        let selected = match authority {
+            ChargedAuthority::Selected(selected) => {
+                let (selected, by) = rule
+                    .verify_selected(
+                        &selected,
+                        &SelectedFacts {
+                            cluster,
+                            rule_body: RuleBodyDigest::of(&proof.rule),
+                            commit: claim.commit,
+                            producer: &claim.service,
+                            role: SelectedRole::Runner(&new.slot.service),
+                        },
+                    )
+                    .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+                self.issued_floor(cluster, &service, selected.issued_at, now)
+                    .await?
+                    .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+                Some(KeptSelected {
+                    signer: by.into(),
+                    issued_at: selected.issued_at,
+                })
+            }
+            authority @ (ChargedAuthority::Head | ChargedAuthority::Approved(_)) => {
+                rule.verify_authority(authority, cluster, claim.commit, Some(&new.slot.namespace))
+                    .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
+                None
+            }
+        };
+        if let AdmittedBy::Rule { selected: kept, .. } = &mut by {
+            *kept = selected;
+        }
         let facts = RuleFacts { head, ..facts };
         rule.verify_creation(claim, &facts, creation)
             .map_err(|refusal| logged(&rule, &new.slot.service, refusal))?;
@@ -500,6 +539,69 @@ impl LocalMachine {
         })
     }
 
+    pub(crate) async fn check_rule_build(
+        &self,
+        (signed, authority): (&Signed<AutoDeployRule>, &CommitAuthority),
+        namespace: &ployz_core::Namespace,
+        (service, commit): (&ServiceName, ployz_core::authority::CommitSha),
+        now: Timestamp,
+    ) -> Result<AutoDeployRule, Error> {
+        let record = self.record();
+        let cluster = self
+            .held_sealing(record.phase())
+            .and_then(Sealing::held_key)
+            .ok_or(Error::RuleGrantRefused(AuthorityRefusal::NoClusterIdentity))?;
+        let trusted = record.trusted_keys();
+        let mut budget = Budget::default();
+        let charged = budget
+            .charge(signed, &trusted)
+            .map_err(Error::RuleGrantRefused)?;
+        let charged_authority = authority
+            .charge(&mut budget, &trusted)
+            .map_err(Error::RuleGrantRefused)?;
+        let (rule, _) =
+            verify_signature(charged, Some(cluster)).map_err(Error::RuleGrantRefused)?;
+        let refused = |field| Error::RuleGrantRefused(AuthorityRefusal::Mismatch { field });
+        record.machine().ok_or(Error::NotParticipating)?;
+        if !rule.machines.contains(&record.id()) {
+            return Err(refused(MismatchField::Machine));
+        }
+        self.approvals
+            .mark_rule(&rule, Admit::Record, Error::RuleGrantRefused)
+            .await?;
+        if rule.ended {
+            return Err(refused(MismatchField::EndedRule));
+        }
+        if !rule.deploys_in(namespace) {
+            return Err(refused(MismatchField::Namespace));
+        }
+        if (rule.preview.as_ref()).is_some_and(PreviewTerms::singles_out_pushers)
+            && matches!(authority, CommitAuthority::Head)
+        {
+            return Err(refused(MismatchField::ClaimActor));
+        }
+        rule.verify_authority(charged_authority, cluster, commit, Some(namespace))
+            .map_err(Error::RuleGrantRefused)?;
+        if rule.service(service).is_none() || rule.built_by(service) != service {
+            return Err(refused(MismatchField::Service));
+        }
+        let github = rule.github().map_err(Error::RuleGrantRefused)?;
+        if github.builder.retired() {
+            return Err(Error::RuleGrantRefused(AuthorityRefusal::RetiredBuilder {
+                sha: github.builder.sha.to_string(),
+            }));
+        }
+        self.rule_floor(
+            cluster,
+            &QualifiedService::new(namespace.clone(), service.clone()),
+            &rule,
+            now,
+        )
+        .await?
+        .map_err(Error::RuleGrantRefused)?;
+        Ok(rule)
+    }
+
     /// Refuse `rule` for `service` when it was issued before the Service's floor here, or
     /// past this Machine's clock by more than the guard. A rule a forget retired stays
     /// refused until it is approved again.
@@ -531,6 +633,30 @@ impl LocalMachine {
             ployz_decide::service_floor::admits(rule.issued_at, floor, now)
                 .map_err(super::admission::floor_refusal),
         )
+    }
+
+    pub(super) async fn issued_floor(
+        &self,
+        cluster: ployz_core::SealingPublicKey,
+        service: &QualifiedService,
+        issued_at: Timestamp,
+        now: Timestamp,
+    ) -> Result<Result<(), AuthorityRefusal>, Error> {
+        let (floor, now) = match self
+            .approvals
+            .floor(cluster, service, now, Error::ApprovalRecord)
+            .await
+        {
+            Ok(read) => read,
+            Err(Error::ApprovalRecord(_)) => {
+                return Ok(Err(AuthorityRefusal::Mismatch {
+                    field: MismatchField::ApprovalRecord,
+                }));
+            }
+            Err(unavailable) => return Err(unavailable),
+        };
+        Ok(ployz_decide::service_floor::admits(issued_at, floor, now)
+            .map_err(super::admission::floor_refusal))
     }
 
     /// Admit `want` on the rule proof Cloud attached, reading GitHub through the daemon's
@@ -573,13 +699,13 @@ fn refusal_text(refusal: &AuthorityRefusal) -> String {
             None => return format!("This server refused the automatic deploy rule: {refusal}."),
         },
         AuthorityRefusal::RetiredBuilder { .. } => {
-            "This automatic deploy rule pins a builder Ployz no longer trusts. Approve again under Automatic deploys."
+            "This automatic deploy rule pins a builder Ployz no longer trusts. Your next deploy signs a new rule."
         }
         AuthorityRefusal::UnknownKey { .. } | AuthorityRefusal::UnknownPasskey => {
             "This server doesn't trust the device that approved the automatic deploy rule."
         }
         AuthorityRefusal::Forgotten { .. } => {
-            "This service's older versions were forgotten after the automatic deploy rule was approved. Approve again under Automatic deploys. Until then it doesn't deploy this service, and Cloud can't move or drain what it built."
+            "This service's older versions were forgotten after the automatic deploy rule was approved. Your next deploy signs a new rule. Until then it doesn't deploy this service, and Cloud can't move or drain what it built."
         }
         AuthorityRefusal::Malformed { .. }
         | AuthorityRefusal::BadSignature { .. }
@@ -587,7 +713,7 @@ fn refusal_text(refusal: &AuthorityRefusal) -> String {
         | AuthorityRefusal::Unscoped { .. }
         | AuthorityRefusal::VolumeNotGranted { .. }
         | AuthorityRefusal::Unsigned { .. }
-        | AuthorityRefusal::NeedsSignature { .. }
+        | AuthorityRefusal::NeedsSignature
         | AuthorityRefusal::SignedName { .. }
         | AuthorityRefusal::NoClusterIdentity
         | AuthorityRefusal::Expired

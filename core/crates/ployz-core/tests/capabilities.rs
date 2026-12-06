@@ -35,7 +35,6 @@ const FIELD_FLOOR: &[&str] = &[
     "ployz.machine.update.v1",
     "ployz.machine.upgrade.request.v1",
     "ployz.rpc.describe-contract.v1",
-    "ployz.serving.routes.v1",
     "ployz.storage.inspect.v1",
     "ployz.storage.prepare.v1",
     "ployz.volume.copy.floor.v1",
@@ -49,12 +48,8 @@ const FIELD_FLOOR: &[&str] = &[
 /// Each capability above the floor, and what a caller does when a Machine lacks it.
 const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
-        "ployz.build.free.v1",
-        "gated: nothing sends a free Build yet; Cloud must send one only to a Server that advertises it, and an older daemon refuses the unknown call",
-    ),
-    (
-        "ployz.container.free-receipt.v1",
-        "gated: Cloud must attach a receipt only for a Server that advertises it. An older daemon ignores `free_receipt` and pulls the unsigned creation's image itself, which a free Build's image ID never names in a registry, so it fails closed",
+        "ployz.build.source.v1",
+        "refused legibly: Cloud sends a source Build only to a Server it picked, and an older daemon refuses the unknown call, so the build fails naming that Server and nothing builds",
     ),
     (
         "ployz.machine.join-trust.v1",
@@ -113,6 +108,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: nothing signs a preview rule yet; Cloud must deploy one only to a Server advertising it. An older daemon refuses the rule for its unknown `preview` field, so a preview deploy there fails closed",
     ),
     (
+        "ployz.container.selected-commit.v1",
+        "gated: Cloud picks a commit only when every paired Server advertises it, refusing with \"Upgrade {name} first.\" before any prompt or dispatch. An older daemon refuses the unknown `selected` authority, so a pick there fails closed",
+    ),
+    (
         "ployz.authority.scoped-keys.v1",
         "fails closed: an older daemon never stores a grant, so it refuses a CI or agent key's signature as an unknown key, refuses a Key step that trusts one for its unknown kind, and an older joiner refuses a join approval carrying grants for its unknown field. A client that signs with a CI or agent key checks for it",
     ),
@@ -157,16 +156,16 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: `ployz metrics` names a Server whose daemon lacks it as not answering",
     ),
     (
+        "ployz.container.check.v1",
+        "refused legibly: a deploy asks each Server whether it admits a stop-first Service's new copy before it stops the old one, and an older daemon refuses the unknown call, so the step fails naming that Server and nothing stops",
+    ),
+    (
         "ployz.container.ensure-pinned.v1",
         "gated: a drain sends a tag spec only to a Server whose row doesn't lack it, and says to upgrade the rest; an unclaimed older daemon refuses it as unsupported, which the drain reports the same way, with nothing started",
     ),
     (
         "ployz.image.pull.v1",
         "falls back: an older daemon pulls when it creates the Container",
-    ),
-    (
-        "ployz.image.pull-free.v1",
-        "falls back: an older daemon answers unsupported, and the client sends ployz.image.pull.v1",
     ),
     (
         "ployz.ingress.tunnel.v1",
@@ -225,20 +224,16 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: the planner keeps a Container under a new placement only on a Machine advertising it, and replaces the Container on any other",
     ),
     (
-        "ployz.machine.bridge-address-parts.v1",
-        "gated: an older daemon's bridge capacity doesn't decode, and a Deploy whose plan then lacks capacity refuses before any change, naming each such Server as one to upgrade",
-    ),
-    (
-        "ployz.serving.routes.batch.v1",
-        "gated: a Deploy or Drain refuses before any change, naming each Server it touches whose daemon lacks it as one to upgrade; status keeps reading routes.v1",
-    ),
-    (
-        "ployz.ingress.disable.v1",
-        "gated: `server set --accepts-ingress=false` removes the web server only when every Server advertises it, and a Server without ingress drops its route acks only then, so an older daemon never waits on acks that were dropped",
+        "ployz.serving.routes.live.v1",
+        "refused legibly: a Deploy, Drain or status that reads routes through a daemon lacking it fails, naming that Server's refusal",
     ),
     (
         "ployz.serving.routed-addresses.v1",
         "claims nothing: status names no stale address for a Server whose daemon refuses it",
+    ),
+    (
+        "ployz.serving.routed.v1",
+        "claims nothing: a proxy whose daemon refuses it is unanswered, a gap that confirms no copy routed or unrouted",
     ),
     (
         "ployz.ingress.doors.v1",
@@ -343,6 +338,10 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
     (
         "ployz.image.pull-from-machine.sent.v1",
         "falls back: the runner asks it beside each peer pull it lends a holder slot for; an older daemon ignores the pull's `id` and refuses the question, and the runner keeps the slot until the pull ends, as before",
+    ),
+    (
+        "ployz.container.restore-handoff.v1",
+        "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
         "ployz.machine.join.device-approval.v1",

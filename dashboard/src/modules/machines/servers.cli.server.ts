@@ -3,12 +3,14 @@ import { Uuid } from "#/lib/schema";
 import type { Caller } from "#/modules/identity/actor";
 import type { MachineRemoveAttemptView } from "#/modules/machines/machine-removal";
 import { loadAuthorizedMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
+import { dropDepartedRow } from "#/modules/machines/departed-servers.server";
 import { checkForgetServers, forgetServers, forgetServersAsked } from "#/modules/machines/forget-servers.server";
 import { readCliNamespaceCleanup } from "#/modules/machines/namespace-cleanup.server";
 import { readCliServerDrain } from "#/modules/machines/server-drain.server";
 import { provideServerAccess } from "#/modules/machines/server-access.server";
 import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, ServerAccessAsk } from "#/modules/operations/cli-wire";
-import { cleanNamespace, drainServer, forgetServer, removeServer } from "#/modules/operations/operations.server";
+import { cleanNamespace, drainServer, forgetServer, refusedFor, removeServer } from "#/modules/operations/operations.server";
+import { OPERATIONS } from "#/modules/operations/operations";
 import {
   accepted,
   admitted,
@@ -72,6 +74,14 @@ export const serversCliRoutes = {
         Effect.map(forgetServer(caller, machineId, call, input.server_name), (admission) =>
           admitted(admission, (attemptId) => ({ id: attemptId }))),
       );
+    }),
+  "POST servers/:id/departed": ({ caller, id }) =>
+    Effect.gen(function* () {
+      const machineId = serverIdOf(id);
+      if (machineId === null) return noSuchServer();
+      const refusal = refusedFor(caller, OPERATIONS["server.forget"].requires, "organization");
+      if (refusal !== null) return cliRefusalResponse(refusal.refusal);
+      return yield* dropDepartedRow(caller.organization.id, machineId);
     }),
   "GET server-removals/:id": ({ caller, id }) =>
     Effect.gen(function* () {

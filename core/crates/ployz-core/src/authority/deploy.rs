@@ -21,6 +21,7 @@ use super::{
     canonical::{self, CanonicalError, drop_nulls},
     rule_draft::settings,
     shown::Shown,
+    source::ReviewedSource,
     summary::ChangeSummary,
 };
 use crate::value::hex_newtype;
@@ -222,6 +223,14 @@ pub fn content_addressed(image: &str) -> bool {
     crate::ImageRef::new(image).content().is_some()
 }
 
+/// Whether `pin` is tag `image` pinned to a digest, as `image@sha256:…`.
+#[must_use]
+pub fn pins_tag(image: &str, pin: &str) -> bool {
+    pin.strip_prefix(image)
+        .is_some_and(|digest| digest.starts_with('@'))
+        && content_addressed(pin)
+}
+
 /// One Service as the approver's client shows it before signing: the digest it signs, its
 /// image, what the spec asks of the host beyond an ordinary Container, and
 /// every other setting it signs. The CLI and the browser show these, computed from the
@@ -252,6 +261,10 @@ pub struct ApprovedChange {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<String>>")]
     pub confirm: Vec<String>,
+    /// The source a Server builds, when `image` is its token.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<ReviewedSource>,
     #[serde(skip)]
     #[ts(skip)]
     pub summary: ChangeSummary,
@@ -268,8 +281,9 @@ pub enum ChangeError {
 
 impl ApprovedChange {
     /// One change per Service of `target`, sorted by name and distinct. A Service in `pins` is approved with its image set
-    /// to the pinned reference, so the digest covers the spec the runner sends. `mounts`
-    /// names the data each managed Volume mount holds.
+    /// to the pinned reference, so the digest covers the spec the runner sends. A Service in
+    /// `sources` is approved with its image set to the source's token, which a Server's build
+    /// of the source stands in for. `mounts` names the data each managed Volume mount holds.
     ///
     /// # Errors
     /// Returns [`ChangeError::Digest`] when a spec has no [`PayloadDigest`] in `namespace`,
@@ -277,7 +291,10 @@ impl ApprovedChange {
     pub fn of(
         target: &[RequestedServiceSpec],
         namespace: &Namespace,
-        pins: &BTreeMap<ServiceName, String>,
+        (pins, sources): (
+            &BTreeMap<ServiceName, String>,
+            &BTreeMap<ServiceName, ReviewedSource>,
+        ),
         mounts: &Mounts<'_>,
     ) -> Result<Vec<Self>, ChangeError> {
         let names: BTreeMap<uuid::Uuid, ServiceName> = (target.iter())
@@ -297,11 +314,21 @@ impl ApprovedChange {
                 let tag = pins
                     .get(&spec.name)
                     .map(|pin| std::mem::replace(&mut pinned.container.image, pin.clone()));
+                let source = sources.get(&spec.name).cloned();
+                if let Some(source) = &source {
+                    pinned.container.image = source.source.image()?;
+                }
                 let mounted = mounts.lines(spec)?;
                 let confirm = mounted.confirm.iter().map(ToString::to_string).collect();
                 let region = mounts.region(spec);
                 let before = (mounts.against).and_then(|against| against.before.get(&spec.name));
-                let summary = ChangeSummary::of(&pinned, tag.as_deref(), &mounted, before, &names);
+                let summary = ChangeSummary::of(
+                    &pinned,
+                    (tag.as_deref(), source.as_ref()),
+                    &mounted,
+                    before,
+                    &names,
+                );
                 Ok(Self {
                     summary,
                     service: spec.name.clone(),
@@ -315,6 +342,7 @@ impl ApprovedChange {
                         .map(String::from)
                         .collect(),
                     confirm,
+                    source,
                 })
             })
             .collect::<Result<Vec<_>, ChangeError>>()?;
@@ -324,16 +352,22 @@ impl ApprovedChange {
     }
 
     /// `Approved web: nginx@sha256:<64 hex>`, or `nginx:1.29-alpine → @sha256:0123456789ab…`
-    /// for a tag this client pinned, then what the spec asks of the host. A digest the
-    /// spec names shows whole, since Cloud relays it and a short prefix is cheap to match.
-    /// A pin is this client's own registry read of the tag shown, so its prefix is enough.
+    /// for a tag this client pinned, or `acme/web on main at <40 hex>` for a source, then
+    /// what the spec asks of the host. A digest or commit Cloud relays shows whole, since a
+    /// short prefix is cheap to match. A pin is this client's own registry read of the tag
+    /// shown, so its prefix is enough.
     #[must_use]
     pub fn line(&self) -> String {
         let hex = crate::ImageRef::new(&self.image)
             .digest
             .and_then(|digest| digest.strip_prefix("sha256:"));
-        let image = match (&self.tag, hex) {
-            (Some(tag), Some(hex)) => Shown::text(tag)
+        let image = match (&self.source, &self.tag, hex) {
+            (Some(reviewed), _, _) => Shown::text(&reviewed.repository)
+                .and_words(" on ")
+                .and_text(&reviewed.source.git_ref)
+                .and_words(" at ")
+                .and_text(&reviewed.source.commit.to_string()),
+            (None, Some(tag), Some(hex)) => Shown::text(tag)
                 .and_words(" → @sha256:")
                 .and_text(hex.get(..12).unwrap_or(hex))
                 .and_words("…"),

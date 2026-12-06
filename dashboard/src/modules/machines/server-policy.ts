@@ -1,7 +1,7 @@
 import type { MachineUpdate } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { RegionSchema } from "#/modules/machines/server-regions";
+import { RegionSchema } from "#/modules/machines/server-region-rules";
 import { POOL_LABEL, REGION_LABEL } from "#/modules/runtime/runtime-row-projection";
 
 /** Builds a Server runs at once, as the Engine's `BuildConcurrency` bounds it. */

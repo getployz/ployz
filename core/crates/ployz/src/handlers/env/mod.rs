@@ -9,9 +9,9 @@ pub(super) mod sync;
 use clap::{ArgMatches, Command};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::{
-    Change, CreateEnvironment, DiffQuery, EnvironmentId, EnvironmentName, EnvironmentRemoval,
-    EnvironmentSummary, EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment,
-    SetEnvironmentProtected, SettingPath,
+    AskOrAllow, AskSetting, CancelRemoval, Change, CreateEnvironment, DiffQuery, EnvironmentAsks,
+    EnvironmentId, EnvironmentListing, EnvironmentName, EnvironmentRemoval, EnvironmentSummary,
+    EnvironmentsQuery, EnvironmentsView, SetDefaultEnvironment, SetEnvironmentAsks, SettingPath,
 };
 use serde_json::json;
 
@@ -60,15 +60,33 @@ pub(super) fn default_command(command: Command) -> Command {
         .arg(project_arg())
 }
 
-pub(super) fn protect_command(command: Command) -> Command {
+pub(super) fn asks_command(command: Command) -> Command {
     command
-        .about(
-            "Protect an Environment so it cannot be removed and only an owner or admin can change its repository or deploy branch",
+        .about("Show or change what an agent's deploys ask a person first")
+        .long_about(
+            "Show or change an Environment's two settings for agents. Agent deploys: \
+             every deploy an agent makes asks a person first, or runs. Destructive \
+             deploys: an agent's deploy that removes a Service or deletes Volume data asks \
+             a person first, or runs. Your own deploys and CI keys never ask. A setting \
+             the Environment doesn't set follows the Organization's; organization sets it \
+             back to that. Example: ployz env asks staging --agent-deploys allow",
         )
-        .arg(positional("name", true).help("The Environment to protect"))
-        .arg(switch("off", None).help("Unprotect it, so it can be removed and anyone who can stage can change its repository or deploy branch"))
+        .arg(
+            positional("name", false)
+                .help("The Environment [default: the Project's Default Environment]"),
+        )
         .arg(project_arg())
-        .arg(crate::cli::yes("Unprotect without asking").requires("off"))
+        .arg(ask_or_allow("agent-deploys").help("Whether an agent's deploys ask a person first"))
+        .arg(
+            ask_or_allow("destructive-deploys")
+                .help("Whether an agent's deploys that destroy something ask a person first"),
+        )
+}
+
+fn ask_or_allow(id: &'static str) -> clap::Arg {
+    value(id, None)
+        .value_name("ask|allow|organization")
+        .value_parser(["ask", "allow", "organization"])
 }
 
 pub(super) fn region_command(command: Command) -> Command {
@@ -95,14 +113,26 @@ pub(super) fn rm_command(command: Command) -> Command {
         .long_about(
             "Remove an Environment. If anything of it ran, a removal Deployment \
                          takes it off the Servers first, deleting its deployed Volumes; then \
-                         its configuration and history go. It lists what goes and asks \
-                         first; without a terminal, pass --yes.",
+                         it waits in Trash, where ployz env restore brings it back, until \
+                         its configuration and history go for good. It lists what goes and \
+                         asks first; without a terminal, pass --yes.",
         )
         .arg(positional("name", true).help("The Environment to remove"))
         .arg(project_arg())
         .arg(crate::cli::yes("Remove without asking"))
         .arg(crate::cli::reviewed_version()),
     )
+}
+
+pub(super) fn restore_command(command: Command) -> Command {
+    command
+        .about("Restore an Environment from Trash")
+        .long_about(
+            "Restore an Environment someone removed, while it is in Trash. Its \
+             configuration and history come back; deploy it to run its Services again.",
+        )
+        .arg(positional("name", true).help("The Environment to restore"))
+        .arg(project_arg())
 }
 
 pub(super) fn sync_command(command: Command) -> Command {
@@ -255,36 +285,138 @@ pub(super) fn default(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     out.list(&listed, &environments(&listed))
 }
 
-pub(super) fn protect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+pub(super) fn restore(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let (name, environment) = named_environment(matches, "name")?;
-    let protected = !matches.get_flag("off");
-    let set = SetEnvironmentProtected {
-        environment,
-        protected,
-        seen: None,
-    };
+    let (name, at) = named_environment(matches, "name")?;
     let store = store(root)?;
-    let listed = match protected {
-        true => store.write(&set)?,
-        false => store.write_answered(&set, || {
-            crate::yes::ask(
-                matches,
-                &[format!(
-                    "Anyone who can stage can then remove {name} or change its repository or deploy branch."
-                )],
-                &format!("Unprotect {name}?"),
-                "Nothing changed.",
-                crate::cli::Rerun::again(root),
-            )
-        })?,
+    let project = match at.project {
+        Some(project) => project,
+        None => {
+            store
+                .read(&EnvironmentsQuery { project: None })?
+                .project
+                .name
+        }
     };
-    let sentence = if protected {
-        format!("{name} is Protected")
+    let restored = store.write(&CancelRemoval {
+        project,
+        environment: Some(name.clone()),
+    })?;
+    out.done(
+        &restored,
+        format_args!(
+            "Restored {}/{name}. Deploy it to run its Services again.",
+            restored.project
+        ),
+    )
+}
+
+pub(super) fn asks(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let environment = match matches.get_one::<String>("name") {
+        Some(_) => named_environment(matches, "name")?.1,
+        None => store::environment(matches)?,
+    };
+    let setting = |id: &str| {
+        matches
+            .get_one::<String>(id)
+            .map(|value| match value.as_str() {
+                "allow" => AskSetting::Allow,
+                "organization" => AskSetting::Organization,
+                _ => AskSetting::Ask,
+            })
+    };
+    let agent_deploys = setting("agent-deploys");
+    let destructive_deploys = setting("destructive-deploys");
+    let store = store(root)?;
+    let changed = agent_deploys.is_some() || destructive_deploys.is_some();
+    let (listed, chosen) = if changed {
+        let set = SetEnvironmentAsks {
+            environment,
+            agent_deploys,
+            destructive_deploys,
+        };
+        let written = store.write(&set)?;
+        (written.view, Chosen::Id(written.environment))
     } else {
-        format!("{name} is no longer Protected")
+        let listed = store.read(&EnvironmentsQuery {
+            project: environment.project.clone(),
+        })?;
+        let chosen = environment
+            .environment
+            .map_or(Chosen::Default, Chosen::Name);
+        (listed, chosen)
     };
-    out.done(&listed, sentence)
+    let found = listed
+        .environments
+        .iter()
+        .find(|listing| chosen.is(listing))
+        .ok_or_else(|| Error::usage("No such Environment in the Project."))?;
+    let organization = store.organization_asks()?;
+    let answer = json!({
+        "project": listed.project.name,
+        "environment": found.name,
+        "asks": found.asks,
+        "organization": organization,
+    });
+    let record = crate::ui::Fields::new()
+        .field(
+            "Environment",
+            format!("{}/{}", listed.project.name, found.name),
+        )
+        .field(
+            "Agent deploys",
+            follows_word(found.asks.agent_deploys, organization.agent_deploys),
+        )
+        .field(
+            "Destructive deploys",
+            follows_word(
+                found.asks.destructive_deploys,
+                organization.destructive_deploys,
+            ),
+        );
+    out.fields(&answer, &record)
+}
+
+enum Chosen {
+    Id(EnvironmentId),
+    Name(EnvironmentName),
+    Default,
+}
+
+impl Chosen {
+    fn is(&self, listing: &EnvironmentListing) -> bool {
+        match self {
+            Self::Id(id) => listing.id == *id,
+            Self::Name(name) => listing.name == *name,
+            Self::Default => listing.default,
+        }
+    }
+}
+
+pub(super) const fn asks_word(setting: AskOrAllow) -> &'static str {
+    match setting {
+        AskOrAllow::Ask => "ask first",
+        AskOrAllow::Allow => "allow",
+    }
+}
+
+fn follows_word(setting: Option<AskOrAllow>, organization: AskOrAllow) -> String {
+    setting.map_or_else(
+        || format!("{} (organization)", asks_word(organization)),
+        |setting| asks_word(setting).to_owned(),
+    )
+}
+
+pub(super) fn asks_line(
+    asks: EnvironmentAsks,
+    organization: &super::permissions::OrganizationAsks,
+) -> String {
+    format!(
+        "Agent deploys: {}, Destructive deploys: {}",
+        follows_word(asks.agent_deploys, organization.agent_deploys),
+        follows_word(asks.destructive_deploys, organization.destructive_deploys)
+    )
 }
 
 pub(super) fn region(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -317,13 +449,7 @@ pub(super) fn region(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
 fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
     use crate::ui::{Cell, Tone};
     let mut table = crate::ui::Table::new(
-        [
-            "ENVIRONMENT",
-            "DEFAULT",
-            "PROTECTED",
-            "COPIED FROM",
-            "REMOVAL",
-        ],
+        ["ENVIRONMENT", "DEFAULT", "COPIED FROM", "REMOVAL"],
         format!("No Environments in {} yet.", listed.project.name),
     );
     for environment in &listed.environments {
@@ -334,7 +460,6 @@ fn environments(listed: &EnvironmentsView) -> crate::ui::Table {
             } else {
                 Cell::from("")
             },
-            Cell::from(if environment.protected { "yes" } else { "" }),
             Cell::from(
                 environment
                     .copied_from
@@ -393,7 +518,12 @@ pub(super) fn rm(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui:
             environment: &environment,
             removed: &removed,
         },
-        || removed.say(&format!("Environment {typed}")),
+        || {
+            removed.say(
+                &format!("Environment {typed}"),
+                &format!("ployz env restore {name} --project {}", environment.project),
+            );
+        },
     )?;
     removed.ended(matches).map(|()| done)
 }
@@ -406,7 +536,7 @@ fn unconfirmed(
 ) -> (impl FnOnce(crate::ui::Unasked) -> Error, Tree) {
     let loss = Tree::new(
         format!(
-            "Removing Environment {}/{} deletes, for good:",
+            "Removing Environment {}/{} takes these off your Servers:",
             inventory.environment.project, inventory.environment.name
         ),
         inventory.branches(),
@@ -415,9 +545,8 @@ fn unconfirmed(
         Error::detailed(
             RpcErrorCode::ConfirmationRequired,
             format!(
-                "Removing Environment {} deletes its configuration, history and every Service \
-                 and Volume in it, for good. It needs your yes, and {why}. Nothing was \
-                 removed.",
+                "Removing Environment {} takes every Service and Volume in it off your \
+                 Servers. It needs your yes, and {why}. Nothing was removed.",
                 inventory.environment.name
             ),
             json!({
@@ -505,8 +634,7 @@ mod tests {
                 "copied_from": "production",
                 "removal": { "kind": "pending", "because": "synced", "since": 1_760_000_000 },
                 "merged": false,
-                "protected": false,
-                "protections": 0,
+                "asks": { "agent_deploys": "ask", "destructive_deploys": "ask" },
             }],
         }))
         .unwrap();
@@ -514,7 +642,7 @@ mod tests {
         environments(&listed).write(&mut out, false).unwrap();
         assert_eq!(
             String::from_utf8(out).unwrap().lines().nth(1),
-            Some("feat3\t-\t-\tproduction\tpending (synced)")
+            Some("feat3\t-\tproduction\tpending (synced)")
         );
     }
 }

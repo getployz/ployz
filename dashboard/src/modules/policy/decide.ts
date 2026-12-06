@@ -1,7 +1,7 @@
-import type { ConfigCommand } from "@ployz/sdk";
-import { type Caller, type Credential, OUTSIDE_ENVIRONMENT } from "#/modules/identity/actor";
+import type { AskOrAllow, ConfigCommand, DestructiveKind } from "@ployz/sdk";
+import { type Caller, type Credential, OUTSIDE_ENVIRONMENT, throughAgent } from "#/modules/identity/actor";
 import { OPERATIONS } from "#/modules/operations/operations";
-import { can, PERMISSIONS, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
+import { can, PERMISSIONS, PERSON_ONLY, type Permission, type PermissionRole, refusalFor, reads } from "#/modules/organization/permissions";
 
 /**
  * Who acts: a member by role, or Ployz support while the Organization allows it, through a credential, from a surface.
@@ -17,10 +17,8 @@ export type Who = Pick<Caller, "role" | "support"> & {
 export const STORE_CHANGES = ["deploy", "retry", "save", "sync", "remove", "cancel", "shut_down"] as const;
 export type StoreChange = (typeof STORE_CHANGES)[number];
 
-/** The Cloud operations, and unprotecting an Environment, which asks as they do. */
-export type Operation = keyof typeof OPERATIONS | "environment.unprotect";
+export type Operation = keyof typeof OPERATIONS | "member.role" | "member.remove" | "invite.revoke" | "organization.remove";
 
-/** A change asks whether someone must say yes first. Its permission is checked where it lands: the gate, or the Store. */
 export type Change = StoreChange | Operation;
 
 export type Action = Permission | Change;
@@ -36,95 +34,86 @@ export type Lands = "reads" | "store" | "organization" | { readonly environment:
 export type Kind = "full" | "agent" | "ci";
 export const KINDS: ReadonlyArray<Kind> = ["full", "agent", "ci"];
 
-/** `who`'s kind: an agent is anyone whose call came through an agent, a token without one is CI, and a session is you. */
 export const kindOf = (who: Pick<Who, "credential" | "via">): Kind =>
-  who.via === "agent" ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
+  throughAgent(who) ? "agent" : who.credential?.kind === "token" ? "ci" : "full";
 
 /**
- * Every kind `who` answers to for a deny or an ask: its kind, and what its credential was made as, which a request's
- * agent marker can add to but never take away. A token made for CI stays CI when it says it came through an agent.
+ * What asks a person first before an agent's change, each `ask` or `allow`: an Environment's Agent deploys and
+ * Destructive deploys, and the Organization's Server removals. One left out asks.
  */
-const kindsOf = (who: Pick<Who, "credential" | "via">): ReadonlyArray<Kind> =>
-  who.credential?.kind === "token" ? [kindOf(who), who.credential.made === "agent" ? "agent" : "ci"] : [kindOf(who)];
-
-/** The changes an Organization rule may name: the Config Store's, which every surface weighs in the Environment they land in. */
-export const RULE_ACTIONS = STORE_CHANGES;
-export type RuleAction = StoreChange;
-
-/** The changes an Organization rule may ask about: those Ployz can hold for a person, bound to what they'd change. */
-export const ASKABLE: ReadonlyArray<RuleAction> = ["deploy"];
-
-/**
- * A rule an owner or admin set for the Organization: `effect` for `action`, in one Environment (by ID) or all of them, for
- * one kind of caller or all of them.
- */
-export type OrganizationRule = {
-  readonly id: string;
-  readonly effect: "allow" | "ask" | "deny";
-  readonly action: RuleAction;
-  readonly environment: string | null;
-  readonly kind: Kind | null;
-  readonly token: string | null;
-  readonly setterProtects: boolean;
+export type Asks = {
+  readonly agent_deploys?: AskOrAllow | undefined;
+  readonly destructive_deploys?: AskOrAllow | undefined;
+  readonly server_removals?: AskOrAllow | undefined;
 };
+export type Setting = keyof Asks;
+
+export type OrganizationAsks = { readonly serverRemovals: AskOrAllow; readonly agentDeploys: AskOrAllow; readonly destructiveDeploys: AskOrAllow };
 
 /** What decide reads about where an action lands. Every fact absent reads as no. */
 export type Place = {
   /** Defaults to `reads` for a read permission and to `organization` for anything else. */
   readonly lands?: Lands | undefined;
-  /** The Environment it lands in is Protected. */
-  readonly protected?: boolean | undefined;
   /** A person could answer an ask in this Organization: an Agent sandbox nobody claimed has only agents. */
   readonly approver?: boolean | undefined;
-  /**
-   * It destroys or interrupts something there, or asks an agent's person though it doesn't (a Cluster rename, a
-   * restore). Undefined when Cloud doesn't know, because the Store reviews the write: then an ask that holds only when
-   * it destroys something is passed on for the Store to decide.
-   */
   readonly destroys?: boolean | undefined;
-  /**
-   * An operation a Protected Environment leaves to someone who can protect it: one that interrupts or takes off what
-   * runs there, and a cancel that stops another member's Deploy that ships. Every other Store write that ships is
-   * guarded without it.
-   */
-  readonly guarded?: boolean | undefined;
-  /** The Organization's own rules, which a change weighs after the built-in ones. Absent where no change is decided. */
-  readonly rules?: ReadonlyArray<OrganizationRule> | undefined;
+  readonly confirms?: boolean | undefined;
+  readonly asks?: Asks | undefined;
+  readonly unsigned?: boolean | undefined;
 };
 
-/**
- * Who may answer an ask: any member who answers approvals, only someone who can protect the Environment, or `you`, the
- * caller at their own `ployz`, with y at the terminal or `--yes`.
- */
-export type Answerer = "person" | "protector" | "you";
+/** Who may answer an ask: any member who answers approvals, or `you`, the caller, with a yes to exactly what it destroys. */
+export type Answerer = "person" | "you";
 
-/** The operations a person's own `ployz` never asks them about, even when they interrupt something. */
-const NEVER_ASKS_YOU: ReadonlyArray<Action> = [
-  "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
-  "service.start", "service.stop", "service.restart", "service.move",
-];
-
-/** The operations that ask a person's own `ployz` first when they destroy something: every other one. */
-const asksYou = (action: Action) => isOperation(action) && !NEVER_ASKS_YOU.includes(action);
-
-/** What `ployz permissions` shows of a rule, beside its effect. Built-in rules restate how Ployz behaved before rules. */
+/** What `ployz permissions` shows of a rule, beside its effect. A `setting` is one a person chose for an Environment or the Organization. */
 export type Rule = {
   readonly id: string;
   readonly effect: "allow" | "ask" | "deny";
   readonly action: string;
   readonly who: string;
   readonly place: string | null;
-  readonly source: "built-in" | "organization";
+  readonly source: "built-in" | "setting";
 };
 
 export type Decision =
   | { readonly effect: "allow"; readonly rule: Rule }
-  /** `destroys`: it asks only if the write destroys something, which the Store decides. */
-  | { readonly effect: "ask"; readonly who: Answerer; readonly destroys?: true; readonly rule: Rule }
+  | { readonly effect: "ask"; readonly who: Answerer; readonly destroys?: true; readonly reason?: string; readonly rule: Rule }
   | { readonly effect: "deny"; readonly reason: string; readonly rule: Rule };
 
-/** What a change refused in a Protected Environment answers someone who can't protect it. */
-export const OWNER_OR_ADMIN = "An owner or admin does this.";
+export const PERSON_ONLY_REFUSAL = "Only a person does this, signed in as themselves.";
+
+export const KEY_DESTROYS_REFUSAL = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
+
+const DESTROYS = {
+  removes_service: true,
+  deletes_volume: true,
+  restores_volume: true,
+  removes_server: true,
+  removes_organization: true,
+  detaches_volume: false,
+  removes_domain: false,
+  removes_member: false,
+  changes_role: false,
+  revokes_invite: false,
+  stops_service: false,
+  restarts_service: false,
+} as const satisfies Record<DestructiveKind, boolean>;
+
+/**
+ * Whether a plan destroys something: removes a Service, a Volume or a Server, restores a Volume, or loses writes no
+ * effect names. A stop, a restart, a domain or a detach without a restore only interrupts.
+ */
+export const destroys = (plan: { readonly effects: ReadonlyArray<{ readonly kind: string; readonly lost_after?: unknown }>; readonly loses?: string | undefined }) =>
+  plan.loses !== undefined || plan.effects.some((effect) => (isDestructiveKind(effect.kind) && DESTROYS[effect.kind]) || effect.lost_after !== undefined);
+
+const isDestructiveKind = (kind: string): kind is DestructiveKind => Object.hasOwn(DESTROYS, kind);
+
+const SERVER_REMOVALS: ReadonlyArray<Action> = ["server.remove", "server.forget", "servers.forget_all", "namespace.clean"];
+
+const NEVER_CONFIRMED: ReadonlyArray<Action> = [
+  "server.drain", "server.upgrade", "volume.move", "volume.resize", "volume.mirror", "volume.sync", "volume.seed",
+  "service.start", "service.stop", "service.restart", "service.move",
+];
 
 type Facts = { readonly who: Who; readonly action: Action; readonly place: Place };
 
@@ -140,6 +129,8 @@ type Built = Rule & {
 const isPermission = (action: Action): action is Permission => PERMISSIONS.some((permission) => permission === action);
 const isStore = (action: Action): action is StoreChange => STORE_CHANGES.some((change) => change === action);
 const isOperation = (action: Action): action is Operation => !isPermission(action) && !isStore(action);
+
+export const inEnvironmentOperation = (action: Action) => isOperation(action) && (action.startsWith("service.") || action.startsWith("volume."));
 
 const roleOf = (who: Who): PermissionRole | null => who.role ?? (who.support === null ? null : "support");
 
@@ -160,49 +151,6 @@ export const inEnvironment = (lands: Lands | undefined): lands is { readonly env
   lands !== undefined && lands !== "reads" && lands !== "store" && lands !== "organization";
 
 const landsOf = (action: Permission, place: Place): Lands => place.lands ?? (reads(action) ? "reads" : "organization");
-
-const agent = ({ who }: Facts) => who.via === "agent";
-const approver = ({ place }: Facts) => place.approver === true;
-
-export const roleCanProtect = (role: PermissionRole | null) => role !== null && can(role, "environments:protect");
-
-const answersProtectedAsk = (rule: OrganizationRule, who: Who) =>
-  rule.action === "deploy" && rule.setterProtects && roleCanProtect(who.role) && (rule.token !== null || kindsOf(who).every((kind) => kind === "agent"));
-
-/** Whether the permissions `who` holds, its token's grant included, leave out protecting Environments, wherever its Environment. */
-const holdsNoProtect = (who: Who) => {
-  const role = roleOf(who);
-  const grant = grantOf(who);
-  return role === null || !can(role, "environments:protect") || (grant !== null && grant.permissions !== null && !grant.permissions.includes("environments:protect"));
-};
-
-/** Cloud's guard: the Environment is Protected and `who` may not protect it there, its token's Environment included. */
-const cloudGuards = (facts: Facts) =>
-  facts.place.protected === true && decide(facts.who, "environments:protect", { lands: facts.place.lands }).effect !== "allow";
-
-/**
- * The Store's guard, which it applies itself: a Protected Environment asks whoever holds no `environments:protect`,
- * except an owner's or admin's token, unless an agent deploys or retries with it. A protector's token's retry asks
- * when it destroys something.
- */
-const storeGuards = (facts: Facts) => {
-  const { who, action, place } = facts;
-  if (place.protected !== true || !holdsNoProtect(who) || (action === "cancel" && place.guarded !== true)) return false;
-  const protector = roleCanProtect(who.role);
-  if (!protector || (agent(facts) && (action === "deploy" || action === "retry"))) return true;
-  return action === "retry" && place.destroys !== false;
-};
-
-/** The guard that holds for `action`: Cloud's for a Deploy from a member it can link, the Store's for any other write. */
-const guards = (facts: Facts) => {
-  if (isOperation(facts.action)) return facts.place.guarded === true && cloudGuards(facts);
-  if (facts.action === "deploy" && facts.who.role !== null && approver(facts)) return cloudGuards(facts);
-  return storeGuards(facts);
-};
-
-/** The changes a Protected Environment refuses or asks about alike; a stop, restart or removal has a rule of its own. */
-const guardedChange = (action: Action) =>
-  !isPermission(action) && action !== "service.stop" && action !== "service.restart" && action !== "remove";
 
 /** Who holds `permission` by role, as a rule shows it. */
 const holdersOf = (permission: Permission) => {
@@ -236,8 +184,31 @@ const CHANGE_DEFAULT: Built = {
   holds: () => true,
 };
 
+const setting = (spec: {
+  readonly id: string;
+  readonly setting: Setting;
+  readonly action: string;
+  readonly place: string;
+  readonly covers: (action: Action) => boolean;
+  readonly applies: (facts: Facts) => boolean;
+  readonly destroying?: true;
+  readonly asks: string;
+}): ReadonlyArray<Built> => {
+  const { setting: key, applies, destroying, asks, ...shown } = spec;
+  const asked = (facts: Facts) => kindOf(facts.who) === "agent" && facts.place.approver === true && applies(facts);
+  const allows = (facts: Facts) => facts.place.asks?.[key] === "allow";
+  return [
+    { ...shown, effect: "ask", who: "an agent", source: "built-in", answers: "person", ...(destroying && { destroying }), holds: (facts) => asked(facts) && !allows(facts), reason: () => asks },
+    { ...shown, effect: "allow", who: "an agent", source: "setting", holds: (facts) => asked(facts) && allows(facts) },
+  ];
+};
+
+const deploys = (action: Action) => action === "deploy" || action === "retry";
+
+const DESTROYING_CHANGES: ReadonlyArray<Action> = ["deploy", "retry", "save", "shut_down", "remove"];
+
 /**
- * Every rule that ships with Ployz, in the order a refusal is worded: when several denials hold, the first one's reason
+ * Every rule that ships with Ployz, in the order a refusal or an ask is worded: when several hold, the first one's
  * shows. Effects never reorder: deny beats ask, ask beats allow.
  */
 export const BUILT_IN: ReadonlyArray<Built> = [
@@ -268,146 +239,81 @@ export const BUILT_IN: ReadonlyArray<Built> = [
     reason: () => OUTSIDE_ENVIRONMENT,
   },
   {
-    id: "unprotect:permission",
+    id: "person:only",
     effect: "deny",
-    action: "environment.unprotect",
-    who: "anyone who can't protect it",
+    action: PERSON_ONLY.join(", "),
+    who: "an agent or a key",
     place: null,
     source: "built-in",
-    covers: (action) => action === "environment.unprotect",
-    holds: ({ who, place }) => decide(who, "environments:protect", { lands: place.lands }).effect !== "allow",
-    reason: ({ who, place }) => denied(decide(who, "environments:protect", { lands: place.lands })) ?? "",
+    covers: (action) => PERSON_ONLY.some((permission) => permission === action),
+    holds: ({ who }) => kindOf(who) !== "full",
+    reason: () => PERSON_ONLY_REFUSAL,
   },
   {
-    id: "protected:remove",
+    id: "key:destroys",
     effect: "deny",
-    action: "remove",
-    who: "anyone: unprotect it first. A Project that holds one: anyone whose permissions leave out environments:protect",
-    place: "a Protected Environment, or a Project that holds one",
+    action: "Store changes and operations that destroy something",
+    who: "a key",
+    place: null,
     source: "built-in",
-    covers: (action) => action === "remove",
-    holds: ({ who, place }) => place.protected === true && (inEnvironment(place.lands) || holdsNoProtect(who)),
-    reason: ({ place }) => inEnvironment(place.lands) ? "This Environment is Protected: unprotect it first." : refusalFor("environments:protect"),
+    covers: (action) => isStore(action) || (isOperation(action) && !NEVER_CONFIRMED.includes(action)),
+    holds: ({ who, place }) => kindOf(who) === "ci" && place.destroys === true,
+    reason: () => KEY_DESTROYS_REFUSAL,
   },
   {
-    id: "protected:deny",
-    effect: "deny",
-    action: "save, sync, retry, cancel of another's Deploy, shut_down, and operations that interrupt what runs",
-    who: "anyone who can't protect it, unless an agent asks and a person could answer",
-    place: "a Protected Environment",
-    source: "built-in",
-    covers: guardedChange,
-    holds: (facts) => guards(facts) && !(agent(facts) && approver(facts))
-      && !(facts.action === "deploy" && facts.who.role !== null && approver(facts)),
-    reason: () => OWNER_OR_ADMIN,
-  },
-  {
-    id: "protected:deploy",
+    id: "unsigned:deploy",
     effect: "ask",
-    answers: "protector",
+    answers: "person",
     action: "deploy",
-    who: "anyone who can't protect it, unless an owner or admin allowed their token or agent",
-    place: "a Protected Environment",
+    who: "anyone without a key that signs it",
+    place: null,
     source: "built-in",
     covers: (action) => action === "deploy",
-    holds: (facts) => facts.who.role !== null && approver(facts) && cloudGuards(facts),
+    holds: ({ place }) => place.unsigned === true,
   },
+  ...setting({
+    id: "agent:deploys",
+    setting: "agent_deploys",
+    action: "deploy, retry",
+    place: "an Environment's Agent deploys, else the Organization's",
+    covers: deploys,
+    applies: () => true,
+    asks: "This Environment asks a person before an agent deploys.",
+  }),
+  ...setting({
+    id: "agent:destroys",
+    setting: "destructive_deploys",
+    action: "Store changes and Environment operations that destroy something",
+    place: "an Environment's Destructive deploys, else the Organization's",
+    covers: (action) => DESTROYING_CHANGES.includes(action) || inEnvironmentOperation(action),
+    applies: ({ action, place }) => isStore(action) ? place.destroys !== false : place.destroys === true,
+    destroying: true,
+    asks: "This Environment asks a person before an agent destroys something.",
+  }),
+  ...setting({
+    id: "agent:server_removals",
+    setting: "server_removals",
+    action: SERVER_REMOVALS.join(", "),
+    place: "the Organization's Server removals",
+    covers: (action) => SERVER_REMOVALS.includes(action),
+    applies: ({ place }) => place.destroys === true,
+    asks: "This Organization asks a person before an agent removes a Server.",
+  }),
   {
-    id: "protected:service",
-    effect: "ask",
-    answers: "protector",
-    action: "service.stop, service.restart",
-    who: "anyone who can't protect it",
-    place: "a Protected Environment",
-    source: "built-in",
-    covers: (action) => action === "service.stop" || action === "service.restart",
-    holds: cloudGuards,
-  },
-  {
-    id: "protected:agent",
-    effect: "ask",
-    answers: "protector",
-    action: "save, sync, retry, cancel of another's Deploy, shut_down, and operations that interrupt what runs",
-    who: "an agent that can't protect it",
-    place: "a Protected Environment",
-    source: "built-in",
-    covers: guardedChange,
-    holds: (facts) => agent(facts) && approver(facts) && guards(facts),
-  },
-  {
-    id: "ci:destroys",
-    effect: "deny",
-    action: "Store writes, and operations that ployz asks a person about, that destroy something",
-    who: "a token",
-    place: null,
-    source: "built-in",
-    covers: (action) => isStore(action) || asksYou(action),
-    holds: ({ who, place }) => kindsOf(who).includes("ci") && place.destroys === true,
-    reason: () => "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.",
-  },
-  {
-    id: "you:operation",
+    id: "you:destroys",
     effect: "ask",
     answers: "you",
-    action: "operations that destroy something, except a drain, an upgrade, a Volume move or resize, and a Service's start, stop or restart",
-    who: "you, from ployz",
+    action: "operations that destroy something, except a drain, an upgrade, a Volume move or resize, and a Service's start, stop, restart or move",
+    who: "anyone outside the dashboard, whose dialog confirms it",
     place: null,
     source: "built-in",
-    covers: asksYou,
-    holds: ({ who, place }) => who.via === "cli" && kindOf(who) === "full" && place.destroys === true,
-  },
-  {
-    id: "agent:deploy",
-    effect: "ask",
-    answers: "person",
-    action: "deploy, retry",
-    who: "an agent",
-    place: null,
-    source: "built-in",
-    covers: (action) => action === "deploy" || action === "retry",
-    holds: (facts) => agent(facts) && approver(facts),
-  },
-  {
-    id: "agent:store",
-    effect: "ask",
-    answers: "person",
-    destroying: true,
-    action: "save, remove, shut_down that destroy something",
-    who: "an agent",
-    place: null,
-    source: "built-in",
-    covers: (action) => action === "save" || action === "remove" || action === "shut_down",
-    holds: (facts) => agent(facts) && approver(facts) && facts.place.destroys !== false,
-  },
-  {
-    id: "agent:operation",
-    effect: "ask",
-    answers: "person",
-    action: "operations that destroy or interrupt something",
-    who: "an agent",
-    place: null,
-    source: "built-in",
-    covers: isOperation,
-    holds: (facts) => agent(facts) && approver(facts) && facts.place.destroys === true,
+    covers: (action) => isOperation(action) && !NEVER_CONFIRMED.includes(action),
+    holds: ({ who, place }) => who.via !== undefined && who.via !== "dashboard" && place.confirms === true,
   },
   CHANGE_DEFAULT,
 ];
 
 const shown = ({ id, effect, action, who, place, source }: Built): Rule => ({ id, effect, action, who, place, source });
-
-const organizationShown = ({ id, effect, action, environment, kind, token }: OrganizationRule): Rule =>
-  ({ id, effect, action, who: token === null ? kind ?? "anyone" : `token ${token}`, place: environment, source: "organization" });
-
-/** The Organization rules that name `action` where it lands, for any kind `who` answers to: an allow only for its own kind. */
-const organizationRules = (who: Who, action: Action, place: Place) => {
-  const kind = kindOf(who);
-  const kinds = kindsOf(who);
-  const environment = inEnvironment(place.lands) ? place.lands.environment : null;
-  return (place.rules ?? []).filter((rule) => rule.action === action
-    && (rule.kind === null || (rule.effect === "allow" ? rule.kind === kind && kinds.every((each) => each === kind) : kinds.includes(rule.kind)))
-    && (rule.token === null || (who.credential?.kind === "token" && who.credential.id === rule.token && kind !== "agent"))
-    && (rule.environment === null || rule.environment === environment));
-};
 
 /**
  * Whether `who` may take `action` at `place`: allow, ask someone first, or deny with the reason a refusal shows. Every
@@ -419,26 +325,21 @@ export const decide = (who: Who, action: Action, place: Place = {}): Decision =>
   const holding = BUILT_IN.filter((rule) => rule.covers(action) && rule.holds(facts));
   const allowed = holding.find((rule) => rule.effect === "allow");
   if (allowed === undefined && isPermission(action)) return { effect: "deny", reason: refusalFor(action), rule: shown(roleRule(action)) };
-  // An Organization deny is shown before a built-in one, so every surface that enforces only the Organization's sees it.
-  const ruled = organizationRules(who, action, place);
-  const refused = ruled.find((rule) => rule.effect === "deny");
-  if (refused !== undefined) return { effect: "deny", reason: `An Organization rule refuses ${action} here.`, rule: organizationShown(refused) };
-  const denied = holding.find((rule) => rule.effect === "deny");
-  if (denied !== undefined) return { effect: "deny", reason: denied.reason?.(facts) ?? OWNER_OR_ADMIN, rule: shown(denied) };
-  // In the dashboard the person's own click answers an Organization ask; an agent and a token wait for a person.
-  const ruledAsk = who.via === "dashboard" ? undefined : ruled.find((rule) => rule.effect === "ask");
-  const ruledAllow = ruled.find((rule) => rule.effect === "allow" && (place.protected !== true || answersProtectedAsk(rule, who)));
-  const asked = holding.find((rule) => rule.effect === "ask" && (ruledAllow === undefined || ruledAsk !== undefined));
-  if (asked === undefined && ruledAsk !== undefined) return { effect: "ask", who: "person", rule: organizationShown(ruledAsk) };
+  const refused = holding.find((rule) => rule.effect === "deny");
+  if (refused !== undefined) return { effect: "deny", reason: refused.reason?.(facts) ?? "", rule: shown(refused) };
+  const asked = holding.find((rule) => rule.effect === "ask");
   if (asked !== undefined) {
-    const answerer = asked.answers === "person" && place.protected === true ? "protector" : asked.answers ?? "person";
-    const destroys = asked.destroying === true && place.destroys === undefined;
-    // The built-in ask names who answers; an Organization ask that also holds is the rule shown, so it stays bound.
-    const rule = ruledAsk === undefined ? shown(asked) : organizationShown(ruledAsk);
-    return destroys ? { effect: "ask", who: answerer, destroys, rule } : { effect: "ask", who: answerer, rule };
+    const rule = shown(asked);
+    const answerer = asked.answers ?? "person";
+    const reason = asked.reason?.(facts);
+    return {
+      effect: "ask", who: answerer, rule,
+      ...(asked.destroying === true && place.destroys === undefined && { destroys: true as const }),
+      ...(reason !== undefined && { reason }),
+    };
   }
-  if (ruledAllow !== undefined) return { effect: "allow", rule: organizationShown(ruledAllow) };
-  return { effect: "allow", rule: shown(allowed ?? CHANGE_DEFAULT) };
+  const chosen = holding.find((rule) => rule.effect === "allow" && rule.source === "setting");
+  return { effect: "allow", rule: shown(chosen ?? allowed ?? CHANGE_DEFAULT) };
 };
 
 /** What a denial says, or null when the decision allows or asks. */

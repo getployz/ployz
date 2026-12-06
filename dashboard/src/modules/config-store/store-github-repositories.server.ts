@@ -1,9 +1,10 @@
 import "@tanstack/react-start/server-only";
 
-import type { AutoDeployRule } from "@ployz/sdk";
+import type { RuleView } from "@ployz/sdk";
 import { and, eq, inArray } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { callStoreAsMember } from "#/modules/config-store/config-store.server";
+import { keptRules } from "#/modules/deploy-approval/source-step";
 import { stopGithubInstallationBuilds } from "#/modules/config-store/store-github-builds.server";
 import { GITHUB_BUILD_WORKFLOW_PATH, type GithubBuildReadiness, type GithubBuildRepository, type GithubWorkflowTemplate } from "#/modules/github/github-build-workflow";
 import { organizationAccess, type GithubAccess } from "#/modules/github/github-access";
@@ -20,23 +21,9 @@ import { NotFound } from "#/server/public-error";
 /** `ruleBranches`: the branches automatic deploy rules build from it, none when no rule names it. */
 export type StoreRepository = { installationId: number; repositoryId: number; fullName: string; ruleBranches: string[] };
 
-/** Whether the Environment's automatic deploy rule is on, and the repository it builds from. */
-const ruleSource = (view: { rule: { body: string } | null }) => {
-  if (view.rule === null) return null;
-  try {
-    // SAFETY: the Store keeps only a rule body it parsed as an `AutoDeployRule`.
-    const rule = JSON.parse(view.rule.body) as AutoDeployRule;
-    // A registry rule builds from no repository.
-    return rule.ended || !("repository_id" in rule.source) ? null : rule.source;
-  } catch {
-    return null;
-  }
-};
+const ruleSources = (view: Pick<RuleView, "rules">) =>
+  keptRules(view).flatMap((rule) => rule.ended || !("repository_id" in rule.source) ? [] : [rule.source]);
 
-/**
- * The GitHub repositories the Organization's Services build from: each Project's PR plans list theirs, and each
- * Environment's automatic deploy rule its own. A rule's repository takes the installation Cloud last saw reach it.
- */
 const listStoreGithubRepositories = Effect.fn("Github.listStoreRepositories")(function* (actor: Actor, organizationId: string, organizationSlug: string) {
   const projects = yield* callStoreAsMember(actor, organizationSlug, { operation: "read", query: { query: "projects" } });
   if (!projects.ok) return [];
@@ -55,9 +42,7 @@ const listStoreGithubRepositories = Effect.fn("Github.listStoreRepositories")(fu
     }
   }
   const ruled = new Map<number, { fullName: string; branches: Set<string> }>();
-  for (const result of rules) {
-    const source = result.ok ? ruleSource(result.value) : null;
-    if (source === null) continue;
+  for (const source of rules.flatMap((result) => result.ok ? ruleSources(result.value) : [])) {
     const kept = ruled.get(source.repository_id) ?? { fullName: source.repository, branches: new Set<string>() };
     ruled.set(source.repository_id, { ...kept, branches: kept.branches.add(source.branch) });
   }

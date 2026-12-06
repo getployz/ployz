@@ -460,6 +460,10 @@ pub(crate) const DOMAIN_SET: Verb = Verb::cloud(
     Run::Result(domain::set),
 )
 .docs("services/domains.md");
+pub(crate) const ENV_ASKS: Verb =
+    Verb::cloud("env asks", Never, env::asks_command, Run::Result(env::asks))
+        .docs("environments/environments.md")
+        .needs(Permission::EnvironmentsApprovals);
 pub(crate) const ENV_DEFAULT: Verb = Verb::cloud(
     "env default",
     Never,
@@ -477,14 +481,6 @@ pub(crate) const ENV_NEW: Verb =
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, Run::Result(env::pr::pr))
         .needs(Permission::ProjectEdit);
-pub(crate) const ENV_PROTECT: Verb = Verb::cloud(
-    "env protect",
-    Depends,
-    env::protect_command,
-    Run::Result(env::protect),
-)
-.docs("environments/environments.md")
-.needs(Permission::EnvironmentsProtect);
 pub(crate) const ENV_REGION: Verb = Verb::cloud(
     "env region",
     Never,
@@ -496,6 +492,14 @@ pub(crate) const ENV_RM: Verb =
     Verb::cloud("env rm", Always, env::rm_command, Run::Events(env::rm))
         .docs("cli/overview.md")
         .needs(Permission::EnvironmentDelete);
+pub(crate) const ENV_RESTORE: Verb = Verb::cloud(
+    "env restore",
+    Never,
+    env::restore_command,
+    Run::Result(env::restore),
+)
+.docs("environments/environments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const ENV_SHUTDOWN: Verb = Verb::cloud(
     "env shutdown",
     Always,
@@ -605,34 +609,6 @@ pub(crate) const PERMISSIONS: Verb = Verb::cloud(
     Never,
     permissions::show_command,
     Run::Result(permissions::show),
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_ALLOW: Verb = Verb::cloud(
-    "permissions allow",
-    Never,
-    permissions::allow_command,
-    Run::Result(permissions::allow),
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_ASK: Verb = Verb::cloud(
-    "permissions ask",
-    Never,
-    permissions::ask_command,
-    Run::Result(permissions::ask_rule),
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_DENY: Verb = Verb::cloud(
-    "permissions deny",
-    Never,
-    permissions::deny_command,
-    Run::Result(permissions::deny),
-)
-.docs("account/permissions.md");
-pub(crate) const PERMISSIONS_RM: Verb = Verb::cloud(
-    "permissions rm",
-    Never,
-    permissions::rm_command,
-    Run::Result(permissions::rm),
 )
 .docs("account/permissions.md");
 pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
@@ -782,6 +758,14 @@ pub(crate) const PROJECT_RENAME: Verb = Verb::cloud(
     Run::Result(project::rename),
 )
 .needs(Permission::ProjectEdit);
+pub(crate) const PROJECT_RESTORE: Verb = Verb::cloud(
+    "project restore",
+    Never,
+    project::restore_command,
+    Run::Result(project::restore),
+)
+.docs("environments/environments.md")
+.needs(Permission::ChangesDeploy);
 pub(crate) const PROJECT_RM: Verb = Verb::cloud(
     "project rm",
     Always,
@@ -1019,8 +1003,7 @@ pub(crate) const UNSET: Verb = Verb::cloud(
     Run::Result(config::unset),
 )
 .docs("services/variables.md");
-pub(crate) const UP: Verb =
-    Verb::cloud("up", Depends, up::command, Run::Events(up::up)).docs("cli/overview.md");
+pub(crate) const UP: Verb = Verb::cloud("up", Depends, up::command, Run::Events(up::up));
 pub(crate) const VOLUME_ADD: Verb = Verb::cloud(
     "volume add",
     Never,
@@ -1198,12 +1181,13 @@ pub(crate) const VERBS: &[Verb] = &[
     DOMAIN_LS,
     DOMAIN_RM,
     DOMAIN_SET,
+    ENV_ASKS,
     ENV_DEFAULT,
     ENV_LS,
     ENV_NEW,
     ENV_PR,
-    ENV_PROTECT,
     ENV_REGION,
+    ENV_RESTORE,
     ENV_RM,
     ENV_SHUTDOWN,
     ENV_SYNC,
@@ -1241,17 +1225,14 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_RM,
     ORG_USE,
     PERMISSIONS,
-    PERMISSIONS_ALLOW,
-    PERMISSIONS_ASK,
     PERMISSIONS_CHECK,
-    PERMISSIONS_DENY,
-    PERMISSIONS_RM,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,
     PRIVATE_ACCESS_ON,
     PROJECT_LS,
     PROJECT_NEW,
     PROJECT_RENAME,
+    PROJECT_RESTORE,
     PROJECT_RM,
     PS,
     RECOVER,

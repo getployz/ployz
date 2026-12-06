@@ -581,7 +581,7 @@ mod tests {
                 .get("description")
                 .and_then(Value::as_str)
                 .unwrap(),
-            "Deploy the Environment's Saved State on each GitHub App push to its branch. Takes effect at once."
+            "Deploy the Saved State on each GitHub App push to its branch, or each new image of its tag. Takes effect at once."
         );
     }
 }

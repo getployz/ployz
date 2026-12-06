@@ -1,14 +1,9 @@
-//! An Environment's automatic deploy rule: a person's standing approval of every push to
-//! one branch, signed by a Device or a passkey's own prompt. Cloud keeps the signed rule and relays it with each push's
-//! Deployment; every Machine checks it, so nothing here admits a deploy. The Store only
-//! holds a push whose Saved settings the rule no longer approves, so a settings change
-//! waits for a person instead of failing on every Machine.
-
 use ployz_core::authority::{
-    AutoDeployRule, Births, BuildPolicy, PlannedVolumes, RuleBasis, RuleId, RuleSource,
-    SealedDigest, Signed,
+    AutoDeployRule, Births, BuildPolicy, PinnedService, PlannedVolumes, RuleBasis, RuleId,
+    RuleSource, SealedDigest, Signed, Timestamp,
     rule::{preview_template, template},
     rule_draft::{RuleImageView, RuleSourceView},
+    version_draft::{SourceNeed, source_need},
 };
 use ployz_core::config::{
     SavedEnvironmentIntent, SavedServiceIntent, ServiceSource, canonicalize_environment_intent,
@@ -50,9 +45,15 @@ pub struct SavedRule {
     #[serde(default, skip_serializing_if = "Births::is_empty")]
     #[ts(optional, as = "Option<Births>")]
     pub births: Births,
-    /// The rule kept when the tap read the Save, none when there was none. A Save that
-    /// finds another kept refuses, as a stale review does, and saves nothing.
+    /// The rule kept for the same branch or repository when the tap read the Save, none
+    /// when there was none. A Save that finds another kept refuses, as a stale review does,
+    /// and saves nothing.
     pub prior: Option<RulePrior>,
+    /// The next generation of each other kept rule that gives up a Service to `rule`, each
+    /// signed in the same tap, so no Service stands under two rules.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<Signed<AutoDeployRule>>>")]
+    pub withdrawals: Vec<Signed<AutoDeployRule>>,
 }
 
 /// One generation of a rule.
@@ -64,7 +65,7 @@ pub struct RulePrior {
     pub generation: u64,
 }
 
-/// An Environment's rule, and what a Device needs to sign its next generation.
+/// An Environment's rules, and what a Device needs to sign their next generations.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RuleQuery {
@@ -82,8 +83,10 @@ pub struct RuleView {
     pub environment: EnvironmentSummary,
     /// The Namespace its Deployments run in.
     pub namespace: Namespace,
-    /// The rule a Device or a passkey last signed, ended or not.
-    pub rule: Option<Signed<AutoDeployRule>>,
+    /// Each rule a Device or a passkey last signed, ended or not: one per branch and one
+    /// per registry repository.
+    #[serde(default)]
+    pub rules: Vec<Signed<AutoDeployRule>>,
     /// Each Saved Service that builds from a GitHub repository.
     pub sources: Vec<RuleSourceView>,
     /// Each Saved Service that runs a registry's image, which a registry rule deploys.
@@ -92,7 +95,7 @@ pub struct RuleView {
     /// The latest Saved revision lowered as a push's Deployment would: the settings a
     /// rule approves, less each built image.
     pub target: Vec<RequestedServiceSpec>,
-    /// Services the rule covers whose Saved settings it no longer approves.
+    /// Services a live rule covers whose Saved settings it no longer approves.
     pub changed: Vec<ServiceName>,
     /// The latest Saved revision's Volumes, by the name `target` declares each under.
     #[serde(default)]
@@ -101,16 +104,6 @@ pub struct RuleView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub version: Option<String>,
-    /// For a staged read, whether the Environment is Protected, read with it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub protected: Option<bool>,
-    /// For a staged read, whether an owner or admin decides the reader's Deploy here, as
-    /// its protection asks of them: their Deploy waits for one, whose tap on its approval
-    /// page signs the automatic deploy rule with it. Absent from an older Store.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub protector_decides: Option<bool>,
 }
 
 impl RuleView {
@@ -119,7 +112,7 @@ impl RuleView {
     pub fn basis(&self) -> RuleBasis {
         RuleBasis {
             namespace: self.namespace.clone(),
-            rule: self.rule.clone(),
+            rules: self.rules.clone(),
             sources: self.sources.clone(),
             images: self.images.clone(),
             target: self.target.clone(),
@@ -127,21 +120,73 @@ impl RuleView {
             minted: Births::new(),
         }
     }
+
+    /// What a Deploy of this read does to automatic deploys when it signs the rule
+    /// with its versions, or `None` when it signs none: no Service's push deploys from a
+    /// branch, the kept rule already approves it, it is ended, or it deploys a
+    /// registry's images, which only the dashboard approves.
+    #[must_use]
+    pub fn signs(&self) -> Option<RuleChange> {
+        let basis = self.basis();
+        match source_need(&basis) {
+            SourceNeed::None => None,
+            SourceNeed::Servers => Some(RuleChange::Renews),
+            SourceNeed::Rule if basis.kept().iter().any(|kept| !kept.ended) => {
+                Some(RuleChange::Widens)
+            }
+            SourceNeed::Rule => Some(RuleChange::Creates),
+        }
+    }
 }
 
-/// The rule an Environment holds, ended or not. A preview holds its plan's preview rule.
+/// Why a CI or agent key's deploy that turns on or widens automatic deploys waits for a
+/// person: only a person signs a rule.
+pub const ONLY_A_PERSON_SIGNS_RULES: &str = "This turns on automatic deploys, and only a person \
+     can: they approve this deploy by link, or turn on Deploy every push once in Ployz Cloud.";
+
+/// What signing a rule with a Deploy does to automatic deploys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RuleChange {
+    /// Turns them on: every push to the branch builds and deploys.
+    Creates,
+    /// Approves settings or Services the kept rule doesn't.
+    Widens,
+    /// Names Servers the kept rule doesn't, and approves nothing new.
+    Renews,
+}
+
+impl RuleChange {
+    /// Whether it lets pushes deploy something no rule let them before.
+    #[must_use]
+    pub const fn widens(self) -> bool {
+        matches!(self, Self::Creates | Self::Widens)
+    }
+}
+
 pub(crate) fn stored(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
-) -> Result<Option<Signed<AutoDeployRule>>, RpcError> {
+) -> Result<Vec<Signed<AutoDeployRule>>, RpcError> {
     let rows = tx.query(
-        "SELECT rule FROM config_auto_deploy_rule WHERE environment_id = ?1",
+        "SELECT rule FROM config_auto_deploy_rules WHERE environment_id = ?1 ORDER BY rule_id",
         &[environment.as_str().into()],
     )?;
-    match rows.first() {
-        Some(row) => row.json(0, "Automatic deploy rule").map(Some),
-        None => crate::pull_request::preview::rule(tx, environment),
+    if rows.is_empty() {
+        return Ok(crate::pull_request::preview::rule(tx, environment)?
+            .into_iter()
+            .collect());
     }
+    rows.iter()
+        .map(|row| row.json(0, "Automatic deploy rule"))
+        .collect()
+}
+
+pub(crate) fn kept(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+) -> Result<Vec<AutoDeployRule>, RpcError> {
+    Ok(stored(tx, environment)?.iter().filter_map(opened).collect())
 }
 
 /// `rule`'s terms. A kept rule that won't open counts as no rule: nothing it would
@@ -150,24 +195,63 @@ pub(crate) fn opened(rule: &Signed<AutoDeployRule>) -> Option<AutoDeployRule> {
     rule.open().ok()
 }
 
-/// Keep `c.rule`, which turns its Environment's rule off. A rule that deploys is refused,
-/// as an older CLI's `ployz github rule approve` sends it: only a Save or a Deploy signs
-/// one. Under the Environment's lock, only the kept rule's next generation ends it, so an
-/// Off read before the rule moved to another branch or generation saves nothing. So is a
-/// rule for another Namespace: every Machine would refuse it.
-pub(crate) fn approve(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<RuleView, RpcError> {
+pub(crate) fn naming<'a>(
+    rules: &'a [AutoDeployRule],
+    service: &ServiceName,
+) -> Option<&'a AutoDeployRule> {
+    let names = |rule: &&AutoDeployRule| rule.service(service).is_some();
+    (rules.iter().filter(names))
+        .find(|rule| !rule.ended)
+        .or_else(|| rules.iter().rev().find(names))
+}
+
+fn signed_key(signed: &Signed<AutoDeployRule>) -> Option<(AutoDeployRule, String)> {
+    let rule = opened(signed)?;
+    let key = source_key(&rule);
+    Some((rule, key))
+}
+
+fn source_key(rule: &AutoDeployRule) -> String {
+    match &rule.source {
+        RuleSource::Github(github) => format!("github:{}:{}", github.repository_id, github.branch),
+        RuleSource::Registry(registry) => format!("registry:{}", registry.name()),
+    }
+}
+
+pub(crate) fn move_kept_rules_to_rule_ids(tx: &mut dyn Tx) -> Result<(), RpcError> {
+    let rows = tx.query(
+        "SELECT environment_id, rule, generation, ended FROM config_auto_deploy_rule",
+        &[],
+    )?;
+    for row in &rows {
+        let signed: Signed<AutoDeployRule> = row.json(1, "Automatic deploy rule")?;
+        let Some((rule, source)) = signed_key(&signed) else {
+            continue;
+        };
+        tx.execute(
+            "INSERT INTO config_auto_deploy_rules \
+             (environment_id, rule_id, source, rule, generation, ended) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            &[
+                row.text(0)?.into(),
+                rule.rule.to_string().as_str().into(),
+                source.as_str().into(),
+                row.text(1)?.into(),
+                row.number::<i64>(2, "generation")?.into(),
+                row.number::<i64>(3, "ended")?.into(),
+            ],
+        )?;
+    }
+    Ok(())
+}
+
+pub(crate) fn end(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<RuleView, RpcError> {
     if opened(&c.rule).is_some_and(|rule| !rule.ended) {
         return Err(error::invalid(RULE_APPROVE_GONE, json!({})));
     }
     let environment = scope::lock(tx, who, &c.environment)?;
-    let kept = stored(tx, &environment.summary.id)?
-        .as_ref()
-        .and_then(opened);
-    let ends_kept = opened(&c.rule).is_some_and(|rule| {
-        kept.as_ref().is_some_and(|kept| {
-            kept.rule == rule.rule && kept.generation.checked_add(1) == Some(rule.generation)
-        })
-    });
+    let kept = kept(tx, &environment.summary.id)?;
+    let ends_kept = opened(&c.rule).is_some_and(|rule| next_of(&kept, &rule));
     if !ends_kept {
         return Err(error::conflict(
             "The rule changed since this page loaded. Reload.",
@@ -178,27 +262,37 @@ pub(crate) fn approve(tx: &mut dyn Tx, who: &Actor, c: &ApproveRule) -> Result<R
     view_of(tx, who, &environment, None, false)
 }
 
-/// What an older CLI's `ployz github rule approve` is told, and this one's hidden verb.
-pub const RULE_APPROVE_GONE: &str =
-    "ployz github rule approve is gone. Turn on Deploy every push in Ployz Cloud.";
+fn next_of(kept: &[AutoDeployRule], rule: &AutoDeployRule) -> bool {
+    kept.iter().any(|kept| {
+        kept.rule == rule.rule
+            && !kept.ended
+            && kept.generation.checked_add(1) == Some(rule.generation)
+    })
+}
 
-/// Keep the rule a Save's or Deploy's tap signed, once it saved under `environment`'s
-/// lock, unless the rule kept moved since the tap read it. A rule the person ended since
-/// stays ended: only the Deploy every push switch turns it on again.
+/// What an older CLI's `ployz github rule approve` is told, and this one's hidden verb.
+pub const RULE_APPROVE_GONE: &str = "ployz github rule approve is gone. Deploy from Ployz Cloud or with ployz deploy to approve automatic deploys.";
+
 pub(crate) fn keep_saved(
     tx: &mut dyn Tx,
     who: &Actor,
     environment: &scope::Environment,
     saved: &SavedRule,
 ) -> Result<(), RpcError> {
-    let kept = stored(tx, &environment.summary.id)?
-        .as_ref()
-        .and_then(opened);
+    let rules = self::kept(tx, &environment.summary.id)?;
+    let signed = opened(&saved.rule);
+    let source = signed.as_ref().map(source_key);
+    let kept = (rules.iter())
+        .find(|kept| Some(source_key(kept)) == source)
+        .cloned();
     let prior = kept.as_ref().map(|kept| RulePrior {
         rule: kept.rule,
         generation: kept.generation,
     });
-    if prior != saved.prior {
+    let withdrawn = saved.withdrawals.iter().all(|withdrawal| {
+        opened(withdrawal).is_some_and(|withdrawal| next_of(&rules, &withdrawal))
+    });
+    if prior != saved.prior || !withdrawn {
         let message = match (&kept, opened(&saved.rule)) {
             (Some(kept), Some(signed)) if kept.ended => {
                 let names: Vec<&str> = (signed.services.iter())
@@ -206,7 +300,7 @@ pub(crate) fn keep_saved(
                     .collect();
                 let them = if names.len() == 1 { "it" } else { "them" };
                 format!(
-                    "Automatic deploys are off for {}. Turn on Deploy every push to deploy {them}.",
+                    "Automatic deploys were revoked for {}. Deploy again to approve {them}.",
                     names.join(", ")
                 )
             }
@@ -216,7 +310,32 @@ pub(crate) fn keep_saved(
         };
         return Err(error::conflict(message, json!({})));
     }
-    keep(tx, who, environment, (&saved.rule, &saved.births))
+    keep(tx, who, environment, (&saved.rule, &saved.births))?;
+    for withdrawal in &saved.withdrawals {
+        keep(tx, who, environment, (withdrawal, &Births::new()))?;
+    }
+    one_rule_each(tx, &environment.summary.id)
+}
+
+fn one_rule_each(tx: &mut dyn Tx, environment: &EnvironmentId) -> Result<(), RpcError> {
+    let live: Vec<AutoDeployRule> = (kept(tx, environment)?.into_iter())
+        .filter(|rule| !rule.ended && rule.preview.is_none())
+        .collect();
+    for (index, rule) in live.iter().enumerate() {
+        let twice = (rule.services.iter()).find(|service| {
+            (live.iter().skip(index + 1)).any(|other| other.service(&service.name).is_some())
+        });
+        if let Some(service) = twice {
+            return Err(error::conflict(
+                format!(
+                    "{} is approved under two automatic deploy rules. Check them, then try again.",
+                    service.name
+                ),
+                json!({ "service": service.name }),
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn keep(
@@ -245,28 +364,38 @@ fn keep(
         })?;
         crate::volume::birth::record(tx, (&id, &namespace), &saved.intent, births)?;
     }
-    if let Some(kept) = stored(tx, &id)?.as_ref().and_then(opened)
-        && kept.rule == rule.rule
-        && kept.generation >= rule.generation
-    {
-        return Err(error::conflict(
-            "A newer approval of this rule is already kept. Approve it again.",
-            json!({ "generation": kept.generation }),
-        ));
+    let source = source_key(&rule);
+    for kept in kept(tx, &id)? {
+        if kept.rule == rule.rule && kept.generation >= rule.generation {
+            return Err(error::conflict(
+                "A newer approval of this rule is already kept. Approve it again.",
+                json!({ "generation": kept.generation }),
+            ));
+        }
+        if kept.rule != rule.rule && source_key(&kept) == source {
+            return Err(error::conflict(
+                "Automatic deploys changed since you looked. Check them, then try again.",
+                json!({}),
+            ));
+        }
     }
     let text =
         serde_json::to_string(signed).map_err(|_| error::corrupt("Automatic deploy rule"))?;
     let generation = i64::try_from(rule.generation)
         .map_err(|_| error::invalid("The rule's generation is too large", json!({})))?;
+    let rule_id = rule.rule.to_string();
     tx.execute(
-        "DELETE FROM config_auto_deploy_rule WHERE environment_id = ?1",
-        &[id.as_str().into()],
+        "DELETE FROM config_auto_deploy_rules WHERE environment_id = ?1 AND rule_id = ?2",
+        &[id.as_str().into(), rule_id.as_str().into()],
     )?;
     tx.execute(
-        "INSERT INTO config_auto_deploy_rule (environment_id, rule, generation, ended) \
-         VALUES (?1, ?2, ?3, ?4)",
+        "INSERT INTO config_auto_deploy_rules \
+         (environment_id, rule_id, source, rule, generation, ended) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
         &[
             id.as_str().into(),
+            rule_id.as_str().into(),
+            source.as_str().into(),
             text.as_str().into(),
             generation.into(),
             i64::from(rule.ended).into(),
@@ -282,7 +411,6 @@ fn keep(
     Ok(())
 }
 
-/// `q.environment`'s rule and what signing it next takes.
 pub(crate) fn view(
     tx: &mut dyn Tx,
     who: &Actor,
@@ -301,68 +429,91 @@ fn view_of(
     staged: bool,
 ) -> Result<RuleView, RpcError> {
     let id = &environment.summary.id;
-    let rule = stored(tx, id)?;
+    let rules = stored(tx, id)?;
     let namespace = crate::deployment::namespace(tx, who, &environment.summary)?;
-    let (saved, version, protected, protector_decides) = match staged {
+    let (saved, version) = match staged {
         true => {
             let version = crate::review::review(tx, environment)?.view.version;
             let working = canonicalize_environment_intent(environment.working.clone());
-            let protected = scope::protected(tx, id)?;
-            let decides = match trusted {
-                Some(trusted) => {
-                    Some(crate::review::approval::Gate::new(tx, id, trusted)?.protected())
-                }
-                None => None,
-            };
-            (Some(working), Some(version), Some(protected), decides)
+            (Some(working), Some(version))
         }
         false => (
             crate::review::latest_saved(tx, id)?.map(|saved| saved.intent),
             None,
-            None,
-            None,
         ),
     };
     let mut sources = saved.as_ref().map(sources).unwrap_or_default();
-    if let Some(saved) = &saved {
-        for source in &mut sources {
-            let service = (saved.services.iter())
-                .find(|service| service.config.private_dns == source.service);
-            if let Some(service) = service {
-                source.on_push = crate::policy::load(tx, id, &service.id)?.auto_deploy;
-            }
-        }
-    }
-    let images = saved.as_ref().map(images).unwrap_or_default();
+    let mut images = saved.as_ref().map(images).unwrap_or_default();
     let target = match (trusted, &saved) {
         (Some(trusted), Some(saved)) => {
             crate::deployment::query::saved_target(tx, who, trusted, (environment, saved), &[])?
         }
         _ => Vec::new(),
     };
-    let changed = match (rule.as_ref().and_then(opened), &saved) {
-        (Some(rule), Some(saved)) if !target.is_empty() => {
+    let mut changed_all = Vec::new();
+    let mut held_branches = Vec::new();
+    if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
+        for rule in rules.iter().filter_map(opened).filter(|rule| !rule.ended) {
             let ships = following(tx, id, saved, &rule)?;
-            changed(&rule, &namespace, &target, &sources, &ships)
+            let held = changed(&rule, &namespace, &target, &sources, &ships);
+            if let Some(github) = rule.source.github().filter(|_| !held.is_empty()) {
+                held_branches.push((github.repository_id, github.branch.clone()));
+            }
+            for service in held {
+                if !changed_all.contains(&service) {
+                    changed_all.push(service);
+                }
+            }
         }
-        _ => Vec::new(),
-    };
+    }
+    changed_all.sort();
     let volumes = match &saved {
         Some(saved) => crate::volume::birth::planned(tx, id, saved)?,
         None => PlannedVolumes::new(),
     };
+    if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
+        let kept: Vec<AutoDeployRule> = rules.iter().filter_map(opened).collect();
+        let approved = approved_by(&kept, &namespace, saved, &target);
+        for view in &mut images {
+            if !target.iter().any(|spec| spec.name == view.service) {
+                continue;
+            }
+            let Some(service) =
+                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
+            else {
+                continue;
+            };
+            let follows = crate::tag_follow::followed_tag(tx, id, service)?.is_some();
+            view.paused = Some(follows && !approved.contains(&view.service));
+        }
+        for view in &mut sources {
+            if !target.iter().any(|spec| spec.name == view.service) {
+                continue;
+            }
+            let Some(service) =
+                (saved.services.iter()).find(|service| service.config.private_dns == view.service)
+            else {
+                continue;
+            };
+            let follows = crate::policy::load(tx, id, &service.id)?.follows(&service.config.source);
+            let held = (held_branches.iter()).any(|(repository_id, branch)| {
+                *repository_id == view.repository_id
+                    && view.branch.as_deref() == Some(branch.as_str())
+            });
+            view.paused = Some(follows && (held || !approved.contains(&view.service)));
+            view.auto_deploy = Some(follows);
+        }
+    }
     Ok(RuleView {
         environment: environment.summary.clone(),
         namespace,
-        rule,
+        rules,
         sources,
         images,
         target,
-        changed,
+        changed: changed_all,
         volumes,
         version,
-        protected,
-        protector_decides,
     })
 }
 
@@ -391,7 +542,7 @@ fn following(
     let mut ships = Vec::new();
     for service in &saved.services {
         if crate::git::tracks(service, repository, &branch)
-            && crate::policy::load(tx, id, &service.id)?.auto_deploy
+            && crate::policy::load(tx, id, &service.id)?.follows(&service.config.source)
         {
             ships.push(service.config.private_dns.clone());
         }
@@ -439,8 +590,9 @@ pub(crate) fn sources(saved: &SavedEnvironmentIntent) -> Vec<RuleSourceView> {
                 branch: crate::git::branch_name(branch).map(str::to_owned),
                 root_dir: root_dir.clone(),
                 build: service.config.build.clone(),
-                on_push: true,
                 shared_by: shared_by(service),
+                paused: None,
+                auto_deploy: None,
             }),
             ServiceSource::Image { .. }
             | ServiceSource::Empty { .. }
@@ -488,7 +640,7 @@ pub(crate) fn approved(
         let changed = changed(rule, namespace, target, &[], &[]);
         let basis = RuleBasis {
             namespace: namespace.clone(),
-            rule: None,
+            rules: Vec::new(),
             sources: Vec::new(),
             images: images(saved),
             target: Vec::new(),
@@ -514,6 +666,20 @@ pub(crate) fn approved(
         .into_iter()
         .filter(|service| rule.service(service).is_some() && !changed.contains(service))
         .collect()
+}
+
+pub(crate) fn pin_covered_images(pinned: &[PinnedService], intent: &mut SavedEnvironmentIntent) {
+    for service in &mut intent.services {
+        let ServiceSource::Image { image, .. } = &mut service.config.source else {
+            continue;
+        };
+        if let Some(runs) = (pinned.iter())
+            .find(|pinned| pinned.name == service.config.private_dns)
+            .and_then(|pinned| pinned.runs(image))
+        {
+            *image = runs;
+        }
+    }
 }
 
 /// The first of `target`, a preview's specs lowered from `saved` in preview `namespace`,
@@ -638,11 +804,35 @@ pub(crate) fn changed(
     changed
 }
 
+pub(crate) fn approved_by(
+    rules: &[AutoDeployRule],
+    namespace: &Namespace,
+    saved: &SavedEnvironmentIntent,
+    target: &[RequestedServiceSpec],
+) -> Vec<ServiceName> {
+    (rules.iter())
+        .filter(|rule| !rule.ended)
+        .flat_map(|rule| approved(rule, namespace, saved, target))
+        .collect()
+}
+
+#[must_use]
+pub fn revoked_reason(rule: &AutoDeployRule) -> String {
+    let from = rule
+        .source
+        .github()
+        .map_or_else(String::new, |github| format!(" from {}", github.branch));
+    format!(
+        "Automatic deploys{from} were revoked on {}. Your next deploy signs a new rule.",
+        rule.issued_at.day_and_time(Timestamp::now())
+    )
+}
+
 /// Why a push waits for the rule's next approval.
 pub(crate) fn reapprove(changed: &[ServiceName]) -> String {
     let names: Vec<&str> = changed.iter().map(ServiceName::as_str).collect();
     format!(
-        "{} changed since the automatic deploy rule was approved. Approve again under Automatic deploys.",
+        "{} changed since the automatic deploy rule was signed. Your next deploy signs a new rule.",
         names.join(", ")
     )
 }

@@ -22,7 +22,7 @@ use tokio::{
     sync::watch,
     task::JoinHandle,
 };
-use tokio_stream::wrappers::{TcpListenerStream, UnixListenerStream};
+use tokio_stream::wrappers::UnixListenerStream;
 use tokio_util::sync::CancellationToken;
 use tonic::transport::Server;
 
@@ -35,7 +35,7 @@ use crate::{
     },
     dns::DnsService,
     docker::{ContainerRuntime, ImageIngest, LocalDocker, MachineSpecStore, SpecStoreError},
-    ingress,
+    ingress::{self, caddy::CaddyHost},
     machine::{
         InterruptedReset, LocalMachineBody, LocalMachineStore, Opened, RecordOwner,
         RecordOwnerStopped, StoreError,
@@ -248,16 +248,7 @@ impl Daemon {
             &local_record,
         )
         .await?;
-        // Opened before the network plane, which reads the part of a member that needs a
-        // new address from it.
-        let specs = match config.containers {
-            ContainerMode::Absent => None,
-            ContainerMode::Auto => {
-                Some(MachineSpecStore::open(config.data_dir.join(MachineSpecStore::FILE)).await?)
-            }
-        };
-        let mut network =
-            NetworkPlane::start(&local_record, &config.data_dir, specs.clone()).await?;
+        let mut network = NetworkPlane::start(&local_record, &config.data_dir).await?;
         let listener = match config.machine_api_address {
             None => Listener::Mesh,
             Some(_) => Listener::Open,
@@ -275,29 +266,33 @@ impl Daemon {
             }
             None => None,
         };
-        let containers = match specs {
-            None => None,
-            Some(specs) => match LocalDocker::connect() {
-                Ok(docker) => Some(
-                    ContainerRuntime::new(
-                        match network.as_ref() {
-                            Some(network) => docker.with_retired(network.retired()),
-                            None => docker,
-                        }
-                        .with_staging_ledger(config.data_dir.join("peer-pull-staging")),
-                        specs,
-                    )
-                    .with_sealing_key(config.data_dir.clone())
-                    .with_collector(config.data_dir.clone()),
-                ),
-                Err(error) => {
-                    eprintln!(
-                        "WARNING: local Docker is unavailable: {error}",
-                        error = ployz_core::error_chain::inline(&error),
-                    );
-                    None
+        let containers = match config.containers {
+            ContainerMode::Absent => None,
+            ContainerMode::Auto => {
+                let specs =
+                    MachineSpecStore::open(config.data_dir.join(MachineSpecStore::FILE)).await?;
+                match LocalDocker::connect() {
+                    Ok(docker) => Some(
+                        ContainerRuntime::new(
+                            match network.as_ref() {
+                                Some(network) => docker.with_retired(network.retired()),
+                                None => docker,
+                            }
+                            .with_staging_ledger(config.data_dir.join("peer-pull-staging")),
+                            specs,
+                        )
+                        .with_sealing_key(config.data_dir.clone())
+                        .with_collector(config.data_dir.clone()),
+                    ),
+                    Err(error) => {
+                        eprintln!(
+                            "WARNING: local Docker is unavailable: {error}",
+                            error = ployz_core::error_chain::inline(&error),
+                        );
+                        None
+                    }
                 }
-            },
+            }
         };
         let corrosion = start_corrosion(&config.data_dir, &run_dir, &local).await?;
         let shutdown = CancellationToken::new();
@@ -447,7 +442,8 @@ impl Daemon {
                         rpc_server()
                             .serve_with_incoming_shutdown(
                                 tcp_machine_api.clone(),
-                                TcpListenerStream::new(listener),
+                                tonic::transport::server::TcpIncoming::from(listener)
+                                    .with_nodelay(Some(true)),
                                 shutdown.clone().cancelled_owned(),
                             )
                             .await
@@ -524,7 +520,13 @@ impl Daemon {
                             link,
                             ingress_data_dir,
                             ingress_runtime_dir,
-                            containers.as_ref().map(ContainerRuntime::local_docker),
+                            match (config.containers, containers.as_ref()) {
+                                (ContainerMode::Absent, _) => CaddyHost::NoContainers,
+                                (ContainerMode::Auto, Some(runtime)) => {
+                                    CaddyHost::Docker(runtime.local_docker())
+                                }
+                                (ContainerMode::Auto, None) => CaddyHost::DockerUnavailable,
+                            },
                             route_publishes,
                             shutdown.clone(),
                         )
@@ -567,9 +569,15 @@ impl Daemon {
                         machines: link.view,
                         admin: link.context.admin,
                     };
+                    let restores = serving_local.resume_restores();
                     tokio::select! {
                         () = shutdown.cancelled() => {}
-                        () = crate::boot_pass::run(boot, first_synced, published_routes) => {}
+                        ((), ()) = async {
+                            tokio::join!(
+                                crate::boot_pass::run(boot, first_synced, published_routes),
+                                restores,
+                            )
+                        } => {}
                     }
                     Ok(())
                 })

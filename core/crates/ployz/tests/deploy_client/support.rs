@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicUsize, Ordering},
     },
 };
 
@@ -21,8 +21,8 @@ use ployz_core::{
     MACHINE_STORAGE_OBSERVATION_CAPABILITY, Machine, MachineDetails, MachineId, MachineImages,
     MachineList, MachineName, MachineObservation, MachineRpcServer, MembershipObservation,
     Namespace, OpaquePayload, PROTOCOL_MAJOR, QualifiedService, RequestedServiceSpec,
-    ResolvedServiceSpec, ResolvedUpdateConfig, RotationEdge, RoutesRead, RpcError, RpcRequestBody,
-    RunTarget, ServiceId, ServiceMount, ServiceVolume, ServiceVolumeGraph, ServiceVolumeReference,
+    ResolvedServiceSpec, ResolvedUpdateConfig, RotationEdge, RpcError, RpcRequestBody, RunTarget,
+    ServiceId, ServiceMount, ServiceVolume, ServiceVolumeGraph, ServiceVolumeReference,
     UpdateOrder, VolumeInventory, WireGuardPublicKey,
 };
 use ployz_testkit::{
@@ -32,8 +32,6 @@ use ployz_testkit::{
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::{Request, Response, Status, Streaming, transport::Server};
-
-pub(super) type Carried = Arc<Mutex<Vec<(MachineId, Option<ployz_core::FreeReceipt>)>>>;
 
 #[path = "../support/inspect_telemetry.rs"]
 mod inspect_telemetry_fixture;
@@ -61,6 +59,7 @@ pub(super) struct DeployService {
     /// Containers created per creation key, so a resent run answers the same Container.
     slots: Arc<Mutex<BTreeMap<String, ContainerId>>>,
     inspect_error: Option<RpcError>,
+    inspect_storage_error: Option<RpcError>,
     exec_exit: Option<i32>,
     runtime: ContainerRuntimeObservation,
     /// Docker OOM-killed a process of each Container, as its inspect reports.
@@ -102,15 +101,6 @@ pub(super) struct DeployService {
     image_pulls: Arc<Mutex<Vec<ImagePullCall>>>,
     /// Creations that arrived without a prepared image, so the Machine pulled inside them.
     creation_pulls: Arc<AtomicUsize>,
-    /// The Machine each creation went to and the Free receipt it carried, in arrival order.
-    free_receipts: Carried,
-    /// A Machine `ListMachines` answers only once a Build has started, as one that joins
-    /// while it runs.
-    joins_while_building: Option<MachineObservation>,
-    /// A Machine that stops advertising Free receipts once an image reaches it, as one
-    /// rolled back to an older Ployz between the plan and its creations.
-    rolls_back_on_delivery: Option<MachineId>,
-    rolled_back: Arc<AtomicBool>,
     /// Machines whose registry rejects every pull.
     pull_failures: BTreeSet<MachineId>,
     /// What a rejected pull answers.
@@ -193,6 +183,7 @@ impl DeployService {
             mutating_rpcs: Arc::new(AtomicUsize::new(0)),
             slots: Arc::new(Mutex::new(BTreeMap::new())),
             inspect_error: None,
+            inspect_storage_error: None,
             exec_exit: None,
             runtime: ContainerRuntimeObservation::Running {
                 health: HealthObservation::Healthy,
@@ -220,10 +211,6 @@ impl DeployService {
             sticky_proxies: BTreeSet::new(),
             image_pulls: Arc::new(Mutex::new(Vec::new())),
             creation_pulls: Arc::new(AtomicUsize::new(0)),
-            free_receipts: Arc::new(Mutex::new(Vec::new())),
-            joins_while_building: None,
-            rolls_back_on_delivery: None,
-            rolled_back: Arc::default(),
             pull_failures: BTreeSet::new(),
             pull_failure: RpcError::internal("registry refused the pull"),
             ingress_roles: Arc::default(),
@@ -518,22 +505,6 @@ impl DeployService {
         self.image_pulls.clone()
     }
 
-    pub(super) fn free_receipts(&self) -> Carried {
-        self.free_receipts.clone()
-    }
-
-    /// `machine` joins once a Build has started: `ListMachines` answers it from then on.
-    pub(super) fn joins_while_building(mut self, machine: MachineObservation) -> Self {
-        self.joins_while_building = Some(machine);
-        self
-    }
-
-    /// `machine` stops advertising Free receipts once an image reaches it.
-    pub(super) fn rolls_back_on_delivery(mut self, machine: MachineId) -> Self {
-        self.rolls_back_on_delivery = Some(machine);
-        self
-    }
-
     pub(super) fn creation_pulls(&self) -> Arc<AtomicUsize> {
         self.creation_pulls.clone()
     }
@@ -602,28 +573,18 @@ impl DeployService {
     fn listed_machines(&self) -> Vec<MachineObservation> {
         let roles = self.ingress_roles.lock().unwrap();
         let mut machines = self.machines.clone();
-        let building = self
-            .builds
-            .as_ref()
-            .is_some_and(|builds| !builds.definitions.lock().unwrap().is_empty());
-        if building && let Some(joined) = &self.joins_while_building {
-            machines.push(joined.clone());
-        }
         for observed in &mut machines {
             if let Some(role) = roles.get(&observed.machine.id) {
                 observed.machine.accepts_ingress = *role;
             }
-            if self.rolled_back.load(Ordering::SeqCst)
-                && self.rolls_back_on_delivery == Some(observed.machine.id)
-            {
-                observed
-                    .machine
-                    .runtime
-                    .capabilities
-                    .remove(ployz_core::FREE_RECEIPT_CAPABILITY);
-            }
         }
         machines
+    }
+
+    pub(super) fn lose_pool(mut self) -> Self {
+        self.inspect_storage_error =
+            Some(ployz_core::StorageCapacityError::PoolMissing.into_rpc_error());
+        self
     }
 
     pub(super) fn fail_inspects(mut self, message: &str) -> Self {
@@ -784,7 +745,10 @@ impl DeployService {
 
     /// Each proxy routes by the real proxy rule; a sticky one still lists every
     /// copy that left In.
-    fn routes(&self, service: &QualifiedService) -> RoutesRead {
+    fn routes(
+        &self,
+        service: &QualifiedService,
+    ) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>> {
         let removed = self.removed.lock().unwrap().clone();
         let mut copies: BTreeMap<ContainerId, QualifiedService> = self
             .listed_containers
@@ -801,7 +765,7 @@ impl DeployService {
                 .map(|(id, rotated)| (*id, rotated.service.clone())),
         );
         let ours = |id: &ContainerId| copies.get(id) == Some(service) && !removed.contains(id);
-        let mut read = self.proxies.read(
+        let mut routes = self.proxies.read(
             service,
             self.machines.iter().map(|observed| observed.machine.id),
             copies
@@ -817,12 +781,12 @@ impl DeployService {
             .filter(|id| ours(id))
             .copied()
             .collect();
-        for (machine, listed) in &mut read.routes {
+        for (machine, listed) in &mut routes {
             if let (true, Some(listed)) = (self.sticky_proxies.contains(machine), listed) {
                 listed.extend(unrouted.iter().copied());
             }
         }
-        read
+        routes
     }
 
     async fn turn(
@@ -895,6 +859,7 @@ impl DeployService {
             log_driver: None,
             admission: None,
             replaced_by: None,
+            handed_off: None,
         })
         .unwrap()
     }
@@ -917,6 +882,9 @@ impl FakeMachine for DeployService {
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
+        if let Some(error) = &self.inspect_storage_error {
+            return reply(error.clone());
+        }
         reply(ployz_core::StorageCapacity {
             backing: ployz_core::StorageBacking::Unallocated {
                 host_total_bytes: 100 * ployz_core::STORAGE_GIB,
@@ -949,18 +917,6 @@ impl FakeMachine for DeployService {
         Ok(frames.map(|frames| Box::pin(frames) as FakeStream))
     }
 
-    async fn build_free(
-        &self,
-        request: Request<tonic::Streaming<OpaquePayload>>,
-    ) -> Result<Response<FakeStream>, Status> {
-        let frames = self
-            .builds
-            .clone()
-            .ok_or_else(|| Status::unimplemented("BuildFree is not used by this fixture"))?
-            .stream_free(request)?;
-        Ok(frames.map(|frames| Box::pin(frames) as FakeStream))
-    }
-
     async fn describe_contract(
         &self,
         request: Request<OpaquePayload>,
@@ -973,12 +929,9 @@ impl FakeMachine for DeployService {
         if let Some(refusal) = self.describe_refusal.lock().unwrap().clone() {
             return Err(Status::unauthenticated(refusal));
         }
-        let mut capabilities: BTreeSet<_> = [
-            MACHINE_STORAGE_OBSERVATION_CAPABILITY,
-            ployz_core::READ_ROUTES_BATCH_CAPABILITY,
-        ]
-        .map(|name| CapabilityName::parse(name).unwrap())
-        .into();
+        let mut capabilities: BTreeSet<_> = [MACHINE_STORAGE_OBSERVATION_CAPABILITY]
+            .map(|name| CapabilityName::parse(name).unwrap())
+            .into();
         if self.grants {
             capabilities.extend(
                 [
@@ -992,7 +945,6 @@ impl FakeMachine for DeployService {
             capabilities.extend(
                 [
                     ployz_core::BUILD_CAPABILITY,
-                    ployz_core::BUILD_FREE_CAPABILITY,
                     ployz_core::ENSURE_IMAGE_INGEST_CAPABILITY,
                     ployz_core::PULL_IMAGE_FROM_MACHINE_CAPABILITY,
                     ployz_core::PRUNE_IMAGES_CAPABILITY,
@@ -1279,6 +1231,7 @@ impl FakeMachine for DeployService {
                     run: None,
                     log_driver: None,
                     admission: None,
+                    handed_off: None,
                     replaced_by: None,
                 },
             )
@@ -1305,6 +1258,13 @@ impl FakeMachine for DeployService {
             .retain(|volume| volume.id.machine_id != machine_id || volume.id.name != remove.name);
         reply(ployz_core::VolumeRemoved {})
     }
+    async fn check_container(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        reply(ployz_core::ContainerAdmitted {})
+    }
+
     async fn ensure_container(
         &self,
         request: Request<OpaquePayload>,
@@ -1342,10 +1302,6 @@ impl FakeMachine for DeployService {
                 container: RunTarget::New(new),
                 ..
             } => {
-                self.free_receipts
-                    .lock()
-                    .unwrap()
-                    .push((machine_id, new.free_receipt.clone()));
                 if !new.image_prepared {
                     self.creation_pulls.fetch_add(1, Ordering::SeqCst);
                     if self.pull_failures.contains(&machine_id) {
@@ -1701,47 +1657,29 @@ impl FakeMachine for DeployService {
         }
         reply(set)
     }
-    async fn read_routes(
+    async fn read_live_routes(
         &self,
         request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutes(read) = request.into_inner().decode_request().unwrap().body
-        else {
-            panic!("expected a routes read");
-        };
-        reply(self.routes(&read.service))
-    }
-    async fn read_routes_batch(
-        &self,
-        request: Request<OpaquePayload>,
-    ) -> Result<Response<OpaquePayload>, Status> {
-        let RpcRequestBody::ReadRoutesBatch(read) =
+        let RpcRequestBody::ReadLiveRoutes(read) =
             request.into_inner().decode_request().unwrap().body
         else {
-            panic!("expected a routes batch read");
+            panic!("expected a live routes read");
         };
-        let reads: Vec<_> = read
-            .services
-            .into_iter()
-            .map(|service| (self.routes(&service), service))
-            .collect();
-        let (complete, down) = reads
-            .first()
-            .map(|(read, _)| (read.complete, read.down.clone()))
-            .unwrap_or((true, Default::default()));
-        reply(ployz_core::RoutesBatch {
-            services: reads
-                .into_iter()
-                .map(|(read, service)| ployz_core::ServiceRoutes {
-                    service,
-                    routes: read.routes,
-                })
-                .collect(),
-            complete,
-            down,
-        })
+        reply(ployz_testkit::fake_machine::live_routes(
+            &read.questions,
+            true,
+            BTreeSet::new(),
+            |service| self.routes(service),
+        ))
     }
     async fn read_routed_addresses(
+        &self,
+        _request: Request<OpaquePayload>,
+    ) -> Result<Response<OpaquePayload>, Status> {
+        unused()
+    }
+    async fn read_routed_copies(
         &self,
         _request: Request<OpaquePayload>,
     ) -> Result<Response<OpaquePayload>, Status> {
@@ -1812,9 +1750,6 @@ impl FakeMachine for DeployService {
             else {
                 panic!("expected peer pull");
             };
-            if self.rolls_back_on_delivery == Some(machine) {
-                self.rolled_back.store(true, Ordering::SeqCst);
-            }
             let gate = builds.pull_gate.lock().unwrap().clone();
             if let Some(gate) = gate {
                 gate.wait().await;
@@ -2000,6 +1935,7 @@ pub(super) fn running_container_in(
         stopped: false,
         run: None,
         log_driver: None,
+        handed_off: None,
         admission: None,
         replaced_by: None,
     })

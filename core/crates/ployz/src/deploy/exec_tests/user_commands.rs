@@ -3,12 +3,12 @@ use std::time::Duration;
 use ployz_core::{
     AnonymousVolumes, ContainerDetails, ContainerLocator, ContainerNow, ContainerObservation,
     ContainerWant, CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict,
-    ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RoutesBatch, RpcError,
-    RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions,
+    ImagePulled, MachineId, QualifiedService, ResolvedServiceSpec, RpcError, RpcErrorCode,
+    RunRotation, RunTarget, SlotKey, StopOptions,
 };
 
 use super::*;
-use crate::deploy::cleanup::{self, UserStarted};
+use crate::deploy::cleanup::{self, HandedBack, ServiceStarted, UserStarted};
 
 struct Recording {
     fake: Scripted,
@@ -58,6 +58,10 @@ impl CopyLifecycle for Recording {
         self.fake.ensure_container(machine_id, want).await
     }
 
+    async fn check_new(&self, machine_id: &MachineId, want: ContainerWant) -> Result<(), RpcError> {
+        self.fake.check_new(machine_id, want).await
+    }
+
     async fn ensure_new(
         &self,
         machine_id: &MachineId,
@@ -84,12 +88,26 @@ impl CopyLifecycle for Recording {
         self.fake.inspect_container(machine_id, container_id).await
     }
 
-    async fn read_routes_batch(
+    async fn restore_and_fence_handoff(
         &self,
-        observer: Option<&MachineId>,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<RoutesBatch, RpcError> {
-        self.fake.read_routes_batch(observer, services).await
+        machine_id: &MachineId,
+        run: &DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<ployz_core::HandoffsRestored, RpcError> {
+        self.fake
+            .restore_and_fence_handoff(machine_id, run, service)
+            .await
+    }
+
+    async fn read_live_routes(
+        &self,
+        observer: Observer,
+        questions: &[ployz_core::RouteQuestion],
+        within: std::time::Duration,
+    ) -> Result<ployz_core::LiveRoutesRead, RpcError> {
+        self.fake
+            .read_live_routes(observer, questions, within)
+            .await
     }
 }
 
@@ -160,6 +178,7 @@ enum Command {
 
 struct Ran {
     answer: Result<Option<UserStarted>, RpcError>,
+    handed_back: Option<HandedBack>,
     wants: Vec<ContainerWant>,
     rotation: Option<CopyRotation>,
     fake: Scripted,
@@ -171,6 +190,7 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
         signal: None,
         grace_period_seconds: None,
     };
+    let mut handed_back = None;
     let answer = match command {
         Command::Stop => cleanup::user_stop(
             &recording,
@@ -181,9 +201,16 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
         )
         .await
         .map(|()| None),
-        Command::Start => cleanup::user_start(&recording, &machine, &copy)
-            .await
-            .map(Some),
+        Command::Start => {
+            match cleanup::start_or_take_back_handoff(&recording, &machine, &copy).await {
+                Ok(ServiceStarted::Started(started)) => Ok(Some(started)),
+                Ok(ServiceStarted::HandedBack(back)) => {
+                    handed_back = Some(back);
+                    Ok(None)
+                }
+                Err(error) => Err(error),
+            }
+        }
         Command::Restart => cleanup::user_restart(
             &recording,
             &machine,
@@ -202,6 +229,7 @@ async fn run_command(command: Command, recording: Recording) -> Ran {
     recording.fake.assert_done();
     Ran {
         answer,
+        handed_back,
         wants: recording.wants(),
         rotation: recording.fake.rotation(&copy),
         fake: recording.fake,
@@ -232,6 +260,7 @@ fn held(run: &DeploymentLogId, expect: CopyRotation) -> ContainerWant {
         container: id(),
         run: run.clone(),
         expect: Some(expect),
+        handoff: None,
     }
 }
 
@@ -243,6 +272,7 @@ fn stopped() -> ContainerWant {
             signal: None,
             grace_period_seconds: None,
         },
+        run: None,
     }
 }
 
@@ -253,6 +283,7 @@ fn brought_in(run: Option<&DeploymentLogId>, expect: CopyRotation) -> ContainerW
             run: run.cloned(),
             expect: Some(expect),
         },
+        run: None,
     }
 }
 
@@ -260,6 +291,7 @@ fn started_pending() -> ContainerWant {
     ContainerWant::Running {
         container: RunTarget::Existing(id()),
         rotation: RunRotation::Pending,
+        run: None,
     }
 }
 
@@ -820,6 +852,24 @@ async fn a_refused_hold_leaves_the_copy_as_it_was_and_says_only_why() {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_stop_goes_on_when_a_restore_refused_the_run_that_made_the_copy() {
+    let restored = DeploymentLogId::parse("deploy-r").unwrap();
+    let fake = Scripted {
+        runs_refused_by_restore: Mutex::new(BTreeSet::from([restored.clone()])),
+        ..Scripted::new(vec![inspected(), copy_call(Call::Stop)])
+    }
+    .with_copy(&machine('a'), &container('1'), CopyRotation::Pending)
+    .with_deploy(&container('1'), &restored);
+    let ran = run_command(Command::Stop, Recording::of(fake)).await;
+    ran.answer.unwrap();
+    assert_eq!(
+        ran.wants,
+        [held(&restored, CopyRotation::Pending), stopped()]
+    );
+    assert_eq!(ran.rotation, Some(CopyRotation::Pending));
+}
+
 /// A failed restart or stop reads as the reason, then where the copy was left,
 /// however the reason ended: one sentence break, never a doubled or stray one.
 #[tokio::test(start_paused = true)]
@@ -1153,4 +1203,118 @@ async fn a_user_command_whose_proxy_wait_fails_says_so_word_for_word() {
         );
         assert_eq!(error.message, message, "{command:?} {rotation:?}");
     }
+}
+
+fn stopped_partway(run: &DeploymentLogId, new: CopyRotation, steps: Vec<Step>) -> Recording {
+    let (machine, old, made) = (machine('a'), container('1'), container('2'));
+    let fake = Scripted::new(steps)
+        .with_copy(&machine, &old, CopyRotation::Held(run.clone()))
+        .with_copy(&machine, &made, new)
+        .with_deploy(&made, run)
+        .with_handoff(&old, run);
+    fake.record(old, |copy| copy.stopped = true);
+    Recording::of(fake)
+}
+
+fn inspected_stopped() -> Step {
+    observed(Call::Inspect(machine('a'), container('1')), exited(0))
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_restores_a_copy_a_deploy_stopped_partway_rather_than_start_it_beside_the_new_one() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        ok(Call::Restore(machine('a'), run.clone())),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::Pending, steps),
+    )
+    .await;
+
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::Restored));
+    assert!(
+        ran.wants.is_empty(),
+        "nothing starts it beside the new copy: {:?}",
+        ran.wants
+    );
+    assert_eq!(ran.rotation, Some(CopyRotation::In));
+    assert_eq!(ran.fake.rotation(&container('2')), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn start_keeps_a_copy_stopped_once_the_deploy_that_stopped_it_routes_its_new_copy() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        ok(Call::Restore(machine('a'), run.clone())),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::In, steps),
+    )
+    .await;
+
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::KeptReplacement));
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
+    assert_eq!(ran.fake.rotation(&container('2')), Some(CopyRotation::In));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_second_start_leaves_a_copy_stopped_once_its_own_replacement_took_over() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let (machine, old, made) = (machine('a'), container('1'), container('2'));
+    let fake = Scripted::new(vec![
+        inspected_stopped(),
+        observed(Call::Inspect(machine, made), running()),
+    ])
+    .with_copy(&machine, &old, CopyRotation::Held(run.clone()))
+    .with_copy(&machine, &made, CopyRotation::In)
+    .with_deploy(&made, &run);
+    fake.record(old, |copy| {
+        copy.stopped = true;
+        copy.replaced_by = Some(made);
+    });
+
+    let ran = run_command(Command::Start, Recording::of(fake)).await;
+
+    assert_eq!(ran.answer.unwrap(), None);
+    assert_eq!(ran.handed_back, Some(HandedBack::KeptReplacement));
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restore_that_fails_starts_nothing_and_says_the_copy_was_not_brought_back() {
+    let run = DeploymentLogId::parse("stopped-partway").unwrap();
+    let steps = vec![
+        inspected_stopped(),
+        failed(
+            Call::Restore(machine('a'), run.clone()),
+            "the Server restarted",
+        ),
+    ];
+
+    let ran = run_command(
+        Command::Start,
+        stopped_partway(&run, CopyRotation::Pending, steps),
+    )
+    .await;
+
+    let error = ran.answer.unwrap_err();
+    assert_eq!(
+        error.message,
+        format!(
+            "Container {} was not brought back: the Server restarted",
+            container('1')
+        )
+    );
+    assert!(ran.wants.is_empty(), "{:?}", ran.wants);
+    assert_eq!(ran.rotation, Some(CopyRotation::Held(run)));
 }

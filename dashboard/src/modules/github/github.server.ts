@@ -9,7 +9,7 @@ import {
 } from "#/modules/github/github.repository";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
-import { listGithubRepositoryBranches } from "./github-observation.api";
+import { isGithubObservationNotFound, listGithubBranchCommits, listGithubRepositoryBranches, PICKER_COMMITS, resolveGithubCommit } from "./github-observation.api";
 import {
   repositoryOwnerId, repositoryPaths, resolveReadableRepository, resolveReadableRepositoryById,
 } from "./readable-repository.server";
@@ -79,6 +79,22 @@ export const listGithubBranches = Effect.fn("Github.listBranches")(
     const repository = yield* readableRepository(actor, input);
     const branches = yield* listGithubRepositoryBranches(repository.access, repository.fullName);
     return { branches };
+  },
+);
+
+export const listGithubCommits = Effect.fn("Github.listCommits")(
+  function* (actor: Actor, input: RepositoryInput & { readonly branch: string }) {
+    const repository = yield* readableRepository(actor, input);
+    return { commits: yield* listGithubBranchCommits(repository.access, repository.fullName, input.branch, PICKER_COMMITS) };
+  },
+);
+
+export const resolveGithubCommitRef = Effect.fn("Github.resolveCommit")(
+  function* (actor: Actor, input: RepositoryInput & { readonly ref: string }) {
+    const repository = yield* readableRepository(actor, input);
+    return yield* resolveGithubCommit(repository.access, repository.fullName, input.ref).pipe(
+      Effect.catchIf(isGithubObservationNotFound, () => Effect.succeed(null)),
+    );
   },
 );
 

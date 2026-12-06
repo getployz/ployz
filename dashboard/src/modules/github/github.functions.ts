@@ -8,6 +8,8 @@ import {
   getGithubWeb,
   getGithubRepoAccessState,
   listGithubBranches,
+  listGithubCommits,
+  resolveGithubCommitRef,
   listGithubRepositories,
   requestGithubRepoSync,
   searchGithubFiles,
@@ -88,3 +90,19 @@ export const githubRepositoryOwnerServerFn = createServerFn({ method: "GET" })
     repository: Schema.NonEmptyString.check(Schema.isMaxLength(500)),
   })))
   .handler(({ context, data }) => runActor(context, githubRepositoryOwner(context.actor, data)));
+
+export const listGithubCommitsServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...RepositoryIdentity.fields,
+    branch: Schema.NonEmptyString.check(Schema.isMaxLength(256)),
+  })))
+  .handler(({ context, data }) => runActor(context, listGithubCommits(context.actor, data)));
+
+export const resolveGithubCommitServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({
+    ...RepositoryIdentity.fields,
+    ref: Schema.NonEmptyString.check(Schema.isMaxLength(64)),
+  })))
+  .handler(({ context, data }) => runActor(context, resolveGithubCommitRef(context.actor, data)));

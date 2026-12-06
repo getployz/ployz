@@ -24,7 +24,7 @@ tool_input! {
 impl Tool for ProjectCreate {
     const NAME: &'static str = "project_create";
     const TITLE: &'static str = "Create a Project";
-    const DESCRIPTION: &'static str = "Create a Project. It comes with a Default Environment, production, which starts Protected and empty, in the region of the Cluster's first Server. Fails if the name is taken.";
+    const DESCRIPTION: &'static str = "Create a Project. It comes with a Default Environment, production, which starts empty, in the region of the Cluster's first Server. Fails if the name is taken.";
     // A repeat with the same key replays the create; one without is refused as a taken name.
     const EFFECT: Effect = Effect::Change { idempotent: true };
 

@@ -639,6 +639,16 @@ error: this Server no longer serves ployz.runtime.watch.v1: upgrade your Ployz C
 Your `ployz` is older than the server it connects through. Upgrade the CLI, then run the command
 again.
 
+## The CLI says it's older than the server
+
+```text
+error: This Server runs Ployz 0.4.0; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- 0.4.0
+```
+
+The server can't finish deploys or service and volume changes from your CLI, so it refuses them.
+Reads and `ployz server upgrade` still work, so this usually shows up right after an upgrade.
+Upgrade the CLI, then run the command again.
+
 ## A server's cluster store was lost
 
 ```text
@@ -683,13 +693,28 @@ server: it keeps its place among your servers until it reboots or you remove it.
 
 `ployz ps`, `ployz server ls`, `ployz metrics` and `ployz logs` print
 `! web-2 is down. If it's gone: ployz server forget web-2` for a server the
-others have stopped hearing from. They leave its rows out and exit 3, because the answer is
-incomplete. With `--json`, the server is listed under `omitted` with `"reason": "down"`. A server
-that is up but didn't answer in time reads `did not answer` and has `"reason": "unanswered"`.
+others have stopped hearing from, and exit 3 because the answer is incomplete. With `--json`,
+the server is listed under `omitted` with `"reason": "down"`. A server that is up but didn't
+answer in time reads `did not answer` and has `"reason": "unanswered"`.
+
+`ployz ps` still lists each service that server last reported, with STATE
+`unknown (web-2 down)` or `unknown (web-2 not answering)`. With `--json`, each is an entry in
+`containers` like `{"service": "shop-production/db", "machine_id": "…", "server": "down"}`.
+`server` reads `not_answering` for one that didn't answer in time, and `docker_stopped` (STATE `unknown (Docker stopped on web-2)`) for one whose Docker isn't running. The other commands leave its
+rows out.
 
 If the server is coming back, start it again and the line goes away. If it's gone, run the
 command in the line. Before 0.4.0, a down server read `did not answer` like any other, and
 `omitted` listed only server IDs.
+
+A server whose Ployz daemon answers but whose Docker is stopped reads
+`! web-2: Docker isn't running on web-2` with `next: start it there with sudo systemctl start docker`
+instead, in `ps`, `status`, `server show`, a deploy that needs its volumes, and `server upgrade`
+connected to it. A server whose Docker runs but whose daemon, ployzd, is stopped still reads `up` in
+`server ls`, because its cluster store keeps running in Docker. `ps`, `status`, `server show` and
+a deploy that needs its volumes then say `web-2 is up, but its ployzd isn't answering`, and
+`server upgrade` says `Server web-2's ployzd didn't answer`. Each says to start it with
+`sudo systemctl start ployz.socket ployz`. Neither needs `server forget`.
 
 ## A server's address changed
 
@@ -871,8 +896,8 @@ instead.
 ## Ployz stops because Docker uses its nftables firewall
 
 `journalctl -u ployz` says `Docker doesn't pass forwarded IPv4 through iptables' DOCKER-USER chain`
-and Ployz doesn't start its network. Ployz keeps unsigned containers away from services that hold
-a volume with iptables rules that Docker runs only with its default iptables firewall. The line
+and Ployz doesn't start its network. Containers on other servers reach this server's through an
+iptables rule that Docker runs only with its default iptables firewall. The line
 names the setting that turns it off when Ployz finds one, such as
 `/etc/docker/daemon.json sets "firewall-backend": "nftables"` or
 `dockerd runs with --iptables=false`. Remove it, then run:
@@ -885,10 +910,9 @@ sudo systemctl restart ployz
 ## Virtual machines on another bridge lose their network after you install Ployz
 
 Ployz turns on the Linux setting that sends traffic between containers on one bridge through the
-firewall, so it can keep unsigned containers away from services that hold a volume. The setting
-covers every bridge on the server, so traffic on another bridge, such as KVM's `br0` or LXC's
-`lxcbr0`, now meets Docker's firewall, which drops forwarded traffic it doesn't know. Allow that
-bridge, as Docker's own documentation does:
+firewall. The setting covers every bridge on the server, so traffic on another bridge, such as
+KVM's `br0` or LXC's `lxcbr0`, now meets Docker's firewall, which drops forwarded traffic it
+doesn't know. Allow that bridge, as Docker's own documentation does:
 
 ```sh
 sudo iptables -I DOCKER-USER -i br0 -o br0 -j ACCEPT
@@ -997,6 +1021,19 @@ Without Cloud, use `df -h /` and `sudo docker system df` on the server.
 - **Logs and metrics.** The server keeps only what Cloud hasn't received yet, such as crashes, in
   `/var/lib/ployz/observe`, and stays small. Cloud keeps the history. The server keeps no logs of
   its own beyond Docker's: a container's output ends with the container.
+
+## A server is down because its disk is full
+
+When a server's disk fills up, its cluster store stops and the other servers read it as down.
+Its apps keep running. `ployz status`, `ps` and `server show` ask that server directly and say
+`web-2 is down. Its disk is full. Free space there and it comes back on its own.` instead of
+suggesting `server forget`, and a deploy says `Server web-2 is down because its disk is full`. A
+server that can't answer at all, but last reported a nearly full disk, reads
+`Its disk was nearly full when it last reported`.
+
+Free space with the steps in [The server's disk is filling up](#the-servers-disk-is-filling-up).
+Ployz starts the cluster store again by itself, pulling its image again if it's gone, and the
+server reads `up` within seconds. Nothing needs restarting.
 
 ## A deploy says there isn't enough disk space
 

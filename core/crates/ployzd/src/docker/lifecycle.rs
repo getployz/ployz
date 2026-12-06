@@ -8,10 +8,10 @@ use bollard::{
     },
 };
 use ployz_core::{
-    AddressPart, ContainerId, ContainerKind, ContainerObservation, Gen, Machine, MachineId,
-    MachineStorageObservation, Namespace, PullPolicy, QualifiedService, ResolvedServiceSpec,
-    ServiceName, ServiceNetwork, ServicePlacementEligibility, ServicePlacementIneligibleReason,
-    ServicePlacementUnknownReason, SlotKey,
+    ContainerId, ContainerKind, ContainerObservation, Gen, Machine, MachineId,
+    MachineStorageObservation, Namespace, ResolvedServiceSpec, ServiceName, ServiceNetwork,
+    ServicePlacementEligibility, ServicePlacementIneligibleReason, ServicePlacementUnknownReason,
+    SlotKey,
 };
 
 #[cfg(test)]
@@ -19,7 +19,7 @@ use ployz_core::MachineGateway;
 use ployz_decide::retired_fence::{self, Remove};
 
 use crate::{
-    docker_image::{ImagePull, UnsignedImage},
+    docker_image::ImagePull,
     machine::AdmittedSpec,
     network::{DOCKER_NETWORK_NAME, TUNNEL_NETWORK_NAME, bridge},
 };
@@ -171,22 +171,25 @@ impl PreviewImage {
         &self.id
     }
 
-    /// Refuse `spec` when a `VOLUME` this image declares has no mount, as
-    /// [`ployz_core::admit_preview_image`] decides.
-    ///
-    /// # Errors
-    /// Returns [`Error::PreviewRefused`] naming the first uncovered path.
-    pub(crate) fn admit(
+    pub(crate) fn tmpfs_mounts(
         &self,
         namespace: &Namespace,
         spec: &ResolvedServiceSpec,
-    ) -> Result<(), Error> {
-        ployz_core::admit_preview_image(
+    ) -> Result<Vec<Mount>, Error> {
+        let uncovered = ployz_core::uncovered_image_volumes(
             namespace,
             &spec.to_requested(),
             self.declared.iter().map(String::as_str),
         )
-        .map_err(Error::PreviewRefused)
+        .map_err(Error::PreviewRefused)?;
+        Ok(uncovered
+            .into_iter()
+            .map(|target| Mount {
+                target: Some(target.to_string()),
+                typ: Some(MountType::TMPFS),
+                ..Mount::default()
+            })
+            .collect())
     }
 }
 
@@ -377,6 +380,26 @@ impl Lifecycle {
         run: &ployz_core::ContainerRun,
     ) -> Result<(), Error> {
         Ok(self.specs.set_stopped(container_id, run).await?)
+    }
+
+    pub async fn refuse_run(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &ployz_core::QualifiedService,
+    ) -> Result<Vec<super::Handoff>, Error> {
+        Ok(self.specs.refuse_run(run, service).await?)
+    }
+
+    pub async fn release_handoff(&self, container_id: &ContainerId) -> Result<(), Error> {
+        Ok(self.specs.release_handoff(container_id).await?)
+    }
+
+    pub async fn end_handoff(
+        &self,
+        container_id: &ContainerId,
+        run: &ployz_core::DeploymentLogId,
+    ) -> Result<(), Error> {
+        Ok(self.specs.end_handoff(container_id, run).await?)
     }
 
     /// Report this Container as `stopping` until the returned Withdrawal drops,
@@ -584,48 +607,9 @@ impl Lifecycle {
             body.image = Some(id.to_string());
         }
         if !creating.admitted.signed() {
-            // The caller's word that the image is here, and its login, count for nothing.
-            match creating.image {
-                ImagePull::Free(free) => {
-                    // Never pulled: only a Free Build of this Cluster made what its ID names.
-                    match self.docker.client.inspect_image(free.id().as_str()).await {
-                        Ok(_) => {}
-                        Err(error) if crate::docker_image::is_not_found(&error) => {
-                            return Err(Error::FreeImage(
-                                crate::docker_image::FreeImageRefusal::Absent(free.id().clone()),
-                            ));
-                        }
-                        Err(error) => return Err(Error::Docker(error)),
-                    }
-                    body.image = Some(free.id().to_string());
-                }
-                ImagePull::Pinned(id) => {
-                    // A digest pull can't change what it names, so `always` asks nothing more.
-                    let policy = match spec.container.pull_policy {
-                        PullPolicy::Always => PullPolicy::Missing,
-                        policy @ (PullPolicy::Missing | PullPolicy::Never) => policy,
-                    };
-                    self.images
-                        .pull_free(
-                            &crate::docker_image::pinned_reference(&spec.container.image, id),
-                            policy,
-                        )
-                        .await?;
-                }
-                ImagePull::Placed(id) if self.images.is_free(id) => {
-                    body.image = Some(id.to_owned());
-                }
-                ImagePull::Policy(_) | ImagePull::Prepared | ImagePull::Placed(_) => {
-                    // By ID: the spec's tag here may name what a caller with Full access
-                    // put under it, which this creation must not run.
-                    let id = self
-                        .images
-                        .pull_free(&spec.container.image, spec.container.pull_policy)
-                        .await?;
-                    body.image = Some(id);
-                }
-            }
-        } else if let ImagePull::Placed(id) = creating.image {
+            return Err(Error::Unsigned);
+        }
+        if let ImagePull::Placed(id) = creating.image {
             body.image = Some(id.to_owned());
         } else if let ImagePull::Policy(credential) = creating.image
             && let Err(error) = crate::docker_image::prepare(
@@ -651,10 +635,13 @@ impl Lifecycle {
                 .await?
             }
         };
-        if let Some(image) = &preview {
-            image.admit(namespace, spec)?;
-            body.image = Some(image.id.clone());
-        }
+        let image_tmpfs = match &preview {
+            Some(image) => {
+                body.image = Some(image.id.clone());
+                image.tmpfs_mounts(namespace, spec)?
+            }
+            None => Vec::new(),
+        };
         // Another request may have won while admission and image preparation ran.
         let reused = ReusedImage::of(namespace, preview.as_ref());
         if let Some(existing) = self
@@ -690,6 +677,7 @@ impl Lifecycle {
             .await?;
         let _pinned = self.specs.pin_configs(spec)?;
         mounts.extend(docker_config_mounts(&self.specs, spec).await?);
+        mounts.extend(image_tmpfs);
         let replaced = self.slot_taken(&creating).await;
         let result = self
             .create_and_record(&creating, body, reused, replaced)
@@ -870,11 +858,6 @@ impl Lifecycle {
                         .build(),
                 ),
                 body,
-                Some(ployz_core::part_of(
-                    &QualifiedService::new(namespace.clone(), spec.name.clone()),
-                    Some(creating.admitted.by().admission()),
-                    spec.volume_graph(),
-                )),
             )
             .await;
         let display_name = creation_name(&machine.id, namespace, &spec.name, kind, creation_key);
@@ -898,12 +881,6 @@ impl Lifecycle {
                 field: "container ID",
                 source,
             })?;
-        if !creating.admitted.signed()
-            && !self.runs_free_image(&container_id, creating.image).await?
-        {
-            self.remove_if_present(&container_id).await?;
-            return Err(Error::UnsignedImage(UnsignedImage::Moved));
-        }
         // A daemon killed here leaves a Container no spec describes.
         crate::faults::kill_inside(
             crate::faults::Point::Verb("CreateContainer.BeforeSpec"),
@@ -960,27 +937,6 @@ impl Lifecycle {
         container_id: &ContainerId,
     ) -> Result<Option<String>, Error> {
         Ok(self.docker.inspect(container_id).await?.image)
-    }
-
-    /// Whether the Container just made runs an image [`Images::pull_free`] placed, or the
-    /// one a Free receipt named. Its image was resolved when Docker made it, after
-    /// the pull, so a name another caller moved in between is caught here, before the
-    /// Container starts.
-    async fn runs_free_image(
-        &self,
-        container_id: &ContainerId,
-        pull: ImagePull<'_>,
-    ) -> Result<bool, Error> {
-        Ok(self
-            .image_of(container_id)
-            .await?
-            .is_some_and(|image| match pull {
-                ImagePull::Free(free) => image == free.id().as_str(),
-                ImagePull::Policy(_)
-                | ImagePull::Prepared
-                | ImagePull::Pinned(_)
-                | ImagePull::Placed(_) => self.images.is_free(&image),
-            }))
     }
 
     /// The Container an earlier create under `key` left behind, so a resend adopts it
@@ -1251,14 +1207,6 @@ impl Lifecycle {
         Ok(self.specs.admitted_by(container_id).await?)
     }
 
-    /// Write the preview Namespaces' sets from Docker.
-    ///
-    /// # Errors
-    /// As [`super::LocalDocker::sync_preview_fence`].
-    pub(crate) async fn sync_preview_fence(&self) -> Result<(), Error> {
-        self.docker.sync_preview_fence().await
-    }
-
     /// The Namespace a managed Container's label names, `None` when it names none.
     pub(crate) async fn namespace_of(
         &self,
@@ -1272,9 +1220,22 @@ impl Lifecycle {
     }
 
     pub async fn start(&self, container_id: &ContainerId) -> Result<(), Error> {
+        self.start_unless(container_id, |_| async { Ok(()) }).await
+    }
+
+    pub(crate) async fn start_unless<E, F>(
+        &self,
+        container_id: &ContainerId,
+        refuse: impl FnOnce(&Inspected) -> F,
+    ) -> Result<(), E>
+    where
+        F: Future<Output = Result<(), E>>,
+        E: From<Error>,
+    {
         let inspected = self.observation.ensure_managed(container_id).await?;
+        refuse(&inspected).await?;
         self.recovery.release(container_id).await;
-        self.start_inspected(container_id, &inspected).await
+        Ok(self.start_inspected(container_id, &inspected).await?)
     }
 
     pub(super) async fn start_inspected(
@@ -1291,17 +1252,6 @@ impl Lifecycle {
         }
         if let Some(container_labels) = inspected.labels() {
             self.collector.cover(container_labels).await?;
-        }
-        // A preview Container's start writes every preview's set from Docker first, so it
-        // meets its siblings and an address another preview held stops meeting that one. A
-        // write that fails refuses the start.
-        let preview = inspected
-            .labels()
-            .and_then(|labels| labels.get(labels::NAMESPACE))
-            .and_then(|namespace| Namespace::parse(namespace).ok())
-            .is_some_and(|namespace| ployz_core::PreviewNamespace::of(&namespace).is_some());
-        if preview {
-            self.docker.sync_preview_fence().await?;
         }
         let spec = self.specs.get(container_id).await?;
         let _changing = self.standing.change(*container_id);
@@ -1322,15 +1272,7 @@ impl Lifecycle {
     ) -> Result<(), Error> {
         if network == DOCKER_NETWORK_NAME {
             let ipv6 = inspected.labels().is_some_and(bridge::takes_ipv6);
-            let namespace = inspected
-                .labels()
-                .and_then(|labels| labels.get(labels::NAMESPACE))
-                .and_then(|namespace| Namespace::parse(namespace).ok());
-            let part = self
-                .specs
-                .address_part(container_id, namespace.as_ref())
-                .await?;
-            return self.docker.join_bridge(container_id, ipv6, part).await;
+            return self.docker.join_bridge(container_id, ipv6).await;
         }
         self.docker.ensure_tunnel_network().await?;
         self.docker
@@ -1437,10 +1379,6 @@ impl Lifecycle {
             .await
     }
 
-    /// Force-remove every managed Container in `namespace`, keeping their Volumes. The
-    /// preview fence keeps their addresses until the next preview start, which writes every
-    /// set from Docker before it runs anything.
-    ///
     /// # Errors
     /// Returns the Docker error of a list or removal that fails.
     pub(crate) async fn remove_namespace(&self, namespace: &Namespace) -> Result<(), Error> {
@@ -1635,16 +1573,9 @@ impl Lifecycle {
 }
 
 impl super::LocalDocker {
-    /// Connects a Container that lost its bridge endpoint at a new address in `part`,
-    /// holding the gate until Docker records it so no create takes the same one.
-    async fn join_bridge(
-        &self,
-        container_id: &ContainerId,
-        ipv6: bool,
-        part: AddressPart,
-    ) -> Result<(), Error> {
-        let mut handed = self.endpoint_creates.lock().await;
-        let address = self.bridge().await?.take(&mut handed, part)?;
+    async fn join_bridge(&self, container_id: &ContainerId, ipv6: bool) -> Result<(), Error> {
+        let mut handed = self.handed.lock().await;
+        let address = self.bridge().await?.take(&mut handed)?;
         let cleared = match self.retired.hand_out(address).await {
             Ok(cleared) => cleared,
             Err(error) => {
@@ -1666,13 +1597,10 @@ impl super::LocalDocker {
         connected.map_err(|error| docker_error(container_id, error))
     }
 
-    /// Creates a Container, at a new address in `part` when it joins the bridge. A
-    /// Container in another's network, or on the host's, takes no address and no part.
     pub(super) async fn create_container(
         &self,
         options: Option<bollard::query_parameters::CreateContainerOptions>,
         mut body: ContainerCreateBody,
-        part: Option<AddressPart>,
     ) -> Result<bollard::models::ContainerCreateResponse, Error> {
         let on_bridge = body
             .host_config
@@ -1682,13 +1610,12 @@ impl super::LocalDocker {
         // Handed out under the lock, which Docker's create runs without: on a slow disk
         // it takes seconds, and other creates take their addresses meanwhile.
         let address = if on_bridge {
-            let mut handed = self.endpoint_creates.lock().await;
-            let part = part.ok_or(bridge::address::NoAddress::NoRecords)?;
+            let mut handed = self.handed.lock().await;
             let bridge = self.bridge().await?;
             if bridge.capacity.free_endpoints() == 0 {
                 return Err(Error::EndpointCapacity);
             }
-            let address = bridge.take(&mut handed, part)?;
+            let address = bridge.take(&mut handed)?;
             let cleared = match self.retired.hand_out(address).await {
                 Ok(cleared) => cleared,
                 Err(error) => {
@@ -1712,7 +1639,7 @@ impl super::LocalDocker {
             crate::trace::docker("create", self.client.create_container(options, body)).await;
         drop(creating);
         if let Some(address) = address {
-            self.endpoint_creates.lock().await.settle(address);
+            self.handed.lock().await.settle(address);
         }
         Ok(created?)
     }
@@ -1860,6 +1787,7 @@ mod tests {
             FakeDocker, container_request, fake_runtime_with, machine, spec_with_sources,
         },
     };
+    use ployz_core::PullPolicy;
 
     fn inspected(network_mode: &str, networks: serde_json::Value) -> Inspected {
         serde_json::from_value(serde_json::json!({
@@ -1936,17 +1864,15 @@ mod tests {
         );
     }
 
-    /// A signed Container takes an Open address, and a signed hook that mounts its
-    /// Service's Volume a signed data one, which the fence closes to unsigned ones.
     #[tokio::test]
-    async fn a_container_joins_the_bridge_at_a_static_address_in_its_part() {
+    async fn a_container_joins_the_bridge_at_a_static_address() {
         let namespace = Namespace::parse("app").unwrap();
         for (kind, sources, address) in [
             (ContainerKind::ServiceContainer, Vec::new(), "10.210.0.2"),
             (
                 ContainerKind::PreDeployHook,
                 vec![crate::docker::test_support::ordinary_source("data")],
-                "10.210.0.160",
+                "10.210.0.2",
             ),
         ] {
             let (runtime, fake) = fake_runtime_with(FakeDocker {

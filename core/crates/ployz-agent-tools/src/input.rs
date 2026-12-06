@@ -23,6 +23,7 @@ pub(crate) trait HasPlace {
 /// - `@key`: `request_key`
 /// - `@loss`: `accept_volume_loss` as qualified names and the `version` that goes
 ///   with them, for the tools that turn them into an `AcceptedLoss`
+/// - `@approve`: `approve`, the member's yes to what an act destroys
 ///
 /// Every group documents its fields, so a model reads the same sentence wherever
 /// one appears. `@place["..." "..."]`, `@wait["..."]` and `@key["..."]` give a tool
@@ -92,6 +93,13 @@ macro_rules! tool_input {
             /// The version the refusal gave. Fails if what it covers changed since.
             #[serde(default)]
             version: Option<String>,
+        ] $impls $($rest)*);
+    };
+    (@fields $head:tt [$($out:tt)*] $impls:tt @approve, $($rest:tt)*) => {
+        tool_input!(@fields $head [$($out)*
+            /// From its refusal.
+            #[serde(default)]
+            approve: Option<String>,
         ] $impls $($rest)*);
     };
     (@fields $head:tt $out:tt $impls:tt @wait, $($rest:tt)*) => {

@@ -495,11 +495,12 @@ commands! {
         needs ProjectEdit
         agent none "No tool sets the default Environment."
         => crate::teardown::set_default(tx, who, c);
-    /// Protect a Project's own Environment from removal, or unprotect it.
-    SetEnvironmentProtected(crate::SetEnvironmentProtected) -> Protected(crate::ProtectedView)
-        needs EnvironmentsProtect
-        agent [environment_protect]
-        => crate::teardown::set_protected(tx, who, c);
+    /// Change whether an agent's deploys into an Environment, and its deploys that
+    /// destroy something, ask a person first.
+    SetEnvironmentAsks(crate::SetEnvironmentAsks) -> EnvironmentAsks(crate::EnvironmentAsksView)
+        needs EnvironmentsApprovals
+        agent none "Only a person changes what asks first."
+        => crate::teardown::set_asks(tx, who, c);
     /// Remove an Environment or a Project: off the Servers, then out of the Store.
     Remove(crate::Remove) -> Removal(crate::Removal)
         needs EnvironmentDelete
@@ -510,11 +511,16 @@ commands! {
             }
             crate::removal::remove(tx, who, c, trusted)
         };
-    /// Stop removing an Environment or a Project.
+    /// Stop removing an Environment or a Project, or restore one from Trash.
     CancelRemoval(crate::CancelRemoval) -> RemovalCancelled(crate::RemovalCancelled)
         needs ChangesDeploy
         agent none "Stopping a removal is cancelling its Deployment, which deployment_cancel does."
         => crate::removal::cancel_removal(tx, who, c);
+    /// Delete an Environment or a Project in Trash for good, without waiting.
+    DeleteNow(crate::DeleteNow) -> Removal(crate::Removal)
+        needs TrashDelete
+        agent none "Only a person deletes from Trash for good."
+        => crate::removal::delete_now(tx, who, c, trusted);
     /// Change a Project's PR plan for one repository.
     SetPrPlan(crate::SetPrPlan) -> PrPlans(crate::PrPlansView)
         needs ProjectEdit
@@ -524,7 +530,7 @@ commands! {
     ApproveRule(crate::ApproveRule) -> Rule(crate::RuleView) as *
         needs ChangesDeploy
         agent none "A person's Device signs a rule that deploys every push of a branch."
-        => crate::auto_rule::approve(tx, who, c);
+        => crate::auto_rule::end(tx, who, c);
     /// Deploy a member's pull request as a preview now.
     DeployPreview(crate::DeployPullRequestPreview) -> Automated(crate::Automated)
         needs ChangesDeploy
@@ -734,8 +740,9 @@ written! {
     Synced(crate::Synced),
     /// The Default Environment changed: the Project's Environments after it.
     DefaultEnvironment(crate::EnvironmentsView),
-    /// An Environment was protected or unprotected: which, and the Project's Environments after it.
-    Protected(crate::ProtectedView),
+    /// An Environment's settings for agents changed: which, and the Project's Environments
+    /// after it.
+    EnvironmentAsks(crate::EnvironmentAsksView),
     /// Where a removal stands.
     Removal(crate::Removal),
     RemovalCancelled(crate::RemovalCancelled),
@@ -757,8 +764,8 @@ impl Written {
 pub(crate) enum Touched<'a> {
     /// Its config: Working State, Saved State or a Deployment.
     Config(&'a crate::EnvironmentId),
-    /// Whether it is protected, which is no config.
-    Protection(&'a crate::EnvironmentId),
+    /// Its settings for agents, which are no config.
+    Asks(&'a crate::EnvironmentId),
 }
 
 /// A command's answer, naming every Environment the command touched. A token
@@ -773,7 +780,7 @@ pub(crate) trait Answer {
             .into_iter()
             .find_map(|touched| match touched {
                 Touched::Config(id) => Some(id),
-                Touched::Protection(_) => None,
+                Touched::Asks(_) => None,
             })
     }
 }
@@ -821,7 +828,7 @@ touched! {
     crate::DomainStaged => |it| [Touched::Config(&it.environment.id)];
     crate::DomainAdded => |it| [Touched::Config(&it.written.environment.id)];
     crate::Synced => |it| [Touched::Config(&it.into.id)];
-    crate::ProtectedView => |it| [Touched::Protection(&it.environment)];
+    crate::EnvironmentAsksView => |it| [Touched::Asks(&it.environment)];
 }
 
 impl Answer for Batched {

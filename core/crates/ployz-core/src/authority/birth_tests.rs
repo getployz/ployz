@@ -96,7 +96,7 @@ fn lines(spec: &RequestedServiceSpec, volumes: &PlannedVolumes, minted: &Births)
     ApprovedChange::of(
         std::slice::from_ref(spec),
         &namespace(),
-        &BTreeMap::new(),
+        (&BTreeMap::new(), &BTreeMap::new()),
         &mounts,
     )
     .unwrap()
@@ -479,6 +479,7 @@ fn listed(spec: &RequestedServiceSpec, running: bool, legacy: bool) -> Container
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }
@@ -503,11 +504,25 @@ fn reviewed(
     unanswered: &[&str],
     minted: &Births,
 ) -> Result<(Vec<String>, Vec<String>), BirthError> {
-    let held = Held::of(
-        &APP,
+    reviewed_unheard(
+        spec,
+        before,
         containers,
-        unanswered.iter().map(|name| (*name).to_owned()).collect(),
-    );
+        (unanswered.iter())
+            .map(|name| ((*name).to_owned(), crate::Unheard::NoAnswer))
+            .collect(),
+        minted,
+    )
+}
+
+fn reviewed_unheard(
+    spec: &RequestedServiceSpec,
+    before: Before,
+    containers: &[ContainerObservation],
+    unheard: Vec<(String, crate::Unheard)>,
+    minted: &Births,
+) -> Result<(Vec<String>, Vec<String>), BirthError> {
+    let held = Held::of(&APP, containers, unheard);
     let before = BTreeMap::from([(spec.name.clone(), before)]);
     let mounts = Mounts {
         namespace: &APP,
@@ -605,6 +620,34 @@ fn a_server_that_doesnt_answer_keeps_a_mount_from_collapsing() {
     .unwrap();
     assert_eq!(confirm.len(), 1, "{confirm:#?}");
     assert!(confirm[0].contains("no answer from web-2"), "{confirm:#?}");
+}
+
+#[test]
+fn a_server_whose_disk_is_full_is_named_with_freeing_space_not_removal() {
+    let base = files(Some(&previews()));
+    for (why, said) in [
+        (
+            crate::Unheard::DiskFull,
+            "the disk is full on web-2. Free space there, then deploy again",
+        ),
+        (
+            crate::Unheard::ReportedFull,
+            "no answer from web-2, whose disk was nearly full when it last reported. If that's why, free space there",
+        ),
+    ] {
+        let (_, confirm) = reviewed_unheard(
+            &base,
+            approved(&base),
+            &[listed(&base, true, false)],
+            vec![("web-2".to_owned(), why)],
+            &Births::new(),
+        )
+        .unwrap();
+        assert_eq!(confirm.len(), 1, "{confirm:#?}");
+        assert!(confirm[0].contains(said), "{confirm:#?}");
+        assert!(!confirm[0].contains("server rm"), "{confirm:#?}");
+        assert!(!confirm[0].contains("forget"), "{confirm:#?}");
+    }
 }
 
 #[test]

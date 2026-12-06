@@ -284,7 +284,7 @@ fn outcome_line(entry: &ServiceDrain, server: &MachineName) -> String {
             let why = match (&entry.volume, &entry.detail) {
                 (Some(volume), Some(detail)) => format!("{volume}: {detail}"),
                 (None, Some(detail)) => detail.clone(),
-                (_, None) => stay(service, reason),
+                (_, None) => reason.to_string(),
             };
             return format!("{service}  stays on {server} ({why})");
         }
@@ -326,21 +326,6 @@ fn outcome_line(entry: &ServiceDrain, server: &MachineName) -> String {
     }
     parts.push(ending);
     format!("{service}: {}", parts.join("; "))
-}
-
-fn stay(service: &QualifiedService, reason: &StayReason) -> String {
-    match reason {
-        StayReason::LastIn => {
-            format!("last copy in rotation; deploy {service} elsewhere first")
-        }
-        other @ (StayReason::Unobserved { .. }
-        | StayReason::MidRollout
-        | StayReason::Global
-        | StayReason::BindMount { .. }
-        | StayReason::Volume { .. }
-        | StayReason::NoDestination { .. }
-        | StayReason::Unrecognized) => other.to_string(),
-    }
 }
 
 fn moved(service: &QualifiedService, server: &MachineName, step: &Move) -> String {

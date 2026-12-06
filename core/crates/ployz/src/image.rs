@@ -4,8 +4,8 @@ use std::future::Future;
 use ployz_core::{
     FanoutSelector, ImageIngestReason, ImagePulled, Machine, MachineFailure, MachineId,
     MachineImages, MachineSuccess, MachineTarget, PULL_IMAGE_CAPABILITY, PartialResult,
-    PeerImagePull, PullFreeImageRequest, PullImageRequest, PullPolicy, RpcError, RpcErrorCode,
-    SealedLogin, op, resolve_machine_selectors,
+    PeerImagePull, PullImageRequest, PullPolicy, RpcError, RpcErrorCode, SealedLogin, op,
+    resolve_machine_selectors,
 };
 use thiserror::Error;
 
@@ -22,9 +22,7 @@ mod peer;
 mod pin;
 #[cfg(test)]
 pub(crate) use built::push_from_machine;
-pub(crate) use built::{
-    available_variant, holds_platform, platform_compatible, push_from_machine_using_machines,
-};
+pub(crate) use built::{available_variant, holds_platform, push_from_machine_using_machines};
 pub use cleanup::prune_images;
 pub(crate) use cleanup::prune_targets;
 pub(crate) use holders::{ImageHints, ImageHolders};
@@ -413,32 +411,9 @@ pub(crate) async fn pull_cluster_image(
     policy: PullPolicy,
     registry_login: Option<SealedLogin>,
 ) -> Result<ImagePulled, RpcError> {
-    let target = MachineTarget::from(dest);
     if !ployz_core::authority::deploy::content_addressed(image)
         && client.image_naming(dest) == Naming::Retention
     {
-        // Pulled as the creation will be, so the ports reported are the image that runs.
-        let pulled = client
-            .clone()
-            .call::<op::PullFreeImage>(
-                PullFreeImageRequest {
-                    image: image.to_owned(),
-                    policy,
-                    // What a free pull places runs unsigned, so it never carries a login.
-                    registry_auth: None,
-                    registry_login: None,
-                },
-                Call::keyed().to(&target),
-            )
-            .await
-            .map_err(|error| answered_by(dest, error).pulling(image, policy));
-        match pulled {
-            Err(error)
-                if error.refusal().is_some_and(|refusal| {
-                    refusal.capability == ployz_core::PULL_FREE_IMAGE_CAPABILITY
-                }) => {}
-            pulled => return pulled,
-        }
         return registry_pull(client, dest, image, policy, registry_login).await;
     }
     let looked = ensure_cluster_image(client, holders, dest, image, policy).await?;
@@ -472,10 +447,6 @@ async fn registry_pull(
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))
 }
 
-/// A daemon older than [`PULL_IMAGE_CAPABILITY`] pulls when it creates the Container,
-/// with the same policy and credentials, so its refusal is not a failure. It reports
-/// no exposed ports. A newer one refuses an Operator's tag the same way, and its unsigned
-/// creation pulls the image itself.
 fn pulls_on_create(error: RpcError) -> Result<ImagePulled, RpcError> {
     match error.refusal() {
         Some(refusal) if refusal.capability == PULL_IMAGE_CAPABILITY => Ok(ImagePulled::default()),
@@ -721,7 +692,7 @@ mod tests {
             )
         };
         assert!(pulls_on_create(refusal(PULL_IMAGE_CAPABILITY)).is_ok());
-        assert!(pulls_on_create(refusal("ployz.serving.routes.v1")).is_err());
+        assert!(pulls_on_create(refusal("ployz.serving.routes.live.v1")).is_err());
         let failed = RpcError::unavailable("registry unreachable");
         assert_eq!(pulls_on_create(failed.clone()), Err(failed));
     }

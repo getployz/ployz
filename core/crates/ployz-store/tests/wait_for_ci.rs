@@ -373,7 +373,7 @@ fn cancel_hold() {
 }
 
 #[test]
-fn a_member_cancelling_a_hold_in_protected_production_asks_an_admin() {
+fn a_member_cancels_someone_elses_hold_unasked() {
     let (store, system, hold) = waiting();
     let linus = Actor {
         principal: Some(ployz_store::Principal::parse("linus").unwrap()),
@@ -385,12 +385,12 @@ fn a_member_cancelling_a_hold_in_protected_production_asks_an_admin() {
             ployz_store::Permission::ALL
                 .iter()
                 .copied()
-                .filter(|held| *held != ployz_store::Permission::EnvironmentsProtect)
+                .filter(|held| *held != ployz_store::Permission::EnvironmentsApprovals)
                 .collect(),
         ),
         ..Trusted::default()
     };
-    let refused = store
+    store
         .write_trusted(
             &linus,
             &Cancel {
@@ -398,12 +398,10 @@ fn a_member_cancelling_a_hold_in_protected_production_asks_an_admin() {
             },
             &member,
         )
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
-    assert_eq!(refused.details["protected"], json!(true));
+        .unwrap();
     assert_eq!(
         find(&store, &system, &hold).status,
-        DeploymentStatus::WaitingForCi
+        DeploymentStatus::Cancelled
     );
 }
 

@@ -61,20 +61,6 @@ pub struct Definition {
     pub pull: bool,
 }
 
-impl Definition {
-    /// Why a Free Build refuses this definition: it names another Service's image, a tag
-    /// to keep, or an output other than loading on the Server that runs it.
-    #[must_use]
-    pub fn free_refusal(&self) -> Option<&'static str> {
-        (!self.image_contexts.is_empty()
-            || !self.retained_tags.is_empty()
-            || self.output != crate::Output::Load)
-            .then_some(
-                "A Free Build takes no other Service's image or tag, and loads its image on this Server",
-            )
-    }
-}
-
 /// Captured filesystem entry kind; special files are unsupported.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +85,84 @@ pub enum Input {
     Data(Vec<u8>),
     Finish,
     Cancel,
+    /// Build a Git Service from a commit the Server fetches from GitHub and captures
+    /// itself; no Entry or Data follows, only a Cancel.
+    Source(Box<SourceBuild>),
+}
+
+/// What a Server needs to build one Git Service from a commit it fetches itself. Only
+/// `authority` is a person's word: the Server checks the deployment it captures against
+/// it, and builds nothing it doesn't approve.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceBuild {
+    pub namespace: ployz_core::Namespace,
+    pub service: ployz_core::ServiceName,
+    pub authority: SourceAuthority,
+    /// The frozen deployment the Store's runner prepares from.
+    pub deployment: serde_json::Value,
+    /// Platforms the image must carry. Empty builds the Server's own.
+    pub platforms: Vec<String>,
+    /// A token that may read the repository. `None` reads a public repository.
+    pub reader: Option<ployz_core::GithubToken>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum SourceAuthority {
+    Signed {
+        source: ployz_core::authority::SignedSource,
+        versions: Vec<ployz_core::authority::Signed<ployz_core::authority::ServiceVersion>>,
+    },
+    /// The automatic deploy rule, which approves the head of its branch.
+    Rule {
+        rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
+        pinned: ployz_core::authority::CommitSha,
+    },
+    Preview {
+        rule: Box<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
+        pinned: ployz_core::authority::CommitSha,
+        branch: String,
+        authority: ployz_core::authority::CommitAuthority,
+    },
+}
+
+pub struct RuleBuildTerms<'a> {
+    pub rule: &'a ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>,
+    pub pinned: ployz_core::authority::CommitSha,
+    pub preview_branch: Option<&'a str>,
+    pub authority: ployz_core::authority::CommitAuthority,
+}
+
+impl SourceAuthority {
+    #[must_use]
+    pub fn ruled(&self) -> Option<RuleBuildTerms<'_>> {
+        match self {
+            Self::Signed { .. } => None,
+            Self::Rule { rule, pinned } => Some(RuleBuildTerms {
+                rule,
+                pinned: *pinned,
+                preview_branch: None,
+                authority: ployz_core::authority::CommitAuthority::Head,
+            }),
+            Self::Preview {
+                rule,
+                pinned,
+                branch,
+                authority,
+            } => Some(RuleBuildTerms {
+                rule,
+                pinned: *pinned,
+                preview_branch: Some(branch),
+                authority: authority.clone(),
+            }),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct RuleBuilt {
+    pub claim: ployz_core::authority::BuildClaim,
+    pub verified: ployz_core::authority::VerifiedBuild,
 }
 
 /// Admission, observed progress, or the terminal host report.
@@ -123,11 +187,17 @@ pub enum Outcome {
         machine_id: MachineId,
         images: Vec<BuiltImage>,
     },
-    /// A Free Build's images, loaded under no name, each with the receipt an unsigned
-    /// creation of it carries.
-    FreeImages {
+    /// The image a source Build made, and the Server's answer that binds it to the
+    /// source.
+    Source {
         machine_id: MachineId,
-        images: Vec<FreeImage>,
+        image: BuiltImage,
+        built: Box<ployz_core::authority::SourceBuilt>,
+    },
+    RuleBuilt {
+        machine_id: MachineId,
+        image: BuiltImage,
+        built: Box<RuleBuilt>,
     },
     Validated {
         machine_id: MachineId,
@@ -186,13 +256,6 @@ impl BuildBlocker {
     }
 }
 
-/// One image a Free Build loaded, and the receipt its Server gave for it.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-pub struct FreeImage {
-    pub image: BuiltImage,
-    pub receipt: ployz_core::FreeReceipt,
-}
-
 /// Enforce the message limit on both sides, before deserialization allocates
 /// strings or entry lists. Tonic also bounds each outer protobuf envelope.
 /// # Errors
@@ -222,7 +285,8 @@ impl Outcome {
             Self::Failed { blocker, .. } | Self::Unknown { blocker, .. } => *blocker,
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
-            | Self::FreeImages { .. }
+            | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => None,
         }
@@ -235,7 +299,8 @@ impl Outcome {
             Self::Failed { work, .. } | Self::Unknown { work, .. } => *work = evidence,
             Self::CapabilitiesChecked { .. }
             | Self::Images { .. }
-            | Self::FreeImages { .. }
+            | Self::Source { .. }
+            | Self::RuleBuilt { .. }
             | Self::Validated { .. }
             | Self::Published { .. } => {}
         }

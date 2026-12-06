@@ -1,4 +1,4 @@
-use crate::authority::MismatchField;
+use crate::authority::{MismatchField, SignedSource};
 use serde_json::json;
 
 use super::*;
@@ -90,6 +90,7 @@ fn check(
                 kind: ContainerKind::ServiceContainer,
                 spec,
             },
+            built: None,
         },
         &mut Budget::default(),
     )
@@ -585,4 +586,171 @@ fn a_ci_keys_forget_binds_nothing() {
     );
 
     assert!(admitted.is_ok(), "{admitted:?}");
+}
+
+const BUILT: &str = "sha256:00000000000000000000000000000000000000000000000000000000000000b1";
+
+fn source(commit: char) -> SignedSource {
+    SignedSource {
+        repository_id: 42,
+        repository: "acme/web".into(),
+        git_ref: "main".into(),
+        commit: crate::authority::CommitSha::parse(&commit.to_string().repeat(40)).unwrap(),
+        policy: crate::authority::PolicyDigest::from_bytes([7; 32]),
+    }
+}
+
+fn built(source: SignedSource, image: &str) -> SourceBuilt {
+    SourceBuilt {
+        source,
+        namespace: namespace(),
+        sealed: None,
+        image: BuiltImageDigest::parse(image).unwrap(),
+        mac: crate::authority::SourceBuildMac::from_bytes([1; 32]),
+    }
+}
+
+fn running(image: &str) -> RequestedServiceSpec {
+    let mut spec = requested("a");
+    spec.container.image = image.to_owned();
+    spec
+}
+
+fn check_built(
+    versions: &[Signed<ServiceVersion>],
+    trusted: &TrustedKeys,
+    spec: &ResolvedServiceSpec,
+    built: &SourceBuilt,
+) -> Result<VersionAdmitted, AuthorityRefusal> {
+    verify(
+        versions,
+        &VersionFacts {
+            cluster: Some(SealingPublicKey::from_bytes(CLUSTER)),
+            trusted,
+            namespace: &namespace(),
+            creation: Creation {
+                service: &web(),
+                kind: ContainerKind::ServiceContainer,
+                spec,
+            },
+            built: Some(built),
+        },
+        &mut Budget::default(),
+    )
+}
+
+#[test]
+fn a_version_of_a_source_admits_the_image_a_server_built_from_it() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let admitted = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &built(source('a'), BUILT),
+    );
+
+    assert!(admitted.is_ok(), "{admitted:?}");
+}
+
+#[test]
+fn a_version_of_a_source_refuses_another_commits_build() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &built(source('b'), BUILT),
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Payload
+        })
+    );
+}
+
+#[test]
+fn a_version_of_a_source_refuses_an_image_the_build_did_not_make() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+    let other = "sha256:00000000000000000000000000000000000000000000000000000000000000b2";
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(other)),
+        &built(source('a'), BUILT),
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::Image
+        })
+    );
+}
+
+#[test]
+fn a_version_of_a_source_admits_no_image_without_a_build_of_it() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+    );
+
+    assert!(refused.is_err(), "{refused:?}");
+}
+
+#[test]
+fn a_version_of_a_source_refuses_a_build_made_for_another_environment() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &SourceBuilt {
+            namespace: Namespace::parse("other").unwrap(),
+            ..built(source('a'), BUILT)
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::SourceBuild
+        })
+    );
+}
+
+#[test]
+fn a_version_of_a_source_refuses_a_build_made_with_other_sealed_values() {
+    let device = signer(1);
+    let signed_spec = running(&source('a').image().unwrap());
+
+    let refused = check_built(
+        &[signed(&device, &body(&device, &signed_spec))],
+        &trusting(&[&device]),
+        &resolved(&running(BUILT)),
+        &SourceBuilt {
+            sealed: Some(crate::authority::SealedDigest::from_bytes([3; 32])),
+            ..built(source('a'), BUILT)
+        },
+    );
+
+    assert_eq!(
+        refused,
+        Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::SourceBuild
+        })
+    );
 }

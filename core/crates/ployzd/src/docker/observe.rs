@@ -7,9 +7,9 @@ use std::{
 use bollard::query_parameters::EventsOptionsBuilder;
 use futures_util::StreamExt;
 use ployz_core::{
-    CADDY_ADMIN_ENV, ContainerId, ContainerKind, ContainerObservation, CopyPlace, DockerVolume,
-    DockerVolumeName, DockerVolumeStorageObservation, LocalMachinePhase, ResolvedServiceSpec,
-    VolumeInventory,
+    CADDY_ADMIN_ENV, ContainerId, ContainerKind, ContainerObservation, ContainerRuntimeObservation,
+    CopyPlace, DockerVolume, DockerVolumeName, DockerVolumeStorageObservation, LocalMachinePhase,
+    ResolvedServiceSpec, VolumeInventory,
 };
 use tokio_util::sync::CancellationToken;
 
@@ -268,6 +268,7 @@ impl ContainerRuntime {
         let mut live = LocalContainerSnapshot::from_inventory(inventory);
         let container_ids = live.ids().cloned().collect::<Vec<_>>();
         let mut doors = Vec::new();
+        let mut at_rest = Vec::new();
         let mut complete = true;
         for container_id in &container_ids {
             match self
@@ -276,6 +277,13 @@ impl ContainerRuntime {
                 .await
             {
                 Ok(observation) => {
+                    if matches!(
+                        observation.runtime,
+                        ContainerRuntimeObservation::Exited { .. }
+                            | ContainerRuntimeObservation::Created
+                    ) {
+                        at_rest.push(*container_id);
+                    }
                     live.observed(redacted_container(&observation));
                     match self.door_facts_of(&observation).await {
                         Ok(Some(facts)) => doors.push(facts),
@@ -310,10 +318,10 @@ impl ContainerRuntime {
             .await?;
         self.first_synced
             .send_if_modified(|synced| !std::mem::replace(synced, true));
-        // The Ingress doors are the only Service Containers the daemon starts unasked,
-        // and only while this Machine participates and accepts ingress. It starts an
-        // existing holder or Caddy, or restarts a Caddy or connector left in its owner's
-        // old network; it never creates, replaces, moves or removes one.
+        // The daemon starts an Ingress door unasked only while this Machine participates and
+        // accepts ingress. It starts an existing holder or Caddy, or restarts a Caddy or
+        // connector left in its owner's old network; it never creates, replaces, moves or
+        // removes one.
         // Started after the guard drops, so a slow Docker start never stalls publication.
         // A reset that takes the guard meanwhile removes the container anyway. The record
         // is read again here, so a policy change that committed during publication holds.
@@ -328,6 +336,18 @@ impl ContainerRuntime {
             // Off the event loop, so a slow Docker start never delays later scans.
             let runtime = self.clone();
             tokio::spawn(async move { runtime.lifecycle().recover(repair, creates).await });
+        }
+        if local.phase() == LocalMachinePhase::Participating && !at_rest.is_empty() {
+            let runtime = self.clone();
+            let gate = sink.local.mutation_gate().clone();
+            tokio::spawn(async move {
+                if let Err(error) = runtime.lifecycle().start_refused(&gate, &at_rest).await {
+                    eprintln!(
+                        "could not read whether an installation is active: {error}",
+                        error = ployz_core::error_chain::inline(&error),
+                    );
+                }
+            });
         }
         Ok(())
     }
@@ -696,6 +716,7 @@ mod tests {
                 log_driver: None,
                 admission: None,
                 replaced_by: None,
+                handed_off: None,
             })
             .unwrap();
 
@@ -1132,7 +1153,7 @@ mod tests {
             .rotation_turn(&id)
             .await
             .unwrap()
-            .write(&CopyRotation::In)
+            .write(&CopyRotation::In, None)
             .await
             .unwrap();
         wait_for(CopyRotation::In).await;

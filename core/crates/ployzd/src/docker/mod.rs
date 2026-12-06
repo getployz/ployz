@@ -9,10 +9,10 @@ pub(crate) use doors::{DoorFacts, NetnsId};
 pub(crate) mod holder;
 mod http_health;
 mod images;
-pub(crate) use images::CONTAINERD_ROOT;
 pub(crate) use images::ClusterServices;
 pub use images::Images;
 pub(crate) use images::SweepPressure;
+pub(crate) use images::{CONTAINERD_ROOT, OUT_OF_SPACE};
 mod exec_watch;
 mod inspect;
 mod kept_volumes;
@@ -29,8 +29,9 @@ mod peer_pull;
 mod peer_sent;
 mod placement;
 mod recovery;
+mod refused;
 pub(crate) use peer_pull::ImageProxy;
-mod preview_fence;
+pub(crate) use refused::RefusedStarts;
 mod private_access;
 mod processes;
 mod spec_store;
@@ -90,7 +91,7 @@ pub use limits::UnappliedLimits;
 pub(crate) use managed_service::{DesiredContainer, Ensure, ManagedService, ProcessIdentity};
 pub(crate) use peer_pull::pull_from_ingest;
 use ployz_core::{LimitsRefusal, PlacementRefusal};
-pub use spec_store::{Error as SpecStoreError, FloorTurn, MachineSpecStore};
+pub use spec_store::{Error as SpecStoreError, FloorTurn, Handoff, MachineSpecStore};
 pub(crate) use unregistry::IMAGE as UNREGISTRY_IMAGE;
 pub use unregistry::{ImageIngest, ProcessUnread};
 
@@ -107,9 +108,7 @@ pub const TUNNEL_NETWORK_NAME: &str = "ployz-tunnel";
 #[derive(Clone)]
 pub struct LocalDocker {
     client: Docker,
-    /// Serializes bridge endpoint creates, and holds the last bridge address handed out
-    /// in each part.
-    endpoint_creates: Arc<Mutex<crate::network::bridge::address::Handed>>,
+    handed: Arc<Mutex<crate::network::bridge::address::Handed>>,
     /// Counts container creates, so a stranded ingress retry can tell a newer
     /// container may have appeared since its scan, or be appearing still.
     creates: Arc<Creates>,
@@ -156,8 +155,7 @@ impl LocalDocker {
     /// Connect as Bollard's `connect_with_defaults` does: `DOCKER_HOST`, or Docker's
     /// default socket. Peer pulls' Docker CLI is aimed at the same host.
     pub fn connect() -> Result<Self, Error> {
-        let host = std::env::var("DOCKER_HOST")
-            .unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned());
+        let host = host();
         Ok(Self::from_client(Docker::connect_with_host(&host)?, host))
     }
 
@@ -191,7 +189,7 @@ impl LocalDocker {
     fn from_client(client: Docker, host: String) -> Self {
         Self {
             client,
-            endpoint_creates: Arc::default(),
+            handed: Arc::default(),
             creates: Arc::default(),
             peer_pulls: Arc::new(peer_pull::PeerPulls::new("docker".into(), host, None)),
             flights: crate::docker_image::Flights::default(),
@@ -273,6 +271,22 @@ impl LocalDocker {
             labels::NAMESPACE.to_owned(),
             labels::SERVICE_ID.to_owned(),
         ])
+        .await
+    }
+
+    pub(crate) async fn managed_at_rest(
+        &self,
+    ) -> Result<Vec<(ContainerId, HashMap<String, String>)>, Error> {
+        self.listed(
+            HashMap::from([
+                (
+                    "label",
+                    vec![labels::MANAGED.to_owned(), labels::SERVICE_ID.to_owned()],
+                ),
+                ("status", vec!["exited".to_owned(), "created".to_owned()]),
+            ]),
+            true,
+        )
         .await
     }
 
@@ -374,11 +388,15 @@ impl RotationTurn<'_> {
     ///
     /// Returns [`Error::RotationMoved`] when the rotation changed since the read, and an
     /// error when the Machine database cannot be written.
-    pub async fn write(self, rotation: &ployz_core::CopyRotation) -> Result<(), Error> {
+    pub async fn write(
+        self,
+        rotation: &ployz_core::CopyRotation,
+        handoff: Option<&Handoff>,
+    ) -> Result<(), Error> {
         if self
             .runtime
             .specs
-            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation)
+            .set_rotation_from(&self.container_id, self.read.as_ref(), rotation, handoff)
             .await?
         {
             Ok(())
@@ -695,6 +713,65 @@ impl Observation {
         container_ids: Vec<ContainerId>,
     ) -> Result<BTreeMap<ContainerId, ployz_core::CopyRotation>, Error> {
         Ok(self.specs.rotations(container_ids).await?)
+    }
+
+    pub async fn handoff(&self, container_id: &ContainerId) -> Result<Option<Handoff>, Error> {
+        Ok(self.specs.handoff(container_id).await?)
+    }
+
+    pub async fn open_restore(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        let Some(handoff) = self.specs.handoff(container_id).await? else {
+            return Ok(None);
+        };
+        Ok(self
+            .specs
+            .run_refused(&handoff.run, &handoff.service)
+            .await?
+            .then_some(handoff.run))
+    }
+
+    pub async fn run_refused(
+        &self,
+        run: &ployz_core::DeploymentLogId,
+        service: &QualifiedService,
+    ) -> Result<bool, Error> {
+        Ok(self.specs.run_refused(run, service).await?)
+    }
+
+    pub async fn restored_start(
+        &self,
+        container_id: &ContainerId,
+        service: &QualifiedService,
+        acting: Option<&ployz_core::DeploymentLogId>,
+    ) -> Result<Option<ployz_core::DeploymentLogId>, Error> {
+        let run = match acting {
+            Some(run) => run.clone(),
+            None => {
+                if !self.specs.refuses_any(service).await? {
+                    return Ok(None);
+                }
+                let inspected = self.docker.inspect(container_id).await?;
+                let label = inspected
+                    .labels()
+                    .and_then(|labels| labels.get(labels::DEPLOYMENT_ID))
+                    .and_then(|label| ployz_core::DeploymentLogId::parse(label).ok());
+                let rotation = self.specs.rotation(container_id).await?.unwrap_or_default();
+                let effect =
+                    ployz_decide::handoff::RunEffect::bring_up(None, label.as_ref(), &rotation);
+                let Some(run) = effect.fenced_run() else {
+                    return Ok(None);
+                };
+                run.clone()
+            }
+        };
+        Ok(self.specs.run_refused(&run, service).await?.then_some(run))
+    }
+
+    pub async fn restoring(&self) -> Result<Vec<Handoff>, Error> {
+        Ok(self.specs.restoring().await?)
     }
 
     /// Every managed Container's ID. A Container a container-level restore recreated
@@ -1028,6 +1105,11 @@ impl Observation {
             .ok_or_else(|| Error::SpecNotFound(*container_id))?;
         let rotation = rotation.unwrap_or_default();
         let replaced_by = self.specs.replaced_by(container_id).await?;
+        let handed_off = self
+            .specs
+            .handoff(container_id)
+            .await?
+            .map(|handoff| handoff.run);
         let r#gen = labels::generation(labels);
 
         let environment = inspected.config.as_ref().and_then(inspected_environment);
@@ -1120,6 +1202,7 @@ impl Observation {
                     .and_then(|log| log.typ.clone()),
                 admission: Some(admission),
                 replaced_by,
+                handed_off,
             })?;
         let oom_killed = inspected.oom_killed();
         Ok(InspectedRun {
@@ -1631,12 +1714,8 @@ pub enum Error {
     /// A sealed registry login this Machine won't pull with.
     #[error("this Server won't pull the image with its registry login")]
     RegistryLogin(#[from] crate::docker_image::LoginRefused),
-    /// A spec nothing signed names an image this Machine cannot pull itself with no login.
-    #[error("nothing signed this Service, so its image must be public")]
-    UnsignedImage(#[source] crate::docker_image::UnsignedImage),
-    /// A spec nothing signed carries a Free receipt this Machine won't run.
-    #[error("nothing signed this Service, and this Server won't run its free Build's image")]
-    FreeImage(#[source] crate::docker_image::FreeImageRefusal),
+    #[error("nothing signed this Service")]
+    Unsigned,
     /// A Container was about to be made from a spec nothing admitted.
     #[error("this Server did not admit the spec")]
     NotAdmitted,
@@ -1752,8 +1831,7 @@ impl Error {
             | Self::IngressHolderNotRunning
             | Self::TunnelOriginNotRunning
             | Self::UnrecognizedNetwork
-            | Self::UnsignedImage(_)
-            | Self::FreeImage(_)
+            | Self::Unsigned
             | Self::RegistryLogin(_)
             | Self::NotAdmitted
             | Self::Unadmitted(_)
@@ -1780,8 +1858,32 @@ impl Error {
     }
 }
 
+fn host() -> String {
+    std::env::var("DOCKER_HOST").unwrap_or_else(|_| "unix:///var/run/docker.sock".to_owned())
+}
+
+pub(crate) fn unix_socket_down() -> bool {
+    host().strip_prefix("unix://").is_some_and(|socket| {
+        std::os::unix::net::UnixStream::connect(socket).is_err_and(|error| {
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionRefused | std::io::ErrorKind::NotFound
+            )
+        })
+    })
+}
+
 impl From<&Error> for RpcError {
     fn from(error: &Error) -> Self {
+        if let Error::Docker(error) = error
+            && !matches!(
+                error,
+                bollard::errors::Error::DockerResponseServerError { .. }
+            )
+            && unix_socket_down()
+        {
+            return Self::docker_down();
+        }
         #[expect(
             clippy::wildcard_enum_match_arm,
             reason = "only a few errors carry structured RPC details"

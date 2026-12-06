@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{
     AutoDeployRule, Births, BuiltImageDigest, CopyStep, KeptRule, PayloadDigest, ProposalRef,
-    Purpose, RuleProof, ServiceVersion, Signed, SignerKey, Statement, Timestamp,
-    deploy::content_addressed, version::MAX_PRESENTED,
+    Purpose, RuleProof, ServiceVersion, Signed, SignedSource, SignerKey, SourceBuilt, Statement,
+    Timestamp, deploy::content_addressed, version::MAX_PRESENTED,
 };
 use ployz_core::{
     MachineId, Namespace, OperationId, RequestedServiceSpec, RpcError, SealingPublicKey,
@@ -43,6 +43,11 @@ pub struct PostedVersion {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(optional, as = "Option<Births>")]
     pub births: Births,
+    /// The source a person signed for a Git Service, whose image token the signed spec
+    /// names in place of an image. The Store pins its commit as what the Service builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source: Option<SignedSource>,
 }
 
 /// A Saved image reference that names a tag, and the content-addressed image a client
@@ -64,6 +69,12 @@ pub struct RanService {
     /// The image its tag was pinned to. None when it runs its Saved image as written.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pin: Option<TagPin>,
+    /// The source a person signed, whose image token `digest` covers in place of an image.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SignedSource>,
+    /// A Server's build of `source`, which a later creation of the same spec runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub built: Option<SourceBuilt>,
 }
 
 /// What a runner sends for one Service it creates: the pin to write into its spec, the
@@ -165,14 +176,34 @@ pub(crate) fn post(
             }
         })
         .collect();
+    let births: Births = (posted.iter())
+        .flat_map(|version| version.births.iter())
+        .map(|(name, birth)| (name.clone(), birth.clone()))
+        .collect();
+    if !births.is_empty() {
+        let saved = super::held_revision(tx, &stored)?;
+        crate::volume::birth::record(
+            tx,
+            (&stored.summary.environment_id, stored.namespace()),
+            &saved,
+            &births,
+        )?;
+    }
+    let target = match posted.iter().any(|version| version.source.is_some()) {
+        true => {
+            let saved = super::held_revision(tx, &stored)?;
+            super::lowered(tx, &stored, &saved)?.intent.target
+        }
+        false => Vec::new(),
+    };
     let organization = organization(tx, id)?;
     let mut record = record_of(tx, id)?;
     let mut named = BTreeSet::new();
-    let mut births = Births::new();
     for PostedVersion {
         statement,
         pin,
-        births: minted,
+        source,
+        ..
     } in posted
     {
         let body = statement.open().map_err(|refusal| {
@@ -210,6 +241,25 @@ pub(crate) fn post(
                 json!({ "service": body.service, "image": pin.image }),
             ));
         }
+        if let Some(source) = source {
+            let signs = pin.is_none()
+                && target
+                    .iter()
+                    .find(|spec| spec.name == body.service)
+                    .and_then(|spec| token_spec(spec, source))
+                    .and_then(|spec| PayloadDigest::of(&spec, stored.namespace()).ok())
+                    == Some(body.digest);
+            if !signs {
+                return Err(error::invalid(
+                    format!(
+                        "The signed version of {} doesn't sign its source as this deploy builds it",
+                        body.service
+                    ),
+                    json!({ "service": body.service }),
+                ));
+            }
+            crate::build::pin_signed(tx, &stored, &body.service, source)?;
+        }
         let text = json_text(statement)?;
         let hash = hex::encode(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()));
         let parent = body.parent.map(|parent| parent.to_string());
@@ -235,22 +285,38 @@ pub(crate) fn post(
             RanService {
                 digest: body.digest,
                 pin: pin.clone(),
+                source: source.clone(),
+                built: None,
             },
         );
-        births.extend(
-            minted
-                .iter()
-                .map(|(name, birth)| (name.clone(), birth.clone())),
-        );
     }
-    if !births.is_empty() {
-        let saved = super::held_revision(tx, &stored)?;
-        crate::volume::birth::record(
-            tx,
-            (&stored.summary.environment_id, stored.namespace()),
-            &saved,
-            &births,
-        )?;
+    write_record(tx, id, &record)
+}
+
+pub(crate) fn freeze(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    pins: &BTreeMap<ServiceName, TagPin>,
+    (target, namespace): (&[RequestedServiceSpec], &Namespace),
+) -> Result<(), RpcError> {
+    let mut record = record_of(tx, id)?;
+    for spec in target {
+        let Some(pin) = pins.get(&spec.name) else {
+            continue;
+        };
+        let mut pinned = spec.clone();
+        pinned.container.image.clone_from(&pin.image);
+        let digest =
+            PayloadDigest::of(&pinned, namespace).map_err(|_| error::corrupt("Service spec"))?;
+        record.services.insert(
+            spec.name.clone(),
+            RanService {
+                digest,
+                pin: Some(pin.clone()),
+                source: None,
+                built: None,
+            },
+        );
     }
     write_record(tx, id, &record)
 }
@@ -533,6 +599,11 @@ pub struct Running {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub pin: Option<TagPin>,
+    /// A Server's build of the source `spec` names by its image token, which a creation
+    /// of `spec` runs in place of the token.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub built: Option<SourceBuilt>,
     /// Newest first, at most as many as one request carries.
     pub versions: Vec<Signed<ServiceVersion>>,
 }
@@ -568,6 +639,7 @@ pub(crate) fn running(
                 Running {
                     spec: Box::new(spec),
                     pin: ran.pin.clone(),
+                    built: ran.built.clone(),
                     versions,
                 },
             );
@@ -613,8 +685,6 @@ fn signed_parent(
     Ok(None)
 }
 
-/// The spec Deployment `id` ran `service` with, its tag pinned as `ran` says, when it
-/// applied `service` and the spec still lowers to the digest `ran` names.
 fn ran_spec(
     tx: &mut dyn Tx,
     id: &DeploymentId,
@@ -638,7 +708,44 @@ fn ran_spec(
         }
         spec.container.image.clone_from(&pin.image);
     }
+    if let Some(source) = &ran.source {
+        spec = token_spec(&spec, source)?;
+    }
     (PayloadDigest::of(&spec, stored.namespace()).ok() == Some(ran.digest)).then_some(spec)
+}
+
+fn token_spec(spec: &RequestedServiceSpec, source: &SignedSource) -> Option<RequestedServiceSpec> {
+    let mut spec = spec.clone();
+    spec.container.image = source.image().ok()?;
+    Some(spec)
+}
+
+pub(crate) fn keep_source_built(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+    runner: &crate::RunnerId,
+    built: &BTreeMap<ServiceName, SourceBuilt>,
+) -> Result<(), RpcError> {
+    let stored = super::load(tx, id)?;
+    if stored.summary.runner.as_ref() != Some(runner) {
+        return Err(error::conflict(
+            "Another runner holds this Deployment",
+            json!({ "deployment": id }),
+        ));
+    }
+    let recorded = record_of(tx, id)?;
+    let mut record = recorded.clone();
+    for (service, built) in built {
+        if let Some(ran) = record.services.get_mut(service)
+            && ran.source.as_ref() == Some(&built.source)
+        {
+            ran.built = Some(built.clone());
+        }
+    }
+    if record == recorded {
+        return Ok(());
+    }
+    write_record(tx, id, &record)
 }
 
 /// Whether `stored` put the Service that runs as `service` into Applied State. A
@@ -682,10 +789,11 @@ pub struct VersionsView {
     /// it is a registry rule: its Server pulls the image itself.
     #[serde(default, flatten)]
     pub rule: Option<ployz_core::authority::KeptRule>,
-    /// The Free receipt a free Build's Server gave for `image`, which an unsigned
-    /// creation of it carries.
+    /// A Server's build of a signed source that made `image`. The versions that cover a
+    /// creation of it are kept under the digest of its spec with the source's image token
+    /// in place of `image`, which only the reader can compute.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub free: Option<ployz_core::FreeReceipt>,
+    pub built: Option<Box<SourceBuilt>>,
 }
 
 /// [`VersionsView`] as TypeScript reads it: ts-rs flattens no `Option`, so the kept
@@ -698,10 +806,8 @@ pub struct VersionsFields {
     pub rule: Option<Box<ployz_core::authority::RuleProof>>,
     #[ts(optional)]
     pub registry_login: Option<ployz_core::SealedLogin>,
-    /// The Free receipt a free Build's Server gave for `image`, which an unsigned
-    /// creation of it carries.
     #[ts(optional)]
-    pub free: Option<ployz_core::FreeReceipt>,
+    pub built: Option<Box<SourceBuilt>>,
 }
 
 /// What `organization` keeps for the spec `query` names: its signed versions and, for an
@@ -729,15 +835,43 @@ pub(crate) fn versions(
         },
         None => None,
     };
-    let free = match query.image {
-        Some(image) => free_receipt(tx, organization, service, image)?,
+    let built = match query.image {
+        Some(image) => source_built(tx, organization, service, image)?.map(Box::new),
         None => None,
     };
     Ok(VersionsView {
         versions,
         rule,
-        free,
+        built,
     })
+}
+
+fn source_built(
+    tx: &mut dyn Tx,
+    organization: &str,
+    (namespace, service): (&Namespace, &ServiceName),
+    image: BuiltImageDigest,
+) -> Result<Option<SourceBuilt>, RpcError> {
+    let rows = tx.query(
+        "SELECT ran FROM config_deployment \
+         WHERE organization_id = ?1 AND namespace = ?2 AND ran LIKE ?3 \
+         ORDER BY admitted DESC, number DESC",
+        &[
+            organization.into(),
+            namespace.as_str().into(),
+            format!("%{image}%").as_str().into(),
+        ],
+    )?;
+    for row in &rows {
+        let built = parse(row.text(0)?)?
+            .services
+            .remove(service)
+            .and_then(|ran| ran.built);
+        if let Some(built) = built.filter(|built| built.image == image) {
+            return Ok(Some(built));
+        }
+    }
+    Ok(None)
 }
 
 /// The sealed login of what's applied for `service` in `namespace`: the one the Deployment
@@ -781,7 +915,7 @@ fn registry_proof(
     (namespace, service): (&Namespace, &ServiceName),
 ) -> Result<Option<RuleProof>, RpcError> {
     let rows = tx.query(
-        "SELECT DISTINCT r.rule FROM config_auto_deploy_rule r \
+        "SELECT DISTINCT r.rule FROM config_auto_deploy_rules r \
          JOIN config_deployment d ON d.environment_id = r.environment_id \
          WHERE d.organization_id = ?1 AND d.namespace = ?2",
         &[organization.into(), namespace.as_str().into()],
@@ -801,62 +935,6 @@ fn registry_proof(
         }
     }
     Ok(None)
-}
-
-/// Keep the Free receipt each of `receipts` carries under `namespace` and its Service, so
-/// a later copy of a Container running its image carries it too.
-///
-/// # Errors
-/// Returns `invalid_argument` for a Free receipt that doesn't read, or a storage error.
-pub(crate) fn keep_free_receipts(
-    tx: &mut dyn Tx,
-    (organization, namespace): (&str, &Namespace),
-    receipts: &BTreeMap<ServiceName, serde_json::Value>,
-) -> Result<(), RpcError> {
-    for (service, receipt) in receipts {
-        let Some(free) = receipt.get("free") else {
-            continue;
-        };
-        let free: ployz_core::FreeReceipt = serde_json::from_value(free.clone())
-            .map_err(|_| error::invalid("A build's Free receipt doesn't read", json!({})))?;
-        tx.execute(
-            "INSERT INTO config_free_receipt (organization_id, namespace, service, image, receipt) \
-             VALUES (?1, ?2, ?3, ?4, ?5) \
-             ON CONFLICT (organization_id, namespace, service, image) \
-             DO UPDATE SET receipt = excluded.receipt",
-            &[
-                organization.into(),
-                namespace.as_str().into(),
-                service.as_str().into(),
-                free.image.as_str().into(),
-                json_text(&free)?.as_str().into(),
-            ],
-        )?;
-    }
-    Ok(())
-}
-
-/// The Free receipt kept for `image` of `service` in `namespace`.
-fn free_receipt(
-    tx: &mut dyn Tx,
-    organization: &str,
-    (namespace, service): (&Namespace, &ServiceName),
-    image: BuiltImageDigest,
-) -> Result<Option<ployz_core::FreeReceipt>, RpcError> {
-    let image = image.to_string();
-    let rows = tx.query(
-        "SELECT receipt FROM config_free_receipt \
-         WHERE organization_id = ?1 AND namespace = ?2 AND service = ?3 AND image = ?4",
-        &[
-            organization.into(),
-            namespace.as_str().into(),
-            service.as_str().into(),
-            image.as_str().into(),
-        ],
-    )?;
-    rows.first()
-        .map(|row| row.json(0, "Free receipt"))
-        .transpose()
 }
 
 /// What each Service of `target` runs in Deployment `id`, written back so a retry of `id`
@@ -947,6 +1025,8 @@ fn runs_picked(
     Ok(RanService {
         digest,
         pin: Some(picked.clone()),
+        source: None,
+        built: None,
     })
 }
 
@@ -1147,27 +1227,28 @@ pub(crate) fn registry_covered(
     (environment, namespace): (&crate::id::EnvironmentId, &Namespace),
     target: &[RequestedServiceSpec],
 ) -> Result<Vec<ServiceName>, RpcError> {
-    let Some(rule) = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened)
-        .filter(|rule| !rule.ended && rule.namespace == *namespace)
-    else {
-        return Ok(Vec::new());
-    };
-    let Some(source) = rule.source.registry() else {
-        return Ok(Vec::new());
-    };
-    let changed = crate::auto_rule::changed(&rule, namespace, target, &[], &[]);
-    Ok(target
-        .iter()
-        .filter(|spec| rule.service(&spec.name).is_some() && !changed.contains(&spec.name))
-        .filter(|spec| {
-            ployz_core::registry_image(&spec.container.image).is_ok_and(|image| {
-                image.host == source.host && image.repository == source.repository
-            })
-        })
-        .map(|spec| spec.name.clone())
-        .collect())
+    let mut covered = Vec::new();
+    for rule in crate::auto_rule::kept(tx, environment)? {
+        let Some(source) = rule.source.registry() else {
+            continue;
+        };
+        if rule.ended || rule.namespace != *namespace {
+            continue;
+        }
+        let changed = crate::auto_rule::changed(&rule, namespace, target, &[], &[]);
+        covered.extend(
+            target
+                .iter()
+                .filter(|spec| rule.service(&spec.name).is_some() && !changed.contains(&spec.name))
+                .filter(|spec| {
+                    ployz_core::registry_image(&spec.container.image).is_ok_and(|image| {
+                        image.host == source.host && image.repository == source.repository
+                    })
+                })
+                .map(|spec| spec.name.clone()),
+        );
+    }
+    Ok(covered)
 }
 
 pub(crate) fn applied_pin(
@@ -1267,6 +1348,8 @@ pub(crate) fn record_approved(tx: &mut dyn Tx) -> Result<(), RpcError> {
                         tag: spec.container.image.clone(),
                         image,
                     }),
+                    source: None,
+                    built: None,
                 });
         }
         if record != recorded {
@@ -1291,12 +1374,14 @@ fn would_run(
 fn written(spec: &RequestedServiceSpec, namespace: &Namespace) -> Option<RanService> {
     PayloadDigest::of(spec, namespace)
         .ok()
-        .map(|digest| RanService { digest, pin: None })
+        .map(|digest| RanService {
+            digest,
+            pin: None,
+            source: None,
+            built: None,
+        })
 }
 
-/// Each Service of `target` that reaches data and that no signed version kept for what a
-/// claim would run covers, with what it needs before a person's Deploy can run it.
-///
 /// A built Service is left to its automatic deploy rule while the rule is live, tracks
 /// the Service's branch and approves its spec. So is an image Service a live registry rule
 /// approves, once its spec names the image by digest. Its first Deploy still needs a build under
@@ -1314,27 +1399,12 @@ pub(crate) fn unsigned(
 ) -> Result<Vec<crate::Unsigned>, RpcError> {
     use crate::Needs;
     use ployz_core::config::ServiceSource;
-    let stored = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    let ruled = ruled(stored.as_ref());
-    let ended = stored.as_ref().is_some_and(|rule| rule.ended);
-    let approved: Vec<ServiceName> = match stored.as_ref().filter(|rule| !rule.ended) {
-        Some(rule) => crate::auto_rule::approved(rule, namespace, saved, target),
-        None => Vec::new(),
-    };
+    let rules = crate::auto_rule::kept(tx, environment)?;
+    let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
     let mut unsigned = Vec::new();
     for spec in target {
         let service = saved_service(saved, nodes, spec);
         let login = service.is_some_and(crate::registry::uses_login);
-        if runs_unsigned(
-            tx,
-            (environment, organization, namespace),
-            &ruled,
-            (spec, login),
-        )? {
-            continue;
-        }
         let reused = reused(tx, environment.as_str(), (nodes, spec), namespace)?;
         if let Some(ran) = reused.clone().or_else(|| written(spec, namespace))
             && !versions_for(tx, organization, (namespace, &spec.name), ran.digest)?.is_empty()
@@ -1354,8 +1424,7 @@ pub(crate) fn unsigned(
                     && proven(
                         tx,
                         (environment, organization, namespace),
-                        stored
-                            .as_ref()
+                        crate::auto_rule::naming(&rules, &spec.name)
                             .map_or(&spec.name, |rule| rule.built_by(&spec.name)),
                     )? =>
             {
@@ -1369,71 +1438,9 @@ pub(crate) fn unsigned(
         unsigned.push(crate::Unsigned {
             service: spec.name.clone(),
             needs,
-            ended: needs == Needs::Rule && ended,
         });
     }
     Ok(unsigned)
-}
-
-/// Each Service a rule names, with each image a preview rule pins. A rule names each
-/// Service it ever deployed, so one that ended still says which ran signed.
-fn ruled(rule: Option<&ployz_core::authority::AutoDeployRule>) -> Vec<ServiceName> {
-    let pinned = (rule.iter())
-        .filter_map(|rule| rule.preview.as_ref())
-        .flat_map(|preview| &preview.pinned)
-        .map(|pinned| &pinned.name);
-    rule.iter()
-        .flat_map(|rule| &rule.services)
-        .map(|service| &service.name)
-        .chain(pinned)
-        .cloned()
-        .collect()
-}
-
-/// Whether `spec` runs unsigned: it reaches no data, no rule in `ruled` names it, and it
-/// never ran signed. A Service that ran signed keeps its name on every Server for a signed
-/// Container, which then refuses it unsigned.
-fn runs_unsigned(
-    tx: &mut dyn Tx,
-    keys: (&crate::id::EnvironmentId, &str, &Namespace),
-    ruled: &[ServiceName],
-    (spec, login): (&RequestedServiceSpec, bool),
-) -> Result<bool, RpcError> {
-    Ok(ployz_core::authority::reach(spec, login).is_none()
-        && !ruled.contains(&spec.name)
-        && !signed_before(tx, keys, &spec.name)?)
-}
-
-/// Each Service of `target`, by the name it runs under, that a Server builds, from Git or
-/// an upload, and that runs unsigned: its build is a free Build, whose image an unsigned
-/// creation runs by its receipt, and needs nobody's approval.
-///
-/// # Errors
-/// Returns a storage error, or `corrupt` for a row that doesn't read.
-pub(crate) fn free_builds(
-    tx: &mut dyn Tx,
-    keys: (&crate::id::EnvironmentId, &str, &Namespace),
-    saved: &ployz_core::config::SavedEnvironmentIntent,
-    (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
-) -> Result<BTreeSet<ServiceName>, RpcError> {
-    use ployz_core::config::ServiceSource;
-    let rule = crate::auto_rule::stored(tx, keys.0)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    let ruled = ruled(rule.as_ref());
-    let mut free = BTreeSet::new();
-    for spec in target {
-        let Some(service) = saved_service(saved, nodes, spec) else {
-            continue;
-        };
-        let login = crate::registry::uses_login(service);
-        if !matches!(service.config.source, ServiceSource::Image { .. })
-            && runs_unsigned(tx, keys, &ruled, (spec, login))?
-        {
-            free.insert(spec.name.clone());
-        }
-    }
-    Ok(free)
 }
 
 /// The Saved Service `nodes` lowered into `spec`.
@@ -1461,70 +1468,28 @@ fn saved_service<'a>(
 
 /// Each Service of `target`, by the name it runs under, that builds from a Git repository
 /// and that the live automatic deploy rule doesn't approve as it stands, whether or not it
-/// reaches data: only a Source step signed with the Deploy builds it. None while the
-/// rule is ended, since a person turns automatic deploys back on first.
+/// reaches data: only a Source step signed with the Deploy builds it.
 ///
 /// # Errors
 /// Returns a storage error, or `corrupt` for a row that doesn't read.
 pub(crate) fn unsourced(
     tx: &mut dyn Tx,
-    (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
+    (environment, namespace): (&crate::id::EnvironmentId, &Namespace),
     saved: &ployz_core::config::SavedEnvironmentIntent,
     (nodes, target): (&[TargetNode], &[RequestedServiceSpec]),
 ) -> Result<Vec<ServiceName>, RpcError> {
     use ployz_core::config::ServiceSource;
-    let stored = crate::auto_rule::stored(tx, environment)?
-        .as_ref()
-        .and_then(crate::auto_rule::opened);
-    if stored.as_ref().is_some_and(|rule| rule.ended) {
-        return Ok(Vec::new());
-    }
-    let approved = stored.map_or_else(Vec::new, |rule| {
-        crate::auto_rule::approved(&rule, namespace, saved, target)
-    });
-    let free = free_builds(
-        tx,
-        (environment, organization, namespace),
-        saved,
-        (nodes, target),
-    )?;
+    let rules = crate::auto_rule::kept(tx, environment)?;
+    let approved = crate::auto_rule::approved_by(&rules, namespace, saved, target);
     Ok(target
         .iter()
-        .filter(|spec| !approved.contains(&spec.name) && !free.contains(&spec.name))
+        .filter(|spec| !approved.contains(&spec.name))
         .filter(|spec| {
             saved_service(saved, nodes, spec)
                 .is_some_and(|service| matches!(service.config.source, ServiceSource::Git { .. }))
         })
         .map(|spec| spec.name.clone())
         .collect())
-}
-
-/// Whether a person signed a version of `service`, or a Server verified a build of it a
-/// rule deployed in this Environment.
-pub(crate) fn signed_before(
-    tx: &mut dyn Tx,
-    (environment, organization, namespace): (&crate::id::EnvironmentId, &str, &Namespace),
-    service: &ServiceName,
-) -> Result<bool, RpcError> {
-    let versions = tx.query(
-        "SELECT 1 AS signed FROM config_service_version \
-         WHERE organization_id = ?1 AND namespace = ?2 AND service = ?3 LIMIT 1",
-        &[
-            organization.into(),
-            namespace.as_str().into(),
-            service.as_str().into(),
-        ],
-    )?;
-    if !versions.is_empty() {
-        return Ok(true);
-    }
-    let verified = tx.query(
-        "SELECT 1 AS signed FROM config_build b \
-         JOIN config_deployment d ON d.id = b.deployment_id \
-         WHERE d.environment_id = ?1 AND b.service = ?2 AND b.verified IS NOT NULL LIMIT 1",
-        &[environment.as_str().into(), service.as_str().into()],
-    )?;
-    Ok(!verified.is_empty())
 }
 
 /// Whether a Server verified, under the rule and generation `environment` keeps now, the
@@ -1602,6 +1567,8 @@ fn reused(
     Ok(moved.then_some(RanService {
         digest,
         pin: last.pin,
+        source: None,
+        built: None,
     }))
 }
 
@@ -1659,6 +1626,18 @@ fn last_applied(
         .services
         .remove(service)
         .map(|ran| (deployment, ran)))
+}
+
+pub(crate) fn signed_sources(
+    tx: &mut dyn Tx,
+    id: &DeploymentId,
+) -> Result<BTreeSet<ServiceName>, RpcError> {
+    Ok(record_of(tx, id)?
+        .services
+        .into_iter()
+        .filter(|(_, ran)| ran.source.is_some())
+        .map(|(service, _)| service)
+        .collect())
 }
 
 fn record_of(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Record, RpcError> {

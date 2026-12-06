@@ -778,8 +778,8 @@ $ ployz env rm qa
 
 stderr:
 ```
-Removing Environment shop/qa deletes, for good:
-error: Removing Environment qa deletes its configuration, history and every Service and Volume in it, for good. It needs your yes, and there's no terminal to ask in. Nothing was removed.
+Removing Environment shop/qa takes these off your Servers:
+error: Removing Environment qa takes every Service and Volume in it off your Servers. It needs your yes, and there's no terminal to ask in. Nothing was removed.
 retry: ployz env rm qa --project shop --yes
 ```
 
@@ -792,7 +792,7 @@ $ ployz --json env rm qa
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"9b3525a6-5cf1-49fe-a207-5de83f3dce07","name":"qa","project":"shop","revision":1},"retry":"ployz --json env rm qa --project shop --yes","services":[],"volumes":[]},"message":"Removing Environment qa deletes its configuration, history and every Service and Volume in it, for good. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environment":{"id":"9b3525a6-5cf1-49fe-a207-5de83f3dce07","name":"qa","project":"shop","revision":1},"retry":"ployz --json env rm qa --project shop --yes","services":[],"volumes":[]},"message":"Removing Environment qa takes every Service and Volume in it off your Servers. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
 ```
 
 ### env rm --yes

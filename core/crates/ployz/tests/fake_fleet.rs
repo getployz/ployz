@@ -18,10 +18,10 @@ use ployz::{
     sdk::{self, ContainerLogInput, SealedNames},
 };
 use ployz_core::{
-    ContainerLocator, ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId, Drain,
-    EnsureContainerRequest, EnsuredContainer, MachineName, MachineRelease, MachineTarget,
-    MachineUpgradeAttemptId, MachineVersion, QualifiedService, ReadRoutesRequest,
-    RequestMachineUpgradeRequest, RunRotation, RunTarget, StopOptions, op,
+    Asked, ContainerLocator, ContainerRefusalReason, ContainerWant, CopyRotation, DeploymentLogId,
+    Drain, EnsureContainerRequest, EnsuredContainer, MachineName, MachineRelease, MachineTarget,
+    MachineUpgradeAttemptId, MachineVersion, QualifiedService, ReadLiveRoutesRequest,
+    RequestMachineUpgradeRequest, RouteQuestion, Routed, RunRotation, RunTarget, StopOptions, op,
 };
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, LedgerEntry, Scenario, container_id};
 use serde_json::{Value, json};
@@ -75,6 +75,7 @@ fn stop(container: &str) -> EnsureContainerRequest {
             container: ContainerLocator::Id(container_id(container)),
             drain: Drain::NONE,
             stop: StopOptions::default(),
+            run: None,
         },
     }
 }
@@ -322,14 +323,32 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
     let sibling = container_id("app-production-web-2");
     let routes = async |client: &mut Client| {
         client
-            .call::<op::ReadRoutes>(
-                ReadRoutesRequest {
-                    service: service.clone(),
+            .call::<op::ReadLiveRoutes>(
+                ReadLiveRoutesRequest {
+                    questions: vec![RouteQuestion {
+                        token: None,
+                        service: service.clone(),
+                        asked: Asked::Every,
+                        satisfied: BTreeSet::new(),
+                        budget_ms: 0,
+                        proxies: BTreeSet::new(),
+                    }],
+                    within_ms: 0,
                 },
                 Call::read(),
             )
             .await
             .unwrap()
+            .read(0)
+            .unwrap()
+    };
+    let routed = |copies: &[ployz_core::ContainerId]| {
+        Some(
+            copies
+                .iter()
+                .map(|copy| (*copy, Routed::In))
+                .collect::<BTreeMap<_, _>>(),
+        )
     };
     let ensure = async |client: &mut Client, want| {
         client
@@ -351,8 +370,8 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
     assert_eq!(
         read.routes,
         BTreeMap::from([
-            (fleet_id("web-1"), Some(BTreeSet::from([copy, sibling]))),
-            (fleet_id("web-2"), Some(BTreeSet::from([copy, sibling]))),
+            (fleet_id("web-1"), routed(&[copy, sibling])),
+            (fleet_id("web-2"), routed(&[copy, sibling])),
         ])
     );
 
@@ -374,6 +393,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
             container: ContainerLocator::Id(copy),
             run: run.clone(),
             expect: Some(CopyRotation::In),
+            handoff: None,
         },
     )
     .await;
@@ -381,7 +401,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
     assert!(
         read.routes
             .values()
-            .all(|routed| routed.as_ref() == Some(&BTreeSet::from([sibling]))),
+            .all(|answer| *answer == routed(&[sibling])),
         "{read:?}"
     );
     ensure(&mut client, stop("app-production-web-1").want).await;
@@ -399,6 +419,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                 run: Some(DeploymentLogId::parse("another").unwrap()),
                 expect: Some(CopyRotation::Held(run.clone())),
             },
+            run: None,
         },
     )
     .await;
@@ -414,6 +435,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                 run: Some(run.clone()),
                 expect: Some(CopyRotation::Held(run)),
             },
+            run: None,
         },
     )
     .await;
@@ -425,7 +447,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
     let read = routes(&mut client).await;
     assert_eq!(
         read.routes.get(&fleet_id("web-2")),
-        Some(&Some(BTreeSet::from([copy, sibling])))
+        Some(&routed(&[copy, sibling]))
     );
 }
 

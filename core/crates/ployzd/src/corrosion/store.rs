@@ -6,8 +6,8 @@ mod rows;
 pub(super) mod tombstone;
 pub(crate) use decode::decode_machine_row;
 use decode::{
-    INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_ingress_route,
-    decode_machine, decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
+    INCOMPLETE_JSON_DOCUMENT, RowPolicy, actor_id, decode_container, decode_machine,
+    decode_observations, decode_volume, id_and_json, is_incomplete_document, text,
 };
 pub(crate) use rows::{RowTable, TableChange, TableRows};
 use tombstone::Tombstone;
@@ -1488,105 +1488,6 @@ impl ReplicatedStore {
         Ok((!encoded.is_empty()).then(|| encoded.to_owned()))
     }
 
-    pub(crate) async fn ingress_routes(
-        &self,
-    ) -> Result<BTreeMap<(MachineId, QualifiedService), IngressRouteRow>, Error> {
-        self.ingress_route_rows(Statement::new(INGRESS_ROUTES, []))
-            .await
-    }
-
-    pub(crate) async fn acked_services_of(
-        &self,
-        machine_id: &MachineId,
-    ) -> Result<BTreeSet<QualifiedService>, Error> {
-        let query = self
-            .api
-            .query(Statement::new(
-                INGRESS_ROUTES_OF_MACHINE,
-                [json!(machine_id)],
-            ))
-            .await?;
-        Ok(query
-            .rows(["service_id"])?
-            .into_iter()
-            .filter_map(|[service]| QualifiedService::parse(service.as_str()?).ok())
-            .collect())
-    }
-
-    pub(crate) async fn service_ingress_routes(
-        &self,
-        service: &QualifiedService,
-    ) -> Result<BTreeMap<(MachineId, QualifiedService), IngressRouteRow>, Error> {
-        self.ingress_route_rows(Statement::new(
-            SERVICE_INGRESS_ROUTES,
-            [json!(service.to_string())],
-        ))
-        .await
-    }
-
-    pub(crate) async fn services_ingress_routes(
-        &self,
-        services: &BTreeSet<QualifiedService>,
-    ) -> Result<BTreeMap<(MachineId, QualifiedService), IngressRouteRow>, Error> {
-        if services.is_empty() {
-            return Ok(BTreeMap::new());
-        }
-        let services = services.iter().map(ToString::to_string).collect::<Vec<_>>();
-        self.ingress_route_rows(Statement::new(
-            SERVICES_INGRESS_ROUTES,
-            [json!(serde_json::to_string(&services)?)],
-        ))
-        .await
-    }
-
-    async fn ingress_route_rows(
-        &self,
-        statement: Statement,
-    ) -> Result<BTreeMap<(MachineId, QualifiedService), IngressRouteRow>, Error> {
-        let query = self.api.query(statement).await?;
-        let mut routes = BTreeMap::new();
-        for [machine_id, service_id, containers] in
-            query.rows(["machine_id", "service_id", "containers"])?
-        {
-            match decode_ingress_route(&machine_id, &service_id, &containers) {
-                Ok((key, row)) => {
-                    routes.insert(key, row);
-                }
-                Err(skipped) => skipped.log(),
-            }
-        }
-        Ok(routes)
-    }
-
-    pub(crate) async fn publish_ingress_routes(
-        &self,
-        machine_id: &MachineId,
-        changes: &BTreeMap<QualifiedService, IngressRouteChange>,
-    ) -> Result<(), Error> {
-        if changes.is_empty() {
-            return Ok(());
-        }
-        let mut statements = Vec::with_capacity(changes.len());
-        for (service, ack) in changes {
-            statements.push(match ack {
-                IngressRouteChange::Upsert(ack) => Statement::new(
-                    INGRESS_ROUTE_UPSERT,
-                    [
-                        json!(machine_id),
-                        json!(service.to_string()),
-                        json!(serde_json::to_string(&ack.containers)?),
-                    ],
-                ),
-                IngressRouteChange::Delete => Statement::new(
-                    INGRESS_ROUTE_DELETE,
-                    [json!(machine_id), json!(service.to_string())],
-                ),
-            });
-        }
-        self.api.execute(statements).await?;
-        Ok(())
-    }
-
     pub(crate) async fn disabled_proxies(&self) -> Result<BTreeSet<MachineId>, Error> {
         let query = self
             .api
@@ -1626,21 +1527,16 @@ impl ReplicatedStore {
         machine_id: &MachineId,
         state: ProxyState,
     ) -> Result<(), Error> {
-        let disabled = matches!(state, ProxyState::Disabled { .. });
-        let mut statements = vec![Statement::new(
-            "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
-            [
-                json!(proxy_key(machine_id)),
-                json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
-            ],
-        )];
-        if state == (ProxyState::Disabled { drop_acks: true }) {
-            statements.push(Statement::new(
-                "DELETE FROM ingress_routes WHERE machine_id = ?",
-                [json!(machine_id)],
-            ));
-        }
-        self.api.execute(statements).await
+        let disabled = state == ProxyState::Disabled;
+        self.api
+            .execute(vec![Statement::new(
+                "INSERT INTO cluster (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+                [
+                    json!(proxy_key(machine_id)),
+                    json!(serde_json::to_string(&ProxyRow { v: 1, disabled })?),
+                ],
+            )])
+            .await
     }
 
     #[cfg(test)]
@@ -1824,34 +1720,6 @@ const MACHINES_QUERY: &str = "SELECT id, info FROM machines";
 const VOLUMES_QUERY: &str = "SELECT machine_id, name, volume FROM volumes";
 const CERTIFICATES_QUERY: &str = "SELECT hostname, body FROM certificates";
 
-const INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes";
-const INGRESS_ROUTES_OF_MACHINE: &str =
-    "SELECT service_id FROM ingress_routes WHERE machine_id = ?";
-const SERVICE_INGRESS_ROUTES: &str =
-    "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id = ?";
-pub(super) const SERVICES_INGRESS_ROUTES: &str = "SELECT machine_id, service_id, containers FROM ingress_routes WHERE service_id IN (SELECT value FROM json_each(?))";
-const INGRESS_ROUTE_UPSERT: &str = "INSERT INTO ingress_routes (machine_id, service_id, containers) VALUES (?, ?, ?) ON CONFLICT (machine_id, service_id) DO UPDATE SET containers = excluded.containers";
-const INGRESS_ROUTE_DELETE: &str =
-    "DELETE FROM ingress_routes WHERE machine_id = ? AND service_id = ?";
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct IngressRouteAck {
-    pub(crate) containers: BTreeSet<ContainerId>,
-}
-
-/// CRDT merge can surface a row before every column has arrived.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IngressRouteRow {
-    Acked(IngressRouteAck),
-    UnknownContainers,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) enum IngressRouteChange {
-    Upsert(IngressRouteAck),
-    Delete,
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReplicatedObservations<T, Id> {
     pub observations: Vec<T>,
@@ -1923,7 +1791,7 @@ const PROXY_KEY_PREFIX: &str = "proxy:";
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ProxyState {
     Serving,
-    Disabled { drop_acks: bool },
+    Disabled,
 }
 
 fn proxy_key(machine_id: &MachineId) -> String {
@@ -1943,7 +1811,7 @@ impl ProxyRow {
 }
 
 /// The deletes that take a Machine and everything it published out of the Cluster.
-fn removal(machine_id: &MachineId) -> [Statement; 5] {
+fn removal(machine_id: &MachineId) -> [Statement; 4] {
     [
         Statement::new(
             "DELETE FROM cluster WHERE key = ?",
@@ -1955,10 +1823,6 @@ fn removal(machine_id: &MachineId) -> [Statement; 5] {
         ),
         Statement::new(
             "DELETE FROM containers WHERE machine_id = ?",
-            [json!(machine_id)],
-        ),
-        Statement::new(
-            "DELETE FROM ingress_routes WHERE machine_id = ?",
             [json!(machine_id)],
         ),
         Statement::new("DELETE FROM machines WHERE id = ?", [json!(machine_id)]),

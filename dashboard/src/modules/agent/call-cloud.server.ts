@@ -4,7 +4,7 @@ import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
 import { readStore } from "#/modules/config-store/config-store.server";
-import { findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
+import { environmentAsks, findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
 import { githubBranches, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
@@ -28,6 +28,8 @@ import {
   upgradeServer,
 } from "#/modules/operations/operations.server";
 import { landsIn } from "#/modules/policy/decide";
+import { effective } from "#/modules/policy/effective";
+import { hasApprover } from "#/modules/operations/gate.server";
 import { OPERATIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { Permission } from "#/modules/organization/permissions";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -262,7 +264,24 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       }
       // A Server's own processes log for every Environment it runs, so a token held to some may not read them.
       return yield* runtimeRead(caller, query, "logs:read", null, { organizationWide: true });
+    case "deploy_decision":
+      return answer(yield* deployDecision(caller, query.environment, query.destroys));
   }
+});
+
+const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: Caller, environment: EnvironmentRef, destroys: boolean) {
+  const organizationId = caller.organization.id;
+  const place = yield* readStore(organizationId, { query: "namespace", environment });
+  const row = effective(caller, "deploy", {
+    lands: { environment: place.environment.id },
+    approver: yield* hasApprover(organizationId),
+    asks: (yield* environmentAsks(organizationId, place.environment.project, place.environment.id)) ?? {},
+  });
+  const decision = destroys && row.destroying !== null ? row.destroying : row;
+  const reason = decision.effect === "deny" ? decision.reason ?? "This deploy is refused."
+    : decision.effect === "allow" ? "This deploy is allowed."
+    : decision.reason ?? "This deploy waits for a person to approve it by link.";
+  return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 
 const volumeRunInput = (run: VolumeRun, name: string): VolumeRunInput => {
@@ -295,10 +314,11 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
-const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action }: Act, approved: string | null) {
+const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null) {
   const organizationId = caller.organization.id;
-  // An agent's act that needs a person becomes a proposal holding it, without the key it came with.
-  const call: OperationCall = { key: attempt, approved, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }) };
+  const call: OperationCall = {
+    key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }),
+  };
   const admitted = (admission: Admission | null, subject: Subject, what: string, serverName: string | null = null) => Effect.gen(function* () {
     if (admission === null) return noSuch(what);
     if (!admission.ok) return { ok: false, refusal: admission.refusal } as const;

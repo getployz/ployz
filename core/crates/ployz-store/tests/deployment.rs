@@ -101,6 +101,8 @@ fn admit(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -5076,7 +5078,7 @@ fn each_service_builds_from_its_own_upload_and_cloud_keeps_it() {
                     .map(|name| ServiceName::parse(*name).unwrap())
                     .collect(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5085,6 +5087,8 @@ fn each_service_builds_from_its_own_upload_and_cloud_keeps_it() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -5183,7 +5187,7 @@ fn deploy_sent(store: &ConfigStore, who: &Actor, n: u8, upload: Option<char>) ->
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
-                upload: upload.map(digested),
+                upload: upload.map(digested).map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5192,6 +5196,8 @@ fn deploy_sent(store: &ConfigStore, who: &Actor, n: u8, upload: Option<char>) ->
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -5304,7 +5310,7 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
                         environment: EnvironmentRef::default(),
                         services: Vec::new(),
                         version: None,
-                        upload,
+                        upload: upload.map(Box::new),
                         accept_volume_loss: Vec::new(),
                         message: None,
                         prune: false,
@@ -5313,6 +5319,8 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &Trusted::default(),
                 )
@@ -5364,56 +5372,6 @@ fn a_reupload_stays_kept_whether_a_retry_of_an_older_upload_comes_before_or_afte
     }
 }
 
-/// A Service built from an upload that reaches no data builds free, as a Git one does,
-/// though its spec lowers only once the runner built it: the claim judges it as its
-/// upload builds it. An Image Service never builds.
-#[test]
-fn an_uploaded_service_that_reaches_no_data_builds_free() {
-    let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &CreateService {
-                id: ServiceLineageId::parse("00000000-0000-4000-8000-000000000005").unwrap(),
-                environment: EnvironmentRef::default(),
-                name: ServiceName::parse("app").unwrap(),
-                image: None,
-                template: None,
-            },
-        )
-        .unwrap();
-    store
-        .write_trusted(
-            &who,
-            &Admit::Deploy(Deploy {
-                id: id(1),
-                environment: EnvironmentRef::default(),
-                services: Vec::new(),
-                version: None,
-                upload: Some(UploadedSource {
-                    digest: ployz_core::UploadDigest::parse("d".repeat(64)).unwrap(),
-                    base: None,
-                    uploader: None,
-                }),
-                accept_volume_loss: Vec::new(),
-                message: None,
-                prune: false,
-                no_prune: false,
-                versions: Vec::new(),
-                copies: Vec::new(),
-                recreate: Vec::new(),
-                rule: None,
-            }),
-            &ployz_store::Trusted::default(),
-        )
-        .unwrap();
-    let claimed = store.claim(&id(1), &runner("runner-a")).unwrap();
-    assert_eq!(
-        claimed.free,
-        std::collections::BTreeSet::from([ServiceName::parse("app").unwrap()])
-    );
-}
-
 #[test]
 fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back() {
     let (store, who) = shop();
@@ -5445,7 +5403,7 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 environment: EnvironmentRef::default(),
                 services: Vec::new(),
                 version: None,
-                upload,
+                upload: upload.map(Box::new),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5454,6 +5412,8 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -5580,7 +5540,7 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 environment: staging,
                 services: Vec::new(),
                 version: None,
-                upload: Some(upload),
+                upload: Some(Box::new(upload)),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -5589,6 +5549,8 @@ fn an_upload_is_recorded_kept_for_later_deployments_and_its_receipts_come_back()
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -5627,7 +5589,7 @@ fn cloud_names_the_uploader_and_uploaded_builds_report_like_git_ones() {
             services: Vec::new(),
             version: None,
             // A caller can't name the uploader: only Cloud's authentication does.
-            upload: Some(upload(Some("mallory"))),
+            upload: Some(Box::new(upload(Some("mallory")))),
             accept_volume_loss: Vec::new(),
             message: None,
             prune: false,
@@ -5636,6 +5598,8 @@ fn cloud_names_the_uploader_and_uploaded_builds_report_like_git_ones() {
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }));
         // Cloud names who acts and what they hold; the Deployment records them as its
         // admitter and uploader.
@@ -5723,6 +5687,8 @@ fn a_deploy_message_shows_on_the_deployment_and_its_retry() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
     };
@@ -5776,7 +5742,7 @@ fn deploying_a_service_with_nothing_to_run_is_refused_naming_it() {
     assert_eq!(refused.code, RpcErrorCode::InvalidArgument);
     assert_eq!(
         refused.message,
-        "blank has nothing to run yet: add an image, connect a repository, or run ployz up in its directory"
+        "blank has nothing to run yet: add an image or connect a repository"
     );
     assert_eq!(refused.details["service"], "blank");
     // Deploying other Services leaves it out.
@@ -6246,6 +6212,8 @@ fn deploy_choosing(
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     choose(&mut deploy);
     store.write_trusted(who, &Admit::Deploy(deploy), trusted)
@@ -6314,7 +6282,9 @@ fn a_deploy_token_cant_prune_what_its_environment_never_held() {
         deploy_trusted(&store, &who, 2, &token(running(&["web", "api", "extra2"]))).unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert!(
-        refused.message.starts_with("Needs changes:destroy"),
+        refused
+            .message
+            .starts_with("You can't destroy anything here"),
         "{}",
         refused.message
     );
@@ -6680,17 +6650,18 @@ fn a_new_deploy_asks_again_for_a_removal_still_queued() {
 }
 
 #[test]
-fn deploying_or_retrying_saved_state_asks_nothing_again() {
+fn deploying_or_retrying_saved_state_that_destroys_asks_each_time() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     let refused = deploy_as(&store, &who, 2, Approval::Required).unwrap_err();
     deploy_as(&store, &who, 2, approved(&refused)).unwrap();
     cancel(&store, &who, 2).unwrap();
-    deploy_as(&store, &who, 3, Approval::Required).unwrap();
-    cancel(&store, &who, 3).unwrap();
-    store
-        .write_trusted(
+    let again = deploy_as(&store, &who, 3, Approval::Required).unwrap_err();
+    assert_eq!(again.code.as_str(), "approval_required", "{again:?}");
+    assert_eq!(effects(&again), removes(&["web"]));
+    let retry = |approval| {
+        store.write_trusted(
             &who,
             &Admit::Retry(Retry {
                 id: id(4),
@@ -6702,12 +6673,16 @@ fn deploying_or_retrying_saved_state_asks_nothing_again() {
                 copies: Vec::new(),
             }),
             &Trusted {
-                approval: Approval::Required,
+                approval,
                 running: nothing_else_runs(),
                 ..Trusted::default()
             },
         )
-        .unwrap();
+    };
+    let asked = retry(Approval::Required).unwrap_err();
+    assert_eq!(asked.code.as_str(), "approval_required", "{asked:?}");
+    assert_eq!(effects(&asked), removes(&["web"]));
+    retry(approved(&asked)).unwrap();
 }
 
 #[test]
@@ -6776,6 +6751,8 @@ fn agent_deploys_only(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted {
             approval,
@@ -6812,11 +6789,11 @@ fn agent_deploys_upload(
             environment: EnvironmentRef::default(),
             services: Vec::new(),
             version: None,
-            upload: Some(UploadedSource {
+            upload: Some(Box::new(UploadedSource {
                 digest: ployz_core::UploadDigest::parse(upload.to_string().repeat(64)).unwrap(),
                 base: None,
                 uploader: None,
-            }),
+            })),
             accept_volume_loss: Vec::new(),
             message: None,
             prune: false,
@@ -6825,6 +6802,8 @@ fn agent_deploys_upload(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted {
             approval,
@@ -7035,7 +7014,9 @@ fn removing_a_service_the_deployment_in_flight_creates_asks() {
     store
         .record(&id(1), &a, succeeded(&["web", "api"]))
         .unwrap();
-    deploy_as(&store, &who, 2, Approval::Required).unwrap();
+    let again = deploy_as(&store, &who, 2, Approval::Required).unwrap_err();
+    assert_eq!(effects(&again), removes(&["web"]));
+    deploy_as(&store, &who, 2, approved(&again)).unwrap();
 }
 
 #[test]
@@ -7150,7 +7131,7 @@ fn a_missing_image_reads_as_one_sentence_at_the_pull_step() {
 }
 
 #[test]
-fn a_full_disk_names_itself_at_the_pull_step_and_keeps_dockers_error() {
+fn a_full_disk_names_itself_and_says_to_free_space_and_keeps_dockers_error() {
     let docker = "Docker stream error: failed to extract layer: failed to Lchown \"/var/lib/containerd/tmpmounts/m/usr/share/locale/zh_CN/LC_MESSAGES/shadow.mo\" for UID 0, GID 0: no such file or directory";
     let pull = json!({"type": "failed", "error": {
         "type": "machine", "action": "PullImage",
@@ -7173,10 +7154,10 @@ fn a_full_disk_names_itself_at_the_pull_step_and_keeps_dockers_error() {
     // The row is one Server's, so it names that Server.
     assert_eq!(
         reason,
-        "Server alpha's disk is full: 48 MB free under /var/lib/docker"
+        "Server alpha's disk is full: 48 MB free under /var/lib/docker. Free space there, then deploy again"
     );
     assert_eq!(cause, vec![docker.to_owned()]);
-    assert_eq!(step, Some(FailedAt::Pull));
+    assert_eq!(step, Some(FailedAt::DiskFull));
 }
 
 /// Several Servers ran the deploy and one filled up: the reason says which.
@@ -7225,7 +7206,9 @@ fn a_full_disk_names_the_server_that_ran_out() {
     };
     assert_eq!(
         reason.as_deref(),
-        Some("Server machine-3's disk is full: 0 MB free under /var/lib/containerd")
+        Some(
+            "Server machine-3's disk is full: 0 MB free under /var/lib/containerd. Free space there, then deploy again"
+        )
     );
 }
 
@@ -7307,131 +7290,53 @@ fn a_raw_tail_stored_before_scrubbing_is_never_shown() {
     assert!(matches!(empty, RowState::Failed { log: None, .. }));
 }
 
-/// Cloud's evidence for a person who holds every permission but `environments:protect`.
-fn unprotecting(approval: Approval) -> Trusted {
+fn without_approvals(approval: Approval) -> Trusted {
     Trusted {
         approval,
         permissions: Some(
             Permission::ALL
                 .iter()
                 .copied()
-                .filter(|permission| *permission != Permission::EnvironmentsProtect)
+                .filter(|permission| *permission != Permission::EnvironmentsApprovals)
                 .collect(),
         ),
         ..Trusted::default()
     }
 }
 
-fn assert_admin_asked(refused: &RpcError) {
-    assert_eq!(refused.code.as_str(), "approval_required");
-    assert_eq!(
-        refused.message,
-        "production is Protected; an admin must approve this deploy."
-    );
-    assert_eq!(refused.details["protected"], json!(true));
-}
-
 #[test]
-fn a_deploy_into_a_protected_environment_asks_an_admin_even_when_cloud_requires_nothing() {
+fn a_members_deploy_into_production_ships_unasked_when_cloud_requires_nothing() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     set_replicas(&store, &who, "api", 2);
-    let refused =
-        deploy_trusted(&store, &who, 2, &unprotecting(Approval::NotRequired)).unwrap_err();
-    assert_admin_asked(&refused);
-    deploy_trusted(&store, &who, 2, &unprotecting(approved(&refused))).unwrap();
-
-    set_replicas(&store, &who, "api", 3);
-    let admin = Trusted {
-        permissions: Some(Permission::ALL.iter().copied().collect()),
-        ..Trusted::default()
-    };
-    deploy_trusted(&store, &who, 3, &admin).unwrap();
+    deploy_trusted(&store, &who, 2, &without_approvals(Approval::NotRequired)).unwrap();
 }
 
 #[test]
-fn a_retry_into_a_protected_environment_asks_an_admin() {
+fn a_members_retry_into_production_ships_unasked_when_cloud_requires_nothing() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     set_replicas(&store, &who, "api", 2);
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let retry = |approval| {
-        store.write_trusted(
-            &who,
-            &Admit::Retry(Retry {
-                id: id(3),
-                deployment: id(2),
-                rolls_back: None,
-                version: None,
-                accept_volume_loss: Vec::new(),
-                versions: Vec::new(),
-                copies: Vec::new(),
-            }),
-            &unprotecting(approval),
-        )
+    let member = Trusted {
+        running: nothing_else_runs(),
+        ..without_approvals(Approval::NotRequired)
     };
-    let refused = retry(Approval::NotRequired).unwrap_err();
-    assert_admin_asked(&refused);
-    retry(approved(&refused)).unwrap();
+    let retried = retry_as(&store, &who, (3, 2), &member).unwrap();
+    assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
-/// Cloud's evidence for an owner's Deploy token: it can protect, but its grant leaves
-/// out `environments:protect` and `changes:destroy`. Nothing runs that a prune removes.
-fn protectors_deploy_token(approval: Approval) -> Trusted {
+fn cannot_destroy(approval: Approval) -> Trusted {
     Trusted {
-        protector: true,
         running: Some(RunningObservation::default()),
-        permissions: unprotecting(approval.clone()).permissions.map(|held| {
+        permissions: without_approvals(approval.clone()).permissions.map(|held| {
             held.into_iter()
                 .filter(|p| *p != Permission::ChangesDestroy)
                 .collect()
         }),
-        ..unprotecting(approval)
+        ..without_approvals(approval)
     }
-}
-
-#[test]
-fn a_protectors_deploy_token_ships_into_protected_production_unasked() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_trusted(
-        &store,
-        &who,
-        2,
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap();
-}
-
-#[test]
-fn a_protectors_agent_still_asks_an_admin_in_protected_production() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    let agent = Trusted {
-        asks: Asks::EveryDeploy,
-        ..protectors_deploy_token(Approval::NotRequired)
-    };
-    let refused = deploy_trusted(&store, &who, 2, &agent).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_deploy_token_cannot_ship_a_saved_removal_into_protected_production() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    remove_web(&store, &who);
-    save(&store, &who);
-    let refused = deploy_trusted(
-        &store,
-        &who,
-        2,
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap_err();
-    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
 }
 
 /// Retry `source` as `id` under `trusted`, confirming no rollback.
@@ -7457,105 +7362,23 @@ fn retry_as(
 }
 
 #[test]
-fn a_protectors_deploy_token_retries_what_destroys_nothing_unasked() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let retried = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &protectors_deploy_token(Approval::NotRequired),
-    )
-    .unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
-}
-
-#[test]
-fn a_members_retry_that_destroys_nothing_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let member = Trusted {
-        running: nothing_else_runs(),
-        ..unprotecting(Approval::NotRequired)
-    };
-    let refused = retry_as(&store, &who, (3, 2), &member).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-/// Cloud's evidence for an admin's token that can protect and destroy, but whose
-/// grant leaves out `environments:protect`.
-fn admins_token(running: Option<RunningObservation>) -> Trusted {
-    Trusted {
-        protector: true,
-        running,
-        ..unprotecting(Approval::NotRequired)
-    }
-}
-
-#[test]
-fn a_protectors_retry_that_prunes_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &admins_token(running(&["web", "api", "extra2"])),
-    )
-    .unwrap_err();
-    assert_admin_asked(&refused);
-    let unseen = running(&["web", "api"]).map(|running| RunningObservation {
-        unanswered: vec![MachineId::parse("e".repeat(32)).unwrap()],
-        ..running
-    });
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(unseen)).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_rollback_still_asks_an_admin_even_when_it_takes_nothing_off() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    apply(&store, 2);
-    let refused = retry_as(&store, &who, (3, 1), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(refused.details["effects"], json!([]));
-    assert_eq!(refused.details["redeploy"]["rolls_back"], json!([2]));
-}
-
-#[test]
-fn a_protectors_rollback_that_takes_a_service_off_still_asks_an_admin() {
-    let (store, who) = cron_added();
-    let refused = retry_as(&store, &who, (3, 1), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(refused.details["effects"][0]["name"], json!("cron"));
-}
-
-#[test]
-fn a_protectors_retry_whose_revision_removes_a_domain_still_asks_an_admin() {
+fn an_agents_retry_whose_revision_removes_a_domain_names_it() {
     let (store, who) = shop();
     add_web_domain(&store, &who, "app.example.com");
     apply_both(&store, &who, 1);
     remove_domain(&store, &who, "app.example.com");
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (3, 2), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
     assert_eq!(
         effects(&refused),
         [("removes_domain".to_owned(), "app.example.com".to_owned())]
     );
+}
+
+fn agent() -> Trusted {
+    admin(Approval::Required, Asks::EveryDeploy)
 }
 
 /// Add domain `hostname` to `web`, as staged.
@@ -7586,20 +7409,6 @@ fn remove_domain(store: &ConfigStore, who: &Actor, hostname: &str) {
         .unwrap();
 }
 
-#[test]
-fn a_protectors_retry_removing_a_domain_an_unknown_deployment_may_have_left_still_asks_an_admin() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    add_web_domain(&store, &who, "app.example.com");
-    // #2 lost track after preparing: it may have put the domain in place.
-    lose_track(&store, &who, 2);
-    remove_domain(&store, &who, "app.example.com");
-    deploy_as(&store, &who, 3, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 3).unwrap();
-    let refused = retry_as(&store, &who, (4, 3), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
 /// Admit Deployment `n` of every Service, then lose track of it after preparing.
 fn lose_track(store: &ConfigStore, who: &Actor, n: u8) {
     deploy_as(store, who, n, Approval::NotRequired).unwrap();
@@ -7612,104 +7421,146 @@ fn lose_track(store: &ConfigStore, who: &Actor, n: u8) {
 }
 
 #[test]
-fn a_protectors_retry_weighs_every_unknown_deployment_of_a_service() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    add_web_domain(&store, &who, "a.example.com");
-    lose_track(&store, &who, 2);
-    add_web_domain(&store, &who, "b.example.com");
-    lose_track(&store, &who, 3);
-    remove_domain(&store, &who, "b.example.com");
-    deploy_as(&store, &who, 4, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 4).unwrap();
-    let refused = retry_as(&store, &who, (5, 4), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
-}
-
-#[test]
-fn a_protectors_retry_replaying_a_teardown_still_asks_an_admin() {
+fn an_agents_retry_replaying_a_teardown_names_what_it_removes() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    let refused = retry_as(&store, &who, (3, 2), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (3, 2), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
     assert_eq!(effects(&refused), removes(&["web"]));
 }
 
 #[test]
-fn a_protectors_deploy_token_redeploying_a_teardown_asks_an_admin_naming_what_it_removes() {
+fn a_deploy_token_cannot_redeploy_a_cancelled_teardown() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
     deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
     cancel(&store, &who, 2).unwrap();
-    // Its source's review let it remove web, so it asks rather than refuses, and
-    // its card names what the admin lets it remove.
+    let refused =
+        retry_as(&store, &who, (3, 2), &cannot_destroy(Approval::NotRequired)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+}
+
+#[test]
+fn a_deploy_token_ships_another_service_while_a_saved_removal_waits() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    save(&store, &who);
+    deploy_choosing(
+        &store,
+        &who,
+        2,
+        &cannot_destroy(Approval::NotRequired),
+        |deploy| {
+            deploy.services = vec![ServiceName::parse("api").unwrap()];
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn a_deploy_tokens_named_deploy_of_a_saved_change_that_destroys_is_refused() {
+    let (store, who) = shop();
+    add_web_domain(&store, &who, "app.example.com");
+    apply_both(&store, &who, 1);
+    remove_domain(&store, &who, "app.example.com");
+    save(&store, &who);
+    let named = |n, service: &str| {
+        deploy_choosing(
+            &store,
+            &who,
+            n,
+            &cannot_destroy(Approval::NotRequired),
+            |deploy| {
+                deploy.services = vec![ServiceName::parse(service).unwrap()];
+            },
+        )
+    };
+    let refused = named(2, "web").unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+    named(2, "api").unwrap();
+}
+
+#[test]
+fn a_deploy_tokens_named_deploy_is_refused_when_a_service_it_references_destroys() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::AddDomain {
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("api").unwrap(),
+                hostname: Some(ployz_store::Hostname::parse("api.example.com").unwrap()),
+                prefix: None,
+                port: None,
+            },
+        )
+        .unwrap();
+    set(
+        &store,
+        &who,
+        "web.env.API",
+        json!("${{ api.PLOYZ_PRIVATE_DOMAIN }}"),
+    );
+    apply_both(&store, &who, 1);
+    remove_domain(&store, &who, "api.example.com");
+    save(&store, &who);
+    let refused = deploy_choosing(
+        &store,
+        &who,
+        2,
+        &cannot_destroy(Approval::NotRequired),
+        |deploy| {
+            deploy.services = vec![ServiceName::parse("web").unwrap()];
+        },
+    )
+    .unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
+}
+
+#[test]
+fn an_agent_allowed_to_deploy_asks_before_shipping_a_saved_removal() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    save(&store, &who);
+    let refused =
+        deploy_trusted(&store, &who, 2, &admin(Approval::Required, Asks::Destroys)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(effects(&refused), removes(&["web"]));
+}
+
+#[test]
+fn an_agent_allowed_to_deploy_asks_before_redeploying_a_cancelled_teardown() {
+    let (store, who) = shop();
+    apply_both(&store, &who, 1);
+    remove_web(&store, &who);
+    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
+    cancel(&store, &who, 2).unwrap();
     let refused = retry_as(
         &store,
         &who,
         (3, 2),
-        &protectors_deploy_token(Approval::NotRequired),
+        &admin(Approval::Required, Asks::Destroys),
     )
     .unwrap_err();
-    assert_admin_asked(&refused);
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
     assert_eq!(effects(&refused), removes(&["web"]));
-    assert_eq!(
-        refused.details["redeploy"],
-        json!({ "deployment": 2, "rolls_back": [] })
-    );
-    let retried = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &protectors_deploy_token(approved(&refused)),
-    )
-    .unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
 #[test]
-fn a_protectors_deploy_token_redeploys_an_applied_teardown_unasked() {
+fn a_deploy_token_cannot_ship_a_saved_removal() {
     let (store, who) = shop();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
-    let trusted = Trusted {
-        approval: Approval::NotRequired,
-        running: nothing_else_runs(),
-        ..Trusted::default()
-    };
-    // No prune, so only its teardown of web can remove anything.
-    deploy_choosing(&store, &who, 2, &trusted, |deploy| deploy.no_prune = true).unwrap();
-    let a = runner("runner-a");
-    store.claim(&id(2), &a).unwrap();
-    store
-        .record(&id(2), &a, RunEvidence::Prepared(preview(&["web", "api"])))
-        .unwrap();
-    let applied = store
-        .record(&id(2), &a, succeeded(&["web", "api"]))
-        .unwrap();
-    assert_eq!(applied.status, DeploymentStatus::Applied);
-    let token = |running| Trusted {
-        running,
-        ..protectors_deploy_token(Approval::NotRequired)
-    };
-    // A copy of web on a Server #2 couldn't reach still runs: replaying the
-    // teardown removes it, so it asks.
-    let refused = retry_as(&store, &who, (3, 2), &token(running(&["api", "web"]))).unwrap_err();
-    assert_admin_asked(&refused);
-    assert_eq!(effects(&refused), removes(&["web"]));
-    // So it does while a Server that should answer didn't.
-    let unanswered = Some(RunningObservation {
-        unanswered: vec![MachineId::parse("b".repeat(32)).unwrap()],
-        ..RunningObservation::default()
-    });
-    assert_admin_asked(&retry_as(&store, &who, (3, 2), &token(unanswered)).unwrap_err());
-    // #2 took web off and every Server answered without it: replaying its teardown
-    // destroys nothing.
-    let retried = retry_as(&store, &who, (3, 2), &token(running(&["api"]))).unwrap();
-    assert_eq!(retried.status, DeploymentStatus::Queued);
+    save(&store, &who);
+    let refused =
+        deploy_trusted(&store, &who, 2, &cannot_destroy(Approval::NotRequired)).unwrap_err();
+    assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
 }
 
 #[test]
@@ -8218,7 +8069,7 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
                     environment: EnvironmentRef::default(),
                     services: vec![ServiceName::parse("web").unwrap()],
                     version: None,
-                    upload: upload.map(digested),
+                    upload: upload.map(digested).map(Box::new),
                     accept_volume_loss: Vec::new(),
                     message: None,
                     prune: false,
@@ -8227,6 +8078,8 @@ fn cloud_keeps_every_upload_a_queued_deploy_may_start_from_until_it_ends() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -8294,7 +8147,7 @@ fn verifier_a_failed_upload_keeps_the_upload_a_partial_retry_applied() {
                 environment: EnvironmentRef::default(),
                 services: vec![ServiceName::parse("web").unwrap()],
                 version: None,
-                upload: Some(digested('c')),
+                upload: Some(Box::new(digested('c'))),
                 accept_volume_loss: Vec::new(),
                 message: None,
                 prune: false,
@@ -8303,6 +8156,8 @@ fn verifier_a_failed_upload_keeps_the_upload_a_partial_retry_applied() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -8340,7 +8195,7 @@ fn verifier_a_successful_no_op_retry_keeps_the_service_on_the_retried_upload() {
                     environment: EnvironmentRef::default(),
                     services: vec![ServiceName::parse("web").unwrap()],
                     version: None,
-                    upload: upload.map(digested),
+                    upload: upload.map(digested).map(Box::new),
                     accept_volume_loss: Vec::new(),
                     message: None,
                     prune: false,
@@ -8349,6 +8204,8 @@ fn verifier_a_successful_no_op_retry_keeps_the_service_on_the_retried_upload() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -8411,10 +8268,7 @@ fn verifier_failed_retry_of_a_pre_0022_upload_does_not_replace_current_upload() 
     );
 }
 
-/// Cloud's evidence for a caller who holds every permission, as an owner's or
-/// admin's sign-in or token does, asking as `asks` does: `EveryDeploy` for an
-/// agent's token, such as `ployz mcp`'s.
-fn protector(approval: Approval, asks: Asks) -> Trusted {
+fn admin(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         approval,
         asks,
@@ -8424,12 +8278,11 @@ fn protector(approval: Approval, asks: Asks) -> Trusted {
     }
 }
 
-/// [`unprotecting`], a member's sign-in or token, asking as `asks` does.
 fn member(approval: Approval, asks: Asks) -> Trusted {
     Trusted {
         asks,
         running: nothing_else_runs(),
-        ..unprotecting(approval)
+        ..without_approvals(approval)
     }
 }
 
@@ -8487,15 +8340,14 @@ fn a_rollback_that_takes_a_service_off_asks_and_names_it() {
             trusted,
         )
     };
-    for (trusted, protected) in [
-        (protector(Approval::Required, Asks::Destroys), false),
-        (protector(Approval::Required, Asks::EveryDeploy), false),
-        (member(Approval::Required, Asks::Destroys), true),
-        (member(Approval::Required, Asks::EveryDeploy), true),
+    for trusted in [
+        admin(Approval::Required, Asks::Destroys),
+        admin(Approval::Required, Asks::EveryDeploy),
+        member(Approval::Required, Asks::Destroys),
+        member(Approval::Required, Asks::EveryDeploy),
     ] {
         let refused = rollback(&trusted).unwrap_err();
         assert_eq!(refused.code.as_str(), "approval_required", "{trusted:?}");
-        assert_eq!(refused.details.get("protected").is_some(), protected);
         let removes: Vec<&str> = refused.details["effects"]
             .as_array()
             .unwrap()
@@ -8505,7 +8357,7 @@ fn a_rollback_that_takes_a_service_off_asks_and_names_it() {
             .collect();
         assert_eq!(removes, ["cron"], "{trusted:?}");
     }
-    let owner = protector(Approval::Required, Asks::Destroys);
+    let owner = admin(Approval::Required, Asks::Destroys);
     let refused = rollback(&owner).unwrap_err();
     let rolled = rollback(&Trusted {
         approval: approved(&refused),
@@ -8532,139 +8384,31 @@ fn a_retry_that_takes_nothing_off_still_asks_nothing() {
                 versions: Vec::new(),
                 copies: Vec::new(),
             }),
-            &protector(Approval::Required, Asks::Destroys),
+            &admin(Approval::Required, Asks::Destroys),
         )
         .unwrap();
     assert_eq!(retried.status, DeploymentStatus::Queued);
 }
 
 #[test]
-fn cancelling_someone_elses_deployment_in_protected_production_asks_an_admin() {
-    let (store, system) = shop();
-    let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
-    let cancel_as = |who: &Actor, n: u8, trusted: &Trusted| {
-        store.write_trusted(who, &Cancel { deployment: id(n) }, trusted)
-    };
-    deploy_trusted(
-        &store,
-        &grace,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-
-    for asks in [Asks::Destroys, Asks::EveryDeploy] {
-        let refused = cancel_as(&linus, 1, &member(Approval::Required, asks)).unwrap_err();
-        assert_eq!(refused.code.as_str(), "approval_required");
-        assert_eq!(
-            refused.message,
-            "production is Protected; an admin must approve this cancel."
-        );
-        assert_eq!(refused.details["protected"], json!(true));
-        assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-    }
-    let refused = cancel_as(&linus, 1, &member(Approval::NotRequired, Asks::Destroys)).unwrap_err();
-    let cancelled = cancel_as(&linus, 1, &member(approved(&refused), Asks::Destroys)).unwrap();
-    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
-
-    // Grace may cancel anyone's, and Linus his own once it runs as his.
-    deploy_trusted(
-        &store,
-        &linus,
-        2,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-    cancel_as(
-        &linus,
-        2,
-        &signed_in("u-linus", member(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-    deploy_trusted(
-        &store,
-        &linus,
-        3,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    cancel_as(&grace, 3, &protector(Approval::Required, Asks::Destroys)).unwrap();
-
-    // Cancelling one already stopping changes nothing, so nobody is asked.
-    deploy_trusted(
-        &store,
-        &grace,
-        4,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    store.claim(&id(4), &runner("runner-a")).unwrap();
-    let stopping = cancel_as(&grace, 4, &protector(Approval::Required, Asks::Destroys)).unwrap();
-    assert_eq!(stopping.status, DeploymentStatus::Cancelling);
-    let again = cancel_as(&linus, 4, &member(Approval::Required, Asks::Destroys)).unwrap();
-    assert_eq!(again.status, DeploymentStatus::Cancelling);
-}
-
-#[test]
-fn a_member_named_like_the_admitter_still_asks_before_cancelling_their_deployment() {
-    let (store, system) = shop();
-    let linus = as_person(&system, "linus");
-    deploy_trusted(
-        &store,
-        &linus,
-        1,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
-    )
-    .unwrap();
-
-    // Another member who calls themselves linus too.
-    let namesake = signed_in("u-other", member(Approval::Required, Asks::Destroys));
-    let refused = store
-        .write_trusted(&linus, &Cancel { deployment: id(1) }, &namesake)
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
-    assert_eq!(refused.details["protected"], json!(true));
-    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-}
-
-#[test]
-fn a_deployment_admitted_without_a_user_id_is_someones_own_by_name() {
-    // As one an older Cloud admitted, or one from before the id: its row holds none.
+fn a_member_cancels_someone_elses_deployment_unasked() {
     let (store, system) = shop();
     let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
     deploy_trusted(
         &store,
-        &linus,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-
-    // Linus cancels his own by name, though Cloud sends his id now.
-    let mine = signed_in("u-linus", member(Approval::Required, Asks::Destroys));
-    store
-        .write_trusted(&linus, &Cancel { deployment: id(1) }, &mine)
-        .unwrap();
-    // Grace's is someone else's to him, with his id sent or not.
-    deploy_trusted(
-        &store,
         &grace,
-        2,
-        &protector(Approval::NotRequired, Asks::Destroys),
+        1,
+        &signed_in("u-grace", admin(Approval::NotRequired, Asks::Destroys)),
     )
     .unwrap();
-    let refused = store
-        .write_trusted(&linus, &Cancel { deployment: id(2) }, &mine)
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
-    let refused = store
+    let cancelled = store
         .write_trusted(
             &linus,
-            &Cancel { deployment: id(2) },
-            &member(Approval::Required, Asks::Destroys),
+            &Cancel { deployment: id(1) },
+            &signed_in("u-linus", member(Approval::Required, Asks::Destroys)),
         )
-        .unwrap_err();
-    assert_eq!(refused.code.as_str(), "approval_required");
+        .unwrap();
+    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
 }
 
 #[test]
@@ -8709,7 +8453,7 @@ fn a_rollback_asks_about_a_service_a_deployment_of_unknown_outcome_may_have_star
                 versions: Vec::new(),
                 copies: Vec::new(),
             }),
-            &protector(Approval::Required, Asks::Destroys),
+            &admin(Approval::Required, Asks::Destroys),
         )
         .unwrap_err();
     assert_eq!(refused.code.as_str(), "approval_required");
@@ -8808,7 +8552,7 @@ fn rollback_to(
             versions: Vec::new(),
             copies: Vec::new(),
         }),
-        &protector(Approval::Required, Asks::Destroys),
+        &admin(Approval::Required, Asks::Destroys),
     )
 }
 
@@ -8893,8 +8637,12 @@ fn a_full_deploy_that_leaves_a_service_waiting_keeps_the_domain_an_unknown_deplo
     apply_with_waiting(&store, 3, &["api"], "web");
     assert_eq!(status(&store, &who, 3), DeploymentStatus::Applied);
 
-    let refused = retry_as(&store, &who, (4, 3), &admins_token(nothing_else_runs())).unwrap_err();
-    assert_admin_asked(&refused);
+    let refused = retry_as(&store, &who, (4, 3), &agent()).unwrap_err();
+    assert_eq!(refused.code.as_str(), "approval_required", "{refused:?}");
+    assert_eq!(
+        effects(&refused),
+        [("removes_domain".to_owned(), "app.example.com".to_owned())]
+    );
 }
 
 #[test]
@@ -8946,13 +8694,8 @@ fn a_deploy_queued_behind_one_that_is_later_lost_asks_about_its_services_when_ad
         )
         .unwrap();
 
-    let refused = deploy_trusted(
-        &store,
-        &who,
-        3,
-        &protector(Approval::Required, Asks::Destroys),
-    )
-    .unwrap_err();
+    let refused =
+        deploy_trusted(&store, &who, 3, &admin(Approval::Required, Asks::Destroys)).unwrap_err();
     assert_eq!(refused.code.as_str(), "approval_required");
     let removes: Vec<&str> = refused.details["effects"]
         .as_array()
@@ -9090,43 +8833,30 @@ fn a_deploy_tokens_rollback_that_destroys_names_what_and_who_can() {
     store
         .record(&id(2), &a, succeeded(&["web", "api", "extra"]))
         .unwrap();
-    // Rolling back to #1 takes extra off, which a protector's Deploy token can't
-    // destroy: it names what and who can, rather than a bare permission.
     let token = Trusted {
         running: running(&["web", "api", "extra"]),
-        ..protectors_deploy_token(Approval::NotRequired)
+        ..cannot_destroy(Approval::NotRequired)
     };
     let refused = retry_as(&store, &who, (3, 1), &token).unwrap_err();
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: rolling back to #1 would remove Service extra. \
-         Have an owner or admin redeploy #1."
+        "You can't destroy anything here, and rolling back to #1 would remove Service extra. \
+         Have a member, owner or admin redeploy #1."
     );
 }
 
 #[test]
-fn a_deploy_tokens_destroying_deploy_outside_protection_names_any_member() {
+fn a_deploy_tokens_destroying_deploy_names_any_member() {
     let (store, who) = shop();
-    store
-        .write(
-            &who,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
     apply_both(&store, &who, 1);
     remove_web(&store, &who);
-    // A member's Deploy token: it can't protect, so only protection would make it ask.
     let token = Trusted {
         approval: Approval::Required,
         running: running(&["web", "api"]),
         permissions: deploy_token().permissions.map(|held| {
             held.into_iter()
-                .filter(|p| *p != Permission::EnvironmentsProtect)
+                .filter(|p| *p != Permission::EnvironmentsApprovals)
                 .collect()
         }),
         ..deploy_token()
@@ -9135,7 +8865,7 @@ fn a_deploy_tokens_destroying_deploy_outside_protection_names_any_member() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: this deploy would remove Service web. \
+        "You can't destroy anything here, and this deploy would remove Service web. \
          Have a member, owner or admin deploy it."
     );
 }
@@ -9151,6 +8881,7 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9171,6 +8902,8 @@ fn a_deploy_plan_lowers_exactly_what_its_runner_is_handed() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -9209,6 +8942,7 @@ fn redeploy_plan(store: &ConfigStore, who: &Actor, source: u8) -> ployz_store::P
                 services: Vec::new(),
                 target: true,
                 deployment: Some(id(source)),
+                at: Default::default(),
             },
         )
         .unwrap()
@@ -9236,6 +8970,7 @@ fn a_redeploy_plan_lowers_what_its_runner_is_handed_whatever_was_saved_since() {
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9298,6 +9033,7 @@ fn a_redeploy_plan_names_no_services_and_only_a_deployment_of_its_environment() 
                 services,
                 target: true,
                 deployment: Some(id(source)),
+                at: Default::default(),
             },
         )
     };
@@ -9319,6 +9055,7 @@ fn a_plan_lowers_its_target_only_when_asked() {
                 services: Vec::new(),
                 target: false,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -9344,6 +9081,7 @@ fn a_narrowed_plan_lowers_only_the_services_it_ships() {
                     services,
                     target: true,
                     deployment: None,
+                    at: Default::default(),
                 },
             )
             .unwrap();
@@ -10061,6 +9799,7 @@ fn signed_spec(
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -10159,6 +9898,7 @@ fn posted(
             image: image.to_owned(),
         }),
         births: Default::default(),
+        source: None,
     }
 }
 
@@ -10196,6 +9936,8 @@ fn admit_with(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -10534,6 +10276,8 @@ fn admit_services(
             copies: Vec::new(),
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )
@@ -10583,6 +10327,7 @@ fn a_key_that_signs_only_the_service_it_deploys_ships_a_service_it_references_un
                 image: P2.to_owned(),
             }),
             births: Default::default(),
+            source: None,
         };
         store
             .write_trusted(
@@ -10601,6 +10346,8 @@ fn a_key_that_signs_only_the_service_it_deploys_ships_a_service_it_references_un
                     copies: Vec::new(),
                     recreate,
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -10648,9 +10395,12 @@ fn a_retry_of_a_rotation_recreates_what_the_rotation_did() {
                         image: P2.to_owned(),
                     }),
                     births: Default::default(),
+                    source: None,
                 }],
                 recreate: vec![web.clone()],
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -10687,6 +10437,7 @@ fn a_deploy_of_one_service_runs_each_version_its_plan_asks_a_device_to_sign() {
                 services: vec![ServiceName::parse("web").unwrap()],
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap();
@@ -10807,6 +10558,7 @@ fn a_deploy_keeps_only_versions_of_its_own_services_and_never_replaces_a_kept_on
         statement: statement((namespace, service), digest, at),
         pin: None,
         births: Default::default(),
+        source: None,
     };
     for refused in [
         vec![version("shop-staging", "web")],
@@ -10842,50 +10594,6 @@ fn a_deploy_keeps_only_versions_of_its_own_services_and_never_replaces_a_kept_on
         .versions;
     assert!(kept.contains(&first.statement), "{kept:?}");
     assert!(kept.contains(&later.statement), "{kept:?}");
-}
-
-/// A drained copy carries the Free receipt of the image it runs, though a later free
-/// Build of the Service gave another; an image no free Build gave carries none.
-#[test]
-fn a_drain_reads_the_free_receipt_of_the_image_a_copy_runs() {
-    let (store, who) = shop();
-    admit(&store, &who, 1, &[], None).unwrap();
-    let a = runner("runner-a");
-    store.claim(&id(1), &a).unwrap();
-    let image = |hex: &str| format!("sha256:{}", hex.repeat(64));
-    let free = |hex: &str| json!({"image": image(hex), "mac": "b".repeat(64)});
-    let web = ServiceName::parse("web").unwrap();
-    for hex in ["1", "2"] {
-        let receipt = json!({"fingerprint": "f".repeat(64), "free": free(hex)});
-        store
-            .record(
-                &id(1),
-                &a,
-                RunEvidence::Built([(web.clone(), receipt)].into()),
-            )
-            .unwrap();
-    }
-    let digest = signed_spec(&store, &who, "web", P1);
-    let read = |hex: &str| {
-        store
-            .read(
-                &who,
-                &ployz_store::VersionsQuery {
-                    namespace: ployz_core::Namespace::parse("shop-production").unwrap(),
-                    service: web.clone(),
-                    digest,
-                    image: Some(
-                        ployz_core::authority::BuiltImageDigest::parse(&image(hex)).unwrap(),
-                    ),
-                },
-            )
-            .unwrap()
-            .free
-    };
-    for hex in ["1", "2"] {
-        assert_eq!(read(hex), Some(serde_json::from_value(free(hex)).unwrap()));
-    }
-    assert_eq!(read("3"), None);
 }
 
 /// Leave Deployment `n` as 0049 leaves one admitted before the Store kept what each
@@ -10993,6 +10701,7 @@ fn plan_at(store: &ConfigStore, who: &Actor, environment: EnvironmentRef) -> plo
                 services: Vec::new(),
                 target: true,
                 deployment: None,
+                at: Default::default(),
             },
         )
         .unwrap()
@@ -11037,6 +10746,7 @@ fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
             image: P1.to_owned(),
         }),
         births: birth::carried(&web, &minted),
+        source: None,
     }
 }
 
@@ -11050,38 +10760,23 @@ fn unsigned(store: &ConfigStore, who: &Actor) -> Vec<(String, ployz_store::Needs
 }
 
 #[test]
-fn a_plan_asks_to_sign_a_service_that_reaches_data_until_a_kept_version_covers_its_run() {
+fn a_plan_asks_to_sign_each_service_until_a_kept_version_covers_its_run() {
     let (store, who) = shop();
     data_volume(&store, &who);
-    // api reaches nothing a Server keeps from Cloud.
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api.clone()]
     );
     admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
     apply(&store, 1);
     // web runs its tag as #1 pinned it, which its kept version covers.
     set_replicas(&store, &who, "api", 2);
-    assert_eq!(unsigned(&store, &who), []);
+    assert_eq!(unsigned(&store, &who), std::slice::from_ref(&api));
     set(&store, &who, "web.env.GREETING", json!("hello"));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
-    );
-}
-
-/// Once a person signed web, every Server keeps its name for a signed Container, so a
-/// later Deploy asks to sign it even though it reaches no data.
-#[test]
-fn a_plan_asks_to_sign_a_service_that_ran_signed_though_it_reaches_no_data() {
-    let (store, who) = shop();
-    assert_eq!(unsigned(&store, &who), []);
-    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
-    apply(&store, 1);
-    set(&store, &who, "web.env.GREETING", json!("hello"));
-    assert_eq!(
-        unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 
@@ -11094,14 +10789,15 @@ fn a_plan_asks_for_a_digest_for_a_tag_pulled_with_a_login() {
         "web.registryCredential",
         ployz_store::testing::sealed_login("pull-token"),
     );
+    let api = ("api".to_owned(), ployz_store::Needs::Version);
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Digest)]
+        [("web".to_owned(), ployz_store::Needs::Digest), api.clone()]
     );
     set(&store, &who, "web.image", json!(P1));
     assert_eq!(
         unsigned(&store, &who),
-        [("web".to_owned(), ployz_store::Needs::Version)]
+        [("web".to_owned(), ployz_store::Needs::Version), api]
     );
 }
 
@@ -11296,6 +10992,7 @@ fn a_runner_sends_a_ci_edit_with_the_version_a_person_approved_that_it_names() {
                 image: P2.to_owned(),
             }),
             births: Default::default(),
+            source: None,
         }],
     );
 
@@ -11362,6 +11059,7 @@ fn edits_of_the_same_digest_never_crowd_out_the_version_a_person_approved() {
                 statement,
                 pin: root.pin.clone(),
                 births: Default::default(),
+                source: None,
             }],
         );
     }
@@ -11524,86 +11222,7 @@ fn a_yes_to_a_redeploy_whose_prune_target_left_queues_nothing_and_asks_again() {
 }
 
 #[test]
-fn a_protectors_yes_to_a_retry_whose_prune_target_left_asks_again() {
-    let (store, who) = shop();
-    apply_both(&store, &who, 1);
-    set_replicas(&store, &who, "api", 2);
-    deploy_as(&store, &who, 2, Approval::NotRequired).unwrap();
-    cancel(&store, &who, 2).unwrap();
-    let asked = retry_as(
-        &store,
-        &who,
-        (3, 2),
-        &admins_token(running(&["web", "api", "extra2"])),
-    )
-    .unwrap_err();
-    assert_admin_asked(&asked);
-    let carried = Trusted {
-        approval: approved(&asked),
-        ..admins_token(running(&["web", "api"]))
-    };
-    let stale = retry_as(&store, &who, (3, 2), &carried).unwrap_err();
-    assert_admin_asked(&stale);
-    assert_eq!(stale.details["effects"], json!([]));
-    let fresh = Trusted {
-        approval: approved(&stale),
-        ..carried
-    };
-    assert_eq!(
-        retry_as(&store, &who, (3, 2), &fresh).unwrap().status,
-        DeploymentStatus::Queued
-    );
-}
-
-#[test]
-fn a_yes_to_cancel_someone_elses_deployment_asks_again_once_production_is_unprotected() {
-    let (store, system) = shop();
-    let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
-    let cancel_as =
-        |trusted: &Trusted| store.write_trusted(&linus, &Cancel { deployment: id(1) }, trusted);
-    deploy_trusted(
-        &store,
-        &grace,
-        1,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    let asked = cancel_as(&member(Approval::Required, Asks::Destroys)).unwrap_err();
-    store
-        .write(
-            &system,
-            &ployz_store::SetEnvironmentProtected {
-                environment: EnvironmentRef::default(),
-                protected: false,
-                seen: None,
-            },
-        )
-        .unwrap();
-    let stale = cancel_as(&member(approved(&asked), Asks::Destroys)).unwrap_err();
-    assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
-    assert_eq!(stale.message, "A human must approve this cancel first.");
-    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
-    let cancelled = cancel_as(&member(approved(&stale), Asks::Destroys)).unwrap();
-    assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
-    // Without a yes, nothing asks there now.
-    deploy_trusted(
-        &store,
-        &grace,
-        2,
-        &protector(Approval::NotRequired, Asks::Destroys),
-    )
-    .unwrap();
-    store
-        .write_trusted(
-            &linus,
-            &Cancel { deployment: id(2) },
-            &member(Approval::Required, Asks::Destroys),
-        )
-        .unwrap();
-}
-
-#[test]
-fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
+fn a_yes_to_cancel_one_deployment_cancels_no_other() {
     let (store, system) = shop();
     let (grace, linus) = (as_person(&system, "grace"), as_person(&system, "linus"));
     let cancel_as = |n: u8, trusted: &Trusted| {
@@ -11613,15 +11232,18 @@ fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
         &store,
         &grace,
         1,
-        &protector(Approval::NotRequired, Asks::Destroys),
+        &admin(Approval::NotRequired, Asks::Destroys),
     )
     .unwrap();
-    let asked = cancel_as(1, &member(Approval::Required, Asks::Destroys)).unwrap_err();
+    let unrelated = Approval::Approved(ApprovalDigest::parse("0:0000000000000000").unwrap());
+    let asked = cancel_as(1, &member(unrelated, Asks::Destroys)).unwrap_err();
+    assert_eq!(asked.code.as_str(), "approval_required", "{asked:?}");
+    assert_eq!(status(&store, &system, 1), DeploymentStatus::Queued);
     deploy_trusted(
         &store,
         &linus,
         2,
-        &signed_in("u-linus", protector(Approval::NotRequired, Asks::Destroys)),
+        &signed_in("u-linus", admin(Approval::NotRequired, Asks::Destroys)),
     )
     .unwrap();
     let mine = |approval| signed_in("u-linus", member(approval, Asks::Destroys));
@@ -11629,7 +11251,6 @@ fn a_yes_to_cancel_someone_elses_deployment_cancels_no_other() {
     assert_eq!(stale.code.as_str(), "approval_required", "{stale:?}");
     assert_ne!(stale.details["approval"], asked.details["approval"]);
     assert_eq!(status(&store, &system, 2), DeploymentStatus::Queued);
-    // Without a yes, cancelling his own asks nothing, as before.
     let cancelled = cancel_as(2, &mine(Approval::Required)).unwrap();
     assert_eq!(cancelled.status, DeploymentStatus::Cancelled);
 }
@@ -11779,6 +11400,8 @@ fn admit_copies(
             copies,
             recreate: Vec::new(),
             rule: None,
+            at: Default::default(),
+            selected: Vec::new(),
         }),
         &Trusted::default(),
     )

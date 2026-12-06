@@ -36,9 +36,9 @@ pub struct EnvironmentsView {
     pub environments: Vec<EnvironmentListing>,
 }
 
-/// The Environment a protection write changed, and its Project's Environments after it.
+/// The Environment whose settings a write changed, and its Project's Environments after it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct ProtectedView {
+pub struct EnvironmentAsksView {
     pub environment: EnvironmentId,
     #[serde(flatten)]
     #[ts(flatten)]
@@ -63,11 +63,65 @@ pub struct EnvironmentListing {
     pub pull_request: Option<crate::PullRequestRef>,
     /// Whether it is a PR Environment whose pull request merged.
     pub merged: bool,
-    /// Whether it refuses removal until it is unprotected.
-    pub protected: bool,
-    /// How many times it was protected: an approval to unprotect it holds for one
-    /// protection, so protecting it again asks again.
-    pub protections: u32,
+    /// What an agent's deploys into it ask a person first.
+    pub asks: EnvironmentAsks,
+}
+
+/// Whether a setting asks a person first or lets the write run.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AskOrAllow {
+    #[default]
+    Ask,
+    Allow,
+}
+
+impl AskOrAllow {
+    /// The name it is stored and sent as.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ask => "ask",
+            Self::Allow => "allow",
+        }
+    }
+
+    fn parse(stored: Option<&str>) -> Result<Option<Self>, RpcError> {
+        match stored {
+            None => Ok(None),
+            Some("ask") => Ok(Some(Self::Ask)),
+            Some("allow") => Ok(Some(Self::Allow)),
+            Some(_) => Err(error::corrupt("Environment")),
+        }
+    }
+}
+
+/// An Environment's settings for agents: whether Cloud asks a person before an agent's
+/// deploy, and before a deploy that destroys something. They apply only to agents; a
+/// person's own deploys never ask. One left unset follows the Organization's.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct EnvironmentAsks {
+    pub agent_deploys: Option<AskOrAllow>,
+    pub destructive_deploys: Option<AskOrAllow>,
+}
+
+/// What a write sets an Environment's setting to: its own answer, or the Organization's.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum AskSetting {
+    Ask,
+    Allow,
+    Organization,
+}
+
+impl AskSetting {
+    const fn stored(self) -> Option<&'static str> {
+        match self {
+            Self::Ask => Some(AskOrAllow::Ask.as_str()),
+            Self::Allow => Some(AskOrAllow::Allow.as_str()),
+            Self::Organization => None,
+        }
+    }
 }
 
 /// Where an Environment's removal from the Servers stands.
@@ -108,31 +162,19 @@ pub struct SetDefaultEnvironment {
     pub environment: EnvironmentRef,
 }
 
-/// Protect a Project's own Environment, or unprotect it: a Protected Environment
-/// refuses removal on its own.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+/// Change an Environment's settings for agents. A setting left out keeps its value;
+/// `organization` makes it follow the Organization's again.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-pub struct SetEnvironmentProtected {
+pub struct SetEnvironmentAsks {
     #[serde(default)]
     pub environment: EnvironmentRef,
-    pub protected: bool,
-    /// The Environment and protection Cloud read when it decided whether a human must
-    /// say yes to an agent's unprotect: refused `conflict` when `environment` now names
-    /// another Environment or another write changed its protection since.
-    /// None applies to whatever protection is there, as a person deciding directly does.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub seen: Option<SeenProtection>,
-}
-
-/// An Environment's protection as a reader saw it: which Environment, whether it was
-/// Protected, and in which protection.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
-#[serde(deny_unknown_fields)]
-pub struct SeenProtection {
-    pub environment: EnvironmentId,
-    pub protected: bool,
-    pub protections: u32,
+    pub agent_deploys: Option<AskSetting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub destructive_deploys: Option<AskSetting>,
 }
 
 /// List the Organization's Projects.
@@ -168,9 +210,18 @@ pub(crate) fn environments(
     query: &EnvironmentsQuery,
 ) -> Result<EnvironmentsView, RpcError> {
     let project = scope::project(tx, who, query.project.as_ref())?;
+    if crate::removal::trashed(tx, crate::removal::Target::Project(project.id.clone()))? {
+        return Err(error::not_found(
+            format!("Project {} is in Trash", project.name),
+            json!({}),
+        ));
+    }
     let rows = tx.query(
-        "SELECT id, name, copied_from, protected, protections FROM config_environment \
-         WHERE project_id = ?1 ORDER BY name",
+        &format!(
+            "SELECT id, name, copied_from, agent_deploys, destructive_deploys \
+             FROM config_environment WHERE project_id = ?1 AND {} ORDER BY name",
+            crate::removal::mark::untrashed("environment_id", "config_environment.id")
+        ),
         &[project.id.as_str().into()],
     )?;
     let mut environments = Vec::with_capacity(rows.len());
@@ -185,8 +236,10 @@ pub(crate) fn environments(
             removal: crate::removal::listed(tx, &id)?,
             merged: merged(tx, who, pull_request.as_ref())?,
             pull_request,
-            protected: row.int(3)? != 0,
-            protections: u32::try_from(row.int(4)?).map_err(|_| error::corrupt("Environment"))?,
+            asks: EnvironmentAsks {
+                agent_deploys: AskOrAllow::parse(row.optional_text(3)?)?,
+                destructive_deploys: AskOrAllow::parse(row.optional_text(4)?)?,
+            },
             id,
         });
     }
@@ -244,40 +297,24 @@ pub(crate) fn set_default(
     )
 }
 
-pub(crate) fn set_protected(
+pub(crate) fn set_asks(
     tx: &mut dyn Tx,
     who: &Actor,
-    set: &SetEnvironmentProtected,
-) -> Result<ProtectedView, RpcError> {
+    set: &SetEnvironmentAsks,
+) -> Result<EnvironmentAsksView, RpcError> {
     let environment = scope::lock(tx, who, &set.environment)?;
     let summary = &environment.summary;
-    if let Some(seen) = &set.seen {
-        unchanged(tx, &environment, seen)?;
+    for (column, setting) in [
+        ("agent_deploys", set.agent_deploys),
+        ("destructive_deploys", set.destructive_deploys),
+    ] {
+        let Some(setting) = setting else { continue };
+        crate::storage::ranked::take(crate::storage::ranked::Lock::environment(&summary.id));
+        tx.execute(
+            &format!("UPDATE config_environment SET {column} = ?1 WHERE id = ?2"),
+            &[setting.stored().into(), summary.id.as_str().into()],
+        )?;
     }
-    // A removal under way never re-reads protection, so protecting what it takes off
-    // would promise what it can't keep.
-    if set.protected {
-        crate::removal::marked(tx, &environment)?;
-    }
-    if crate::pr_environment::of(tx, &summary.id)?.is_some() {
-        return Err(error::unsupported(
-            format!(
-                "{} is a PR Environment: only a Project's own Environments can be Protected",
-                summary.name
-            ),
-            json!({ "project": summary.project, "environment": summary.name }),
-        ));
-    }
-    crate::storage::ranked::take(crate::storage::ranked::Lock::environment(&summary.id));
-    tx.execute(
-        if set.protected {
-            "UPDATE config_environment SET protections = protections + 1 - protected, protected = 1 \
-             WHERE id = ?1"
-        } else {
-            "UPDATE config_environment SET protected = 0 WHERE id = ?1"
-        },
-        &[summary.id.as_str().into()],
-    )?;
     let view = environments(
         tx,
         who,
@@ -285,62 +322,22 @@ pub(crate) fn set_protected(
             project: Some(environment.summary.project),
         },
     )?;
-    Ok(ProtectedView {
+    Ok(EnvironmentAsksView {
         environment: environment.summary.id,
         view,
     })
 }
 
-/// Refuse `conflict` unless `environment` is the one `seen` and its protection is still
-/// what was seen: a human's yes, or no ask at all, was decided on that one protection.
-fn unchanged(
-    tx: &mut dyn Tx,
-    environment: &scope::Environment,
-    seen: &SeenProtection,
-) -> Result<(), RpcError> {
-    let summary = &environment.summary;
-    if summary.id != seen.environment {
-        return Err(error::conflict(
-            format!(
-                "{} isn't the Environment this was decided on; read it and ask again",
-                summary.name
-            ),
-            json!({ "project": summary.project, "environment": summary.name }),
-        ));
-    }
-    let rows = tx.query(
-        "SELECT protected, protections FROM config_environment WHERE id = ?1",
-        &[summary.id.as_str().into()],
-    )?;
-    let row = rows.first().ok_or_else(|| error::corrupt("Environment"))?;
-    let now = SeenProtection {
-        environment: summary.id.clone(),
-        protected: row.int(0)? != 0,
-        protections: u32::try_from(row.int(1)?).map_err(|_| error::corrupt("Environment"))?,
-    };
-    if now == *seen {
-        return Ok(());
-    }
-    Err(error::conflict(
-        format!(
-            "{}'s protection changed since this was decided; read it and ask again",
-            summary.name
-        ),
-        json!({
-            "project": summary.project,
-            "environment": summary.name,
-            "protected": now.protected,
-            "protections": now.protections,
-        }),
-    ))
-}
-
 pub(crate) fn projects(tx: &mut dyn Tx, who: &Actor) -> Result<ProjectsView, RpcError> {
     let rows = tx.query(
-        "SELECT p.id, p.name, d.name, e.name FROM config_project p \
-         JOIN config_environment d ON d.id = p.default_environment_id \
-         JOIN config_environment e ON e.project_id = p.id \
-         WHERE p.organization_id = ?1 ORDER BY p.name, e.name",
+        &format!(
+            "SELECT p.id, p.name, d.name, e.name FROM config_project p \
+             JOIN config_environment d ON d.id = p.default_environment_id \
+             JOIN config_environment e ON e.project_id = p.id \
+             WHERE p.organization_id = ?1 AND {} AND {} ORDER BY p.name, e.name",
+            crate::removal::mark::untrashed("project_id", "p.id"),
+            crate::removal::mark::untrashed("environment_id", "e.id")
+        ),
         &[who.organization.as_str().into()],
     )?;
     let mut projects: Vec<ProjectListing> = Vec::new();
@@ -364,24 +361,7 @@ pub(crate) fn remove_organization(
     tx: &mut dyn Tx,
     who: &Actor,
 ) -> Result<OrganizationRemoved, RpcError> {
-    let projects = projects(tx, who)?.projects;
-    if let Some(first) = projects.first() {
-        let names: Vec<_> = projects
-            .iter()
-            .map(|project| project.name.to_string())
-            .collect();
-        return Err(error::conflict(
-            format!(
-                "This Organization still has Projects ({}). Remove them first",
-                names.join(", ")
-            ),
-            FollowUp::Remove {
-                project: first.name.clone(),
-                environment: None,
-            }
-            .within(json!({ "projects": names })),
-        ));
-    }
+    no_projects(tx, who)?;
     // Pull request rows one at a time, in key order, as every writer locks them.
     let pull_requests = tx.query(
         "SELECT repository_id, number FROM config_pull_request \
@@ -408,6 +388,35 @@ pub(crate) fn remove_organization(
             ],
         )?;
     }
+    let trashed = tx
+        .query(
+            "SELECT id FROM config_project WHERE organization_id = ?1 ORDER BY id",
+            &[who.organization.as_str().into()],
+        )?
+        .iter()
+        .map(|row| row.parse::<ProjectId>(0, "Project"))
+        .collect::<Result<Vec<_>, RpcError>>()?;
+    for project in &trashed {
+        scope::lock_project(tx, project)?;
+    }
+    no_projects(tx, who)?;
+    let mut members = Vec::new();
+    for project in &trashed {
+        crate::pull_request::preview::lock_project_plans(tx, project)?;
+        members.extend(
+            scope::members(tx, project)?
+                .into_iter()
+                .map(|member| member.id),
+        );
+    }
+    scope::lock_all(tx, members)?;
+    for project in &trashed {
+        crate::storage::ranked::take(crate::storage::ranked::Lock::project(project));
+        tx.execute(
+            "DELETE FROM config_project WHERE id = ?1",
+            &[project.as_str().into()],
+        )?;
+    }
     for table in ORGANIZATION_TABLES
         .into_iter()
         .filter(|table| *table != "config_pull_request")
@@ -420,6 +429,28 @@ pub(crate) fn remove_organization(
     Ok(OrganizationRemoved {
         organization: who.organization.clone(),
     })
+}
+
+fn no_projects(tx: &mut dyn Tx, who: &Actor) -> Result<(), RpcError> {
+    let projects = projects(tx, who)?.projects;
+    let Some(first) = projects.first() else {
+        return Ok(());
+    };
+    let names: Vec<_> = projects
+        .iter()
+        .map(|project| project.name.to_string())
+        .collect();
+    Err(error::conflict(
+        format!(
+            "This Organization still has Projects ({}). Remove them first",
+            names.join(", ")
+        ),
+        FollowUp::Remove {
+            project: first.name.clone(),
+            environment: None,
+        }
+        .within(json!({ "projects": names })),
+    ))
 }
 
 /// A Volume Applied State holds: a Deploy put it on the Servers, so they may hold

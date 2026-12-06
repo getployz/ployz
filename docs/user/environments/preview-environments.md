@@ -16,16 +16,15 @@ reason and what to do about it. There's nothing in between.
 
 Previews work for services that [deploy from GitHub](../deploy/github.md) through the Ployz
 GitHub App, and they need a [passkey](../servers/manage-servers.md#add-a-passkey) your servers
-trust. Your project also needs a Protected environment, usually production, so Ployz knows which
-one previews must never copy.
+trust.
 
 1. Open any environment of the project, open the environment switcher at the top, click
    **All pull requests**, then **Preview settings**. The switcher also lists each open pull
    request with its preview.
 2. Under **Each preview is a copy of**, pick the environment previews copy, like `staging`.
-   Production and other Protected environments are never offered: a pull request's code that
-   nobody has reviewed yet runs with this environment's secrets. A copy of production is offered:
-   its secrets start **Not set**, so set staging's own before turning previews on. A pull
+   Production is never offered: a pull request's code that nobody has reviewed yet runs with
+   this environment's secrets. A copy of production is offered: its secrets start **Not set**,
+   so set staging's own before turning previews on. A pull
    request into the Git branch that environment deploys gets no preview and reads
    **Not deployed: it merges into staging's own branch**, so have it deploy another branch, like
    `dev` while pull requests go into `main`.
@@ -65,9 +64,12 @@ You can also deploy from **Pull requests** in Ployz: each row has a **Deploy** b
 Every push to a member's pull request redeploys its live preview. A pull request from a fork
 waits for you to approve each new commit: see [Who can deploy](#who-can-deploy).
 
-Each push to a pull request starts a **Ployz build** run on GitHub. While the pull request has no
-live preview, Ployz has nothing for that run to build, and GitHub marks the run failed. Deploying
-the preview runs it again.
+A preview builds where your other deploys do, in your [Build Order](../deploy/github.md): on your
+servers, or on GitHub when the repository has the Ployz build workflow. No workflow is needed.
+
+If the repository has the workflow, each push to a pull request starts a **Ployz build** run on
+GitHub. While the pull request has no live preview, Ployz has nothing for that run to build, and
+GitHub marks the run failed. Deploying the preview runs it again.
 
 If someone pushed after you opened the page, Deploy is refused with
 **This pull request has a newer commit. Reload to deploy it.**
@@ -93,16 +95,22 @@ comment on GitHub. Read the new commits, then approve the latest one with your p
 A preview is a copy of the environment you picked, as it was last saved:
 
 - **Your repository's services run the pull request's code.** Every other service runs as the
-  environment you copied does, from the same image.
+  environment you copied does, from the same image. An image named by a tag, like `postgres:18`,
+  runs the exact version that tag pointed to when you last confirmed Preview settings with your
+  passkey, so a new push to the tag doesn't change your previews.
 - **The copied environment's secrets.** Each service gets the same variables and secret values as
   in staging, as they were when you set up previews.
 - **Empty databases.** Each volume starts new and empty, and nothing is copied or seeded into it.
   Your app has to cope with an empty database, for example by running its migrations at start.
+  A folder the image keeps data in that no volume covers is in memory, and is gone when the
+  container stops.
 - **One replica** of each service, and no custom domains.
-- **Its own address.** Each service with a generated address gets its own, named after the pull
-  request, like `web-3-pr-12.acme.ployz.app`. The comment and **Pull requests** link to it.
+- **Its own address.** Each service with a generated address gets its own, named after the
+  preview, like `web-staging-pv-1a2b3c4d5e6f7a8b-0c0ffee1-9d8e7f60.acme.ployz.app`. The comment
+  and **Pull requests** link to it.
 
-A preview can't reach your other environments' services or data, or another preview's.
+A preview runs code you approved, and it can reach your other services on the private network,
+like any other service.
 
 ## The limit
 

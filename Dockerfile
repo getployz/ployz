@@ -21,7 +21,8 @@ COPY --from=node /usr/local/bin/node /usr/local/bin/node
 # and the recipe ignores workspace versions, so a release bump keeps this layer.
 COPY --from=planner /app/core/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json -p ployz-sdk \
-    && cargo chef cook --release --locked --recipe-path recipe.json -p ployz-config-wasm --target wasm32-unknown-unknown
+    && cargo chef cook --profile config-wasm --locked --recipe-path recipe.json -p ployz-config-wasm --target wasm32-unknown-unknown \
+       --target-dir target/config-wasm
 # Dashboard edits must not invalidate this layer.
 COPY core/ ./
 # ployz-agent-tools' build script embeds the user docs for the agent's docs tool.

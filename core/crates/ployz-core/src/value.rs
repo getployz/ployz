@@ -1256,6 +1256,12 @@ impl MachineSubnet {
     pub fn gateway(self) -> MachineGateway {
         MachineGateway(Ipv4Addr::from(u32::from(self.0.network()) + 1))
     }
+
+    /// The addresses a Container may take: every host but the gateway.
+    pub fn container_hosts(self) -> impl Iterator<Item = Ipv4Addr> {
+        let gateway = u32::from(self.gateway().0);
+        (gateway + 1..gateway + 254).map(Ipv4Addr::from)
+    }
 }
 
 impl fmt::Display for MachineSubnet {

@@ -75,7 +75,7 @@ jobs:
   build:
     runs-on: ${{ inputs.runner }}
     steps:
-      - uses: getployz/build@6f3b5a76ad939acfb605ba4070916e827a13cf2a
+      - uses: getployz/build@338f9275bb08e04068951e81ee81b2a82c383d5c
         with:
           build: ${{ inputs.build }}
           cloud: ${{ inputs.cloud }}
@@ -93,7 +93,6 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 - **The service deploys a public repository without the GitHub App**, or **runs on both x86 and
   ARM servers.** These build on your servers. With **GitHub only**, they fail, so keep your
   servers in the order for them.
-- **You deployed with `ployz up`.** Uploads always build on your servers.
 
 ![A build log: GitHub skipped, then Building on ployz-prod-1](../images/deployment-page-build.png)
 
@@ -110,7 +109,7 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 | **GitHub, then your servers** | The default. GitHub first when the repository has the workflow, otherwise your servers. |
 | **Your servers, then GitHub** | Your servers first. GitHub only when none of your servers runs builds. |
 | **Your servers only** | Never GitHub, unless a service prefers **GitHub Actions**. |
-| **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. Uploads from `ployz up` still build on your servers, and a service that prefers one of your servers builds on your servers while any of them runs builds. |
+| **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. A service that prefers one of your servers builds on your servers while any of them runs builds. |
 
 ## Prefer a builder for one service
 
@@ -140,22 +139,7 @@ and why.
 
 ## Which builds need an approved device or a rule
 
-A service that reaches no data builds without approval: it mounts no volume and reads no sealed
-value or registry login. It builds on one of your servers, whatever the build order says, and
-deploying it needs no rule. Its build reads nothing secret, and only your servers run the image
-it makes.
-
-Once a service has run under a signature, a person's or a rule's, it always needs one. It builds
-like any other service, even after it stops reaching data.
-
-If a server can't build or run it yet, the deploy stops before anything builds and names that
-server:
-
-```text
-No eligible Build Machine was selected; no build was started: web-2 can't run web, which builds without approval. Upgrade web-2, then deploy again.
-```
-
-Any other build runs steps from your repository and opens your service's sealed values. A server
+A build runs steps from your repository and opens your service's sealed values. A server
 refuses such a build when Ployz Cloud starts it, so Ployz Cloud can't run steps of its choosing
 there. The deployment fails with:
 

@@ -129,20 +129,8 @@ pub fn proxy_routes(
         .collect()
 }
 
-/// The Services that get a Route Ack in this view: each with a Service Container, in any rotation, whose spec publishes an Ingress Hostname.
 #[must_use]
-pub fn route_acked_services<'view>(
-    view: impl IntoIterator<Item = &'view ContainerObservation>,
-) -> BTreeSet<QualifiedService> {
-    view.into_iter()
-        .filter(|copy| publishes_hostname(copy))
-        .map(ContainerObservation::identity)
-        .collect()
-}
-
-/// Whether `service` is one of [`route_acked_services`] in this view.
-#[must_use]
-pub fn is_route_acked<'view>(
+pub fn publishes_hostname_anywhere<'view>(
     view: impl IntoIterator<Item = &'view ContainerObservation>,
     service: &QualifiedService,
 ) -> bool {

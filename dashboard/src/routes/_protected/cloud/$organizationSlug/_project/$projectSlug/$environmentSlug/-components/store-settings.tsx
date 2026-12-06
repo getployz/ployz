@@ -1,17 +1,20 @@
 import { refusalFor } from "#/modules/organization/permissions";
 import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { ConfirmableInput } from "#/components/store-write/confirmable-input";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
-import { Switch } from "#/components/ui/switch";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { environmentsQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { rememberProjectRename } from "#/modules/config-store/renamed-projects";
 import { dnsLabelError } from "#/modules/config-store/store-services";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { useRefreshOrganizationRules } from "#/modules/policy/rules.queries";
+import type { AskOrAllow, AskSetting, EnvironmentAsks } from "@ployz/sdk";
+import { ASK_CHOICES, ASK_LABELS, AskOrAllowRow } from "#/modules/policy/ask-or-allow";
+import { organizationAsksQueryOptions } from "#/modules/policy/asks.queries";
+import { TRASH_DAYS } from "#/modules/config-store/store-trash";
 import { StoreTeardownSection } from "./store-teardown-section";
 import { StoreAutomaticDeploys } from "./store-automatic-deploys";
 import { StoreRegionSection } from "./store-region-section";
@@ -19,7 +22,6 @@ import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-/** An Environment's settings over the Config Store: what it was copied from, its protection, automatic deploys, and deleting it once it is neither the Default nor Protected. */
 export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug }: Place) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
@@ -30,7 +32,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   const defaultEnvironment = environments.find((row) => row.default)?.name;
   const disabledReason = environment?.default
     ? `${environmentSlug} is ${projectSlug}'s default environment. Make another the default to delete it, or delete the project.`
-    : environment?.protected ? `${environmentSlug} is Protected. Unprotect it first.` : undefined;
+    : undefined;
   const copiedFrom = environment?.copied_from ?? null;
   return (
     <>
@@ -42,8 +44,8 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
       </SettingsSection>
     ) : null}
     {environment ? (
-      <StoreProtection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
-        saved={environment.protected} />
+      <StoreApprovals organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug}
+        saved={environment.asks} />
     ) : null}
     <StoreRegionSection organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
     <StoreAutomaticDeploys organizationSlug={organizationSlug} projectSlug={projectSlug} environmentSlug={environmentSlug} />
@@ -54,7 +56,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
       name={environmentSlug}
       place={`${projectSlug}/${environmentSlug}`}
       title="Delete this environment"
-      description="Its services and data go with it."
+      description={`It goes to Trash, where it's kept for ${TRASH_DAYS} days.`}
       actionLabel="Delete environment"
       disabledReason={disabledReason}
       headingId="environment-teardown-heading"
@@ -67,29 +69,26 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
   );
 }
 
-/** Whether only admins may change this Environment's source and protection, and whether it refuses deletion. Saved at once. */
-function StoreProtection({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: boolean }) {
+function StoreApprovals({ organizationSlug, projectSlug, environmentSlug, saved }: Place & { saved: EnvironmentAsks }) {
   const writer = useStoreWriter(organizationSlug);
-  const [checked, hold] = useCommitHold(saved);
-  const gate = useRoleGate(organizationSlug, "environments:protect", refusalFor("environments:protect", "change this"));
-  const refreshRules = useRefreshOrganizationRules(organizationSlug);
+  const [agentDeploys, holdAgentDeploys] = useCommitHold<AskSetting>(saved.agent_deploys ?? "organization");
+  const [destructiveDeploys, holdDestructiveDeploys] = useCommitHold<AskSetting>(saved.destructive_deploys ?? "organization");
+  const gate = useRoleGate(organizationSlug, "environments:approvals", refusalFor("environments:approvals", "change this"));
+  const { data: organization } = useQuery(organizationAsksQueryOptions(organizationSlug));
+  const environment = { project: projectSlug, environment: environmentSlug };
+  const choices = ["organization", ...ASK_CHOICES] as const;
+  const labels = (followed: AskOrAllow | undefined) => ({
+    organization: followed === undefined ? "Organization default" : `${ASK_LABELS[followed]} (organization)`,
+    ...ASK_LABELS,
+  });
   return (
-    <SettingsSection id="protected" title="Protected"
-      description="Only an owner or admin can change its repository, deploy branch or protection, and it can't be deleted.">
-      <SettingsRow
-        label="Protect this environment"
-        hint={gate.reason}
-        commit="change"
-        control={(
-          <Switch id="environment-protected" aria-label="Protected" checked={checked} disabled={!gate.allowed}
-            onCheckedChange={(next) => {
-              if (next !== checked) {
-                hold(next, writer.commit({ command: "set_environment_protected",
-                  environment: { project: projectSlug, environment: environmentSlug }, protected: next }).finally(refreshRules));
-              }
-            }} />
-        )}
-      />
+    <SettingsSection id="approvals" title="Approvals" description="For agents. Your own deploys never ask.">
+      <AskOrAllowRow id="agent-deploys" label="Agent deploys" hint="Any deploy an agent starts." value={agentDeploys}
+        choices={choices} labels={labels(organization?.agentDeploys)} gate={gate}
+        onChange={(next) => holdAgentDeploys(next, writer.commit({ command: "set_environment_asks", environment, agent_deploys: next }))} />
+      <AskOrAllowRow id="destructive-deploys" label="Destructive deploys" hint="An agent's deploy or action that deletes a service or data."
+        value={destructiveDeploys} choices={choices} labels={labels(organization?.destructiveDeploys)} gate={gate}
+        onChange={(next) => holdDestructiveDeploys(next, writer.commit({ command: "set_environment_asks", environment, destructive_deploys: next }))} />
     </SettingsSection>
   );
 }
@@ -175,7 +174,7 @@ export function StoreProjectSettings({ organizationSlug, projectSlug }: Place) {
         name={projectSlug}
         place={projectSlug}
         title="Delete this project"
-        description="Its environments, services and data go with it."
+        description={`It goes to Trash with its environments, where it's kept for ${TRASH_DAYS} days.`}
         actionLabel="Delete project"
         headingId="project-teardown-heading"
         onCompleted={() => void navigate({ to: "/cloud/$organizationSlug/~", params: { organizationSlug }, replace: true })}

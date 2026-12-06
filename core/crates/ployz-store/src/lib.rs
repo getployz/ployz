@@ -45,6 +45,7 @@ mod service;
 mod settings;
 mod stand_alone;
 mod storage;
+mod tag_follow;
 mod teardown;
 #[cfg(feature = "test-support")]
 pub mod testing;
@@ -58,7 +59,10 @@ use std::collections::BTreeSet;
 
 use ployz_core::RpcError;
 
-pub use auto_rule::{ApproveRule, RULE_APPROVE_GONE, RulePrior, RuleQuery, RuleView, SavedRule};
+pub use auto_rule::{
+    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RulePrior, RuleQuery,
+    RuleView, SavedRule, revoked_reason,
+};
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,
 };
@@ -75,6 +79,7 @@ pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuil
 pub use client_sealed::SecretValue;
 pub use command::*;
 pub use deployment::loss::{VolumeLoss, docker_volume};
+pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{
     CiVerdict, Claimed, CleanupStatus, DeployedNode, DeploymentStatus, DeploymentStep,
     DeploymentSummary, DeploymentView, DeploymentWarning, FailedAt, Failure, GitPush,
@@ -112,8 +117,9 @@ pub use region::{
     deserialize_key, deserialize_optional_key, region_key, region_servers,
 };
 pub use removal::{
-    CancelRemoval, ConsentedQuery, ConsentedView, Due, DueQuery, Fix, GoesFirst, Left, LeftStatus,
-    Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Waiting,
+    CancelRemoval, ConsentedQuery, ConsentedView, DeleteNow, Due, DueQuery, Fix, Left, LeftStatus,
+    Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,
+    Trashed, Waiting,
 };
 pub use reseal::{LegacyCount, Resealed};
 pub use review::history::{HistoryAction, SavedRevision};
@@ -128,10 +134,12 @@ pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
 };
 pub use storage::Converted;
+pub use tag_follow::TagObserved;
 pub use teardown::{
-    AppliedVolume, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView, OrganizationRemoved,
-    ProjectsQuery, ProjectsView, ProtectedView, RemovedBecause, SeenProtection,
-    SetDefaultEnvironment, SetEnvironmentProtected,
+    AppliedVolume, AskOrAllow, AskSetting, EnvironmentAsks, EnvironmentAsksView,
+    EnvironmentListing, EnvironmentRemoval, EnvironmentsQuery, EnvironmentsView,
+    OrganizationRemoved, ProjectsQuery, ProjectsView, RemovedBecause, SetDefaultEnvironment,
+    SetEnvironmentAsks,
 };
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,
@@ -419,6 +427,25 @@ impl ConfigStore {
             .write(|tx| build::keep_verified(tx, deployment, runner, kept))
     }
 
+    /// Keep the build a Server answered for each Service's signed source in Deployment
+    /// `deployment`, for a later creation of the same spec. A build of another source than
+    /// the Service's signed one is skipped. In-process only.
+    ///
+    /// # Errors
+    /// Returns `conflict` when another runner holds the Deployment, or a storage error.
+    pub fn keep_source_built(
+        &self,
+        deployment: &DeploymentId,
+        runner: &RunnerId,
+        built: &std::collections::BTreeMap<
+            ployz_core::ServiceName,
+            ployz_core::authority::SourceBuilt,
+        >,
+    ) -> Result<(), RpcError> {
+        self.storage
+            .write(|tx| deployment::versions::keep_source_built(tx, deployment, runner, built))
+    }
+
     /// Record when steps of Deployment `deployment` ran, replacing what an earlier write
     /// said of the same step. Cloud writes the steps before a runner claims it, and the
     /// runner the rest. In-process only.
@@ -584,6 +611,20 @@ impl ConfigStore {
         self.storage
             .write(|tx| automation::system(tx, organization, event, trusted))
             .map(Written::Automated)
+    }
+
+    /// Each public tag an image Service with Auto-deploy on runs in the Organization, once,
+    /// whose next digest lookup is due at `now`, seconds since the epoch. In-process only.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn followed_tags(
+        &self,
+        organization: &OrganizationId,
+        now: i64,
+    ) -> Result<Vec<String>, RpcError> {
+        self.storage
+            .read(|tx| tag_follow::due(tx, organization, now))
     }
 
     /// The head of a branch the Store last saw, which Cloud compares a new head from.

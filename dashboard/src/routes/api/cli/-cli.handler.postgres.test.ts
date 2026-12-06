@@ -55,6 +55,8 @@ import * as ids from "#/test/ids";
 import { postgresTestDatabase } from "#/test/postgres";
 import { sendsNowhere } from "#/test/store-cloud";
 import { withRows } from "#/test/organization-runtime";
+import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
+import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
 
 const origin = "http://localhost:3000";
 
@@ -317,6 +319,7 @@ type As = {
   readonly bearer?: string;
   readonly approval?: string;
   readonly key?: string;
+  readonly agent?: true;
 };
 
 type CliBody = JsonObject;
@@ -327,6 +330,7 @@ const cli = Effect.fn(function* (method: string, path: string, as: As, body?: Cl
   if (bearer !== undefined) headers.set("authorization", `Bearer ${bearer}`);
   if (as.approval !== undefined) headers.set("x-ployz-approval", as.approval);
   if (as.key !== undefined) headers.set("x-ployz-request-key", as.key);
+  if (as.agent !== undefined) headers.set(AGENT_HEADER, "claude-code");
   const init: RequestInit = { method, headers };
   if (body !== undefined) init.body = JSON.stringify(body);
   const exit = yield* Effect.exit(cliReply(new Request(`${origin}/api/cli/${path}`, init)));
@@ -750,6 +754,7 @@ it.live(
         assert.strictEqual(fake.servers.get(first)?.slots.get(serverAccessLabel(device)), deviceKey);
         // Held, not re-provisioned; stored only encrypted.
         assert.deepStrictEqual((yield* cli("POST", "server-access", alice)).json.connections, access.connections);
+        assert.deepStrictEqual((yield* cli("POST", "server-access", { ...alice, agent: true })).json.connections, access.connections);
         assert.strictEqual(fake.sets(), 1);
         assert.notInclude(JSON.stringify(yield* database.drizzle.select().from(serverAccess)), deviceKey);
 
@@ -2044,14 +2049,14 @@ it.live(
         yield* goneServer(organizationId, machine);
         const cliToken = (yield* fullToken(alice, { name: "cli", expires_in_days: 1 })).json.token ?? assert.fail("no token");
         const agentToken = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
+        const personOnly = `${PERSON_ONLY_REFUSAL} No changes made.`;
         // An agent never says yes, whatever it sends: it hears where a person does it.
         const agentBearer = agentToken?.secret ?? assert.fail("no agent token");
         for (const approval of [undefined, "d".repeat(64)]) {
           const as = approval === undefined ? { bearer: agentBearer } : { bearer: agentBearer, approval };
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "forget-servers", as, { organization: slug })),
             [403, `This forget of ${slug} needs a person. Do it in Ployz Cloud (or with ployz).`]);
-          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)),
-            [403, `This remove of ${slug} needs a person. Do it in Ployz Cloud (or run \`ployz org rm ${slug}\`).`]);
+          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, personOnly]);
         }
         assert.lengthOf(yield* pairings(organizationId), 1);
         assert.lengthOf(yield* organizations(organizationId), 1);
@@ -2062,7 +2067,7 @@ it.live(
           const as = approval === undefined ? { bearer } : { bearer, approval };
           const ci = "This destroys something, so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud.";
           assert.deepStrictEqual(refusedWith(yield* cli("POST", "forget-servers", as, { organization: slug })), [403, ci]);
-          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, ci]);
+          assert.deepStrictEqual(refusedWith(yield* cli("DELETE", `organizations/${organizationId}`, as)), [403, personOnly]);
         }
         assert.lengthOf(yield* pairings(organizationId), 1);
 
@@ -2145,6 +2150,24 @@ it.live(
         assert.strictEqual(yield* enroll(alice, { organizationId: "not-a-uuid" }), 422);
         // The slug no longer names an Organization to the CLI surface.
         assert.strictEqual(yield* enroll(alice, { organizationSlug: alice.organization.slug }), 422);
+      }).pipe(Effect.provide(layer));
+    }),
+  60_000,
+);
+
+it.live(
+  "an agent driving a person's ployz revokes their agent login but never their CI keys",
+  () =>
+    Effect.gen(function* () {
+      const layer = yield* cliLayer();
+      yield* Effect.gen(function* () {
+        const alice = yield* signUp("alice");
+        const ci = (yield* ciToken(alice, { name: "ci", expires_in_days: 1 })).json.token ?? assert.fail("no token");
+        const login = (yield* cli("POST", "tokens", alice, { name: "agent", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no token");
+        const agent = { ...alice, agent: true } as const;
+        assert.strictEqual((yield* cli("DELETE", `tokens/${ci.id}`, agent)).status, 403);
+        assert.strictEqual((yield* cli("GET", "tokens", { bearer: ci.secret })).status, 200);
+        assert.strictEqual((yield* cli("DELETE", `tokens/${login.id}`, agent)).status, 200);
       }).pipe(Effect.provide(layer));
     }),
   60_000,
@@ -2621,7 +2644,7 @@ const ownerOf = Effect.fn(function* (organizationId: string) {
 // Catches an agent token forgetting a Server that holds a Volume's only copy with no person, or a person's own `ployz
 // server forget` starting it before they said yes to what Cloud names.
 it.live(
-  "a forget of a Server holding a Volume's only copy waits on a person for an agent token, and asks the person's own ployz first",
+  "a forget of a Server holding a Volume's only copy waits on a person's approval link for an agent token, and asks the person's own ployz first",
   () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "cli-forget-volume-test" });
@@ -2634,7 +2657,9 @@ it.live(
         const agent = (yield* cli("POST", "tokens", alice, { name: "mcp", expires_in_days: 1, kind: "agent" })).json.token ?? assert.fail("no agent token");
 
         const byAgent = yield* cli(forget.method, forget.path, { bearer: agent.secret }, forget.body);
-        assert.deepStrictEqual(refusedWith(byAgent), [403, "This forget of fra-1 needs a person. Do it in Ployz Cloud (or run `ployz server forget fra-1`)."], byAgent.text);
+        assert.strictEqual(byAgent.status, 409, byAgent.text);
+        assert.match(byAgent.json.error?.message ?? "", /^Waiting for approval at .+\. Nothing ran yet\.$/, byAgent.text);
+        assert.include(byAgent.text, "\"proposal_id\"", byAgent.text);
         assert.lengthOf(sent.mock.calls, 0);
 
         const asked = yield* cli(forget.method, forget.path, alice, forget.body);

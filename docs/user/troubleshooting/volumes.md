@@ -15,7 +15,9 @@ server or Ployz Cloud goes away during it. What happens next depends on how far 
 - **Before your service stopped on `web-1`**, it keeps running there with all its data. Run the
   move again when you're ready.
 - **After it stopped, and before `web-2` was told to start it**, Ployz deletes the copy on
-  `web-2`, then starts your service again on `web-1`. This is also what happens when `web-2`
+  `web-2`, then starts your service again on `web-1`. If `web-2` stopped answering, your service
+  starts on `web-1` without waiting for it, and the run names the command that deletes the copy
+  `web-2` keeps. This is also what happens when `web-2`
   refuses your service at its last check before the switch. The run says why; see
   [A move says the other server can't start the service](#a-move-says-the-other-server-cant-start-the-service).
 - **Once `web-2` was told to start your service**, the volume belongs to `web-2`. Ployz finishes
@@ -199,6 +201,30 @@ data's writer was on web-2 (removed). Restore from web-1's copy: ployz volume re
 
 Run the `ployz volume restore` line it prints, then deploy. A removed server is owed no finish, so
 moves of the volume are open again.
+
+## A deploy says a server's storage pool is missing
+
+```
+db: not started (The storage pool on web-2 is missing, so whether it holds Volume data is unknown. Reconnect its disk, then deploy again. Services on web-2 start again on their own once the pool is back)
+```
+
+`web-2` is up, but its storage pool didn't come back, for example after a reboot with its disk
+detached. `ployz server ls` shows it with `Volume support unknown`. The volume's data is still on
+that disk, so don't remove the volume or add a new one with the same name: the new one would start
+empty. Until the pool is back, a deploy creates no new managed volume, since the pool may hold an
+earlier volume with the same name, and removes no volume, since the pool may hold its data.
+
+Reconnect the disk, then deploy again: Ployz imports the pool on its own. Services on `web-2` that
+use the volume start again on their own once the pool is back, unless their [restart policy](../services/settings.md#restart-policy) is **Never**:
+start those with `ployz service start`. To check the pool by hand, run
+`sudo zpool status` on `web-2`.
+
+`ployz status` says the same for a service that can't start there, and `ployz service start` on
+`web-2` stops with:
+
+```
+! Could not start shop-production/db on web-2: This Server's storage pool is missing, so the Container's Volume can't mount. Reconnect its disk, then start it again
+```
 
 ## A deploy says the volume finishes on a server that did not answer
 

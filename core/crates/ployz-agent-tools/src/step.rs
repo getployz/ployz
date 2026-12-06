@@ -18,7 +18,9 @@ use super::LineCap;
 use super::machine::Stop;
 use super::published::CommandRun;
 use super::refusal::{Refusal, ToolResult};
-use ployz_store::{Command, DeploymentId, EnvironmentId, Query, VolumeId, VolumeName};
+use ployz_store::{
+    Command, DeploymentId, EnvironmentId, EnvironmentRef, Query, VolumeId, VolumeName,
+};
 use ployz_store::{GithubFileQuery, GithubTreeQuery};
 
 /// A Server's name. Machine names stand in until Servers get their own.
@@ -122,6 +124,12 @@ pub enum CloudQuery {
     },
     Operations(OperationsQuery),
     Events(EventsQuery),
+    /// What the Organization's rules decide for this agent's deploy to `environment`, one
+    /// that `destroys` something or not.
+    DeployDecision {
+        environment: EnvironmentRef,
+        destroys: bool,
+    },
 }
 
 /// A page of Activity: the crashes, healthcheck changes, Deployments and Servers joining
@@ -247,6 +255,11 @@ pub struct Act {
     pub attempt: AttemptId,
     pub digest: BodyDigest,
     pub action: Action,
+    /// The approval a refusal named, once the member said yes to what the act
+    /// destroys. Cloud runs the act only while its plan still has that digest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub approved: Option<String>,
 }
 
 /// What an [`Act`] does.
@@ -469,8 +482,8 @@ impl std::fmt::Display for AttemptId {
     }
 }
 
-/// The SHA-256 of a call's canonical input, without its wait and key: a reused
-/// key with another body is a conflict.
+/// The SHA-256 of a call's canonical input, without its wait, key and approval: a
+/// reused key with another body is a conflict.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
@@ -483,6 +496,7 @@ impl BodyDigest {
         if let Value::Object(fields) = &mut input {
             fields.remove("wait_seconds");
             fields.remove("request_key");
+            fields.remove("approve");
         }
         let body = format!("{tool}\n{input}");
         let digest = ring::digest::digest(&ring::digest::SHA256, body.as_bytes());

@@ -120,10 +120,11 @@ fn unprepared(
 pub(crate) use logs::{AgentTail, inspect_container, process_tail, service_tail, tail_frames};
 pub use logs::{ContainerLogInput, ContainerLogStream};
 pub use metrics::{LiveMetrics, MetricSubject, metrics_live};
-pub use preparation::{
-    BuildReceipt, BuildVariables, OutsideBuildInput, PreparationInput, UploadDigest, VERSION,
-    expected_fingerprints,
+pub use ployz_build::preparation::{
+    BuildReceipt, BuildVariables, PreparationInput, VERSION, expected_fingerprints,
 };
+pub use ployz_core::UploadDigest;
+pub use preparation::OutsideBuildInput;
 pub use sealed::{LiveLogRecord, PendingNames, ScrubbedLogStream, SealedNames};
 
 /// A Store call's outcome, and the Machines its dial left because they hold another
@@ -236,7 +237,7 @@ pub struct RuntimeChanges {
 /// A planned Deploy that has not executed. [`Self::confirm`] runs these operations.
 pub struct PreparedDeploy {
     preview: DeployPlan,
-    build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, preparation::BuildReceipt>,
+    build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, BuildReceipt>,
     session: std::sync::Weak<SessionInner>,
     prep: std::sync::Mutex<Prep>,
     prune_targets: Vec<ployz_core::PruneTarget>,
@@ -278,10 +279,7 @@ impl PreparedDeploy {
         preview: DeployPlan,
         census: crate::deploy::pipeline::CensusTail,
         session: std::sync::Weak<SessionInner>,
-        build_receipts: std::collections::BTreeMap<
-            ployz_core::ServiceName,
-            preparation::BuildReceipt,
-        >,
+        build_receipts: std::collections::BTreeMap<ployz_core::ServiceName, BuildReceipt>,
         retained: Vec<crate::build::BuiltService>,
         prune_targets: Vec<ployz_core::PruneTarget>,
     ) -> Self {
@@ -454,17 +452,15 @@ pub async fn move_copy_kept(
 }
 
 /// Every Server holding a copy of `service` (`namespace/name`) the Engine would move, and
-/// where each copy could go now, read over `connections` with the signed versions `store`
-/// keeps for `organization`, as a move checks them. Nothing moves.
+/// where each copy could go now, read over `connections`. Nothing moves.
 ///
 /// # Errors
 /// Returns `invalid_argument` for no `connections` or a malformed `service`, the
 /// connection's error when no Server can be reached, or the refusal that holds for every
 /// Server: the Service isn't found or stays where it is.
-pub async fn move_choices_kept(
+pub async fn move_choices(
     connections: Vec<Connection>,
     expect: Option<crate::connect::ClusterExpectation>,
-    (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
     service: &str,
 ) -> Result<Vec<crate::service_move::MoveSource>, RpcError> {
     let service = ployz_core::QualifiedService::parse(service)
@@ -475,14 +471,12 @@ pub async fn move_choices_kept(
         expect,
     )
     .await?;
-    let approvals =
-        crate::deploy::Approvals::kept(crate::deploy::KeptVersions::new(store, organization));
     let choices = match session.client() {
         Ok(mut client) => {
             session
                 .until_closed(async {
                     client
-                        .move_choices(&(&service).into(), approvals)
+                        .move_choices(&(&service).into())
                         .await
                         .map_err(RpcError::from)
                 })
@@ -500,6 +494,7 @@ async fn dial(
     connector: Arc<dyn Connector>,
     expect: Option<crate::connect::ClusterExpectation>,
 ) -> Result<Session, ConnectError> {
+    let named = connections.clone();
     let selected = SelectedConnections {
         source: ConnectionSource::Direct,
         connections,
@@ -509,7 +504,8 @@ async fn dial(
             crate::connect::connect_selected_expecting(selected, connector, expect).await?
         }
         None => connect_selected_with(selected, connector).await?,
-    };
+    }
+    .naming_ssh(&named);
     Ok(Session {
         inner: Arc::new(SessionInner {
             client: std::sync::Mutex::new(Some(client)),

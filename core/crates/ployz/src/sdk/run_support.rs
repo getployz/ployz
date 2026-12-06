@@ -25,7 +25,7 @@ pub(super) fn only(input: &Value, service: &ServiceName) -> Result<Value, RpcErr
 /// Returns `invalid_argument` when `input` is not a lowering input, or names a Service
 /// whose image source it doesn't hold.
 pub(super) fn for_build(input: &Value, builder: &ServiceName) -> Result<Value, RpcError> {
-    let runners = super::preparation::image_builders(input)?;
+    let runners = ployz_build::preparation::image_builders(input)?;
     let full = LowerDeploymentInput::deserialize(input)
         .map_err(|error| RpcError::invalid_argument(error.to_string()))?;
     let placed: Vec<_> = (full.snapshots.iter())

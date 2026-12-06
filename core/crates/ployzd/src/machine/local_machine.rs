@@ -4,13 +4,12 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 
 use ployz_core::{
-    ContainerDetails, ContainerId, DeviceCode, InspectRequest, LocalMachinePhase, MachineDetails,
-    MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel, PublicIpDiscovery,
-    RpcError, UpdateMachineRequest,
+    ContainerDetails, ContainerId, DeploymentLogId, DeviceCode, InspectRequest, LocalMachinePhase,
+    MachineDetails, MachineId, MachineName, MachineToken, MachineUpdated, ManagementClientLabel,
+    PublicIpDiscovery, RpcError, UpdateMachineRequest,
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
-use tracing::Instrument as _;
 
 use super::{
     LocalMachineRecord, RecordOwner, RecordOwnerStopped, StoreError, has_cluster_identity,
@@ -56,6 +55,7 @@ pub struct LocalMachine {
     /// for a key it leaves short of Full scope.
     bound: bound::BoundWork,
     published_routes: Option<tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>>,
+    route_waits: Option<crate::live_routes::Waits>,
     /// How many calls have asked for the switch lock, which a test awaits to know a call
     /// queued behind it.
     #[cfg(test)]
@@ -103,7 +103,7 @@ mod preview_close;
 mod private_access;
 mod register;
 mod reserved;
-pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec};
+pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec, KeptSelected};
 #[cfg(test)]
 pub(crate) use bound::STOP_WITHIN;
 pub use bound::{Bound, Cause, Recheck, Seen, Tie, Work};
@@ -191,6 +191,8 @@ pub enum Error {
     MemberRemoved(MachineId),
     #[error("Machine is not participating")]
     NotParticipating,
+    #[error("a Restore refused Deploy run {0} for this Service on this Server")]
+    RunRestored(DeploymentLogId),
     #[error("Cluster store is not available")]
     ClusterStoreUnavailable,
     #[error("Cluster network is not published yet")]
@@ -356,6 +358,7 @@ impl LocalMachine {
             switch: Arc::default(),
             in_switch: switch::InSwitch::default(),
             published_routes: None,
+            route_waits: None,
             #[cfg(test)]
             switch_asked: Arc::new(tokio::sync::watch::channel(0).0),
             #[cfg(test)]
@@ -421,8 +424,25 @@ impl LocalMachine {
         mut self,
         published: tokio::sync::watch::Receiver<crate::ingress::PublishedRoutes>,
     ) -> Self {
+        let live = crate::live_routes::LiveRoutes::new(
+            self.record().id(),
+            published.clone(),
+            std::sync::Arc::new(crate::live_routes::Pool::default()),
+        );
+        self.route_waits = Some(crate::live_routes::Waits::new(live));
         self.published_routes = Some(published);
         self
+    }
+
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn with_route_waits(mut self, waits: crate::live_routes::Waits) -> Self {
+        self.route_waits = Some(waits);
+        self
+    }
+
+    pub(crate) fn route_waits(&self) -> Option<&crate::live_routes::Waits> {
+        self.route_waits.as_ref()
     }
 
     #[must_use]
@@ -504,16 +524,6 @@ impl LocalMachine {
     /// the daemon stopped. A step that fails is warned about and the other still runs, and
     /// what it could not place stays as it is until the operator asks again.
     pub(crate) async fn restore_held_at_boot(&self) {
-        // The daemon's first firewall install closed the preview sets; no two previews meet
-        // until this writes them again.
-        if let Ok(containers) = self.docker()
-            && let Err(error) = containers.lifecycle().sync_preview_fence().await
-        {
-            tracing::warn!(
-                error = %ployz_core::error_chain::inline(&error),
-                "could not write the preview fence; each preview's own Containers on this Server can't reach each other until one of its Containers starts"
-            );
-        }
         if let Err(error) = self.restore_private_access().await {
             tracing::warn!(
                 error = %ployz_core::error_chain::inline(&error),
@@ -617,24 +627,13 @@ impl LocalMachine {
             .cluster
             .as_ref()
             .ok_or(Error::ClusterStoreUnavailable)?;
-        let disabled = cluster
-            .replicated
-            .disabled_proxies()
-            .instrument(tracing::info_span!(
-                target: crate::trace::TARGET,
-                "routes.disabled_proxies"
-            ))
-            .await?;
+        let disabled = cluster.replicated.disabled_proxies().await?;
         Ok(crate::route_acks::sample_ackers(
             &viewed,
             &disabled,
             &self.record().id(),
             &cluster.admin,
         )
-        .instrument(tracing::info_span!(
-            target: crate::trace::TARGET,
-            "routes.sample_membership"
-        ))
         .await)
     }
 

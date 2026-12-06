@@ -1,4 +1,4 @@
-import { use, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, use, useEffect, useRef, useState } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -31,7 +31,7 @@ import { useConfigCreator } from "./useConfigCreator";
 import { useCanvasCreator } from "./useCanvasCreator";
 import { ConfigCreatorDialog } from "./ConfigCreatorDialog";
 import { useStoreChangeActions } from "./useStoreChangeActions";
-import { useStoreDeployments } from "#/modules/config-store/store-view.queries";
+import { ruleQuery, useCachedStoreView, useStoreDeployments } from "#/modules/config-store/store-view.queries";
 import { deployWaits } from "#/modules/config-store/deploy-waits";
 import { type ChangeGroup, reviewGroups } from "#/modules/config-store/store-deployments";
 import { useImageStates, useSourceStates, withCommitRows } from "#/modules/config-store/store-freshness";
@@ -43,15 +43,16 @@ import { CanvasContextMenu } from "../../../../-components/service-create/Canvas
 import { useEnvironmentRenaming } from "../StoreRenameLock";
 import { CanvasFinder } from "./CanvasFinder";
 import { SyncButton } from "../sync/SyncButton";
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
+import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useStoreBusy, useStoreDiscarding } from "#/modules/config-store/store-pending";
-import { ServiceCreatorDialog } from "./ServiceCreatorDialog";
 import { VolumeCreatorDialog } from "./VolumeCreatorDialog";
 import { useKeyboardFocusModality } from "../keyboard-focus-modality";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
 import type { CanvasResourceNode, StoreCanvas } from "./types";
 import type { CanvasPlacement } from "#/modules/canvas/canvas-positions";
+
+const ServiceCreatorDialog = lazy(() => import("./ServiceCreatorDialog").then(({ ServiceCreatorDialog }) => ({ default: ServiceCreatorDialog })));
 
 // A Service's link, solid by `buildServiceEdges`, is routed around the cards and the floating bars, ending in an arrow.
 const DEFAULT_EDGE_OPTIONS = {
@@ -102,6 +103,8 @@ export function CanvasFlow({
   useKeyboardFocusModality();
   useRefitOnWidthChange(flowReady && !focusNode);
   const creator = useCanvasCreator(getViewportCenter);
+  const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
+  if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
   const openCreated = useOpenCreatedService(params);
   const createBlankService = useBlankServiceCreator(params, environmentId);
   const createVolume = useVolumeCreator(params.organizationSlug, environmentId);
@@ -164,19 +167,21 @@ export function CanvasFlow({
 
       <StoreBottomBar store={store} />
 
-      <ServiceCreatorDialog
-        open={creator.open === "service"}
-        onOpenChange={(open) => creator.setOpen("service", open)}
-        panel={creator.panel}
-        position={creator.position}
-        params={params}
-        onCreateVolume={() => creator.switchTo("volume")}
-        onCreateConfig={() => creator.switchTo("config")}
-        onCreated={async (created, stillHere) => {
-          creator.setOpen("service", false);
-          if (stillHere) await openCreated(created);
-        }}
-      />
+      {serviceCreatorOpened && <Suspense>
+        <ServiceCreatorDialog
+          open={creator.open === "service"}
+          onOpenChange={(open) => creator.setOpen("service", open)}
+          panel={creator.panel}
+          position={creator.position}
+          params={params}
+          onCreateVolume={() => creator.switchTo("volume")}
+          onCreateConfig={() => creator.switchTo("config")}
+          onCreated={async (created, stillHere) => {
+            creator.setOpen("service", false);
+            if (stillHere) await openCreated(created);
+          }}
+        />
+      </Suspense>}
       <VolumeCreatorDialog
         organizationSlug={params.organizationSlug}
         open={creator.open === "volume"}
@@ -240,24 +245,48 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
   const draftCount = diff.draft_count ?? (diff.holds_staged ? 0 : diff.total_count);
   const hasSomethingToSave = draftCount > 0;
   const staged = mergeRestoreGroups(storeGroups, placements.groups);
-  const groups = hasSomethingToSave || staged.some((group) => group.changeCount > 0) ? withCommitRows(staged, sources, images) : staged;
+  const deploysAnyway = hasSomethingToSave || staged.some((group) => group.changeCount > 0);
+  const notPushedSoon = new Map([...sources].filter(([, state]) => !state.auto_deploy));
+  const groups = withCommitRows(staged, deploysAnyway ? sources : notPushedSoon, images);
+  const rules = useCachedStoreView(params.organizationSlug, ruleQuery(ref));
+  const pausedServices = rules?.ok ? [...rules.value.sources, ...rules.value.images ?? []].filter((source) => source.paused).map((source) => source.service) : [];
   const discardNode = (group: ChangeGroup) => group.owner === "placement" ? placements.discard(group.nodeId) : actions.discard(group.discardPath, group.discardTarget);
+  const writer = useStoreWriter(params.organizationSlug);
+  const stagedCount = placements.groups.reduce((count, group) => count + group.changeCount, draftCount);
+  const undeployedSave = draftCount === 0 && diff.total_count > 0 ? diff.saved : null;
+  const moved = groups.filter((group) => group.rows.some((row) => row.row === null && /^(commit|image):/.test(row.changeKey))).map((group) => group.nodeName);
   const busy = useStoreBusy(params.organizationSlug, ref);
   const discarding = useStoreDiscarding(params.organizationSlug, ref);
-  const asks = useProtectedAsk(params.organizationSlug, ref);
+  const shipping = useRef(false);
+  const deploy: typeof actions.deploy = (message, choice) => {
+    const plain = stagedCount > 0 || undeployedSave !== null || pausedServices.length > 0 || moved.length === 0
+      || (deployments?.in_flight ?? []).length > 0;
+    if (plain) return actions.deploy(message, choice);
+    if (shipping.current) return;
+    shipping.current = true;
+    void Promise.all(moved.map((service) => {
+      const id = crypto.randomUUID();
+      return writer.commit({ command: "admit", admit: "latest", id, environment: ref, services: [service], message: message?.trim() || null })
+        .then(() => id, () => null);
+    })).then((ids) => {
+      const first = ids.find((id) => id !== null);
+      if (first) void navigate(deploymentDestination(params, first));
+    }).finally(() => { shipping.current = false; });
+  };
   return (
     <>
       <BottomBar
         groups={groups}
         totalChanges={changes(groups)}
-        stagedChanges={placements.groups.reduce((count, group) => count + group.changeCount, draftCount)}
+        stagedChanges={stagedCount}
         moves={changes(groups) - changes(staged)}
+        pausedServices={pausedServices}
         waits={waits}
-        undeployedSave={draftCount === 0 && diff.total_count > 0 ? diff.saved : null}
+        undeployedSave={undeployedSave}
         ranNothingSave={diff.saved_ran_nothing ? diff.saved : null}
         notSet={store.services.reduce((count, service) => count + service.notSet.length, 0)}
         canSave={hasSomethingToSave}
-        onDeploy={actions.deploy}
+        onDeploy={deploy}
         onSave={actions.save}
         // The Store goes first, at the version the user sees: a staged restore's own discard writes the Store too.
         onDiscardAll={() => placements.discardAll(() =>
@@ -270,7 +299,6 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         storage={storage}
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
-        asks={asks}
         busy={busy}
         discarding={discarding}
       />

@@ -8,7 +8,7 @@ use super::*;
 use crate::Namespace;
 use crate::authority::{
     Approved, ApprovedChange, Mounts, Timestamp,
-    birth::{Against, Before},
+    birth::{Against, Before, Unknown},
     version_draft::VersionsAsked,
 };
 
@@ -175,7 +175,7 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
         ..Mounts::unnamed(Timestamp::from_millis(0).unwrap())
     };
     let pins = BTreeMap::new();
-    let [change] = ApprovedChange::of(&[now], &namespace, &pins, &mounts)
+    let [change] = ApprovedChange::of(&[now], &namespace, (&pins, &BTreeMap::new()), &mounts)
         .unwrap()
         .try_into()
         .unwrap();
@@ -216,4 +216,65 @@ fn an_update_reads_as_what_differs_from_the_approved_version() {
             "1 other setting changed"
         ]
     );
+}
+
+fn no_volume(tag: &str) -> Value {
+    let mut spec = postgres(tag);
+    let fields = spec.as_object_mut().unwrap();
+    fields.remove("volumes");
+    fields.remove("mounts");
+    spec
+}
+
+fn summary_against(now: RequestedServiceSpec, before: Before) -> ChangeSummary {
+    let namespace = Namespace::parse("app").unwrap();
+    let before = BTreeMap::from([(now.name.clone(), before)]);
+    let mounts = Mounts {
+        against: Some(Against {
+            before: &before,
+            held: None,
+        }),
+        ..Mounts::unnamed(Timestamp::from_millis(0).unwrap())
+    };
+    let pins = BTreeMap::new();
+    let [change] = ApprovedChange::of(&[now], &namespace, (&pins, &BTreeMap::new()), &mounts)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    change.summary
+}
+
+#[test]
+fn an_image_someone_else_staged_shows_in_the_review_when_the_base_cant_be_checked() {
+    let was = Box::new(approved(no_volume("17")));
+    let summary = summary_against(
+        approved(no_volume("18")),
+        Before::Claimed(Unknown::Unchecked, was),
+    );
+    assert_eq!(summary.base, SummaryBase::Unknown);
+    let image = &summary.changes[0];
+    assert!(
+        image.contains("17") && image.contains("18"),
+        "{:?}",
+        summary.changes
+    );
+    assert_eq!(
+        summary.changes.last().map(String::as_str),
+        Some("against an unchecked version")
+    );
+    assert!(!summary.is_unchanged());
+    assert!(
+        summary.health.is_some(),
+        "an unchecked base still shows every setting"
+    );
+
+    let unread = summary_against(approved(no_volume("18")), Before::Unknown(Unknown::Unread));
+    assert_eq!(unread.changes, ["No approved version to compare"]);
+}
+
+#[test]
+fn only_a_service_as_it_was_approved_reads_as_unchanged() {
+    let as_approved = |tag: &str| Before::Approved(Approved::unchecked(approved(no_volume(tag))));
+    assert!(summary_against(approved(no_volume("18")), as_approved("18")).is_unchanged());
+    assert!(!summary_against(approved(no_volume("18")), as_approved("17")).is_unchanged());
 }

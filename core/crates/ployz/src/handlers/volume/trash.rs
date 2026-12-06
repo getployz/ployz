@@ -584,7 +584,7 @@ fn copy(entry: &TrashEntry) -> &'static str {
     }
 }
 
-fn date(unix_seconds: i64) -> String {
+pub(crate) fn date(unix_seconds: i64) -> String {
     DateTime::from_timestamp(unix_seconds, 0).map_or_else(
         || unix_seconds.to_string(),
         |at| at.format("%Y-%m-%d %H:%M UTC").to_string(),

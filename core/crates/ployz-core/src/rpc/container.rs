@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use ts_rs::TS;
 
 use super::error::{RpcError, RpcErrorCode};
@@ -90,12 +90,25 @@ pub enum ContainerWant {
     Running {
         container: RunTarget,
         rotation: RunRotation,
+        /// The Deploy run this start is part of, or a `New` copy's `deployment_id` when
+        /// unset. The Machine refuses it once a Restore refused that run. A start with no
+        /// run is a person's: `In`'s `run` then only names the run holding the copy, and the
+        /// start is refused while a Restore of the copy is open.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        run: Option<crate::DeploymentLogId>,
     },
     Stopped {
         container: ContainerLocator,
         drain: crate::Drain,
         #[serde(default)]
         stop: crate::StopOptions,
+        /// The Deploy run this stop is part of. The Machine refuses it once a Restore refused
+        /// that run, and keeps the run's hand-off of the copy. A stop with no run is a
+        /// person's: it ends any hand-off of the copy, so no Restore starts it again.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        run: Option<crate::DeploymentLogId>,
     },
     Gone {
         container: ContainerLocator,
@@ -108,7 +121,7 @@ pub enum ContainerWant {
     Out {
         container: ContainerLocator,
         /// Allow the Service to lose its last routed copy. Without it, an In copy
-        /// goes Out only while another In copy is acked by every live proxy.
+        /// goes Out only while every live proxy routes another In copy.
         allow_empty: bool,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
@@ -120,7 +133,63 @@ pub enum ContainerWant {
         run: crate::DeploymentLogId,
         /// The rotation the caller read; `None` checks nothing.
         expect: Option<crate::CopyRotation>,
+        /// The slot of the copy that takes this one's place in a stop-first Deploy. The
+        /// Machine marks the hand-off in the write of Held, so a Restore of `run` can put
+        /// the copy back. A want the copy already meets marks nothing.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        handoff: Option<SlotKey>,
     },
+}
+
+/// Restore the copies `run` handed off to a stop-first replacement of `service` on this
+/// Machine. The Machine first refuses, for good, every later create, start, Held, In and
+/// stop `run` asks of the Service here, then puts each handed-off copy back: it removes
+/// the replacement unless that serves, starts the old copy, and routes it once healthy. A
+/// Restore resent, or cut off by a restart, picks up where it stopped.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RestoreHandoffRequest {
+    pub run: crate::DeploymentLogId,
+    pub service: crate::QualifiedService,
+}
+
+/// How a Restore ended for each copy `run` handed off. Empty when nothing was handed
+/// off, or an earlier Restore already ended each hand-off: its copies' rotations say how.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandoffsRestored {
+    pub copies: Vec<HandoffRestored>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandoffRestored {
+    /// The copy the run handed off.
+    pub old: ContainerId,
+    pub outcome: HandoffOutcome,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "outcome", rename_all = "snake_case")]
+pub enum HandoffOutcome {
+    /// The old copy runs, healthy and In.
+    Restored,
+    /// The replacement went In, so it stays as it is, and so does the old copy. Being In
+    /// doesn't make the replacement healthy, and another run may hold it since.
+    KeptReplacement { replacement: ContainerId },
+    /// A person's stop, an Out or a removal ended the hand-off first, so the copy is left
+    /// as that left it.
+    Released,
+    /// The step failed. The hand-off ends, and the run stays refused.
+    Failed { step: RestoreStep, message: String },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum RestoreStep {
+    /// Taking the replacement out of routing and removing it.
+    RemoveReplacement,
+    StartOld,
+    /// Waiting for the old copy's health and routing it.
+    BringOldIn,
 }
 
 /// The rotation a `Running` want asks for.
@@ -257,13 +326,12 @@ pub struct NewContainer {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub replaces: Option<crate::ContainerId>,
-    /// The receipt a Free Build's Server gave for the image this creation runs. An
-    /// unsigned creation that carries one runs exactly that image, which must already be
-    /// on the Machine, and only when the receipt's MAC holds under the Cluster's Sealing
-    /// Key. A signed creation ignores it. An older Machine ignores it and pulls as before.
+    /// A Server's answer for the source this creation's image was built from. A version
+    /// that signs the source admits the creation when its MAC holds under the Cluster's
+    /// Sealing Key and the creation runs exactly that image.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
-    pub free_receipt: Option<crate::FreeReceipt>,
+    pub source_built: Option<crate::authority::SourceBuilt>,
 }
 
 /// When the Machine answers a new creation: once it starts, or once its health settles.
@@ -311,6 +379,12 @@ pub struct ContainerDetails {
     #[serde(default)]
     pub leaving: bool,
 }
+
+/// The Machine's answer to `CheckContainer`: it would admit the new Container the request
+/// names, as `EnsureContainer` admits one, and changed nothing. A refusal is the error
+/// `EnsureContainer` would answer with.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct ContainerAdmitted {}
 
 /// The Machine's answer to `EnsureContainer`: the Container as now observed, and
 /// the refusal when the want could not be met.
@@ -480,6 +554,20 @@ pub struct ContainerRefusal {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub capability: Option<String>,
+    /// Which check a [`ContainerRefusalReason::LastIn`] refusal failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub last_in: Option<LastInRefused>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case", tag = "check")]
+pub enum LastInRefused {
+    /// Each of these siblings is In on its owner, but no proxy roster confirmed one of
+    /// them routed everywhere.
+    Routes { siblings: BTreeSet<ContainerId> },
+    /// No sibling's owner confirmed it In, serving and not leaving.
+    SiblingOwners,
 }
 
 impl ContainerRefusal {
@@ -501,7 +589,8 @@ impl ContainerRefusal {
             | ContainerRefusalReason::RotationMismatch
             | ContainerRefusalReason::InRotation
             | ContainerRefusalReason::ImageDiffers
-            | ContainerRefusalReason::ForeignVolume => RpcErrorCode::Conflict,
+            | ContainerRefusalReason::ForeignVolume
+            | ContainerRefusalReason::RunRestored => RpcErrorCode::Conflict,
             ContainerRefusalReason::ImagePullFailed | ContainerRefusalReason::Unrecognized => {
                 RpcErrorCode::Internal
             }
@@ -525,7 +614,7 @@ pub enum ContainerRefusalReason {
     ImagePullFailed,
     VolumesNotPrepared,
     NotFound,
-    /// No other In copy of the Service is acked by every live proxy.
+    /// No other In copy of the Service is routed by every live proxy.
     LastIn,
     /// A newer copy of the Service is already In.
     OlderThanIn,
@@ -542,6 +631,8 @@ pub enum ContainerRefusalReason {
     ImageDiffers,
     /// A Volume on this Machine carries data of another origin than the spec expects.
     ForeignVolume,
+    /// A Restore refused the want's Deploy run for the Service on this Machine.
+    RunRestored,
     #[serde(other)]
     Unrecognized,
 }

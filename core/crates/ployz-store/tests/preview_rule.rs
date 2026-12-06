@@ -8,17 +8,18 @@ use ployz_core::authority::{
     deploy::Creation, rule_draft::RuleTerms,
 };
 use ployz_core::{
-    ContainerKind, EnvValue, MachineId, PortPublication, PreviewNamespace, ResolvedUpdateConfig,
-    ServiceId, ServiceName,
+    ContainerKind, DeployOutcome, DeployPreview, EnvValue, MachineId, PortPublication,
+    PreviewNamespace, ResolvedUpdateConfig, ServiceId, ServiceName,
 };
 use ployz_store::testing::backend;
 use ployz_store::{
-    Actor, AddDomain, Admit, AuthorizedRepository, ClusterDomain, ClusterDomainStatus, ConfigStore,
-    CreateEnvironment, CreateGitService, CreateProject, CreateService, CreateVolume, Deploy,
-    DeployPullRequestPreview, DeploymentId, DomainEvidence, Edit, EnvironmentId, EnvironmentName,
-    EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId, PreviewOutcome, PreviewRuleQuery,
-    PreviewsQuery, ProjectId, ProjectName, PullRequest, RunEvidence, RunnerId, SealingRecipient,
-    ServiceLineageId, SetPrPlan, SettingPath, Signers, SystemEvent, Trusted, VolumeId, VolumeName,
+    Actor, AddDomain, Admit, AuthorizedRepository, BranchHead, ClusterDomain, ClusterDomainStatus,
+    ConfigStore, CreateEnvironment, CreateGitService, CreateProject, CreateService, CreateVolume,
+    Deploy, DeployPullRequestPreview, DeploymentId, DomainEvidence, DomainName, DomainsQuery, Edit,
+    EnvironmentId, EnvironmentName, EnvironmentRef, Hostname, Mount, NotDeployed, OrganizationId,
+    PreviewOutcome, PreviewRuleQuery, PreviewsQuery, ProjectId, ProjectName, PullRequest,
+    RunEvidence, RunnerId, SealingRecipient, ServiceLineageId, SetPrPlan, SettingPath, Signers,
+    SystemEvent, Trusted, VolumeId, VolumeName,
 };
 
 const PINNED: &str =
@@ -81,11 +82,11 @@ fn cloud() -> Trusted {
     }
 }
 
-/// Project `shop`: Protected `production`, and `staging`, which previews start from:
-/// `web` builds from `acme/web`, holds a Sealed `TOKEN` and a generated domain, and `db`
-/// runs a pinned Postgres on Volume `data`. Staging deployed once under the Cluster
-/// Domain.
 fn shop() -> (ConfigStore, Actor) {
+    shop_running(PINNED)
+}
+
+fn shop_running(db_image: &str) -> (ConfigStore, Actor) {
     let store = backend::open();
     let who = Actor::system(OrganizationId::parse("org").unwrap());
     let trusted = cloud();
@@ -132,7 +133,7 @@ fn shop() -> (ConfigStore, Actor) {
                 id: ServiceLineageId::parse(uuid(5)).unwrap(),
                 environment: at("staging"),
                 name: ServiceName::parse("db").unwrap(),
-                image: Some(PINNED.into()),
+                image: Some(db_image.into()),
                 template: None,
             },
         )
@@ -199,6 +200,8 @@ fn shop() -> (ConfigStore, Actor) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &trusted,
         )
@@ -259,13 +262,25 @@ fn asked(number: u64) -> DeployPullRequestPreview {
 /// The rule drafted from the preview rule view as Cloud's client reads it, signed and
 /// kept in `acme/web`'s plan.
 fn sign_previews(store: &ConfigStore, who: &Actor) -> AutoDeployRule {
+    sign_previews_pinning(store, who, serde_json::json!({}))
+}
+
+fn sign_previews_pinning(
+    store: &ConfigStore,
+    who: &Actor,
+    pins: serde_json::Value,
+) -> AutoDeployRule {
     let query = PreviewRuleQuery {
         project: None,
         repository: backend::repo_name("acme/web"),
         start_from: EnvironmentName::parse("staging").unwrap(),
     };
     let view = store.read_trusted(who, &query, &cloud()).unwrap();
-    let basis: PreviewBasis = serde_json::from_value(serde_json::to_value(&view).unwrap()).unwrap();
+    let mut view = serde_json::to_value(&view).unwrap();
+    view.as_object_mut()
+        .unwrap()
+        .insert("pins".to_owned(), pins);
+    let basis: PreviewBasis = serde_json::from_value(view).unwrap();
     let rule = AutoDeployRule::draft_preview(&basis, terms()).unwrap();
     let set = SetPrPlan {
         project: None,
@@ -304,7 +319,7 @@ fn every_preview_of_a_signed_preview_rule_runs_under_it() {
         let claimed = store.claim(&admitted.deployment.id, &runner).unwrap();
         let namespace = &claimed.intent.namespace;
         assert!(PreviewNamespace::of(namespace).is_some(), "{namespace}");
-        let kept = claimed.rule.as_ref().map(|rule| rule.open().unwrap());
+        let kept = claimed.rules.first().map(|rule| rule.open().unwrap());
         assert_eq!(
             kept.as_ref(),
             Some(&rule),
@@ -360,7 +375,12 @@ fn every_preview_of_a_signed_preview_rule_runs_under_it() {
                     rule: rule.rule,
                     generation: rule.generation,
                     service: spec.name.clone(),
-                    policy: PolicyDigest::of(&rule.build_policy(&spec.name).unwrap()).unwrap(),
+                    policy: PolicyDigest::of(
+                        &rule
+                            .build_policy(&spec.name, &ployz_core::authority::CommitAuthority::Head)
+                            .unwrap(),
+                    )
+                    .unwrap(),
                     commit: CommitSha::parse("1111111111111111111111111111111111111111").unwrap(),
                     authority: CommitAuthority::Head,
                     stage: BuildStage::Built {
@@ -373,6 +393,144 @@ fn every_preview_of_a_signed_preview_rule_runs_under_it() {
             assert_eq!(admits, Ok(()), "{} in {namespace}", spec.name);
         }
     }
+}
+
+#[test]
+fn a_preview_runs_a_tagged_image_as_the_digest_its_rule_pins() {
+    const TAGGED: &str =
+        "postgres:18@sha256:0000000000000000000000000000000000000000000000000000000000000002";
+    let (store, who) = shop_running("postgres:18");
+    let rule = sign_previews_pinning(&store, &who, serde_json::json!({"postgres:18": TAGGED}));
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    let admitted = automated.admitted.first().expect("a preview opened");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let namespace = &claimed.intent.namespace;
+    let mut db = (claimed.intent.target.iter())
+        .find(|spec| spec.name.as_str() == "db")
+        .unwrap()
+        .clone();
+    assert_eq!(db.container.image, TAGGED);
+    db.mount_graph = db.mount_graph.scope_to_namespace(namespace).unwrap();
+    let db = db
+        .to_resolved(
+            ServiceId::parse("c".repeat(32)).unwrap(),
+            ResolvedUpdateConfig::default(),
+        )
+        .unwrap();
+    let facts = RuleFacts {
+        cluster: cluster(),
+        attest: AttestKey::from_bytes([0x55; 32]),
+        machine: &machine(),
+        namespace,
+        service: &db.name,
+        head: None,
+    };
+    let creation = Creation {
+        service: &db.name,
+        kind: ContainerKind::ServiceContainer,
+        spec: &db,
+    };
+    assert_eq!(rule.verify_pinned(&facts, creation), Ok(()));
+
+    store
+        .write(
+            &who,
+            &Edit {
+                environment: at("staging"),
+                expect: None,
+                changes: vec![ployz_store::Change::Set {
+                    path: SettingPath::parse("db.image").unwrap(),
+                    value: serde_json::json!("postgres:19"),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::Command::Publish(ployz_store::Publish {
+                id: None,
+                environment: at("staging"),
+                version: None,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: None,
+            }),
+        )
+        .unwrap();
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(6)),
+            &cloud(),
+        )
+        .unwrap();
+    let refused = store.write_trusted(&who, &asked(6), &cloud()).unwrap_err();
+    assert_eq!(
+        refused.details.get("service"),
+        Some(&serde_json::json!("db")),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn a_live_preview_runs_the_digest_its_rule_pins_now_at_its_next_push() {
+    let digest = |n: char| format!("postgres:18@sha256:{}", n.to_string().repeat(64));
+    let (store, who) = shop_running("postgres:18");
+    sign_previews_pinning(
+        &store,
+        &who,
+        serde_json::json!({"postgres:18": digest('2')}),
+    );
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    sign_previews_pinning(
+        &store,
+        &who,
+        serde_json::json!({"postgres:18": digest('3')}),
+    );
+    let pushed = store
+        .system(
+            &who.organization,
+            &SystemEvent::BranchHead(BranchHead {
+                repository_id: backend::repo_id(11),
+                branch: backend::git_branch("search-5"),
+                base: None,
+                head: Some(backend::sha("2222222222222222222222222222222222222222")),
+                changed: None,
+            }),
+            &cloud(),
+        )
+        .unwrap();
+    let ployz_store::Written::Automated(pushed) = pushed else {
+        panic!("a push writes Automated");
+    };
+    let admitted = pushed
+        .admitted
+        .first()
+        .expect("the push redeploys the preview");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let db = (claimed.intent.target.iter())
+        .find(|spec| spec.name.as_str() == "db")
+        .unwrap();
+    assert_eq!(db.container.image, digest('3'));
 }
 
 /// A start-from setting changed since the rule was signed: deploying a preview is refused
@@ -447,6 +605,87 @@ fn a_preview_of_settings_its_rule_does_not_cover_is_not_deployed() {
     );
 }
 
+#[test]
+fn a_preview_links_the_hostname_its_servers_route() {
+    let (store, who) = shop();
+    sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    let id = automated.admitted.first().unwrap().deployment.id.clone();
+    let runner = RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&id, &runner).unwrap();
+    let routed: Vec<String> = (claimed.intent.target.iter())
+        .flat_map(|spec| &spec.ports)
+        .filter_map(|port| match port {
+            PortPublication::Ingress { hostname, .. } => Some(hostname.as_str().to_owned()),
+            PortPublication::Host { .. } => None,
+        })
+        .collect();
+    let [routed] = routed.as_slice() else {
+        panic!("{routed:?}");
+    };
+
+    let query = DomainsQuery {
+        environment: at("pr-5"),
+        service: None,
+    };
+    let domains = store.read_trusted(&who, &query, &cloud()).unwrap();
+    let shown: Vec<_> = (domains.domains.iter())
+        .map(|row| row.domain.name.clone())
+        .collect();
+    assert_eq!(
+        shown,
+        [DomainName::Generated {
+            prefix: routed.split('.').next().unwrap().to_owned(),
+            hostname: Some(routed.clone()),
+        }]
+    );
+
+    let operation = serde_json::json!({"type": "remove_container", "machine_id": "a".repeat(32),
+        "container_id": "0".repeat(64)});
+    let prepared: DeployPreview = serde_json::from_value(serde_json::json!({
+        "namespace": claimed.intent.namespace,
+        "operations": [{"index": 0, "machine_id": "a".repeat(32), "service_name": "web",
+            "operation": operation, "status": {"type": "pending"}}],
+        "warnings": [], "would_remove": [], "preserved_volumes": []
+    }))
+    .unwrap();
+    store
+        .record(&id, &runner, RunEvidence::Prepared(prepared))
+        .unwrap();
+    let outcome: DeployOutcome<ployz_core::ExecutionError> =
+        serde_json::from_value(serde_json::json!({"type": "success", "completed": [operation]}))
+            .unwrap();
+    let executed = RunEvidence::Executed {
+        progress: Vec::new(),
+        outcome: Box::new(outcome),
+        removed: Vec::new(),
+    };
+    store.record(&id, &runner, executed).unwrap();
+    let query = PreviewsQuery {
+        project: None,
+        repository: backend::repo_name("acme/web"),
+        number: None,
+    };
+    let view = store.read_trusted(&who, &query, &cloud()).unwrap();
+    let row = (view.pull_requests.iter())
+        .find(|row| row.number == backend::pr_number(5))
+        .unwrap();
+    let PreviewOutcome::Live { address, .. } = &row.preview else {
+        panic!("{:?}", row.preview);
+    };
+    assert_eq!(
+        address.as_deref(),
+        Some(format!("https://{routed}").as_str())
+    );
+}
+
 /// A member's Deploy pins no commit approval, so the preview's build follows the pull
 /// request's own push run, which its Server checks against the rule's pushers, rather
 /// than a run Cloud dispatches on a branch the rule never names.
@@ -476,6 +715,41 @@ fn a_members_preview_builds_on_its_pull_requests_push_run() {
         store.github_rule(&web).unwrap(),
         Some(ployz_store::GithubRule::Push(_))
     ));
+}
+
+#[test]
+fn a_preview_builds_where_the_build_order_says() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::SetBuildOrder {
+                build_order: Some(ployz_store::BuildOrder::ServersThenGithub),
+            },
+        )
+        .unwrap();
+    sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let ada = Actor {
+        principal: Some(ployz_store::Principal::parse("ada").unwrap()),
+        ..who
+    };
+    let permitted = Trusted {
+        permissions: Some(ployz_store::Permission::ALL.iter().copied().collect()),
+        ..cloud()
+    };
+    let automated = store.write_trusted(&ada, &asked(5), &permitted).unwrap();
+    let deployment = &automated.admitted.first().unwrap().deployment.id;
+    assert_eq!(
+        store.sources(deployment).unwrap().first().unwrap().builders,
+        [ployz_store::Builder::Servers, ployz_store::Builder::Github]
+    );
 }
 
 #[test]

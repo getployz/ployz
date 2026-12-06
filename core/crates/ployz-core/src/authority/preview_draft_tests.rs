@@ -64,12 +64,41 @@ fn terms(new_rule: u8) -> RuleTerms {
 }
 
 #[test]
-fn an_image_a_preview_runs_must_name_its_digest_before_anyone_signs() {
-    let refused = AutoDeployRule::draft_preview(&basis("postgres:16"), terms(9)).unwrap_err();
+fn a_tag_a_preview_runs_signs_as_the_digest_cloud_looked_up() {
+    const TAGGED: &str =
+        "postgres:18@sha256:0000000000000000000000000000000000000000000000000000000000000001";
+    let refused = AutoDeployRule::draft_preview(&basis("postgres:18"), terms(9)).unwrap_err();
     assert!(
         matches!(refused, RuleDraftError::Unpinned { ref service, .. } if service.as_str() == "db"),
         "{refused}"
     );
+    let mut other = view("postgres:18");
+    other["pins"] = json!({"postgres:18": PINNED});
+    let refused = AutoDeployRule::draft_preview(&serde_json::from_value(other).unwrap(), terms(9));
+    assert!(matches!(refused, Err(RuleDraftError::Unpinned { .. })));
+    let mut pinned = view("postgres:18");
+    pinned["pins"] = json!({"postgres:18": TAGGED});
+    let rule =
+        AutoDeployRule::draft_preview(&serde_json::from_value(pinned).unwrap(), terms(9)).unwrap();
+    let db = &rule.preview.as_ref().unwrap().pinned[0];
+    assert_eq!(db.image, TAGGED);
+    assert_eq!(db.runs("postgres:18").as_deref(), Some(TAGGED));
+    assert_eq!(db.runs("postgres:19"), None);
+    let mut runs: crate::RequestedServiceSpec = serde_json::from_value(spec("db", TAGGED)).unwrap();
+    let namespace: crate::Namespace = SAMPLE.parse().unwrap();
+    assert_eq!(
+        preview_template(&runs, &namespace, true).unwrap(),
+        db.template
+    );
+    runs.container.image = "postgres:18".to_owned();
+    assert_ne!(
+        preview_template(&runs, &namespace, true).unwrap(),
+        db.template
+    );
+}
+
+#[test]
+fn a_preview_rule_pins_each_image_and_builds_with_no_cache() {
     let rule = AutoDeployRule::draft_preview(&basis(PINNED), terms(9)).unwrap();
     let preview = rule.preview.as_ref().unwrap();
     assert_eq!(preview.parent.to_string(), PARENT);
@@ -77,7 +106,12 @@ fn an_image_a_preview_runs_must_name_its_digest_before_anyone_signs() {
     assert_eq!(preview.pinned[0].name.as_str(), "db");
     assert_eq!(rule.services[0].name.as_str(), "web");
     assert_eq!(
-        rule.build_policy(&rule.services[0].name).unwrap().cache,
+        rule.build_policy(
+            &rule.services[0].name,
+            &crate::authority::CommitAuthority::Head
+        )
+        .unwrap()
+        .cache,
         PolicyCache::Off
     );
 }

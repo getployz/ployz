@@ -175,7 +175,13 @@ pub(crate) fn environment(
             row(
                 Target::Setting(setting),
                 setting.read(&environment.working, &service.config, &policy),
-                setting.default(Some(&name)),
+                match (setting, &service.config.source) {
+                    (
+                        ServiceSetting::Policy(crate::policy::PolicySetting::AutoDeploy),
+                        ployz_core::config::ServiceSource::Image { .. },
+                    ) => serde_json::json!(false),
+                    _ => setting.default(Some(&name)),
+                },
                 setting.apply(),
             )?;
         }

@@ -84,6 +84,10 @@ pub(in crate::handlers) enum Subject {
         service: QualifiedService,
         copies: Vec<NotServingCopy>,
     },
+    StoppedForDeploy {
+        service: QualifiedService,
+        copies: Vec<NotServingCopy>,
+    },
     Away {
         machine: MachineName,
     },

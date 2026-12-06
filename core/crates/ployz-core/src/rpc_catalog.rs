@@ -112,15 +112,16 @@ macro_rules! rpc_catalog {
                 MintBuildGrant: (mint_build_grant, MintBuildGrantRequest, BuildGrantMinted, MINT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.mint.v1", Container, Operator),
                 InspectBuildGrant: (inspect_build_grant, InspectBuildGrantRequest, BuildGrantInspected, INSPECT_BUILD_GRANT_CAPABILITY, "ployz.build.grant.inspect.v1", Container, Operator),
                 PublishCertificateMaterial: (publish_certificate_material, PublishCertificateMaterialRequest, CertificateMaterialPublished, PUBLISH_CERTIFICATE_MATERIAL_CAPABILITY, "ployz.certificates.publish.v1", Cluster, Operator),
-                ReadRoutes: (read_routes, ReadRoutesRequest, RoutesRead, READ_ROUTES_CAPABILITY, "ployz.serving.routes.v1", Cluster, Operator),
-                ReadRoutesBatch: (read_routes_batch, ReadRoutesBatchRequest, RoutesBatch, READ_ROUTES_BATCH_CAPABILITY, "ployz.serving.routes.batch.v1", Cluster, Operator),
+                ReadLiveRoutes: (read_live_routes, ReadLiveRoutesRequest, LiveRoutesRead, READ_LIVE_ROUTES_CAPABILITY, "ployz.serving.routes.live.v1", Cluster, Operator),
                 ReadRoutedAddresses: (read_routed_addresses, ReadRoutedAddressesRequest, RoutedAddresses, READ_ROUTED_ADDRESSES_CAPABILITY, "ployz.serving.routed-addresses.v1", Cluster, Operator),
+                ReadRoutedCopies: (read_routed_copies, ReadRoutedCopiesRequest, RoutedCopies, READ_ROUTED_COPIES_CAPABILITY, "ployz.serving.routed.v1", Cluster, Operator),
                 SetIngressDoors: (set_ingress_doors, SetIngressDoorsRequest, IngressDoorsSet, SET_INGRESS_DOORS_CAPABILITY, "ployz.ingress.doors.v1", Cluster, Operator),
                 SetPrivateAccess: (set_private_access, SetPrivateAccessRequest, PrivateAccessSet, SET_PRIVATE_ACCESS_CAPABILITY, "ployz.private-access.v1", Cluster, Operator),
                 ReadClusterName: (read_cluster_name, ReadClusterNameRequest, ClusterNamed, READ_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.read.v1", Cluster, Operator),
                 SetClusterName: (set_cluster_name, SetClusterNameRequest, ClusterNamed, SET_CLUSTER_NAME_CAPABILITY, "ployz.cluster.name.v1", Cluster, Operator),
                 SetClusterDoors: (set_cluster_doors, SetClusterDoorsRequest, ClusterDoorsDeclared, SET_CLUSTER_DOORS_CAPABILITY, "ployz.cluster.doors.v1", Cluster, Operator),
                 MetricsLive: (metrics_live, MetricsLiveRequest, MetricsLiveReply, METRICS_LIVE_CAPABILITY, "ployz.metrics.live.v1", Container, Operator),
+                CheckContainer: (check_container, EnsureContainerRequest, ContainerAdmitted, CHECK_CONTAINER_CAPABILITY, "ployz.container.check.v1", Container, Operator),
             }
             progress_streaming {
                 EnsureContainer: (ensure_container, EnsureContainerRequest, EnsuredContainer, ENSURE_CONTAINER_CAPABILITY, "ployz.container.ensure.v1", Container, Operator),
@@ -129,8 +130,8 @@ macro_rules! rpc_catalog {
                 RemoveVolume: (remove_volume, RemoveVolumeRequest, VolumeRemoved, REMOVE_VOLUME_CAPABILITY, "ployz.volume.remove.v1", Container, Operator),
                 RemoveVolumeExact: (remove_volume_exact, RemoveVolumeExactRequest, VolumeRemoved, REMOVE_VOLUME_EXACT_CAPABILITY, "ployz.volume.remove-exact.v1", Container, Operator),
                 PullImage: (pull_image, PullImageRequest, ImagePulled, PULL_IMAGE_CAPABILITY, "ployz.image.pull.v1", Container, Operator),
-                PullFreeImage: (pull_free_image, PullFreeImageRequest, ImagePulled, PULL_FREE_IMAGE_CAPABILITY, "ployz.image.pull-free.v1", Container, Operator),
                 PullImageFromMachine: (pull_image_from_machine, PullImageFromMachineRequest, ImagePulled, PULL_IMAGE_FROM_MACHINE_CAPABILITY, "ployz.image.pull-from-machine.v1", Container, Operator),
+                RestoreHandoff: (restore_handoff, RestoreHandoffRequest, HandoffsRestored, RESTORE_HANDOFF_CAPABILITY, "ployz.container.restore-handoff.v1", Container, Operator),
             }
             server_streaming {
                 TailLogs: (tail_logs, TailLogsRequest, TAIL_LOGS_CAPABILITY, "ployz.logs.tail.v1", Container, Operator),
@@ -139,7 +140,7 @@ macro_rules! rpc_catalog {
             bidi_streaming {
                 Exec: (exec, EXEC_CONTAINER_CAPABILITY, "ployz.container.exec.v1", Container, Full),
                 Build: (build, BUILD_CAPABILITY, "ployz.build.v1", Container, Operator),
-                BuildFree: (build_free, BUILD_FREE_CAPABILITY, "ployz.build.free.v1", Container, Operator),
+                BuildSource: (build_source, BUILD_SOURCE_CAPABILITY, "ployz.build.source.v1", Container, Operator),
             }
             capabilities {
                 JOIN_APPROVAL_CAPABILITY: ("ployz.machine.join.device-approval.v1", Always),
@@ -171,8 +172,6 @@ macro_rules! rpc_catalog {
                 CERTIFICATE_POLICY_CAPABILITY: ("ployz.certificates.policy.v1", Always),
                 /// `Inspect` can report requested current local Machine storage evidence.
                 MACHINE_STORAGE_OBSERVATION_CAPABILITY: ("ployz.machine.storage-observation.v1", Always),
-                /// `Inspect`'s bridge capacity counts the free addresses in each part of the Machine Subnet.
-                BRIDGE_ADDRESS_PARTS_CAPABILITY: ("ployz.machine.bridge-address-parts.v1", Always),
                 /// The daemon refuses each RPC its caller's Management Scope does not reach.
                 MANAGEMENT_SCOPE_CAPABILITY: ("ployz.management.scope.v1", Always),
                 /// `RequestMachineUpgrade` takes an exact version no Release Channel resolves to only from a Full caller.
@@ -184,8 +183,6 @@ macro_rules! rpc_catalog {
                 /// The daemon mints a Build Grant for a holder's own key and returns no grant secret.
                 BUILD_GRANT_HOLDER_CAPABILITY: ("ployz.build.grant.holder.v1", Always),
                 BUILD_GRANT_RULE_CAPABILITY: ("ployz.build.grant.rule.v1", Always),
-                /// A Machine that takes no ingress and runs no Ingress Proxy closes its Caddy config and says so in its `proxy:` row, and `ReadRoutes`, `ReadRoutesBatch`, the LastIn guard and the boot pass skip a Machine whose row says so. It drops its own route acks only once every Machine advertises this.
-                INGRESS_DISABLE_CAPABILITY: ("ployz.ingress.disable.v1", Cluster),
                 /// `SetIngressDoors` takes the Tunnel Door with a `sealed_token`, and places the Tunnel Connector.
                 SET_INGRESS_TUNNEL_CAPABILITY: ("ployz.ingress.tunnel.v1", Cluster),
                 /// `SetPrivateAccess` takes a person's approval of its sealed auth key and turns Private Access on for an Operator only with one.
@@ -196,8 +193,6 @@ macro_rules! rpc_catalog {
                 SIGNED_VERSION_CAPABILITY: ("ployz.container.signed-version.v1", Always),
                 /// A signed version may be an unsigned step of a signed proposal bundle that rides in its envelope.
                 SIGNED_VERSION_PROPOSAL_CAPABILITY: ("ployz.container.signed-version.proposal.v1", Always),
-                /// `EnsureContainer` takes a Free Build's receipt and runs an unsigned creation's Container from exactly the image it names, once its MAC holds under the Cluster's Sealing Key.
-                FREE_RECEIPT_CAPABILITY: ("ployz.container.free-receipt.v1", Always),
                 /// `EnsureContainer` takes an automatic deploy rule with its image token and creates an Operator's Container under it only for the head's image built under the rule.
                 DEPLOY_RULE_CAPABILITY: ("ployz.container.deploy-rule.v1", Always),
                 /// `EnsureContainer` takes a registry automatic deploy rule, and creates an Operator's Container under it only from the image this Machine pulled itself from the rule's repository, by the digest the spec names.
@@ -206,6 +201,8 @@ macro_rules! rpc_catalog {
                 RULE_PASSKEY_CAPABILITY: ("ployz.rule.passkey.v1", Always),
                 /// A rule may be a preview rule: it creates a Container only in a preview Namespace carrying its ID, with the Parent's values, Volumes born for that preview and domains naming it, builds any branch its pushers push, runs the images it pins with no build, and runs a push's hook once per preview.
                 PREVIEW_RULE_CAPABILITY: ("ployz.container.preview-rule.v1", Always),
+                /// A rule grant and `EnsureContainer` take a person's pick of one commit under one exact body of an ordinary rule, for the producer it names and the Services it runs, with the build cache off.
+                SELECTED_COMMIT_CAPABILITY: ("ployz.container.selected-commit.v1", Always),
                 /// The daemon trusts CI and agent keys a person granted, each only for the Service versions its scope names, and admits a join approval carrying them.
                 SCOPED_KEYS_CAPABILITY: ("ployz.authority.scoped-keys.v1", Always),
                 /// A signed version may name the parentless version a person or full CLI signed that it edits, and a CI or agent key's version must.

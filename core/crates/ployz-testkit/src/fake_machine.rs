@@ -9,11 +9,16 @@
     reason = "every handler answers tonic's Status, which tonic sizes"
 )]
 
-use std::{collections::BTreeMap, pin::Pin, sync::Mutex};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    pin::Pin,
+    sync::Mutex,
+};
 
 use ployz_core::{
-    ContainerAddress, ContainerObservation, MachineId, MachineRpc, OpaquePayload, ProxyRoutes,
-    QualifiedService, RoutesRead, RpcResponse,
+    ContainerAddress, ContainerId, ContainerObservation, LiveRoutesRead, MachineId, MachineRpc,
+    OpaquePayload, ProxyRoutes, QualifiedService, RouteAnswer, RouteQuestion, RouteToken, Routed,
+    RpcResponse,
 };
 use tokio_stream::Stream;
 use tonic::{Request, Response, Status, Streaming};
@@ -62,17 +67,12 @@ pub struct Proxies {
 }
 
 impl Proxies {
-    /// What the proxy on each of `machines` routes for `service` once it sees `copies`,
-    /// every copy addressed.
-    ///
-    /// # Panics
-    /// When the lock is poisoned or an address does not fit a copy.
     pub fn read(
         &self,
         service: &QualifiedService,
         machines: impl IntoIterator<Item = MachineId>,
         copies: impl IntoIterator<Item = ContainerObservation>,
-    ) -> RoutesRead {
+    ) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>> {
         let siblings = ployz_core::service_containers(
             copies
                 .into_iter()
@@ -91,28 +91,71 @@ impl Proxies {
                 }),
         );
         let mut served = self.served.lock().expect("proxy state lock");
-        RoutesRead {
-            routes: machines
+        machines
+            .into_iter()
+            .map(|machine| {
+                let current = served.entry(machine).or_default();
+                let next = ployz_core::proxy_routes(&siblings, |_| false, current);
+                let route = next.get(service).cloned().unwrap_or_default();
+                let listed = route
+                    .iter()
+                    .map(|serving| serving.as_observation().container_id)
+                    .collect();
+                if next.contains_key(service) {
+                    current.insert(service.clone(), route);
+                } else {
+                    current.remove(service);
+                }
+                (machine, Some(listed))
+            })
+            .collect()
+    }
+}
+
+pub fn live_routes(
+    questions: &[RouteQuestion],
+    complete: bool,
+    down: BTreeSet<MachineId>,
+    mut routes: impl FnMut(&QualifiedService) -> BTreeMap<MachineId, Option<BTreeSet<ContainerId>>>,
+) -> LiveRoutesRead {
+    let answers = questions
+        .iter()
+        .zip(0..)
+        .map(|(question, reader)| RouteAnswer {
+            token: RouteToken {
+                observer: 0,
+                reader,
+            },
+            routes: question
+                .proxies
+                .iter()
+                .map(|machine| (*machine, None))
+                .chain(
+                    routes(&question.service)
+                        .into_iter()
+                        .filter(|(machine, _)| {
+                            question.proxies.is_empty() || question.proxies.contains(machine)
+                        }),
+                )
+                .collect::<BTreeMap<_, _>>()
                 .into_iter()
-                .map(|machine| {
-                    let current = served.entry(machine).or_default();
-                    let next = ployz_core::proxy_routes(&siblings, |_| false, current);
-                    let route = next.get(service).cloned().unwrap_or_default();
-                    let listed = route
-                        .iter()
-                        .map(|serving| serving.as_observation().container_id)
-                        .collect();
-                    if next.contains_key(service) {
-                        current.insert(service.clone(), route);
-                    } else {
-                        current.remove(service);
-                    }
-                    (machine, Some(listed))
+                .map(|(machine, listed)| {
+                    let routed = listed.map(|listed| {
+                        listed
+                            .into_iter()
+                            .filter(|copy| question.asked.names(copy))
+                            .map(|copy| (copy, Routed::In))
+                            .collect()
+                    });
+                    (machine, routed)
                 })
                 .collect(),
-            complete: true,
-            ..RoutesRead::default()
-        }
+        })
+        .collect();
+    LiveRoutesRead {
+        answers,
+        complete,
+        down,
     }
 }
 
@@ -180,7 +223,7 @@ macro_rules! fake_machine {
         impl<T: FakeMachine> MachineRpc for Fake<T> {
             type ExecStream = FakeStream;
             type BuildStream = FakeStream;
-            type BuildFreeStream = FakeStream;
+            type BuildSourceStream = FakeStream;
             type TailLogsStream = FakeStream;
             type RuntimeChangesStream = FakeStream;
             type EnsureContainerStream = FakeStream;
@@ -189,8 +232,8 @@ macro_rules! fake_machine {
             type RemoveVolumeStream = FakeStream;
             type RemoveVolumeExactStream = FakeStream;
             type PullImageStream = FakeStream;
-            type PullFreeImageStream = FakeStream;
             type PullImageFromMachineStream = FakeStream;
+            type RestoreHandoffStream = FakeStream;
 
             $(
                 async fn $unary_method(

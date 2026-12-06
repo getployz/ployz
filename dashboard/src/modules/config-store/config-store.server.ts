@@ -10,7 +10,6 @@ import { withGithub } from "#/modules/config-store/store-freshness.server";
 import { connectionsLoader, gatherUnanswered, gatherVolumeEvidence, systemVolumeEvidence } from "#/modules/config-store/volume-evidence.server";
 import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
-import { guardProtected } from "#/modules/config-store/protected.server";
 import { resolvePreferredBuilders } from "#/modules/config-store/preferred-builder.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
 import { cancelDeploymentOwedRuns } from "#/modules/config-store/store-github-builds.server";
@@ -19,7 +18,6 @@ import { freshImages } from "#/modules/config-store/store-images.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
-import { changeDecision, ruleRefusal } from "#/modules/policy/rules.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { answerForSupport } from "#/modules/support-access/support-view";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -31,6 +29,7 @@ import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
+import { TRASH_SECONDS } from "./store-trash";
 
 /** One view Cloud reads for itself, with no evidence: its own lookups, such as a Deployment's Namespace for its logs. */
 export const readStore = <Q extends ConfigQuery>(organizationId: string, query: Q) =>
@@ -104,12 +103,12 @@ const principalFor = Effect.fn("ConfigStore.principalFor")(function* (userId: st
  * the repository itself.
  */
 const deploys = {
-  branch_head: true, check_suite: true, pull_request: true, sweep: false, cluster_forgotten: false, volume_resized: false,
+  branch_head: true, check_suite: true, pull_request: true, sweep: false, cluster_forgotten: false, volume_resized: false, tag_observed: false,
 } satisfies Record<SystemEvent["event"], boolean>;
 
 /** Which events can open or close a preview: a pull request's, and the sweep that moves one off a Server that left. */
 const places = {
-  branch_head: false, check_suite: false, pull_request: true, sweep: true, cluster_forgotten: false, volume_resized: false,
+  branch_head: false, check_suite: false, pull_request: true, sweep: true, cluster_forgotten: false, volume_resized: false, tag_observed: false,
 } satisfies Record<SystemEvent["event"], boolean>;
 
 /**
@@ -221,7 +220,7 @@ export const callStore = <C extends StoreCall>(
   organizationId: string,
   userId: string | null,
   asked: C,
-  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "protector" | "environment" | "from_cli"> = { approval: "not_required" },
+  gate: Pick<ConfigTrusted, "approval" | "asks" | "permissions" | "environment" | "from_cli"> = { approval: "not_required" },
 ) => Effect.gen(function* () {
   const store = yield* cloudStore;
   const read: StoreRead = (query) => store.read(organizationId, query);
@@ -230,10 +229,12 @@ export const callStore = <C extends StoreCall>(
     const call: StoreCall = asked.operation === "write"
       ? { operation: "write", command: yield* resolvePreferredBuilders(organizationId, asked.command) }
       : asked;
-    if (call.operation === "write") yield* guardProtected(gate.permissions, call.command, read);
     const trusted: ConfigTrusted = { ...yield* gatherTrusted(organizationId, call, read), ...gate };
     // Who acts by their immutable id: a Deployment is their own by it, never by name, which may repeat.
-    if (userId !== null) trusted.user = userId;
+    if (userId !== null) {
+      trusted.user = userId;
+      trusted.trash = TRASH_SECONDS;
+    }
     if (call.operation === "read") {
       const query = call.query;
       if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
@@ -285,9 +286,6 @@ const callStoreWith = <C extends StoreCall>(access: Access, actor: Actor, call: 
  */
 export const writeStoreAsMember = (actor: Actor, organizationSlug: string, command: ConfigCommand, shows: readonly ConfigQuery[] = []) => Effect.gen(function* () {
   const access = yield* requireAccess(actor, organizationSlug, writePermission(command), "store");
-  const who = { role: access.kind === "member" ? access.role : null, support: access.kind === "support" ? access.shows : null, credential: actor.credential, via: "dashboard" } as const;
-  const ruled = ruleRefusal(yield* changeDecision(access.organization.id, who, command));
-  if (ruled !== null) return { ok: false, refusal: ruled } satisfies StoreWriteResult;
   const result = yield* callStoreWith(access, actor, { operation: "write", command });
   if (!result.ok) return result satisfies StoreWriteResult;
   const keys = new Set(commandEnvironments(command).map(environmentKey));
@@ -304,15 +302,12 @@ export const writeStoreAsMember = (actor: Actor, organizationSlug: string, comma
   return { ...result, answers: answers.flat() } satisfies StoreWriteResult;
 }).pipe(Effect.map((answer): StoreWriteResult => answer), Effect.withSpan("ConfigStore.writeAsMember"));
 
-/**
- * Deleting an Environment or a Project takes its delete permission, protecting one its own, the Build Order the
- * Organization's settings, and naming a region operating Servers, as the Store asks; every other write only staging.
- */
 export const writePermission = (command: ConfigCommand): Permission => {
-  if (command.command === "set_environment_protected") return "environments:protect";
+  if (command.command === "set_environment_asks") return "environments:approvals";
   if (command.command === "set_build_order") return "org:settings";
   if (command.command === "name_region") return "servers:operate";
   if (command.command === "deploy_preview" || command.command === "close_preview") return "changes:deploy";
+  if (command.command === "delete_now") return "trash:delete";
   if (command.command !== "remove") return "changes:stage";
   return command.environment == null ? "project:delete" : "environment:delete";
 };

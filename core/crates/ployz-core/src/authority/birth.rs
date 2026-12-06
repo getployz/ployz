@@ -1,6 +1,7 @@
 //! A Volume's birth as the approver's client mints it, and the line a person reads for
 //! each mount before signing.
 
+use crate::Unheard;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
@@ -66,13 +67,12 @@ pub enum Unvouched {
          mounts it."
     )]
     Unasked,
-    /// With the Servers that failed or didn't answer, by name.
     #[error(
         "no version you approved mounts it and no server lists a container using it{}. Start \
          its old container once, or restore the data into a new volume.",
-        missing(.0)
+        .0.shown()
     )]
-    Unused(Vec<String>),
+    Unused(Box<Unlisted>),
 }
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
@@ -205,6 +205,7 @@ pub enum Before {
     /// No Deployment ran the Service.
     New,
     Unknown(Unknown),
+    Claimed(Unknown, Box<RequestedServiceSpec>),
 }
 
 /// Why a Service has no approved version to compare with.
@@ -214,7 +215,6 @@ pub enum Unknown {
     NoRecord,
     /// The version on record doesn't check against the Servers' keys.
     Unchecked,
-    /// The Servers' keys weren't read over a route that answers for itself.
     Unread,
     /// Ployz Cloud didn't say which version it is.
     Unsaid,
@@ -227,7 +227,7 @@ impl Unknown {
             Self::Unchecked => {
                 "the version Ployz Cloud returned doesn't check against your servers' keys"
             }
-            Self::Unread => "your servers' keys weren't read over a route that answers for itself",
+            Self::Unread => "your servers' keys weren't checked",
             Self::Unsaid => "Ployz Cloud didn't say",
         }
     }
@@ -238,8 +238,31 @@ impl Unknown {
 #[derive(Clone, Debug, Default)]
 pub struct Held {
     containers: Vec<HeldContainer>,
-    /// Each Server that failed or didn't answer, by name.
-    unanswered: Vec<String>,
+    unlisted: Unlisted,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Unlisted(Vec<(String, Unheard)>);
+
+impl Unlisted {
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn named(&self, why: Unheard) -> Vec<&str> {
+        (self.0.iter())
+            .filter(|(_, unheard)| *unheard == why)
+            .map(|(name, _)| name.as_str())
+            .collect()
+    }
+
+    fn shown(&self) -> Shown {
+        missing(&self.named(Unheard::NoAnswer))
+            .and(stopped(&self.named(Unheard::DockerDown)))
+            .and(silent(&self.named(Unheard::DaemonSilent)))
+            .and(full(&self.named(Unheard::DiskFull)))
+            .and(reported_full(&self.named(Unheard::ReportedFull)))
+    }
 }
 
 /// One Service Container's mount evidence: what [`Held`] reads of it, and all Ployz Cloud
@@ -257,23 +280,30 @@ pub struct HeldContainer {
 }
 
 impl Held {
-    /// The Service Containers of `namespace` among `containers`, with the Servers in
-    /// `unanswered` that failed or didn't answer.
+    /// The Service Containers of `namespace` among `containers`, with each Server whose
+    /// listing is missing and why.
     #[must_use]
     pub fn of(
         namespace: &Namespace,
         containers: &[ContainerObservation],
-        unanswered: Vec<String>,
+        unheard: Vec<(String, Unheard)>,
     ) -> Self {
-        Self::relayed(HeldContainer::listed(namespace, containers), unanswered)
+        Self {
+            containers: HeldContainer::listed(namespace, containers),
+            unlisted: Unlisted(unheard),
+        }
     }
 
     /// The evidence [`HeldContainer::listed`] made, with the Servers in `unanswered`.
     #[must_use]
-    pub const fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
+    pub fn relayed(containers: Vec<HeldContainer>, unanswered: Vec<String>) -> Self {
         Self {
             containers,
-            unanswered,
+            unlisted: Unlisted(
+                (unanswered.into_iter())
+                    .map(|name| (name, Unheard::NoAnswer))
+                    .collect(),
+            ),
         }
     }
 
@@ -333,7 +363,6 @@ impl HeldContainer {
 #[derive(Clone, Copy, Debug)]
 pub struct Against<'a> {
     pub before: &'a BTreeMap<ServiceName, Before>,
-    /// `None` when no route that answers for itself listed the Containers.
     pub held: Option<&'a Held>,
 }
 
@@ -527,7 +556,7 @@ impl Mounts<'_> {
             out.lines.insert(0, line);
         }
         let unknown = match self.against.map(|against| against.before.get(&spec.name)) {
-            Some(Some(Before::Unknown(why))) => Some(*why),
+            Some(Some(Before::Unknown(why) | Before::Claimed(why, _))) => Some(*why),
             Some(None) => Some(Unknown::Unsaid),
             _ => None,
         };
@@ -602,7 +631,7 @@ impl Mounts<'_> {
             .flat_map(|held| &held.containers)
             .filter(|container| container.service == *service)
             .collect();
-        let complete = held.is_some_and(|held| held.unanswered.is_empty());
+        let complete = held.is_some_and(|held| held.unlisted.is_empty());
         let base = match against.before.get(service) {
             Some(Before::Approved(base)) => Some(base),
             _ => None,
@@ -649,7 +678,9 @@ impl Mounts<'_> {
                 return match (holder, held) {
                     (Some(_), _) => Ok(Said::Asked(self.data(mounted, seen))),
                     (None, None) => Err(refused(Unvouched::Unasked)),
-                    (None, Some(held)) => Err(refused(Unvouched::Unused(held.unanswered.clone()))),
+                    (None, Some(held)) => {
+                        Err(refused(Unvouched::Unused(Box::new(held.unlisted.clone()))))
+                    }
                 };
             }
         }
@@ -777,7 +808,7 @@ impl Mounts<'_> {
 }
 
 const LEGACY: &str = "data from before this version of Ployz recorded where data began";
-const UNASKED: &str = "your servers weren't asked over a route that answers for itself";
+const UNASKED: &str = "your servers' containers weren't checked";
 
 /// `3 Nov 14:02 UTC`, with the year when it isn't `now`'s.
 fn when(at: Timestamp, now: Timestamp) -> Shown {
@@ -804,18 +835,56 @@ fn witness(holder: &HeldContainer) -> Shown {
     }
 }
 
-/// What the Container list left out: the Servers that didn't answer, or that no route
-/// that answers for itself listed them.
 fn unseen(held: Option<&Held>) -> Shown {
     match held {
         None => Shown::words("; ").and_words(UNASKED),
-        Some(held) => missing(&held.unanswered),
+        Some(held) => held.unlisted.shown(),
+    }
+}
+
+fn stopped(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; Docker isn't running on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Start it there with ")
+            .and_text(crate::START_DOCKER),
+    }
+}
+
+fn silent(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(
+                " is up, but its ployzd isn't answering. If ployzd stopped, start it there with ",
+            )
+            .and_text(crate::START_PLOYZD),
+    }
+}
+
+fn full(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; the disk is full on ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(". Free space there, then deploy again"),
+    }
+}
+
+fn reported_full(names: &[&str]) -> Shown {
+    match names {
+        [] => Shown::default(),
+        names => Shown::words("; no answer from ")
+            .and(Shown::list(names.iter().map(|name| Shown::text(name))))
+            .and_words(", whose disk was nearly full when it last reported. If that's why, free space there, then deploy again"),
     }
 }
 
 /// `; no answer from web-2. Try again when it answers, or remove it with `ployz server rm``,
 /// or nothing when every Server answered.
-fn missing(unanswered: &[String]) -> Shown {
+fn missing(unanswered: &[&str]) -> Shown {
     match unanswered {
         [] => Shown::default(),
         names => Shown::words("; no answer from ")

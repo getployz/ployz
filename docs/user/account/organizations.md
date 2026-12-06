@@ -45,6 +45,9 @@ In the sidebar, click **Organization** for its settings:
   [Invite people](#invite-people).
 - **Tokens**: the Cloud tokens of CI keys and agent logins. See
   [Deploy from CI](../cli/overview.md#deploy-from-ci).
+- **Permissions**: **Agent deploys**, **Destructive deploys** and **Server removals**, whether an
+  agent asks a person first. Environments follow the first two unless they set their own. See
+  [Permissions](permissions.md#choose-what-asks-first).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
 - **Builds**: where builds run. See [Where builds run](../builds/where-builds-run.md).
 - **Billing** (when billing is on): your plan.
@@ -59,13 +62,14 @@ everything the role below it can, and more:
 | Role   | Can do |
 | ------ | ------ |
 | Member | See the organization, its members, projects, servers, volumes, variables, logs and metrics. Create projects and environments, edit projects, stage changes, deploy, destroy and merge them, restart and stop services, and make their own CI keys. |
-| Admin  | Also change the organization's settings and support access, invite people, change roles and remove members, manage everyone's tokens and agents, connect GitHub, delete projects and environments, protect and unprotect environments, delete volume copies, and add, operate, open a shell on and remove servers. |
+| Admin  | Also change the organization's settings and support access, invite people, change roles and remove members, manage everyone's tokens and agents, connect GitHub, delete projects and environments and delete them from Trash for good, change what asks first, delete volume copies, and add, operate, open a shell on and remove servers. |
 | Owner  | Also manage billing, delete the organization, and make or remove an owner. |
 
 When you try something your role can't do, Ployz says who can: "Only an owner or admin of this
 Organization can do this." or "Only an owner of this Organization can do this." A change to a
-project's configuration that your role can't make is refused with the permission it needs, such as
-`Needs environment:delete`; `ployz <command> --help` names that permission before you run it.
+project's configuration that your role can't make is refused with what you can't do, such as
+"You can't delete this environment here."; `ployz <command> --help` names the permission it needs
+before you run it.
 
 To invite someone, go to **Organization → Members** and click **Invite**. Pick **Member** or
 **Admin**, add their email if you like, and click **Make link**. When Ployz Cloud has email on, it emails the
@@ -113,9 +117,9 @@ else you can, including a value it can't read, but it can't delete the organizat
 Some changes destroy things: a save or deploy that deletes a volume and its data, removing a
 server, renaming the cluster, cleaning up what a deleted environment left on your servers,
 removing a mirror, releasing or restoring a volume, deleting what a volume left behind, removing a
-project, an environment or the organization, forgetting every server, and turning an
-environment's protection off. Before one runs, Ployz shows what it destroys and you say yes
-where you are, once. Every organization works this way, and no setting turns it off. The one
+project, an environment or the organization, and forgetting every server. Before one runs, Ployz
+shows what it destroys and you say yes where you are, once. Every organization works this way,
+and no setting turns it off. The one
 exception is an [Agent sandbox](try-without-an-account.md) nobody has claimed yet: no person could
 answer there, so nothing asks until someone keeps it.
 
@@ -133,31 +137,31 @@ How you say yes depends on where the change starts:
 - **With a CI key** (`PLOYZ_KEY`), nothing that destroys something runs, even with `--yes`. A CI
   key can't destroy at all, and a full token made before CI keys hears "This destroys something,
   so a person says yes to it first. Run it from your own ployz login, or in Ployz Cloud."
-- **From an agent**, a change that destroys something waits for you as a link or a
-  **Proposal** card that lists what it destroys. Approve it and it runs exactly as the card shows
-  it; if what it would do changed since, nothing runs. An agent can't say yes itself. This holds
-  for the [Ployz agent](agent-sidebar.md), `ployz mcp` and an agent you
-  [connected to Ployz Cloud](connect-an-agent.md).
+- **From an agent**, a [destructive](permissions.md#what-counts-as-destructive) change waits
+  for a person as a link or a **Proposal** card that lists what it destroys. Approve it and it
+  runs exactly as the card shows it; if what it would do changed since, nothing runs. Where the
+  environment's **Destructive deploys**, or for a server the organization's **Server removals**,
+  is **Allow**, the agent confirms it instead: a tool call comes back with what it destroys and
+  runs when the agent repeats it with the yes Ployz handed back, and `ployz` takes `--yes`.
+  From `ployz`, a removal that waits for a person, such as `ployz server rm`, `ployz env rm` or
+  `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
+  <id>` waits for the decision.
 
 Which commands ask:
 
-- `ployz deploy`, `ployz deploy --skip-deploy`, `ployz up` and `ployz deployment redeploy` ask
+- `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask
   only when the change deletes a volume's data. Rolling out a new image, changing variables, or
   removing a service or a domain never asks. A redeploy that rolls back later deploys asks about
   that too.
 - `ployz project rm`, `ployz env rm` and `ployz env shutdown` ask when they would take something
-  off the servers. `ployz org rm`, `ployz server forget` with no server named,
-  `ployz cluster rename` and `ployz env protect --off` always ask. So do removing a member and
-  changing a member's role.
+  off the servers. `ployz org rm`, `ployz server forget` with no server named and
+  `ployz cluster rename` always ask. So do removing a member and changing a member's role.
 - `ployz server rm` and `ployz server forget SERVER` always ask. `ployz server clean` asks when it
   would stop a service or delete volume data. `ployz volume mirror rm`, `ployz volume release`,
   `ployz volume restore` and `ployz volume leftovers rm` always ask.
 - `ployz server drain`, `ployz server upgrade`, `ployz volume move`, `ployz volume resize`,
   `ployz volume mirror`, `ployz volume sync`, `ployz volume seed`, and starting, stopping or
   restarting a service never ask.
-- In a [Protected environment](../environments/environments.md#protect-an-environment), only an
-  owner or admin can do what destroys something, and a member's deploy, stop or restart waits for
-  one. See [Permissions](permissions.md#protect-production).
 
 Your yes covers exactly what the command showed. A deploy you said yes to deletes only the volumes
 it listed. If what it would destroy changes before it runs, such as when another deploy lands

@@ -232,7 +232,7 @@ fn a_pull_names_its_image_only_on_details_that_say_nothing() {
 #[test]
 fn a_full_disk_sits_under_its_own_key() {
     let full = DiskFull {
-        docker_root: "/var/lib/docker".into(),
+        dir: "/var/lib/docker".into(),
         free_bytes: 5_000_000,
     };
     assert_eq!(
@@ -515,6 +515,7 @@ fn a_container_refusal_carries_only_its_capability() {
         reason,
         message: "m".into(),
         capability: capability.map(str::to_owned),
+        last_in: None,
     };
     let with = refusal(ContainerRefusalReason::InvalidIngress, Some("ployz.x.v1")).into_error();
     assert_eq!(with.code, RpcErrorCode::InvalidArgument);

@@ -3,7 +3,7 @@ import { infiniteQueryOptions, queryOptions, useQueries, useSuspenseInfiniteQuer
 import type {
   BuildLogQuery, ConfigItemQuery, ConfigQuery, ConfigsQuery, ConfigView, HistoryAction, DeploymentQuery, DeploymentsQuery,
   DiffQuery, DomainsQuery, EnvironmentQuery, EnvironmentRef, EnvironmentsQuery, NamespaceQuery,
-  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, VolumesQuery,
+  ProjectsQuery, RemovalsQuery, RuleQuery, ServicesQuery, SyncQuery, TrashQuery, VolumesQuery,
 } from "@ployz/sdk";
 import { Schema } from "effect";
 import type { CollectionScope } from "#/collections/scope";
@@ -264,6 +264,10 @@ export function projectsQuery(): { query: "projects" } & ProjectsQuery {
   return { query: "projects" };
 }
 
+export function trashQuery(): { query: "trash" } & TrashQuery {
+  return { query: "trash" };
+}
+
 /** A Project's Environments: which is the Default, what each was copied from, and any removal from the Servers. */
 export function environmentsQuery(project: string): { query: "environments" } & EnvironmentsQuery {
   return { query: "environments", project };
@@ -382,4 +386,9 @@ function useCachedQuery<Q extends ConfigQuery>(organizationSlug: string, query: 
   const scope = useCollectionScope();
   const queries: ReturnType<typeof storeViewOptions<Q>>[] = query ? [storeViewOptions(organizationSlug, scope, query)] : [];
   return useQueries({ queries })[0];
+}
+
+export function useUnstagedVersion(organizationSlug: string, environment: EnvironmentRef) {
+  const diff = useStoreView(organizationSlug, diffQuery(environment));
+  return { version: diff.ok && diff.value.holds_staged ? diff.value.version : null, staged: diff.ok && !diff.value.holds_staged };
 }

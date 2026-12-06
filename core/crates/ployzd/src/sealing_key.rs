@@ -163,32 +163,85 @@ impl SealingKey {
             .expect("HMAC takes a key of any length")
     }
 
-    /// The receipt for `image`, which a Free Build loaded here: a MAC over its ID under a
-    /// key every Machine holding this Sealing Key derives, and nothing without it can.
-    pub(crate) fn free_receipt(&self, image: &ployz_core::ImageDigest) -> ployz_core::FreeReceipt {
+    pub(crate) fn rule_built(
+        &self,
+        build: &crate::build::CheckedRuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_build::remote::RuleBuilt> {
         use hkdf::hmac::Mac as _;
-        let mut mac = self.free_image();
-        mac.update(&ployz_core::FreeReceipt::input(image));
-        ployz_core::FreeReceipt {
-            image: image.clone(),
-            mac: ployz_core::FreeImageMac::from_bytes(mac.finalize().into_bytes().into()),
-        }
+        let rule = build.rule.open().ok()?;
+        let claim = ployz_core::authority::BuildClaim {
+            cluster: self.public_key(),
+            rule: rule.rule,
+            generation: rule.generation,
+            service: build.service.clone(),
+            policy: build.policy,
+            commit: build.commit,
+            authority: build.authority.clone(),
+            stage: ployz_core::authority::BuildStage::Built {
+                image,
+                attest: self.attest().attest(),
+            },
+        };
+        let input = ployz_core::authority::VerifiedBuild::input(&build.rule, &claim).ok()?;
+        let mut mac = self.verified_build();
+        mac.update(&input);
+        Some(ployz_build::remote::RuleBuilt {
+            claim,
+            verified: ployz_core::authority::VerifiedBuild::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
     }
 
-    /// Whether a Machine holding this Sealing Key made `receipt`, compared in constant time.
-    pub(crate) fn made_free_receipt(&self, receipt: &ployz_core::FreeReceipt) -> bool {
+    pub(crate) fn source_built(
+        &self,
+        (source, namespace, sealed): (
+            ployz_core::authority::SignedSource,
+            ployz_core::Namespace,
+            Option<ployz_core::authority::SealedDigest>,
+        ),
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Option<ployz_core::authority::SourceBuilt> {
         use hkdf::hmac::Mac as _;
-        let mut mac = self.free_image();
-        mac.update(&ployz_core::FreeReceipt::input(&receipt.image));
-        mac.verify_slice(receipt.mac.as_bytes()).is_ok()
+        let input =
+            ployz_core::authority::SourceBuilt::input(&source, &namespace, sealed.as_ref(), &image)
+                .ok()?;
+        let mut mac = self.source_build();
+        mac.update(&input);
+        Some(ployz_core::authority::SourceBuilt {
+            source,
+            namespace,
+            sealed,
+            image,
+            mac: ployz_core::authority::SourceBuildMac::from_bytes(
+                mac.finalize().into_bytes().into(),
+            ),
+        })
     }
 
-    fn free_image(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+    pub(crate) fn made_source_built(&self, built: &ployz_core::authority::SourceBuilt) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::authority::SourceBuilt::input(
+            &built.source,
+            &built.namespace,
+            built.sealed.as_ref(),
+            &built.image,
+        ) else {
+            return false;
+        };
+        let mut mac = self.source_build();
+        mac.update(&input);
+        mac.verify_slice(built.mac.as_bytes()).is_ok()
+    }
+
+    fn source_build(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+        use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);
         hkdf::Hkdf::<sha2_0_10::Sha256>::new(None, &self.0)
-            .expand(separation::FREE_IMAGE_KEY, key.as_mut())
+            .expand(separation::SOURCE_BUILD_KEY, key.as_mut())
             .expect("32 bytes is a valid HKDF-SHA256 output length");
-        <hkdf::hmac::Hmac<sha2_0_10::Sha256> as hkdf::hmac::Mac>::new_from_slice(key.as_ref())
+        hkdf::hmac::Hmac::<sha2_0_10::Sha256>::new_from_slice(key.as_ref())
             .expect("HMAC takes a key of any length")
     }
 

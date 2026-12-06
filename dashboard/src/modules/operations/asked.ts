@@ -1,19 +1,15 @@
 import type { DestructiveEffect, JsonValue, OperationVerb } from "@ployz/sdk";
+import type { Operation } from "#/modules/policy/decide";
 
 /** An operation as a person says yes to it: what it acts on, its verb and name, and the preview and effects its digest binds. */
 export type OperationAsked = {
   /** `<kind>:<key>`, such as `server:<machine id>` or `service:<environment id>/<name>`. */
   subject: string;
+  action: Operation;
   verb: OperationVerb;
   name: string;
   preview: JsonValue;
   effects: DestructiveEffect[];
-  /** The Protected Environment it lands in when its caller can't protect it: an owner or admin does it instead. */
-  protected?: string;
-  /**
-   * It asks though it destroys nothing: a Cluster rename, whose old private names stop answering, or a restore, which
-   * drops the writes since its copy's last sync.
-   */
   alwaysAsks?: true;
   /** The `ployz` command a person runs to do it, which an agent's refusal names. */
   ployz?: string;

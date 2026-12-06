@@ -35,6 +35,10 @@ pub enum RuntimeFailureKind {
     Cancelled,
     /// A newer Deploy already serves the Service.
     NewerServing,
+    /// An earlier Deploy stopped partway, and this one put its copies back instead.
+    StoppedPartway,
+    /// A Restore brought the old version back while this Deploy ran.
+    TakenBack,
     /// Another runner took over the environment.
     Interrupted,
     /// Sent by a newer Ployz than this one.
@@ -199,6 +203,8 @@ pub fn project_runtime_outcome(
                 ExecutionError::DependencyHealth { .. } => RuntimeFailureKind::DependencyHealth,
                 ExecutionError::Hook { .. } => RuntimeFailureKind::Hook,
                 ExecutionError::NewerServing { .. } => RuntimeFailureKind::NewerServing,
+                ExecutionError::StoppedPartway { .. } => RuntimeFailureKind::StoppedPartway,
+                ExecutionError::TakenBack { .. } => RuntimeFailureKind::TakenBack,
                 ExecutionError::Cancelled => RuntimeFailureKind::Cancelled,
                 ExecutionError::Unrecognized => RuntimeFailureKind::Unrecognized,
             };

@@ -989,6 +989,8 @@ async fn cloud_runner_deploys_a_store_deployment_once() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -1047,6 +1049,8 @@ async fn cloud_runner_deploys_a_store_deployment_once() {
         copies: Vec::new(),
         recreate: Vec::new(),
         rule: None,
+        at: Default::default(),
+        selected: Vec::new(),
     };
     store
         .write_trusted(
@@ -1233,6 +1237,37 @@ async fn observing_a_server_that_answers_with_an_error_names_it_and_the_error() 
 }
 
 #[tokio::test]
+async fn observing_a_server_whose_storage_pool_is_missing_refuses_the_removal_check() {
+    use ployz_core::DockerVolumeName;
+    use ployz_store::ObservationStage;
+
+    let one = machine('a', "one");
+    let id = one.machine.id;
+    let (address, server) = listening(DeployService::new(one).lose_pool()).await;
+
+    let observed = ployz::sdk::observe_volumes(
+        vec![ployz::context::Connection::tcp(address)],
+        vec![DockerVolumeName::parse("shop-production_data").unwrap()],
+        None,
+    )
+    .await
+    .unwrap();
+
+    let failure = observed.failure.expect("the check refuses");
+    assert_eq!(
+        failure.stage,
+        ObservationStage::Answered { server: Some(id) }
+    );
+    assert!(
+        failure
+            .reason
+            .starts_with("The storage pool on one is missing"),
+        "{failure:?}"
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn deletion_review_holds_a_mirror_slot_as_the_server_keeping_it() {
     use ployz_core::{CopyRole, DockerVolumeId, DockerVolumeName, ProvisionedCopy};
     use std::sync::Arc;
@@ -1330,6 +1365,8 @@ async fn failed_deploy_whose_container_is_removed_still_reports_its_output_lines
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -1463,6 +1500,8 @@ async fn failed_deploy_whose_container_ran_out_of_memory_says_so() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -1609,6 +1648,8 @@ async fn restarting_deploy_names_its_exit_and_last_line(
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -1748,6 +1789,8 @@ async fn cloud_runner_applies_an_environment_removal() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted::default(),
         )
@@ -1877,6 +1920,8 @@ async fn cloud_runner_deletes_only_the_docker_volumes_a_deploy_accepted() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &trusted,
             )
@@ -2074,6 +2119,8 @@ async fn cloud_runner_builds_nothing_on_servers_the_build_order_leaves_out() {
                     copies: Vec::new(),
                     recreate: Vec::new(),
                     rule: None,
+                    at: Default::default(),
+                    selected: Vec::new(),
                 }),
                 &Trusted::default(),
             )
@@ -2190,6 +2237,8 @@ async fn a_runner_that_cannot_reach_its_server_names_it() {
                         copies: Vec::new(),
                         recreate: Vec::new(),
                         rule: None,
+                        at: Default::default(),
+                        selected: Vec::new(),
                     }),
                     &ployz_store::Trusted::default(),
                 )

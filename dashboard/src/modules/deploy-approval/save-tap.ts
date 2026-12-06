@@ -5,20 +5,13 @@
  * only relays the rule view and the answer, and each Server checks the rule on every push.
  */
 import type { ConfigCommand, PostedVersion, RuleView, SavedRule, VersionsDraft } from "@ployz/sdk";
-import { sourceNeed } from "@ployz/sdk/authority";
+import type { sourceNeed } from "@ployz/sdk/authority";
 import { StoreRefused } from "#/lib/refusal";
 import type { OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { namesReview } from "./deploy-tap";
 import type { SaveTap } from "./deploy-tap.server";
-import { draftSource, movedFrom, type OwnerOf, priorOf, type SourceOn } from "./source-step";
-
-/** The branch or repository Automatic deploys signs the rule for, and the rule the page showed when the person clicked. */
-export type TurnOn = SourceOn & { readonly shown: SavedRule["prior"] };
-
-/** Whether two reads name the same kept rule at the same generation. */
-const samePrior = (a: SavedRule["prior"], b: SavedRule["prior"]) =>
-  a === null || b === null ? a === b : a.rule === b.rule && a.generation === b.generation;
+import { draftSource, type OwnerOf, priorFor, withdrawalsOf, withdrawnFrom } from "./source-step";
 
 /** A Save as the Store takes it. */
 export type Publish = Extract<ConfigCommand, { command: "publish" }>;
@@ -32,8 +25,7 @@ export type SaveAsk = {
   readonly passkeys: readonly OnlyPasskey[];
   readonly command: Publish;
   readonly prior: SavedRule["prior"];
-  /** The branch or repository that stops deploying when the rule moves off it. */
-  readonly stops: string | null;
+  readonly stops: readonly string[];
   /** The review version the rule was drafted from: only a retry of this review reuses the answer. */
   readonly review: string;
 };
@@ -50,12 +42,6 @@ export type SavePrepared =
 
 /** Why a stage-only member's Save holds pushes. */
 const ASK_DEPLOYER = "Ask someone who can deploy to approve the rule.";
-/** Why the switch can't turn the rule on for this person here. */
-const NOT_HERE = "An owner or admin turns on automatic deploys here.";
-/** Why the switch signs nothing when no Server checks approvals. */
-const NO_CHECK = "None of your servers checks approvals, so pushes deploy without a rule.";
-/** Why the switch signs nothing once someone else changed the Environment. */
-const MOVED = "This environment changed since the page loaded. Reload.";
 
 /** Cloud's read of what a Save saves; with `gate`, also what asking for a passkey needs. */
 export type ReadSave = (gate: boolean) => Promise<SaveTap>;
@@ -72,59 +58,47 @@ const saves = (view: RuleView, command: Publish): view is RuleView & { version: 
  * failed. Whether a rule is needed is read from the view alone, so a Save that needs none never reaches a Server or asks
  * for a passkey. When one is needed but can't be asked for, the Save goes without it and says why. A Save whose review
  * moved since the person looked is sent as it is, and the Store refuses it as stale.
- *
- * `on` is the branch or repository Automatic deploys turns the rule on for or approves again: that Save always signs a rule, even one
- * the person ended, and saves nothing when it can't.
  */
-export async function prepareSave(command: Publish, read: ReadSave, ownerOf: OwnerOf, now = Date.now(), on?: TurnOn): Promise<SavePrepared> {
+export async function prepareSave(command: Publish, read: ReadSave, ownerOf: OwnerOf, now = Date.now()): Promise<SavePrepared> {
   const plain = { kind: "save", command } as const;
-  // Automatic deploys asked for the rule: anything short of signing it saves nothing.
-  const skip = (reason: string): SavePrepared => on === undefined ? plain : { kind: "refused", message: reason };
   const first = await read(false);
   if (first.kind === "refused") return first;
-  if (first.kind === "off") return skip(NOT_HERE);
-  if (!saves(first.view, command)) return skip(MOVED);
+  if (first.kind === "off" || !saves(first.view, command)) return plain;
   let need: ReturnType<typeof sourceNeed>;
   try {
-    need = on === undefined ? sourceNeed(first.view) : "rule";
+    need = (await import("@ployz/sdk/authority")).sourceNeed(first.view);
   } catch (error) {
-    const reason = error instanceof Error && error.message !== "" ? error.message : READ;
-    return on === undefined ? { ...plain, held: reason } : skip(reason);
+    return { ...plain, held: error instanceof Error && error.message !== "" ? error.message : READ };
   }
   if (need === "none") return plain;
   // Someone who can't deploy signs nothing: say who can.
-  if (first.kind === "unsigned") return on !== undefined ? skip(ASK_DEPLOYER) : need === "rule" ? { ...plain, held: ASK_DEPLOYER } : plain;
+  if (first.kind === "unsigned") return need === "rule" ? { ...plain, held: ASK_DEPLOYER } : plain;
   // A new rule holds every push. When only the Servers the kept rule names may be out of date, a push holds only if it
   // lands on one the rule doesn't name, which is certain once the Cluster's Servers drafted a rule that names more.
   const held = (reason: string, drafted = false): SavePrepared =>
-    on !== undefined ? skip(reason)
-    : need === "servers" && !drafted ? { ...plain, held: reason, unchecked: true } : { ...plain, held: reason };
+    need === "servers" && !drafted ? { ...plain, held: reason, unchecked: true } : { ...plain, held: reason };
   const second = await read(true).catch(() => null);
   if (second === null) return held("Couldn't reach Ployz Cloud.");
   // Publish checks the version and who may save; a refused read only keeps the rule from being asked for.
   if (second.kind === "refused") return held(second.message);
-  if (second.kind !== "view") return skip(READ);
+  if (second.kind !== "view") return plain;
   const { view, tap: gate } = second;
-  if (!saves(view, command)) return skip(MOVED);
-  // A click on a page showing an older rule, such as one another tab has since ended or moved, signs nothing.
-  if (on !== undefined && !samePrior(priorOf(view), on.shown)) return skip(MOVED);
-  if (gate === null || gate.kind === "off") return skip(NO_CHECK);
+  if (!saves(view, command) || gate === null || gate.kind === "off") return plain;
   if (gate.kind === "refused") return held(gate.message);
   const drafted = await draftSource({
     cluster: gate.cluster, namespace: view.namespace, volumes: view.volumes, services: [],
     operation: crypto.randomUUID().replaceAll("-", ""), issued_at: now, expires_at: now + WINDOW_MS,
     seed: [...crypto.getRandomValues(new Uint8Array(16))], against: gate.against,
-  }, view, gate.members, ownerOf, on);
+  }, view, gate.members, ownerOf);
   if (drafted.kind === "held") return held(drafted.reason, drafted.drafted);
   const signed = drafted.draft;
-  if (signed?.source === undefined) return on === undefined ? plain : skip("branch" in on ? `No service deploys on push from ${on.branch}.`
-    : `No service runs an image from ${on.registry.host}/${on.registry.repository}.`);
+  if (signed?.source === undefined) return plain;
   return {
     kind: "ask",
     ask: {
       draft: { ...signed, source: signed.source }, passkeys: gate.passkeys, review: view.version,
-      command: { ...command, version: command.version ?? view.version }, prior: priorOf(view),
-      stops: movedFrom(view, signed.source),
+      command: { ...command, version: command.version ?? view.version }, prior: priorFor(view, signed.source),
+      stops: withdrawnFrom(signed),
     },
   };
 }
@@ -133,7 +107,10 @@ export async function prepareSave(command: Publish, read: ReadSave, ownerOf: Own
 export async function signRule(ask: SaveAsk): Promise<SavedRule> {
   const proposal = await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys);
   const rule: PostedVersion["statement"] = { body: ask.draft.source.body, signatures: [], proposal };
-  return { rule, births: ask.draft.source.births ?? {}, prior: ask.prior };
+  const withdrawals = withdrawalsOf(ask.draft, proposal);
+  const saved: SavedRule = { rule, births: ask.draft.source.births ?? {}, prior: ask.prior };
+  if (withdrawals.length > 0) saved.withdrawals = withdrawals;
+  return saved;
 }
 
 /** A rule answered for review `review` whose Save the Store asked to confirm: the confirmed retry carries it. */
@@ -143,7 +120,7 @@ export type Answered = { readonly review: string; readonly rule: SavedRule };
 export type SaveSteps = {
   readonly answered: { current: Answered | null };
   readonly commit: (command: Publish, handles: readonly string[]) => Promise<void>;
-  readonly prepare: (command: Publish, on?: TurnOn) => Promise<SavePrepared>;
+  readonly prepare: (command: Publish) => Promise<SavePrepared>;
   /** Asks the person to sign `ask`'s rule; settles once their Save was sent, or throws why it wasn't. */
   readonly ask: (ask: SaveAsk, handles: readonly string[]) => Promise<void>;
   /** Tells the person the Save went without a rule, and why; `unchecked` when pushes may not wait. */
@@ -164,17 +141,17 @@ export async function sendRule(steps: Pick<SaveSteps, "answered" | "commit">, co
 }
 
 /**
- * Saves `command`, turning the rule on for `on` as [`prepareSave`] does. A confirmed retry of the review a rule was
+ * Saves `command`, signing the rule as [`prepareSave`] asks. A confirmed retry of the review a rule was
  * answered for carries that rule and the rule it read as kept, so the Store refuses the whole Save if the kept rule moved
  * since, rather than saving without it.
  */
-export async function saveWith(steps: SaveSteps, command: Publish, handles: readonly string[] = [], on?: TurnOn): Promise<void> {
+export async function saveWith(steps: SaveSteps, command: Publish, handles: readonly string[] = []): Promise<void> {
   const answered = steps.answered.current;
   steps.answered.current = null;
   if (answered !== null && command.version !== null && command.version !== undefined && namesReview(answered.review, command.version)) {
     return sendRule(steps, command, answered, handles);
   }
-  const prepared = await steps.prepare(command, on);
+  const prepared = await steps.prepare(command);
   if (prepared.kind === "refused") throw steps.refused(prepared.message);
   if (prepared.kind === "ask") return steps.ask(prepared.ask, handles);
   await steps.commit(prepared.command, handles);

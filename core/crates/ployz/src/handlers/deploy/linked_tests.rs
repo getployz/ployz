@@ -57,6 +57,8 @@ fn admitted_view() -> (DeploymentSummary, Value) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
         )
         .unwrap();
@@ -254,11 +256,59 @@ fn no_wait_stops_at_the_link_and_approval_wait_follows_it_to_the_deployment() {
         "{json}"
     );
     assert_eq!(
-        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL)
-            .unwrap()
-            .id,
-        id
+        match awaited(&crate::ui::Follow::granted(), &store, PROPOSAL).unwrap() {
+            Awaited::Deployment(deployment) => Some(deployment.id),
+            Awaited::Approved => None,
+        },
+        Some(id)
     );
+}
+
+#[test]
+fn a_held_removal_names_approval_wait_which_ends_once_approved() {
+    let reads = AtomicUsize::new(0);
+    let cloud = fake_cloud(move |route, _| match route {
+        route if route == format!("GET /api/cli/proposals/{PROPOSAL}") => {
+            let status = match reads.fetch_add(1, Ordering::SeqCst) {
+                0 => "presented",
+                _ => "approved",
+            };
+            (
+                200,
+                json!({ "proposal": {
+                    "status": status, "reason": null,
+                    "url": format!("https://cloud.test/approve/{PROPOSAL}"),
+                } }),
+            )
+        }
+        other => panic!("unexpected {other}"),
+    });
+    let matches = deploy_matches();
+    let StoreCallError::Stopped(failure) = held(link_answer(&cloud), &matches) else {
+        panic!("the link came back as it came");
+    };
+    assert_eq!(crate::ui::exit_code(&failure.report().code), 4);
+    let json = failure.json();
+    assert_eq!(
+        json.pointer("/details/next").and_then(Value::as_str),
+        Some(format!("ployz approval wait {PROPOSAL}").as_str()),
+        "{json}"
+    );
+    assert_eq!(
+        json.pointer("/details/proposal_id"),
+        Some(&json!(PROPOSAL)),
+        "{json}"
+    );
+    let other = held(unavailable(), &matches);
+    assert!(
+        matches!(other, StoreCallError::Refused(refused) if refused.code == RpcErrorCode::Unavailable)
+    );
+
+    let store = cloud_store(&cloud, &matches);
+    assert!(matches!(
+        awaited(&crate::ui::Follow::granted(), &store, PROPOSAL).unwrap(),
+        Awaited::Approved
+    ));
 }
 
 fn unavailable() -> StoreCallError {
@@ -365,7 +415,7 @@ async fn losing_cloud_after_the_approval_says_it_was_approved_with_the_link() {
 }
 
 #[test]
-fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
+fn a_keyed_up_through_cloud_is_refused_before_anything_uploads() {
     let config = tempfile::tempdir().unwrap();
     let config = config.path().join("config.toml");
     crate::device::key::store(
@@ -375,23 +425,11 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
     .unwrap();
     let source = tempfile::tempdir().unwrap();
     std::fs::write(source.path().join("index.html"), "hello").unwrap();
-    let reads = Arc::new(AtomicUsize::new(0));
-    let counted = Arc::clone(&reads);
-    let cloud = fake_cloud(move |route, _| {
-        if route.starts_with("POST /api/config/upload/") {
-            return (200, json!({}));
-        }
-        if route.starts_with("GET /api/cli/proposals/") {
-            counted.fetch_add(1, Ordering::SeqCst);
-            return (
-                200,
-                json!({ "proposal": { "status": "denied", "reason": null } }),
-            );
-        }
-        let StoreCallError::Refused(refused) = link_answer("https://cloud.test") else {
-            unreachable!()
-        };
-        (409, json!({ "error": refused }))
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = Arc::clone(&calls);
+    let cloud = fake_cloud(move |_, _| {
+        counted.fetch_add(1, Ordering::SeqCst);
+        (200, json!({}))
     });
     let root = crate::cli::command()
         .try_get_matches_from([
@@ -421,14 +459,10 @@ fn a_keyed_up_under_approve_link_and_json_waits_on_the_link() {
         None,
         &crate::ui::Follow::granted(),
     ) else {
-        panic!("a denied link admitted a Deployment");
+        panic!("Cloud took an upload");
     };
-    assert_eq!(
-        reads.load(Ordering::SeqCst),
-        1,
-        "a keyed CLI under --approve link and --json follows the link"
-    );
-    assert_eq!(failure.to_string(), "Denied. Nothing deployed.");
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    assert_eq!(failure.json().get("code"), Some(&json!("unsupported")));
 }
 
 #[test]
@@ -491,4 +525,12 @@ fn a_keyless_deploy_with_no_passkey_stops_at_once_and_names_device_approve() {
         Some(&json!(PROPOSAL)),
         "{json}"
     );
+}
+
+#[test]
+fn only_a_link_reads_as_waiting_on_a_person() {
+    assert!(links(&link_answer("https://cloud.test")));
+    let mut refused = RpcError::new(RpcErrorCode::Conflict, "Someone deployed first.");
+    refused.details = json!({ "version": "v2" });
+    assert!(!links(&StoreCallError::Refused(refused)));
 }

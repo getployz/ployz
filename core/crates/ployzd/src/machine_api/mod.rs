@@ -201,6 +201,9 @@ impl Service<http::Request<Body>> for MachineApi {
     }
 
     fn call(&mut self, request: http::Request<Body>) -> Self::Future {
+        if request.uri().path() == op::ReadRoutedCopies::PATH {
+            return self.serve(request);
+        }
         let span = crate::trace::rpc(request.headers(), request.uri().path(), self.machine_id);
         Box::pin(self.serve(request).instrument(span))
     }
@@ -257,6 +260,13 @@ fn refuse_local(
         .extensions()
         .get::<tonic::transport::server::UdsConnectInfo>()
         .is_some();
+    if !request
+        .headers()
+        .contains_key(ployz_core::CLOUD_ROUTED_HEADER)
+        && let Some(refused) = refuse_old_cli(request)
+    {
+        return Some(refused);
+    }
     let set_device = request.uri().path() == op::SetDevice::PATH;
     let relayed = strip_relay_mark(request, local, listener);
     let headers = request.headers_mut();
@@ -335,6 +345,12 @@ async fn refuse_remote(
     if !allowed {
         return Some(tonic::Status::unauthenticated("management credential revoked").into_http());
     }
+    let cloud = record
+        .accepted_label(&remote)
+        .is_some_and(ployz_core::ManagementClientLabel::is_cloud);
+    if !cloud && let Some(refused) = refuse_old_cli(request) {
+        return Some(refused);
+    }
     let scope = record
         .management_scope(&remote)
         .unwrap_or(ManagementScope::Operator);
@@ -385,6 +401,42 @@ struct NeedsManagementConnection;
 )]
 struct NeedsDirectDevice;
 
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "This Server runs Ployz {version}; your ployz CLI is older. Upgrade your CLI: curl -fsSL https://ployz.sh | sh -s -- {version}",
+    version = env!("CARGO_PKG_VERSION")
+)]
+struct OlderCli;
+
+fn refuse_old_cli(request: &http::Request<Body>) -> Option<http::Response<Body>> {
+    const UNFINISHABLE_FOR_OLDER_CLI: [&str; 10] = [
+        op::EnsureContainer::PATH,
+        op::UpdateContainerLimits::PATH,
+        op::PrepareVolumes::PATH,
+        op::PullImage::PATH,
+        op::PullImageFromMachine::PATH,
+        op::EnsureImageIngest::PATH,
+        op::RemoveVolume::PATH,
+        op::SetVolumeSize::PATH,
+        op::SetVolumeCopy::PATH,
+        op::SeedVolume::PATH,
+    ];
+    let current = request
+        .headers()
+        .get(http::header::USER_AGENT)
+        .and_then(|agent| agent.to_str().ok())
+        .is_some_and(ployz_core::is_ployz_client);
+    (!current && UNFINISHABLE_FOR_OLDER_CLI.contains(&request.uri().path())).then(|| {
+        let rendered_by_older_cli = serde_json::json!({});
+        ployz_core::rpc::hinted_status(
+            tonic::Code::PermissionDenied,
+            &OlderCli,
+            rendered_by_older_cli,
+        )
+        .into_http()
+    })
+}
+
 /// A call `scope` may not make, refused naming its capability.
 fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Body>> {
     if ployz_core::scope_of(path).is_none_or(|needed| scope >= needed) {
@@ -404,3 +456,7 @@ fn refuse_scope(path: &str, scope: ManagementScope) -> Option<http::Response<Bod
 #[cfg(test)]
 #[path = "relay_tests.rs"]
 mod relay_tests;
+
+#[cfg(test)]
+#[path = "old_cli_tests.rs"]
+mod old_cli_tests;

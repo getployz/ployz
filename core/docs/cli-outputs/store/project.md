@@ -228,9 +228,9 @@ $ ployz project rm scratch1
 
 stderr:
 ```
-Removing Project scratch1 deletes, for good:
+Removing Project scratch1 takes these off your Servers:
 └─ production
-error: Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes, for good. It needs your yes, and there's no terminal to ask in. Nothing was removed.
+error: Removing Project scratch1 takes every Environment in it (production) off your Servers, with their Services and Volumes. It needs your yes, and there's no terminal to ask in. Nothing was removed.
 retry: ployz project rm scratch1 --yes
 ```
 
@@ -243,7 +243,7 @@ $ ployz --json project rm scratch1
 
 stdout:
 ```
-{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"8efa8d83-c0a1-416a-9868-c4f54bc89f62","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz --json project rm scratch1 --yes"},"message":"Removing Project scratch1 deletes every Environment in it (production) with its configuration, history, Services and Volumes, for good. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
+{"error":{"cause":[],"code":"confirmation_required","details":{"environments":[{"environment":{"id":"8efa8d83-c0a1-416a-9868-c4f54bc89f62","name":"production","project":"scratch1","revision":1},"services":[],"volumes":[]}],"project":"scratch1","retry":"ployz --json project rm scratch1 --yes"},"message":"Removing Project scratch1 takes every Environment in it (production) off your Servers, with their Services and Volumes. It needs your yes, and nothing prompts under --json. Nothing was removed."}}
 ```
 
 ### project rm --yes
@@ -296,9 +296,10 @@ error: No Project named nope
 
 ```console
 $ ployz project rm blog
-Removing Project blog deletes, for good:
+Removing Project blog takes these off your Servers:
 └─ production
-Remove Project blog? [y/N] [?25l[2KRemove Project blog? no
+Remove Project blog? [y/N] [?25l
+[2KRemove Project blog? no
 [?25hCancelled. Nothing was removed.
 ```
 

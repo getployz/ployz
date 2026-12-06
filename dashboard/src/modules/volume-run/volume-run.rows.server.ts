@@ -436,27 +436,13 @@ export function phaseEffects(volume: ResolvedVolume, phase: PlannedPhase, forget
 export const VERBS = {
   release: "release",
   delete_mirror: "remove_mirror",
+  restore: "restore",
   mirror: null,
   sync: null,
   move: null,
-  restore: null,
   seed: null,
   resize: null,
   deploy: null,
-} satisfies Record<VolumeRunKind, OperationVerb | null>;
-
-/**
- * The verb a run asks under in a Protected Environment, for one by someone who can't protect it that interrupts, takes
- * off or resizes what runs there: a move stops its Service for the last copy, a restore drops writes, and a resize changes
- * live storage, where a grow can't shrink back. It asks whatever step the run plans first, since the worker plans again:
- * a run admitted to seal an older second primary may move or resize once that copy is gone. A mirror, a sync and a seed
- * leave what runs alone.
- */
-export const PROTECTED_VERBS = {
-  ...VERBS,
-  move: "move",
-  restore: "restore",
-  resize: "resize",
 } satisfies Record<VolumeRunKind, OperationVerb | null>;
 
 /**
@@ -506,13 +492,9 @@ export function requestName(volume: ResolvedVolume, input: VolumeRunInput): stri
 
 export type PlanRequest = { readonly volumeId: string; readonly environment: EnvironmentRef } & VolumeRunInput;
 
-/**
- * `input` is the request to insert: a Release carries the plan its approval showed. `guard` is the ask a Protected
- * Environment makes of someone who can't protect it, when the run interrupts what runs there.
- */
 export type ClusterPlan =
   | {
-      readonly ok: true; readonly volume: ResolvedVolume; readonly asked: OperationAsked | null; readonly guard: OperationAsked | null; readonly input: PlanRequest;
+      readonly ok: true; readonly volume: ResolvedVolume; readonly asked: OperationAsked | null; readonly input: PlanRequest;
       /** A delete's copies as the Servers report them now: what the person asking confirms. */
       readonly copies?: readonly ConfirmedCopy[];
     }
@@ -620,13 +602,14 @@ export const planForward = Effect.fn("VolumeRun.planForward")(function* (volume:
   if (forward.kind === "blocked") return { ok: false, refusal: { code: "conflict", message: forward.message, details: null } } satisfies ClusterPlan;
   const asked: OperationAsked = {
     subject: `volume:${input.volumeId}`,
+    action: "volume.release",
     verb: "release",
     name: volume.volumeName,
     preview: { volume: input.volumeId, direction: "forward", to: { machine: to.id, name: to.name }, remove_containers_on: forward.removeOn.map((machine) => machine.name) },
     effects: [],
   };
   const plan = { sources: [], forgets: [], forward: { after: pending.id, to: pending.current, removeOn: forward.removeOn.map((machine) => machine.id) } };
-  return { ok: true, volume, asked, guard: asked, input: { ...input, kind: "release", args: { plan } } } satisfies ClusterPlan;
+  return { ok: true, volume, asked, input: { ...input, kind: "release", args: { plan } } } satisfies ClusterPlan;
 });
 
 export type RequestOptions = {
@@ -1115,7 +1098,7 @@ export const releaseOfMove = (moveId: string) => uuidFrom(`ployz.move-release:${
  * Ends the running row `owned` picks. A Move it ended hands the Volume to a release run: back to A while warm, forward
  * to B once committed. A release never starts another. A Deploy it ended requests the move it took over again.
  */
-const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL | undefined, closing: Closing) {
+const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL | undefined, closing: Closing, unstarted?: MachineId) {
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const { drizzle } = yield* Database;
@@ -1132,7 +1115,7 @@ const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL
         refquotaBytes: row.refquotaBytes,
         recordedBytes: row.recordedBytes,
         kind: "release",
-        args: {},
+        args: unstarted === undefined || row.phase === "committed" ? {} : { unstarted },
         phase: row.phase,
         current: row.current,
         at: row.phase === "committed" ? row.at : null,
@@ -1145,8 +1128,8 @@ const endAndRelease = Effect.fn("VolumeRun.endAndRelease")(function* (owned: SQL
 });
 
 /** A failure after the rounds: the run ends its row and releases what it left in flight. */
-export const failAndRelease = (ctx: Pick<RunContext, "id">, inngestRunId: string, message: string) =>
-  endAndRelease(and(eq(volumeRun.id, ctx.id), eq(volumeRun.inngestRunId, inngestRunId)), ended("failed", message)).pipe(
+export const failAndRelease = (ctx: Pick<RunContext, "id">, inngestRunId: string, message: string, unstarted?: MachineId) =>
+  endAndRelease(and(eq(volumeRun.id, ctx.id), eq(volumeRun.inngestRunId, inngestRunId)), ended("failed", message), unstarted).pipe(
     Effect.andThen(Effect.fail(new NonRetriableError(clip(message)))),
   );
 

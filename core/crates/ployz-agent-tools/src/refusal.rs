@@ -8,8 +8,8 @@ use ts_rs::TS;
 
 use super::ToolId;
 use super::step::{DashboardPage, Fix};
-use ployz_store::Confirmation;
 use ployz_store::followup::{FollowUp, Place};
+use ployz_store::{Confirmation, DestructiveEffect};
 
 /// A tool's answer: a value, a call [`Held`] on a person, or a [`Refusal`] that says
 /// what to call instead.
@@ -33,41 +33,22 @@ impl ToolResult {
         }
     }
 
-    /// A held call answered again without running: where its Proposal at `url` stands,
-    /// `None` when Cloud didn't say. Only a person at `url` decides it.
     #[must_use]
-    pub fn held_at(proposal_id: &str, url: &str, standing: Option<&Standing>) -> Self {
+    pub fn held_at(proposal_id: &str, url: &str, reread: Reread) -> Self {
         let unapproved = RpcErrorCode::from(ployz_core::APPROVAL_REQUIRED_CODE);
-        let (code, message, status) = match standing {
-            Some(Standing::Presented) => (
-                unapproved,
+        let (message, status) = match reread {
+            Reread::Waiting => (
                 format!("Waiting for approval at {url}. Nothing ran yet."),
                 Some("presented"),
             ),
-            Some(Standing::Approved) => (
-                RpcErrorCode::Conflict,
-                format!("Approved at {url}. Ployz Cloud runs it; this call ran nothing."),
-                Some("approved"),
-            ),
-            Some(Standing::Denied { reason }) => {
-                let message = match reason.as_deref().map(str::trim) {
-                    Some(reason) if !reason.is_empty() => {
-                        let stop = if reason.ends_with('.') { "" } else { "." };
-                        format!("Denied at {url}: {reason}{stop} Nothing ran.")
-                    }
-                    _ => format!("Denied at {url}. Nothing ran."),
-                };
-                (unapproved, message, Some("denied"))
-            }
-            None => (
-                unapproved,
+            Reread::Unread => (
                 format!(
                     "Couldn't read whether it was approved; see {url}. Nothing ran from this call."
                 ),
                 None,
             ),
         };
-        let refusal = Refusal::new(code, message)
+        let refusal = Refusal::new(unapproved, message)
             .with_detail("proposal_id", proposal_id.into())
             .with_detail("url", url.into());
         Self::from_refusal(match status {
@@ -75,6 +56,12 @@ impl ToolResult {
             None => refusal,
         })
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reread {
+    Waiting,
+    Unread,
 }
 
 /// Where a held call's Proposal stands, as Cloud read it.
@@ -436,6 +423,60 @@ pub(crate) fn retry_accepting(confirmation: &Confirmation, call: &Call, accept: 
     Call::new(&call.tool, input)
 }
 
+#[derive(Deserialize)]
+struct AskedYou {
+    who: String,
+    approval: String,
+    asked: String,
+    #[serde(default)]
+    effects: Vec<Value>,
+    #[serde(default)]
+    loses: Option<String>,
+}
+
+/// An act Cloud asks the member about, as a refusal that names what it destroys and
+/// whose retry is the same call carrying their yes as `approve`. None for any other
+/// refusal, and for a call that already carried that yes.
+pub(crate) fn asked_you(error: &RpcError, call: &Call) -> Option<Refusal> {
+    if error.code.as_str() != ployz_core::APPROVAL_REQUIRED_CODE {
+        return None;
+    }
+    let asked = serde_json::from_value::<AskedYou>(error.details.clone())
+        .ok()
+        .filter(|asked| asked.who == "you")?;
+    let carried = call.input.get("approve").and_then(Value::as_str);
+    if carried == Some(asked.approval.as_str()) {
+        return None;
+    }
+    let destroys = asked
+        .effects
+        .iter()
+        .filter_map(|effect| serde_json::from_value::<DestructiveEffect>(effect.clone()).ok())
+        .map(|effect| format!("{} {}", effect.kind.verb(), effect.name))
+        .collect::<Vec<_>>();
+    let mut message = match carried {
+        Some(_) => "What this does changed since the member's yes. ".to_owned(),
+        None => String::new(),
+    };
+    message.push_str(&format!(
+        "Nothing ran: {} needs the member's yes.",
+        asked.asked
+    ));
+    if !destroys.is_empty() {
+        message.push_str(&format!(" It {}.", destroys.join(", ")));
+    }
+    if let Some(loses) = &asked.loses {
+        message.push(' ');
+        message.push_str(loses);
+    }
+    message.push_str(" Show the member what it destroys; only on their yes, make the retry call.");
+    let mut input = call.input.clone();
+    if let Value::Object(fields) = &mut input {
+        fields.insert("approve".into(), asked.approval.into());
+    }
+    Some(Refusal::new(error.code.clone(), message).with_retry(Call::new(&call.tool, input)))
+}
+
 /// A Store message up to any CLI clause it carries: the next tool says it instead.
 fn sanitize(message: &str, code: &RpcErrorCode) -> String {
     let cut = ["ployz ", "--"]
@@ -476,10 +517,9 @@ fn told(follow_up: FollowUp) -> Told {
         | FollowUp::SetStopFirst { .. }
         | FollowUp::RenameVariable { .. }
         | FollowUp::PatchHealthcheck { .. } => open(DashboardPage::Variables),
-        FollowUp::EnvironmentNew { .. }
-        | FollowUp::EnvironmentSync { .. }
-        // Unprotecting is a person's call, made where they can see what it guards.
-        | FollowUp::UnprotectEnvironment { .. } => open(DashboardPage::Environments),
+        FollowUp::EnvironmentNew { .. } | FollowUp::EnvironmentSync { .. } => {
+            open(DashboardPage::Environments)
+        }
         FollowUp::ProjectNew => Told::Call(Call::to(ToolId::ProjectCreate, json!({}))),
         FollowUp::ProjectList => Told::Call(Call::to(ToolId::EnvironmentShow, json!({}))),
         FollowUp::EnvironmentList { project } | FollowUp::ShowProject { project } => Told::Call(
@@ -498,10 +538,9 @@ fn told(follow_up: FollowUp) -> Told {
             Told::Call(Call::to(ToolId::DeploymentList, place(&at)))
         }
         FollowUp::Diff { place: at } => Told::Call(Call::to(ToolId::Review, place(&at))),
-        FollowUp::DomainAdd { service } => Told::Call(Call::to(
-            ToolId::DomainAdd,
-            json!({ "service": service }),
-        )),
+        FollowUp::DomainAdd { service } => {
+            Told::Call(Call::to(ToolId::DomainAdd, json!({ "service": service })))
+        }
         FollowUp::VolumeAllowSharedWrites { volume, place: at } => Told::Call(Call::to(
             ToolId::VolumeUpdate,
             json!({
@@ -515,8 +554,7 @@ fn told(follow_up: FollowUp) -> Told {
         FollowUp::DomainRemove { .. } | FollowUp::Remove { .. } => Told::Nothing,
         // volume_add takes no shared writes.
         FollowUp::VolumeAdd { .. } => Told::Nothing,
-        FollowUp::SyncThenSetSecret { .. }
-        | FollowUp::UpdateClient { .. } => Told::Nothing,
+        FollowUp::SyncThenSetSecret { .. } | FollowUp::UpdateClient { .. } => Told::Nothing,
     }
 }
 

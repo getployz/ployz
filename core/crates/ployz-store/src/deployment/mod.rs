@@ -17,6 +17,7 @@ mod lowering;
 mod node_tests;
 mod opening;
 mod outcomes;
+pub(crate) mod pick;
 pub(crate) mod query;
 mod record;
 #[cfg(test)]
@@ -37,7 +38,7 @@ pub(crate) use history::*;
 pub(crate) use landing::*;
 pub(crate) use lifecycle::*;
 pub(crate) use lowering::*;
-pub(crate) use opening::Opening;
+pub(crate) use opening::{Opening, nothing_saved};
 use outcomes::*;
 pub(crate) use record::*;
 pub(crate) use retry::*;
@@ -795,14 +796,15 @@ pub struct Claimed {
     /// claim's runner may change the Environment, so a Pending copy one of these
     /// left is no run's.
     pub ended_runs: BTreeSet<DeploymentId>,
-    /// The automatic deploy rule a push's Deployment runs under, which the runner hands
-    /// each Server with each Service's image token; none for any other Deployment.
-    pub rule: Option<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
-    /// The image token each Service's GitHub build under `rule` reported.
+    /// The Environment's automatic deploy rules, which the runner hands each Server with
+    /// the image token or proof of each Service the rule that names it covers.
+    pub rules: Vec<ployz_core::authority::Signed<ployz_core::authority::AutoDeployRule>>,
+    /// The image token each Service's GitHub build under its rule reported.
     pub image_tokens: BTreeMap<ServiceName, crate::ImageToken>,
-    /// What a Server issued for each Service's image under `rule` once it checked it
+    /// What a Server issued for each Service's image under its rule once it checked it
     /// online: sent in place of the image token, which may have expired.
     pub verified: BTreeMap<ServiceName, crate::VerifiedClaim>,
+    pub authorities: BTreeMap<ServiceName, ployz_core::authority::CommitAuthority>,
     /// What each target Service runs, by runtime name, with the signed versions kept for
     /// it. A Service without one sends its Saved image and no statement.
     pub ran: BTreeMap<ServiceName, Pinned>,
@@ -814,10 +816,6 @@ pub struct Claimed {
     /// off for good, which its home Server closes rather than its Volumes being deleted
     /// one by one. None for any other Deployment, a preview's shut down included.
     pub closes: Option<Namespace>,
-    /// Each Service it builds whose build is a free Build, by runtime name: it runs
-    /// unsigned, so a Server builds it with nothing secret and its image runs by the
-    /// receipt that Server gives.
-    pub free: BTreeSet<ServiceName>,
     pub admitted_prune: ployz_core::AdmittedPrune,
 }
 

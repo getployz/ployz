@@ -1,20 +1,21 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use futures_util::future::join_all;
 
 use crate::cli::{base, positional, value};
 use ployz_core::{
-    ContainerAction, ContainerId, ContainerObservation, ContainerRef, ContainerRuntimeObservation,
-    CopyRotation, HealthFailure, HealthObservation, LiveServices, MachineFailure, MachineId,
-    MachineName, QualifiedService, RpcError, ServiceContainer, ServiceObservation, ServiceSelector,
+    ContainerAction, ContainerId, ContainerKind, ContainerObservation, ContainerRef,
+    ContainerRuntimeObservation, CopyRotation, HealthFailure, HealthObservation, LiveServices,
+    MachineFailure, MachineId, MachineName, MachineObservation, MembershipObservation,
+    QualifiedService, RpcError, ServiceContainer, ServiceObservation, ServiceSelector,
     select_service,
 };
 use serde::Serialize;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    cluster::HealthWaitError,
+    cluster::{ChangedCopy, HandedBack, HealthWaitError},
     ui::{Cell, Gaps, Table, Tone},
 };
 use ployz_core::EnvironmentValues;
@@ -33,7 +34,11 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
     let asked = with_lister(root, out, no_processes, |client, out| {
         Box::pin(async move {
             let machines = client.machines().await?;
-            let live = client.observe_services(&machines).await?;
+            let (live, down_with_full_disk) = tokio::join!(
+                client.observe_services(&machines),
+                client.down_with_full_disk(&machines)
+            );
+            let live = live?;
             let names: HashMap<MachineId, &MachineName> = machines
                 .iter()
                 .map(|observed| (observed.machine.id, &observed.machine.name))
@@ -53,10 +58,38 @@ pub fn processes(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui:
                 .flat_map(|service| service.members())
                 .collect::<Vec<_>>();
             sort_processes(&mut containers, sort);
-            let observations = process_rows(&containers, &retiring);
-            let gaps = Gaps::of(&live.containers).observed(&machines);
+            let gaps = Gaps::of(&live.containers)
+                .observed(&machines)
+                .down_with_full_disk(&down_with_full_disk)
+                .explained(crate::deploy::dead_links(&machines, client.entry_machine()));
+            let stored = match gaps.is_complete() {
+                true => None,
+                false => tokio::time::timeout(
+                    crate::connect::observe_read_timeout(),
+                    client.runtime_rows(),
+                )
+                .await
+                .ok()
+                .and_then(Result::ok),
+            };
+            let unheard = stored
+                .map(|view| silent_services(view.containers(), &gaps, &machines))
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|unheard| {
+                    namespace
+                        .as_ref()
+                        .is_none_or(|namespace| unheard.service.namespace == *namespace)
+                })
+                .collect::<Vec<_>>();
+            let mut observations = process_rows(&containers, &retiring)
+                .into_iter()
+                .map(Listed::Container)
+                .collect::<Vec<_>>();
+            observations.extend(unheard.iter().map(Listed::Unheard));
             let table = process_table(
                 &containers,
+                &unheard,
                 labels.as_ref(),
                 &names,
                 &retiring,
@@ -93,6 +126,7 @@ impl ProcessOrder {
 fn no_processes(out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
     let table = process_table(
         &[],
+        &[],
         None,
         &HashMap::new(),
         &HashSet::new(),
@@ -123,6 +157,67 @@ fn is_draining(container: ContainerRef<'_>, retiring: &HashSet<ContainerId>) -> 
     matches!(container, ContainerRef::Service(_))
         && observation.runtime.is_running()
         && retiring.contains(&observation.container_id)
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Listed<'a> {
+    Container(Process<'a>),
+    Unheard(&'a Unheard),
+}
+
+#[derive(Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+struct Unheard {
+    service: QualifiedService,
+    machine_id: MachineId,
+    server: Silence,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Silence {
+    Down,
+    NotAnswering,
+    DockerStopped,
+}
+
+fn silent_services<'a>(
+    stored: impl IntoIterator<Item = &'a ContainerObservation>,
+    gaps: &Gaps,
+    machines: &[MachineObservation],
+) -> BTreeSet<Unheard> {
+    let docker_stopped = (gaps.failures.iter())
+        .filter(|failure| failure.error.is_docker_down())
+        .map(|failure| failure.machine_id)
+        .collect::<HashSet<_>>();
+    let silent = (gaps.failures.iter())
+        .filter(|failure| failure.error.target_unanswered() || failure.error.is_docker_down())
+        .map(|failure| failure.machine_id)
+        .chain(gaps.omitted.iter().copied())
+        .collect::<HashSet<_>>();
+    let down = machines
+        .iter()
+        .filter(|observed| observed.membership == MembershipObservation::Down)
+        .map(|observed| observed.machine.id)
+        .collect::<HashSet<_>>();
+    stored
+        .into_iter()
+        .filter(|container| {
+            container.kind == ContainerKind::ServiceContainer
+                && silent.contains(&container.machine_id)
+        })
+        .map(|container| Unheard {
+            service: container.identity(),
+            machine_id: container.machine_id,
+            server: if docker_stopped.contains(&container.machine_id) {
+                Silence::DockerStopped
+            } else if down.contains(&container.machine_id) {
+                Silence::Down
+            } else {
+                Silence::NotAnswering
+            },
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -195,6 +290,7 @@ fn collapse_draining<'a>(
 
 fn process_table(
     containers: &[ContainerRef<'_>],
+    unheard: &[Unheard],
     scoped: Option<&super::operator::Scoped>,
     names: &HashMap<MachineId, &MachineName>,
     retiring: &HashSet<ContainerId>,
@@ -242,6 +338,25 @@ fn process_table(
                 },
             }
         })
+        .chain(unheard.iter().map(|unheard| {
+            let server = server(names, &unheard.machine_id);
+            let state = match unheard.server {
+                Silence::Down => format!("unknown ({server} down)"),
+                Silence::NotAnswering => format!("unknown ({server} not answering)"),
+                Silence::DockerStopped => format!("unknown (Docker stopped on {server})"),
+            };
+            ProcessRow {
+                service: scoped.map_or_else(
+                    || unheard.service.to_string(),
+                    |scoped| scoped.service_name(&unheard.service.name).to_string(),
+                ),
+                state: Cell::status(state, Tone::Bad),
+                server,
+                restarts: None,
+                up_since: None,
+                container: None,
+            }
+        }))
         .collect();
     process_rows_table(rows, "No Containers running yet.", now)
 }
@@ -584,6 +699,8 @@ struct ChangedContainer {
     service: QualifiedService,
     machine_id: MachineId,
     container_id: ContainerId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    handed_back: Option<HandedBack>,
 }
 
 #[derive(Serialize)]
@@ -663,31 +780,48 @@ async fn apply_service_action(
             .change_observed_service(service, action, signal.clone(), timeout, cancellation)
             .await;
         for success in outcomes.successes {
-            crate::ui::stream(format_args!(
-                "{} {} on {}.",
-                past(action),
-                service.identity,
-                server(names, &success.machine_id)
-            ));
+            let on = server(names, &success.machine_id);
+            let ChangedCopy {
+                container_id,
+                handed_back,
+            } = success.value;
+            match handed_back {
+                Some(HandedBack::Restored) => crate::ui::stream(format_args!(
+                    "Brought back the old version of {} on {on}.",
+                    service.identity
+                )),
+                Some(HandedBack::KeptReplacement) => crate::ui::stream(format_args!(
+                    "Kept the new version of {} on {on}: the deploy already switched to it.",
+                    service.identity
+                )),
+                None => crate::ui::stream(format_args!(
+                    "{} {} on {on}.",
+                    past(action),
+                    service.identity
+                )),
+            }
             rows.push(ChangedContainer {
                 action: action.to_string(),
                 service: service.identity.clone(),
                 machine_id: success.machine_id,
-                container_id: success.value,
+                container_id,
+                handed_back,
             });
-            if service_container_ids.contains(&success.value) {
-                changed.push((success.machine_id, success.value));
+            if handed_back.is_none() && service_container_ids.contains(&container_id) {
+                changed.push((success.machine_id, container_id));
             }
         }
         for failure in outcomes.failures {
-            crate::ui::warn_cause(
-                format_args!(
-                    "Could not {action} {} on {}",
-                    service.identity,
-                    server(names, &failure.machine_id)
-                ),
-                &failure.error.error,
+            let what = format!(
+                "Could not {action} {} on {}",
+                service.identity,
+                server(names, &failure.machine_id)
             );
+            if ployz_core::StorageCapacityError::pool_missing(&failure.error.error) {
+                crate::ui::warn(format!("{what}: {}", failure.error.error.message));
+            } else {
+                crate::ui::warn_cause(what, &failure.error.error);
+            }
             container_failures.push(ContainerFailure {
                 machine_id: failure.machine_id,
                 container_id: failure.error.container_id,
@@ -838,7 +972,9 @@ pub(super) fn restart_command(command: Command) -> Command {
 }
 
 pub(super) fn start_command(command: Command) -> Command {
-    super::store::scoped(base(command, "Start a Service's stopped containers")).arg(services())
+    super::store::scoped(base(command, "Start a Service's stopped containers"))
+        .long_about("Start a Service's stopped containers. A copy a deploy stopped to replace comes back as the old version, and that stops the deploy holding it on its Server, even if the deploy is still running.")
+        .arg(services())
 }
 
 pub(super) fn stop_command(command: Command) -> Command {

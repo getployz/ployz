@@ -1,10 +1,10 @@
 === server add: join a second Server :: $ ployz server add --standalone --no-install root@192.168.128.3 --name beta
 [33m![0m Docker only (not recommended): Volumes on this Server get no size limits, and it won't get backups, Server moves or zero-downtime migrations as they arrive.
-Approving Server beta on 10.210.1.0/24 with endpoints 192.168.128.3:51820, 203.0.113.10:51820 (join code pm3dxp7ws7gwwctfjdgx). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed.
+Approving Server beta on 10.210.1.0/24 with endpoints 192.168.128.3:51820, 203.0.113.10:51820 (join code sjtgfaspoaegfzw4svzi). It will trust the same devices, passkeys and CI or agent keys as the Server that admits it, and none that Server removed.
 Added Server beta.
 Catching up with your other Servers…
-Starting Globals on beta  0/0[K[2KStarting Globals on beta  0/1                                                   [33m· ingress on beta  pending[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  0.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  0.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  0.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  0.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  0.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  0.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  0.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠧ ingress on beta  creating  0.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠇ ingress on beta  creating  0.8s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠏ ingress on beta  creating  0.9s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  1.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  1.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  1.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  1.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  1.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  1.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  1.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠧ ingress on beta  creating  1.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠇ ingress on beta  creating  1.8s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠏ ingress on beta  creating  1.9s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  2.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  2.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  2.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  2.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  2.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  2.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  2.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠧ ingress on beta  creating  2.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠇ ingress on beta  creating  2.8s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠏ ingress on beta  creating  2.9s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  3.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  3.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  3.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  3.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  3.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  3.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  3.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠧ ingress on beta  creating  3.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠇ ingress on beta  creating  3.8s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠏ ingress on beta  creating  4.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  4.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  4.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  4.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  4.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  4.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  4.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  4.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  1/1                                                   [32m✔ ingress on beta  running  4.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta
-[32m✔ ingress on beta  running  4.7s[0m
+Starting Globals on beta  0/0[K[2KStarting Globals on beta  0/1                                                   [33m· ingress on beta  pending[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠋ ingress on beta  creating  0.0s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠙ ingress on beta  creating  0.1s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠹ ingress on beta  creating  0.2s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠸ ingress on beta  creating  0.3s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠼ ingress on beta  creating  0.4s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠴ ingress on beta  creating  0.5s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠦ ingress on beta  creating  0.6s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠧ ingress on beta  creating  0.7s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠇ ingress on beta  creating  0.8s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  0/1                                                   [33m⠏ ingress on beta  creating  0.9s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta  1/1                                                   [32m✔ ingress on beta  running  0.9s[0m[K[1A[2K[1B[2K[1AStarting Globals on beta
+[32m✔ ingress on beta  running  0.9s[0m
 ───────────────────────────
 1 running · across 1 server
 Server beta is ready.
@@ -15,14 +15,17 @@ Server beta is ready.
 Switched context to default.
 Initialised Server solo.
 Waiting for the Server to be ready…
-Approved this computer's device kdfgj4rbbq on solo.
+Approved this computer's device dvkiqpehsb on solo.
 # exit 0
 
 === server ls :: $ ployz server ls
-[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE                      PUBLIC IP    SUBNET          DAEMON         OS[0m
-alpha    default   -      [32m✔ up[0m         Docker only, as of 1m ago    203.0.113.10   10.210.0.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
-beta     default   -      [32m✔ up[0m         Docker only, as of 23s ago   203.0.113.10   10.210.1.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
-gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   203.0.113.10   10.210.2.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
+[33m![0m Server alpha's builds may lose their cache: its disk is under the space they keep free.
+[33m![0m Server beta's builds may lose their cache: its disk is under the space they keep free.
+[33m![0m Server gamma's builds may lose their cache: its disk is under the space they keep free.
+[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE       PUBLIC IP    SUBNET          DAEMON         OS[0m
+alpha    default   -      [32m✔ up[0m         Docker only   203.0.113.10   10.210.0.0/24   0.4.0-beta.6   Ubuntu 24.04.5 LTS x86_64
+beta     default   -      [32m✔ up[0m         Docker only   203.0.113.10   10.210.1.0/24   0.4.0-beta.6   Ubuntu 24.04.5 LTS x86_64
+gamma    default   -      [32m✔ up[0m         Docker only   203.0.113.10   10.210.2.0/24   0.4.0-beta.6   Ubuntu 24.04.5 LTS x86_64
 
 === server ls --json :: $ ployz server ls --json
 {
@@ -40,27 +43,31 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "1703d190e9484706859888437e9e39f0",
+        "id": "f73a7d5f15ed40db8cdb3b0766344083",
         "labels": {
           "region": "default"
         },
         "name": "alpha",
         "public_ip": "203.0.113.10",
-        "public_key": "06cuMS0CCBbnSfzpXMuAXP/dXLCuvYQUS+wn/kJ0KUI=",
+        "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
         "runtime": {
           "architecture": "x86_64",
-          "daemon_version": "0.4.0-beta.5",
+          "building": false,
+          "daemon_version": "0.4.0-beta.6",
           "device_enforcement": true,
+          "docker_disk_flags": {
+            "nearly_full": false,
+            "under_build_floor": true
+          },
           "docker_version": "29.1.3",
-          "hostname": "9d5927147c30",
+          "hostname": "ea9f0ff99a73",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "0531cab1ea28058996cc044172c7cb627671796e75ad8cc9e2c6ccca1a915e97",
+          "management_identity": "adaa87cc9ad2349d672113ba2cb73d96351f437380431f90e10c2d5aae3320a3",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "building": false,
           "storage": {
-            "observed_at_unix_seconds": 1796197125,
+            "observed_at_unix_seconds": 1796450754,
             "storage": {
               "state": "stateless"
             }
@@ -88,36 +95,31 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "948c356514904d9586900376f48a4bda",
-        "join_approval": {
-          "body": "{\"admitting_machines\":[\"1703d190e9484706859888437e9e39f0\"],\"bootstrap\":[{\"advertised_endpoints\":[\"192.168.128.2:51820\",\"203.0.113.10:51820\"],\"id\":\"1703d190e9484706859888437e9e39f0\",\"name\":\"alpha\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[211,167,46,49,45,2,8,22,231,73,252,233,92,203,128,92,255,221,92,176,174,189,132,20,75,236,39,254,66,116,41,66],\"subnet\":\"10.210.0.0/24\"}],\"cluster\":\"0T79SEmFKMrQY6WMYYf1i7dDBBglR1Empntbtc2+WnI=\",\"devices\":[\"58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936\"],\"expires_at\":1796198061194,\"issued_at\":1796197161194,\"machine\":{\"advertised_endpoints\":[\"192.168.128.3:51820\",\"203.0.113.10:51820\"],\"id\":\"948c356514904d9586900376f48a4bda\",\"name\":\"beta\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[53,146,201,154,239,136,215,251,54,50,83,236,248,75,100,145,77,109,189,13,117,222,230,101,18,101,243,155,94,254,143,82],\"subnet\":\"10.210.1.0/24\"},\"network\":\"10.210.0.0/16\",\"sealing_recipient\":[53,146,201,154,239,136,215,251,54,50,83,236,248,75,100,145,77,109,189,13,117,222,230,101,18,101,243,155,94,254,143,82],\"signer\":\"58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936\"}",
-          "signatures": [
-            {
-              "key": "58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936",
-              "signature": "47b9edf5df062846e036da5d01de339df9eb8a7ebf86c9f8fbafda4b9fedffb6fcb00cd20a01185b1ffa15da6d03f30f91369964e682a242d3f41d9d99b44704"
-            }
-          ]
-        },
+        "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
         "labels": {
           "region": "default"
         },
         "name": "beta",
         "public_ip": "203.0.113.10",
-        "public_key": "NZLJmu+I1/s2MlPs+EtkkU1tvQ113uZlEmXzm17+j1I=",
+        "public_key": "qKKU6MQE433XrCS0+/15pZEG8JPrBUwThtR3nKQu9go=",
         "runtime": {
           "architecture": "x86_64",
-          "daemon_version": "0.4.0-beta.5",
+          "building": false,
+          "daemon_version": "0.4.0-beta.6",
           "device_enforcement": true,
+          "docker_disk_flags": {
+            "nearly_full": false,
+            "under_build_floor": true
+          },
           "docker_version": "29.1.3",
-          "hostname": "07fa87c44dbf",
+          "hostname": "9039fe500084",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "7fb3bcc91fb4d64b302620b8df183051a03b6570739fe66b3f247f51e399474c",
+          "management_identity": "168986678145957eadb7e4ab907cecef882f98d5f8cc26ff4ad4a868f11e1112",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "building": false,
           "storage": {
-            "observed_at_unix_seconds": 1796197166,
+            "observed_at_unix_seconds": 1796450776,
             "storage": {
               "state": "stateless"
             }
@@ -131,14 +133,7 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
       "membership_evidence": {
         "kind": "up"
       },
-      "path": {
-        "large_packets": "carried",
-        "mtu": 1420
-      },
-      "rtt": {
-        "median_ns": 322819,
-        "population_stddev_ns": 0
-      },
+      "rtt": null,
       "selected_endpoint": null,
       "storage": {
         "state": "stateless"
@@ -158,36 +153,31 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "203.0.113.10:51820"
         ],
         "build_concurrency": null,
-        "id": "742f8b958f2a481284f94f290a1a4101",
-        "join_approval": {
-          "body": "{\"admitting_machines\":[\"1703d190e9484706859888437e9e39f0\"],\"bootstrap\":[{\"advertised_endpoints\":[\"192.168.128.2:51820\",\"203.0.113.10:51820\"],\"id\":\"1703d190e9484706859888437e9e39f0\",\"name\":\"alpha\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[211,167,46,49,45,2,8,22,231,73,252,233,92,203,128,92,255,221,92,176,174,189,132,20,75,236,39,254,66,116,41,66],\"subnet\":\"10.210.0.0/24\"},{\"advertised_endpoints\":[\"192.168.128.3:51820\",\"203.0.113.10:51820\"],\"id\":\"948c356514904d9586900376f48a4bda\",\"name\":\"beta\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[53,146,201,154,239,136,215,251,54,50,83,236,248,75,100,145,77,109,189,13,117,222,230,101,18,101,243,155,94,254,143,82],\"subnet\":\"10.210.1.0/24\"}],\"cluster\":\"0T79SEmFKMrQY6WMYYf1i7dDBBglR1Empntbtc2+WnI=\",\"devices\":[\"58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936\"],\"expires_at\":1796198074583,\"issued_at\":1796197174583,\"machine\":{\"advertised_endpoints\":[\"192.168.128.4:51820\",\"203.0.113.10:51820\"],\"id\":\"742f8b958f2a481284f94f290a1a4101\",\"name\":\"gamma\",\"policy\":{\"accepts_builds\":true,\"accepts_ingress\":true,\"accepts_services\":true,\"labels\":{\"region\":\"default\"}},\"public_ip\":\"203.0.113.10\",\"public_key\":[58,164,117,247,105,129,197,170,159,156,212,113,3,185,221,66,151,62,54,194,252,75,96,171,240,130,107,238,238,169,184,93],\"subnet\":\"10.210.2.0/24\"},\"network\":\"10.210.0.0/16\",\"sealing_recipient\":[58,164,117,247,105,129,197,170,159,156,212,113,3,185,221,66,151,62,54,194,252,75,96,171,240,130,107,238,238,169,184,93],\"signer\":\"58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936\"}",
-          "signatures": [
-            {
-              "key": "58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936",
-              "signature": "6ee775d587cfb0d63ca7d20c69ed67cdead5b8a23ee36ca18c62b101b953965b7dd8f5a7eab1bf285feb9d47c18443e07d76e45cc1a5608f90533bcbdf206107"
-            }
-          ]
-        },
+        "id": "a5c34610152840faa932bd5a5878ddb4",
         "labels": {
           "region": "default"
         },
         "name": "gamma",
         "public_ip": "203.0.113.10",
-        "public_key": "OqR192mBxaqfnNRxA7ndQpc+NsL8S2Cr8IJr7u6puF0=",
+        "public_key": "wGSRMaHzZo3zuSjpX4X0xdiqixUb0pN3CUm87pcEeHY=",
         "runtime": {
           "architecture": "x86_64",
-          "daemon_version": "0.4.0-beta.5",
+          "building": false,
+          "daemon_version": "0.4.0-beta.6",
           "device_enforcement": true,
+          "docker_disk_flags": {
+            "nearly_full": false,
+            "under_build_floor": true
+          },
           "docker_version": "29.1.3",
-          "hostname": "9dd9a3bbe264",
+          "hostname": "0e21907c0b31",
           "kernel_version": "6.8.0-151-generic",
           "leaving": false,
-          "management_identity": "b060af7ec589b8d14b3185ab1eb645d6b31421077b610520d11e6270042ba7d2",
+          "management_identity": "9d41c8bbe616842f786ebc6e0bbe7c8e1186b2b692571a4bc723f46463409a9d",
           "memory_total_bytes": 67421605888,
           "os_pretty_name": "Ubuntu 24.04.5 LTS",
-          "building": false,
           "storage": {
-            "observed_at_unix_seconds": 1796197176,
+            "observed_at_unix_seconds": 1796450781,
             "storage": {
               "state": "stateless"
             }
@@ -201,14 +191,7 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
       "membership_evidence": {
         "kind": "up"
       },
-      "path": {
-        "large_packets": "carried",
-        "mtu": 1420
-      },
-      "rtt": {
-        "median_ns": 286061,
-        "population_stddev_ns": 0
-      },
+      "rtt": null,
       "selected_endpoint": null,
       "storage": {
         "state": "stateless"
@@ -217,17 +200,23 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
         "state": "up"
       }
     }
+  ],
+  "warnings": [
+    "Server alpha's builds may lose their cache: its disk is under the space they keep free.",
+    "Server beta's builds may lose their cache: its disk is under the space they keep free.",
+    "Server gamma's builds may lose their cache: its disk is under the space they keep free."
   ]
 }
 
 === server show :: $ ployz server show alpha
+[33m![0m Builds may lose their cache: its disk is under the space they keep free.
 [2mserver[0m        alpha
-[2mid[0m            1703d190e9484706859888437e9e39f0
+[2mid[0m            f73a7d5f15ed40db8cdb3b0766344083
 [2mphase[0m         participating
 [2mos[0m            Ubuntu 24.04.5 LTS x86_64
 [2mkernel[0m        6.8.0-151-generic
-[2mhostname[0m      9d5927147c30
-[2mdaemon[0m        0.4.0-beta.5
+[2mhostname[0m      ea9f0ff99a73
+[2mdaemon[0m        0.4.0-beta.6
 [2mdocker[0m        29.1.3
 [2mpublic ip[0m     203.0.113.10
 [2msubnet[0m        10.210.0.0/24
@@ -236,13 +225,13 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
 [2mendpoints[0m     192.168.128.2:51820, 203.0.113.10:51820
 [2mstorage[0m       Docker only
 [2mstore[0m         ext4
-[2mcpu[0m           24 CPUs, load 17.23
-[2mmemory[0m        51 GB available of 67.4 GB
-[2mdocker disk[0m   442.1 GB free of 2 TB
+[2mcpu[0m           24 CPUs, load 17.01
+[2mmemory[0m        51.2 GB available of 67.4 GB
+[2mdocker disk[0m   131.2 GB free of 2 TB
 [2mcontainers[0m    2
-[2mpeer[0m          beta 0.3 ms
-[2mpeer[0m          gamma 0.2 ms
-[2mmanagement[0m    device-axi2gf6gzo
+[2mpeer[0m          beta 0.0 ms
+[2mpeer[0m          gamma 0.0 ms
+[2mmanagement[0m    device-odn6qxiqwc
 [2mkept volumes[0m  none
 
 === server show --json :: $ ployz server show alpha --json
@@ -254,12 +243,12 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
       "203.0.113.10:51820"
     ],
     "devices": [
-      "58db7a4eb461e085617853aa460e51c7e3292c6f4207d8fe615b233713393936"
+      "6506f77b26b020ef9723c86505561dd3e17aa647d946868efa43f509d29fca5d"
     ],
     "founding": {
       "kind": "standalone"
     },
-    "id": "1703d190e9484706859888437e9e39f0",
+    "id": "f73a7d5f15ed40db8cdb3b0766344083",
     "machine": {
       "accepts_builds": true,
       "accepts_ingress": true,
@@ -269,57 +258,58 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
         "203.0.113.10:51820"
       ],
       "build_concurrency": null,
-      "id": "1703d190e9484706859888437e9e39f0",
+      "id": "f73a7d5f15ed40db8cdb3b0766344083",
       "labels": {
         "region": "default"
       },
       "name": "alpha",
       "public_ip": "203.0.113.10",
-      "public_key": "06cuMS0CCBbnSfzpXMuAXP/dXLCuvYQUS+wn/kJ0KUI=",
+      "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
       "runtime": {
         "architecture": "x86_64",
         "capabilities": [
           "ployz.authority.key-prior.v1",
           "ployz.authority.parent-versions.v1",
           "ployz.authority.scoped-keys.v1",
-          "ployz.build.free.v1",
           "ployz.build.grant.holder.v1",
           "ployz.build.grant.inspect.v1",
           "ployz.build.grant.mint.v1",
           "ployz.build.grant.rule.v1",
           "ployz.build.sealed.v1",
+          "ployz.build.source.v1",
           "ployz.build.v1",
           "ployz.certificates.policy.v1",
           "ployz.certificates.publish.v1",
           "ployz.cluster.doors.v1",
           "ployz.cluster.name.read.v1",
           "ployz.cluster.name.v1",
+          "ployz.container.check.v1",
           "ployz.container.deploy-registry-rule.v1",
           "ployz.container.deploy-rule.v1",
           "ployz.container.ensure-pinned.v1",
           "ployz.container.ensure.v1",
           "ployz.container.exec.v1",
-          "ployz.container.free-receipt.v1",
           "ployz.container.inspect.v1",
           "ployz.container.limits.update.v1",
           "ployz.container.list.v1",
           "ployz.container.placement.update.v1",
           "ployz.container.preview-rule.v1",
           "ployz.container.replaces.v1",
+          "ployz.container.restore-handoff.v1",
+          "ployz.container.retired-fence.v1",
+          "ployz.container.selected-commit.v1",
           "ployz.container.signed-version.proposal.v1",
           "ployz.container.signed-version.v1",
           "ployz.env.sealed.v1",
           "ployz.image.ingest.ensure.v1",
           "ployz.image.list.v1",
           "ployz.image.prune.v1",
-          "ployz.image.pull-free.v1",
           "ployz.image.pull-from-machine.sent.v1",
           "ployz.image.pull-from-machine.v1",
           "ployz.image.pull.v1",
           "ployz.ingress.doors.v1",
           "ployz.ingress.tunnel.v1",
           "ployz.logs.tail.v1",
-          "ployz.machine.bridge-address-parts.v1",
           "ployz.machine.enroll-for-recovery.v1",
           "ployz.machine.enroll.v1",
           "ployz.machine.forget-versions.v1",
@@ -361,8 +351,8 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "ployz.sealing.share.v1",
           "ployz.sealing.wrap.v1",
           "ployz.serving.routed-addresses.v1",
-          "ployz.serving.routes.batch.v1",
-          "ployz.serving.routes.v1",
+          "ployz.serving.routed.v1",
+          "ployz.serving.routes.live.v1",
           "ployz.storage.inspect.v1",
           "ployz.storage.prepare.v1",
           "ployz.volume.copy.floor.v1",
@@ -374,6 +364,7 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "ployz.volume.kept.remove.v1",
           "ployz.volume.list.v1",
           "ployz.volume.origin.v1",
+          "ployz.volume.remove-exact.v1",
           "ployz.volume.remove.v1",
           "ployz.volume.seed-copy.v1",
           "ployz.volume.seed.v1",
@@ -386,43 +377,38 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
           "ployz.volume.trash.approval.v1",
           "ployz.volume.trash.v1"
         ],
-        "daemon_version": "0.4.0-beta.5",
+        "daemon_version": "0.4.0-beta.6",
         "device_enforcement": null,
         "docker_version": "29.1.3",
-        "hostname": "9d5927147c30",
+        "hostname": "ea9f0ff99a73",
         "kernel_version": "6.8.0-151-generic",
         "leaving": false,
         "management_identity": null,
         "memory_total_bytes": 67421605888,
         "os_pretty_name": "Ubuntu 24.04.5 LTS",
-        "building": false,
         "store_filesystem": "ext4",
         "store_syncs_commits": true
       },
       "subnet": "10.210.0.0/24"
     },
     "management_clients": [
-      "device-axi2gf6gzo"
+      "device-odn6qxiqwc"
     ],
     "passkeys": [],
     "phase": "participating",
-    "public_key": "06cuMS0CCBbnSfzpXMuAXP/dXLCuvYQUS+wn/kJ0KUI=",
+    "public_key": "uryjYBs2NDBiuY5XwagAlj2NbV4oZaCm0LT0MU0gTC0=",
     "removed_grants": [],
     "removed_keys": [],
     "rtts": [
       {
-        "address": "[fdcc:3592:c99a:ef88:d7fb:3632:53ec:f84b]:7570",
+        "address": "[fdcc:a8a2:94e8:c404:e37d:d7ac:24b4:fbfd]:7570",
         "machine": {
-          "id": "948c356514904d9586900376f48a4bda",
+          "id": "fd7e32fc1b0e4c44af605bb3a25adacd",
           "name": "beta"
         },
-        "path": {
-          "large_packets": "carried",
-          "mtu": 1420
-        },
-        "peer_id": "565bdc3e-36f1-4eea-b84b-a184eeedfeac",
+        "peer_id": "891e6494-4dda-4a31-b83b-025b53a39653",
         "statistics": {
-          "median_ns": 322819,
+          "median_ns": 0,
           "population_stddev_ns": 0
         },
         "wireguard": {
@@ -430,18 +416,14 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
         }
       },
       {
-        "address": "[fdcc:3aa4:75f7:6981:c5aa:9f9c:d471:3b9]:7570",
+        "address": "[fdcc:c064:9131:a1f3:668d:f3b9:28e9:5f85]:7570",
         "machine": {
-          "id": "742f8b958f2a481284f94f290a1a4101",
+          "id": "a5c34610152840faa932bd5a5878ddb4",
           "name": "gamma"
         },
-        "path": {
-          "large_packets": "carried",
-          "mtu": 1420
-        },
-        "peer_id": "b300c136-09d9-4121-882c-aef15e4a470b",
+        "peer_id": "a6bda5eb-6291-4c5b-8bc7-71c0dee593b5",
         "statistics": {
-          "median_ns": 286061,
+          "median_ns": 0,
           "population_stddev_ns": 0
         },
         "wireguard": {
@@ -451,48 +433,46 @@ gamma    default   -      [32m✔ up[0m         Docker only, as of 13s ago   2
     ],
     "sealing": {
       "kind": "held",
-      "public_key": "0T79SEmFKMrQY6WMYYf1i7dDBBglR1Empntbtc2+WnI="
+      "public_key": "w6LCqv8ch6qzxCmuGG1yZx3G9z2CHz9aehjz+hygPxw="
     },
     "storage": {
       "state": "stateless"
     },
     "store_version": {
-      "0e9243c7a9a5494a986cead52628eca6": 14,
-      "565bdc3e36f14eeab84ba184eeedfeac": 4,
-      "b300c13609d94121882caef15e4a470b": 4
+      "26c20a38f6094fd78ad402eb2e931959": 8,
+      "891e64944dda4a31b83b025b53a39653": 5,
+      "a6bda5eb62914c5b8bc771c0dee593b5": 4
     },
     "telemetry": {
       "bridge": {
         "bridge_attached_endpoints": 1,
-        "bridge_free_addresses": {
-          "free": 63,
-          "open": 125,
-          "preview": 32,
-          "signed_data": 32
-        },
         "bridge_free_endpoints": 252,
         "bridge_usable_endpoints": 253
       },
       "host": {
+        "build_cache_floor_bytes": 395020645160,
         "cpu_count": 24,
-        "docker_root_free_bytes": 442385674240,
+        "docker_root_free_bytes": 131151806464,
         "docker_root_total_bytes": 1975103225856,
-        "load_average_milli": 17230,
+        "load_average_milli": 17010,
         "managed_containers": 2,
-        "memory_available_bytes": 50835230720,
+        "memory_available_bytes": 51123306496,
         "memory_total_bytes": 67421605888,
-        "observed_at_unix_seconds": 1796197190
+        "observed_at_unix_seconds": 1796450793
       },
       "scope": "full"
     }
   },
-  "upgrade": null
+  "upgrade": null,
+  "warnings": [
+    "Builds may lose their cache: its disk is under the space they keep free."
+  ]
 }
 
 === server logs -n 5 :: $ ployz server logs -n 5
-2026-12-02T07:39:50+00:00 alpha ployz | ployz testkit journal entry
-2026-12-02T07:39:50+00:00 beta ployz | ployz testkit journal entry
-2026-12-02T07:39:50+00:00 gamma ployz | ployz testkit journal entry
+2026-12-05T06:06:33+00:00 alpha ployz | ployz testkit journal entry
+2026-12-05T06:06:33+00:00 beta ployz | ployz testkit journal entry
+2026-12-05T06:06:33+00:00 gamma ployz | ployz testkit journal entry
 
 === server clean (list orphan Namespaces) :: $ ployz server clean
 Every Namespace on the Servers that answered is in a Project.
@@ -517,12 +497,15 @@ Cleared this host user's Ployz build cache.
 
 === server drain (live) :: $ ployz server drain beta
 Server beta no longer accepts Services.
+shop-production/web  moved to gamma, old copy stopped  done
 Still on beta: ployz-system/ingress, ployz-system/ingress-holder
 Turning the services role back on does not move anything back.
 # exit 0
 
 === server ls after rm :: $ ployz server ls
-[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE                     PUBLIC IP    SUBNET          DAEMON         OS[0m
-alpha    default   -      [32m✔ up[0m         Docker only, as of 8m ago   203.0.113.10   10.210.0.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
-beta     default   -      [32m✔ up[0m         Docker only, as of 7m ago   203.0.113.10   10.210.1.0/24   0.4.0-beta.5   Ubuntu 24.04.5 LTS x86_64
+[33m![0m Server alpha's builds may lose their cache: its disk is under the space they keep free.
+[33m![0m Server beta's builds may lose their cache: its disk is under the space they keep free.
+[1mSERVER   REGION    POOL   MEMBERSHIP   STORAGE       PUBLIC IP    SUBNET          DAEMON         OS[0m
+alpha    default   -      [32m✔ up[0m         Docker only   203.0.113.10   10.210.0.0/24   0.4.0-beta.6   Ubuntu 24.04.5 LTS x86_64
+beta     default   -      [32m✔ up[0m         Docker only   203.0.113.10   10.210.1.0/24   0.4.0-beta.6   Ubuntu 24.04.5 LTS x86_64
 

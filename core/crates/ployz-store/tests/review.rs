@@ -1976,6 +1976,8 @@ fn history_brings_a_made_password_deleted_since_back_for_the_dashboard_to_make()
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &ployz_store::Trusted::default(),
         )
@@ -4116,6 +4118,8 @@ fn apply_all(store: &ConfigStore, who: &Actor, trusted: &Trusted) {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             trusted,
         )
@@ -4495,6 +4499,8 @@ fn approving_a_removal_needs_changes_destroy_but_a_plain_deploy_does_not() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &holding(&stages, Approval::Required, Asks::EveryDeploy),
         )
@@ -4519,7 +4525,7 @@ fn approving_a_removal_needs_changes_destroy_but_a_plain_deploy_does_not() {
     assert_eq!(refused.code.as_str(), "forbidden", "{refused:?}");
     assert_eq!(
         refused.message,
-        "Needs changes:destroy: this publish would remove Service web. Have an owner or admin publish it."
+        "You can't destroy anything here, and this publish would remove Service web. Have a member, owner or admin publish it."
     );
     let asked = publish(&[Permission::ChangesStage, Permission::ChangesDestroy]).unwrap_err();
     assert_eq!(asked.code.as_str(), "approval_required", "{asked:?}");
@@ -4602,6 +4608,8 @@ fn a_new_publication_asks_again_for_a_removal_still_queued() {
                 copies: Vec::new(),
                 recreate: Vec::new(),
                 rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
             }),
             &Trusted {
                 approval,

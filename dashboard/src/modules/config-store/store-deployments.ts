@@ -443,11 +443,11 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${name ?? runtimeName(found.service)} copy ${found.container_id.slice(0, 12)} left running on ${found.machine} (${found.reason.replace(/\.$/, "")}). The next full deploy cleans it up`;
       case "observation_failed":
         if (!found.gap) return `Couldn't list the ${found.kind}s on ${found.machine_name ?? found.machine_id}: ${found.message.replace(/\.$/, "")}`;
-        if (found.gap.reason === "down") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
+        if (found.gap.reason === "down" || found.gap.reason === "disk_full") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
         return `This deployment couldn't check ${found.gap.machine_name}: ${found.message.replace(/\.$/, "")}`;
       case "observation_omitted":
         if (!found.gap) return `${found.machine_id} didn't finish listing its ${found.kind}s`;
-        if (found.gap.reason === "down") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
+        if (found.gap.reason === "down" || found.gap.reason === "disk_full") return `${found.gap.machine_name} is down, so this deployment couldn't check it`;
         return `This deployment couldn't check ${found.gap.machine_name}`;
       // As the CLI prints it, for a Server cleanup couldn't reach or confirm, but "full" as above.
       case "mixed_after_return":

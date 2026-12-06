@@ -201,11 +201,10 @@ impl Resources {
         arguments
     }
 
-    /// Each build slot keeps a Full and a Free cache, so each takes half of `cache_bytes`,
-    /// at least a byte: BuildKit reads 0 as no limit.
+    /// `cache_bytes`, at least a byte: BuildKit reads 0 as no limit.
     fn max_used_bytes(&self) -> u64 {
         self.cache_bytes
-            .map_or(UNCAPPED_CACHE_BYTES, |bytes| (bytes / 2).max(1))
+            .map_or(UNCAPPED_CACHE_BYTES, |bytes| bytes.max(1))
     }
 
     /// Every BuildKit runs on the host network and owns its bridge, so two
@@ -306,14 +305,11 @@ fn docker_root_stat(docker: &Docker<'_>) -> Option<rustix::fs::StatVfs> {
 /// did not create holds (after clearing the rest), and
 /// reports upstream launch/prune errors or unconfirmed cleanup.
 pub fn clear_cache(policy: &HostPolicy) -> Result<(), BuildError> {
-    // Every build slot keeps a cache for each access; stop at the first refusal.
     let environment: BTreeMap<String, String> = std::env::vars().collect();
     let (slots, listed) = crate::builder::Lock::slots(policy, &environment, true);
     let mut foreign = Vec::new();
     for slot in slots {
-        for access in [crate::Access::Full, crate::Access::Free] {
-            foreign.extend(clear_slot_cache(policy, slot, access)?);
-        }
+        foreign.extend(clear_slot_cache(policy, slot)?);
     }
     // Slots only Docker knows were missed if it could not list them.
     listed?;
@@ -326,12 +322,8 @@ pub fn clear_cache(policy: &HostPolicy) -> Result<(), BuildError> {
 
 /// Clear one builder's cache, and name the containers Ployz did not create
 /// that hold its names. One holding its worker's name leaves the cache.
-fn clear_slot_cache(
-    policy: &HostPolicy,
-    slot: usize,
-    access: crate::Access,
-) -> Result<Vec<String>, BuildError> {
-    let admission = Admission::try_acquire_slot(policy, slot)?.with_access(access);
+fn clear_slot_cache(policy: &HostPolicy, slot: usize) -> Result<Vec<String>, BuildError> {
+    let admission = Admission::try_acquire_slot(policy, slot)?;
     let environment: BTreeMap<String, String> = std::env::vars().collect();
     // Private command output must not collide with a concurrent caller or a Build.
     let directory = policy
@@ -352,24 +344,18 @@ fn clear_slot_cache(
     let result = (|| {
         docker.require_local()?;
         let mut foreign = Vec::new();
-        for name in crate::builder::slot_names(access, slot) {
+        for name in crate::builder::slot_names(&crate::slot_builder(slot)) {
             if crate::builder::holder(&docker, &name)? == crate::builder::Holder::Other {
                 foreign.push(name);
             }
         }
         // The worker's name comes first: its holder would be started in.
-        if foreign.first() == Some(&crate::builder::container(&access.builder(slot))) {
-            return Ok(foreign);
-        }
-        // A Free Build's builder is made only by a Free Build: a host that never ran one
-        // has no cache to clear.
-        if access == crate::Access::Free && !holds_cache(&docker, &access.builder(slot))? {
+        if foreign.first() == Some(&crate::builder::container(&crate::slot_builder(slot))) {
             return Ok(foreign);
         }
         let builder = Builder::acquire(
             &docker,
             admission.lock,
-            admission.access,
             &admission.resources,
             None,
             crate::builder::Reuse::Never,
@@ -402,23 +388,6 @@ fn clear_slot_cache(
         let _ = fs::remove_dir_all(directory);
     }
     result
-}
-
-/// Whether `builder` left a cache volume on this host.
-fn holds_cache(docker: &Docker<'_>, builder: &str) -> Result<bool, BuildError> {
-    let volume = format!("buildx_buildkit_{builder}0_state");
-    let listed = docker.run(
-        "look for the build cache",
-        &[
-            "volume",
-            "ls",
-            "--quiet",
-            "--filter",
-            &format!("name={volume}"),
-        ],
-        Streams::Captured,
-    )?;
-    Ok(listed.lines().any(|line| line.trim() == volume))
 }
 
 #[cfg(test)]
@@ -457,7 +426,7 @@ mod tests {
             Resources::parse(b"cache_bytes: 1073741824")
                 .unwrap()
                 .buildkit_config(3),
-            "[worker.oci]\nnetworkMode = \"bridge\"\nbridgeName = \"ployz-build3\"\nbridgeSubnet = \"10.10.3.0/24\"\ngc = true\nreservedSpace = 0\nmaxUsedSpace = 536870912\n"
+            "[worker.oci]\nnetworkMode = \"bridge\"\nbridgeName = \"ployz-build3\"\nbridgeSubnet = \"10.10.3.0/24\"\ngc = true\nreservedSpace = 0\nmaxUsedSpace = 1073741824\n"
         );
         let machine = Resources {
             eviction: CacheEviction::OrderedPrune,
@@ -495,8 +464,7 @@ mod tests {
         };
         assert_eq!(max_used(b"{}"), "4611686018427387904");
         assert_eq!(max_used(b"min_free_bytes: 1"), "4611686018427387904");
-        // A slot's Full and Free caches together stay within it.
-        assert_eq!(max_used(b"cache_bytes: 1073741824"), "536870912");
+        assert_eq!(max_used(b"cache_bytes: 1073741824"), "1073741824");
         assert_eq!(max_used(b"cache_bytes: 1"), "1");
     }
 }

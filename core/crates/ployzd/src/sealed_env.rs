@@ -204,26 +204,24 @@ impl SealingKeyStore {
         serde_json::from_slice(&opened).map_err(|_| unopenable())
     }
 
-    /// The receipt for `image`, an image a Free Build loaded here.
-    ///
-    /// # Errors
-    /// Returns [`OpenError::KeyMissing`] or [`OpenError::KeyUnreadable`] as opening does.
-    pub(crate) fn free_receipt(
+    pub(crate) fn rule_built(
         &self,
-        image: &ployz_core::ImageDigest,
-    ) -> Result<ployz_core::FreeReceipt, OpenError> {
-        Ok(self.load()?.free_receipt(image))
+        build: &crate::build::CheckedRuleBuild,
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Result<Option<ployz_build::remote::RuleBuilt>, OpenError> {
+        Ok(self.load()?.rule_built(build, image))
     }
 
-    /// Whether a Machine of this Cluster made `receipt`.
-    ///
-    /// # Errors
-    /// Returns [`OpenError::KeyMissing`] or [`OpenError::KeyUnreadable`] as opening does.
-    pub(crate) fn made_free_receipt(
+    pub(crate) fn source_built(
         &self,
-        receipt: &ployz_core::FreeReceipt,
-    ) -> Result<bool, OpenError> {
-        Ok(self.load()?.made_free_receipt(receipt))
+        source: (
+            ployz_core::authority::SignedSource,
+            ployz_core::Namespace,
+            Option<ployz_core::authority::SealedDigest>,
+        ),
+        image: ployz_core::authority::BuiltImageDigest,
+    ) -> Result<Option<ployz_core::authority::SourceBuilt>, OpenError> {
+        Ok(self.load()?.source_built(source, image))
     }
 
     /// The Cluster's build attest key pair, derived from the Sealing Key.

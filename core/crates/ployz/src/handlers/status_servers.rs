@@ -1,16 +1,18 @@
 use crate::cluster::{Call, Deadline};
+use crate::deploy::cleanup::Handoffs;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, SystemTime};
 
 use clap::ArgMatches;
-use futures_util::{StreamExt, stream};
+use futures_util::future::join_all;
 use ipnet::Ipv4Net;
 use ployz_core::{
-    ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices, MachineId,
-    MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
-    QualifiedService, ReadRoutedAddressesRequest, ReadRoutesRequest, RoutedAddresses, RoutesRead,
-    RpcError, RpcErrorCode, ServiceContainer, ServiceMode, ServiceName, ServiceObservation,
-    ServingContainer, Unacked, is_route_acked, op, serving_containers,
+    Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
+    MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
+    QualifiedService, ReadLiveRoutesRequest, ReadRoutedAddressesRequest, RouteQuestion,
+    RoutedAddresses, RoutesRead, RpcError, RpcErrorCode, ServiceContainer, ServiceMode,
+    ServiceName, ServiceObservation, ServingContainer, Unacked, op, publishes_hostname_anywhere,
+    routes_all, routes_none, serving_containers,
 };
 use ployz_store::{DeploymentStatus, DeploymentSummary};
 
@@ -20,11 +22,11 @@ use super::status::model::{Attention, NotServingCopy, Subject};
 use super::{Error, leaf_matches};
 use crate::cloud::login::LoginError;
 use crate::context::ContextError;
+use crate::deploy::cleanup::ROUTE_WITHIN;
 
 pub(super) const UNCHECKED: &str =
     "Could not check which copies serve or which Servers picked up the new copies";
 
-const READS_AT_ONCE: usize = 8;
 /// A routed-address read answers from memory. A slow one warns rather than holding up the listing.
 const ROUTED_READ_TIMEOUT: Duration = Duration::from_secs(3);
 /// Docker's restart policy counts a run shorter than this as a failed start, so a copy it
@@ -57,7 +59,15 @@ pub(super) fn attention(
                 match route::reach_or_silent(leaf, context).await? {
                     Some(Reach::Dial(mut client)) => {
                         let machines = client.machines().await.map_err(Error::from)?;
-                        let observed = observe(&client, machines, namespace, rolling_out).await?;
+                        let down_with_full_disk = client.down_with_full_disk(&machines).await;
+                        let observed = observe(
+                            &client,
+                            machines,
+                            down_with_full_disk,
+                            namespace,
+                            rolling_out,
+                        )
+                        .await?;
                         Ok(Some(Some(observed)))
                     }
                     Some(Reach::Ask(_)) if crate::agent_login::acting() => Ok(Some(None)),
@@ -77,7 +87,13 @@ pub(super) fn attention(
             }
         }
         Ok(Some(Some(observed))) => {
-            let full = disk_attention(&observed.machines);
+            let up = observed
+                .machines
+                .iter()
+                .filter(|observed| observed.membership != MembershipObservation::Down)
+                .cloned()
+                .collect::<Vec<_>>();
+            let full = disk_attention(&up);
             let check = judge(
                 observed,
                 namespace,
@@ -171,6 +187,7 @@ fn nothing_set_up(error: &Error) -> bool {
 
 struct Observed {
     machines: Vec<MachineObservation>,
+    down_with_full_disk: BTreeSet<MachineId>,
     copies: Copies,
 }
 
@@ -190,12 +207,14 @@ enum Copies {
 async fn observe(
     client: &crate::connect::Client,
     machines: Vec<MachineObservation>,
+    down_with_full_disk: BTreeSet<MachineId>,
     namespace: &Namespace,
     rolling_out: Option<String>,
 ) -> Result<Observed, Error> {
     if let Some(deployment) = rolling_out {
         return Ok(Observed {
             machines,
+            down_with_full_disk,
             copies: Copies::RollingOut(deployment),
         });
     }
@@ -205,28 +224,28 @@ async fn observe(
             .iter()
             .filter(|observed| observed.invites_rpc())
             .map(|observed| observed.machine.id);
-        stream::iter(up)
-            .map(|machine| async move {
-                let routed = client
-                    .call_shared::<op::ReadRoutedAddresses>(
-                        ReadRoutedAddressesRequest {},
-                        Call::once()
-                            .to(&MachineTarget::from(&machine))
-                            .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
-                    )
-                    .await
-                    .map_err(crate::connect::rpc_error);
-                (machine, routed)
-            })
-            .buffer_unordered(READS_AT_ONCE)
-            .collect()
-            .await
+        join_all(up.map(|machine| async move {
+            let routed = client
+                .call_shared::<op::ReadRoutedAddresses>(
+                    ReadRoutedAddressesRequest {},
+                    Call::once()
+                        .to(&MachineTarget::from(&machine))
+                        .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            (machine, routed)
+        }))
+        .await
+        .into_iter()
+        .collect::<BTreeMap<_, _>>()
     };
     let live = match client.observe_services(&machines).await {
         Ok(live) => live,
         Err(error) => {
             return Ok(Observed {
                 machines,
+                down_with_full_disk,
                 copies: Copies::Unlisted(error.into()),
             });
         }
@@ -239,7 +258,7 @@ async fn observe(
     let services = live.services().into_iter().filter(|service| {
         service.identity.namespace == *namespace
             && !serving_containers(&service.containers).is_empty()
-            && is_route_acked(
+            && publishes_hostname_anywhere(
                 service
                     .containers
                     .iter()
@@ -247,31 +266,57 @@ async fn observe(
                 &service.identity,
             )
     });
+    let services: Vec<ServiceObservation> = services.collect();
     let reads = match reader {
         Some(reader) => {
-            stream::iter(services)
-                .map(|service| async move {
-                    let read = client
-                        .call_shared::<op::ReadRoutes>(
-                            ReadRoutesRequest {
-                                service: service.identity.clone(),
-                            },
-                            Call::once()
-                                .to(&MachineTarget::from(&reader))
-                                .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
-                        )
-                        .await
-                        .map_err(crate::connect::rpc_error);
+            let questions: Vec<RouteQuestion> = services
+                .iter()
+                .map(|service| RouteQuestion {
+                    token: None,
+                    service: service.identity.clone(),
+                    asked: Asked::Copies(
+                        service
+                            .containers
+                            .iter()
+                            .map(ServiceContainer::as_observation)
+                            .filter(|copy| copy.resolved_spec.publishes_hostname())
+                            .map(|copy| copy.container_id)
+                            .collect(),
+                    ),
+                    satisfied: BTreeSet::new(),
+                    budget_ms: crate::deploy::cleanup::budget(ROUTE_WITHIN),
+                    proxies: BTreeSet::new(),
+                })
+                .collect();
+            let read = client
+                .call_shared::<op::ReadLiveRoutes>(
+                    ReadLiveRoutesRequest {
+                        questions,
+                        within_ms: u32::try_from(ROUTE_WITHIN.as_millis()).unwrap_or(u32::MAX),
+                    },
+                    Call::once()
+                        .to(&MachineTarget::from(&reader))
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error);
+            services
+                .into_iter()
+                .enumerate()
+                .map(|(index, service)| {
+                    let read = read
+                        .as_ref()
+                        .map_err(Clone::clone)
+                        .and_then(|read| crate::deploy::answer_of(read, index));
                     (service, read)
                 })
-                .buffered(READS_AT_ONCE)
                 .collect()
-                .await
         }
         None => Vec::new(),
     };
     Ok(Observed {
         machines,
+        down_with_full_disk,
         copies: Copies::Listed {
             live,
             reads,
@@ -286,6 +331,7 @@ struct Check {
     unseen: Vec<Unseen>,
     names: HashMap<MachineId, MachineName>,
     services: Names,
+    pool_missing: BTreeSet<MachineId>,
 }
 
 /// Each deployed Service by its authored name and the name its containers carry, and every
@@ -336,6 +382,8 @@ enum Unseen {
     RollingOut(String),
     Unlisted(Error),
     Unanswered(Vec<MachineId>),
+    DockerDown(Vec<MachineId>),
+    DaemonSilent(Vec<MachineId>),
     Unreported(BTreeSet<MachineId>),
     /// Live Machines whose daemon can't confirm what their proxy serves.
     Unconfirmed(BTreeSet<MachineId>),
@@ -374,7 +422,11 @@ fn judge(
     authored: Option<&BTreeSet<ServiceName>>,
     next: impl Fn(&[&str]) -> String,
 ) -> Check {
-    let Observed { machines, copies } = observed;
+    let Observed {
+        machines,
+        down_with_full_disk,
+        copies,
+    } = observed;
     let away: BTreeSet<MachineId> = machines
         .iter()
         .filter(|observed| {
@@ -389,7 +441,9 @@ fn judge(
         attention: machines
             .iter()
             .filter(|observed| away.contains(&observed.machine.id))
-            .map(away_attention)
+            .map(|observed| {
+                away_attention(observed, down_with_full_disk.contains(&observed.machine.id))
+            })
             .collect(),
         away_may_hold_copies: machines
             .iter()
@@ -400,6 +454,11 @@ fn judge(
             .map(|observed| (observed.machine.id, observed.machine.name.clone()))
             .collect(),
         services: Names::new(deployed, authored),
+        pool_missing: machines
+            .iter()
+            .filter(|observed| observed.storage_pool_missing())
+            .map(|observed| observed.machine.id)
+            .collect(),
     };
     let (live, reads, routed) = match copies {
         Copies::RollingOut(deployment) => {
@@ -452,14 +511,39 @@ fn judge(
         }
     }
     for service in services {
+        let stopped = check.stopped_for_deploy(&service, &away, &next);
         let left = check.left_pending(&service, &away, &next);
+        check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &away, complete, now, &next) {
             check.attention.push(short);
         }
         check.attention.extend(left);
     }
-    if !unanswered.is_empty() {
-        check.unseen.push(Unseen::Unanswered(unanswered.clone()));
+    let judged = |judge: fn(&RpcError) -> bool| -> Vec<MachineId> {
+        (live.containers.failures.iter())
+            .filter(|failure| judge(&failure.error) && unanswered.contains(&failure.machine_id))
+            .map(|failure| failure.machine_id)
+            .collect()
+    };
+    let docker = judged(RpcError::is_docker_down);
+    let unlinked: Vec<MachineId> = (crate::deploy::dead_links(&machines, None).into_iter())
+        .map(|link| link.machine)
+        .collect();
+    let daemon: Vec<MachineId> = (judged(RpcError::undialed).into_iter())
+        .filter(|machine| !unlinked.contains(machine))
+        .collect();
+    let silent: Vec<MachineId> = (unanswered.iter())
+        .filter(|machine| !docker.contains(machine) && !daemon.contains(machine))
+        .copied()
+        .collect();
+    if !docker.is_empty() {
+        check.unseen.push(Unseen::DockerDown(docker));
+    }
+    if !daemon.is_empty() {
+        check.unseen.push(Unseen::DaemonSilent(daemon));
+    }
+    if !silent.is_empty() {
+        check.unseen.push(Unseen::Unanswered(silent));
     }
     let mut unconfirmed = BTreeSet::new();
     let mut confirmed = BTreeMap::new();
@@ -546,7 +630,10 @@ fn judge(
         let (reader_down, missing): (BTreeSet<MachineId>, BTreeSet<MachineId>) = machines
             .iter()
             .map(|observed| observed.machine.id)
-            .filter(|machine| !away.contains(machine) && !read.routes.contains_key(machine))
+            .filter(|machine| {
+                !away.contains(machine)
+                    && (read.down.contains(machine) || !read.routes.contains_key(machine))
+            })
             .partition(|machine| read.down.contains(machine));
         if !reader_down.is_empty() {
             down_to_reader.add(reader_down, service.identity.clone());
@@ -564,7 +651,7 @@ fn judge(
         }
         let mut waiting = Vec::new();
         for unacked in read
-            .unacked(|routed| serving.is_subset(routed) && routed.is_disjoint(&retired))
+            .unacked(|routed| routes_all(routed, &serving) && routes_none(routed, &retired))
             .filter(|unacked| !away.contains(&unacked.machine()))
         {
             match unacked {
@@ -688,7 +775,7 @@ fn stale_address(
     )
 }
 
-fn away_attention(observed: &MachineObservation) -> Attention {
+fn away_attention(observed: &MachineObservation, full: bool) -> Attention {
     let (reason, message) = if observed.unarrived() {
         (
             "machine_joining",
@@ -700,6 +787,16 @@ fn away_attention(observed: &MachineObservation) -> Attention {
                 ))
             ),
         )
+    } else if observed.membership == MembershipObservation::Down
+        && let Some(remedy) = full_remedy(observed, full)
+    {
+        return Attention::new(
+            Some(Subject::DiskFull {
+                machine: observed.machine.name.clone(),
+            }),
+            "disk_full",
+            format!("Down. {remedy}"),
+        );
     } else if observed.membership == MembershipObservation::Down {
         (
             "machine_down",
@@ -718,6 +815,21 @@ fn away_attention(observed: &MachineObservation) -> Attention {
         reason,
         message,
     )
+}
+
+fn full_remedy(observed: &MachineObservation, full: bool) -> Option<&'static str> {
+    if full {
+        Some(crate::ui::FULL_DISK_REMEDY)
+    } else if observed
+        .machine
+        .runtime
+        .docker_disk()
+        .is_some_and(|disk| disk.nearly_full)
+    {
+        Some(crate::ui::REPORTED_FULL_REMEDY)
+    } else {
+        None
+    }
 }
 
 /// Status can't tell a global Service from a replicated one with no copy to read, so the
@@ -859,7 +971,16 @@ impl Check {
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let (serving, wanted, kept) = shortfall(&service, away, complete, now)?;
-        let states: Vec<String> = kept
+        let (waiting, others): (Vec<&ContainerObservation>, Vec<&ContainerObservation>) =
+            kept.iter().partition(|copy| {
+                copy.runtime.at_rest()
+                    && self.pool_missing.contains(&copy.machine_id)
+                    && copy
+                        .resolved_spec
+                        .volume_graph()
+                        .has_mounted_provisioned_volume()
+            });
+        let states: Vec<String> = others
             .iter()
             .map(|copy| {
                 let words = match copy.rotation() {
@@ -879,28 +1000,43 @@ impl Check {
             })
             .collect();
         let name = service.identity.name.as_str();
-        let hint = if kept.iter().any(|copy| *copy.rotation() == CopyRotation::In) {
-            next(&["logs", name])
+        let hint = if others
+            .iter()
+            .any(|copy| *copy.rotation() == CopyRotation::In)
+        {
+            Some(next(&["logs", name]))
+        } else if waiting.is_empty() {
+            Some(next(&["deploy", name]))
         } else {
-            next(&["deploy", name])
+            None
         };
-        Some(
-            Attention::new(
-                Some(Subject::NotServing {
-                    service: service.identity.clone(),
-                    serving,
-                    wanted,
-                    copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
-                }),
-                "copies_not_serving",
-                format!(
-                    "Serving {serving} of {wanted} {}. {}.",
-                    if wanted == 1 { "copy" } else { "copies" },
-                    states.join(", ")
-                ),
-            )
-            .next(hint),
-        )
+        let mut message = format!(
+            "Serving {serving} of {wanted} {}.",
+            if wanted == 1 { "copy" } else { "copies" },
+        );
+        if !states.is_empty() {
+            message = format!("{message} {}.", states.join(", "));
+        }
+        if !waiting.is_empty() {
+            message = format!(
+                "{message} The storage pool on {} is missing; it starts again once the disk is back.",
+                self.names(waiting.iter().map(|copy| &copy.machine_id)),
+            );
+        }
+        let attention = Attention::new(
+            Some(Subject::NotServing {
+                service: service.identity.clone(),
+                serving,
+                wanted,
+                copies: kept.into_iter().map(|copy| self.copy(copy)).collect(),
+            }),
+            "copies_not_serving",
+            message,
+        );
+        Some(match hint {
+            Some(hint) => attention.next(hint),
+            None => attention,
+        })
     }
 
     fn partial(&self) -> bool {
@@ -909,6 +1045,50 @@ impl Check {
                 .unseen
                 .iter()
                 .any(|unseen| !matches!(unseen, Unseen::RollingOut(_)))
+    }
+
+    fn stopped_for_deploy(
+        &self,
+        service: &ServiceObservation,
+        away: &BTreeSet<MachineId>,
+        next: impl Fn(&[&str]) -> String,
+    ) -> Option<Attention> {
+        let copies = || {
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation)
+        };
+        let not_switched = Handoffs::not_switched(copies());
+        let mut stopped: Vec<&ContainerObservation> = copies()
+            .filter(|copy| !away.contains(&copy.machine_id) && not_switched.holds(copy))
+            .collect();
+        if stopped.is_empty() {
+            return None;
+        }
+        stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
+        let name = self.services.authored_of(&service.identity.name);
+        let hint = next(&["service", "start", name.as_str()]);
+        let machines = stopped
+            .iter()
+            .map(|copy| copy.machine_id)
+            .collect::<BTreeSet<_>>();
+        let message = format!(
+            "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
+            self.names(&machines),
+            crate::ui::pasteable(&hint)
+        );
+        Some(
+            Attention::new(
+                Some(Subject::StoppedForDeploy {
+                    service: service.identity.clone(),
+                    copies: stopped.into_iter().map(|copy| self.copy(copy)).collect(),
+                }),
+                "stopped_for_deploy",
+                message,
+            )
+            .next(hint),
+        )
     }
 
     /// Outside a rollout, a Pending copy is one no deploy brought In: a deploy whose reply was
@@ -920,12 +1100,20 @@ impl Check {
         away: &BTreeSet<MachineId>,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
+        let handoffs = Handoffs::of(
+            service
+                .containers
+                .iter()
+                .map(ServiceContainer::as_observation),
+        );
         let mut left: Vec<&ContainerObservation> = service
             .containers
             .iter()
             .map(ServiceContainer::as_observation)
             .filter(|copy| {
-                copy.rotation == Some(CopyRotation::Pending) && !away.contains(&copy.machine_id)
+                copy.rotation == Some(CopyRotation::Pending)
+                    && !away.contains(&copy.machine_id)
+                    && !handoffs.awaits_restore(copy)
             })
             .collect();
         if left.is_empty() {
@@ -1000,6 +1188,16 @@ impl Check {
                 Unseen::Unanswered(machines) => crate::ui::warn(format!(
                     "{} did not answer, so status may miss copies that do not serve and Servers that have not picked up the new copies.",
                     self.names(machines)
+                )),
+                Unseen::DockerDown(machines) => crate::ui::warn(format!(
+                    "Docker isn't running on {}, so status may miss copies that do not serve. Start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_DOCKER
+                )),
+                Unseen::DaemonSilent(machines) => crate::ui::warn(format!(
+                    "{} is up, but its ployzd isn't answering, so status may miss copies that do not serve. If ployzd stopped, start it there with {}.",
+                    self.names(machines),
+                    ployz_core::START_PLOYZD
                 )),
                 Unseen::Unreported(machines) => {
                     let (has, it, routes) = match machines.len() {

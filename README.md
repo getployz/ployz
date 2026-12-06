@@ -84,21 +84,18 @@ You need a Linux server with systemd that you can reach as root over SSH. See th
    ployz login
    ```
 
-3. From your app's directory, point Ployz at your server.
+3. Add your server. Ployz installs itself on it.
    ```sh
-   ployz up --server root@your-server
+   ployz server add root@your-server
    ```
 
-   Ployz installs itself on the server, builds your app and prints its https address.
-
-4. Deploy on every push.
+4. Deploy your app from GitHub, and again on every push.
    ```sh
-   ployz github connect                # install the Ployz GitHub App
-   ployz set shop.repository=you/shop  # build from GitHub instead of uploads
+   ployz github connect                       # install the Ployz GitHub App
+   ployz project new shop
+   ployz service add shop --repo you/shop
    ployz deploy
    ```
-
-   `ployz up` names the service after your app's directory, here `shop`.
 
 5. Give pull requests a preview. Copy production into `staging` with
    `ployz env new staging --from production`, then `ployz deploy --env staging`. In Ployz Cloud,

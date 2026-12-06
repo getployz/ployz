@@ -12,7 +12,7 @@ use ployz_core::{
 use serde_json::json;
 
 use crate::{
-    ingress::{next_pass, route_acks},
+    ingress::{acked_copies, next_pass},
     reach::Reach,
 };
 
@@ -71,6 +71,7 @@ fn copy(suffix: u8, machine: MachineId, rotation: CopyRotation) -> ContainerObse
         log_driver: None,
         admission: None,
         replaced_by: None,
+        handed_off: None,
     })
     .unwrap()
 }
@@ -145,9 +146,9 @@ fn pass_beside(
                 .map(|endpoint| endpoint.address.0.octets()[2])
                 .collect()
         });
-    let acked = route_acks(&projection, &routes)
+    let acked = acked_copies(&projection, &routes)
         .into_values()
-        .flat_map(|ack| ack.containers)
+        .flatten()
         .collect();
     Pass {
         routes,

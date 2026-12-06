@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use ployz_core::MachineName;
 use serde_json::json;
 
-use super::{Gate, Protection, Pruning};
+use super::{Gate, Pruning};
 use crate::id::ApprovalDigest;
 use crate::review::{DestructiveEffect, DestructiveKind, DiffView};
 use crate::{Approval, Trusted};
@@ -35,19 +35,12 @@ fn effects() -> BTreeSet<DestructiveEffect> {
     .unwrap()])
 }
 
-fn asked(protected: bool, pruning: &Pruning) -> ployz_core::RpcError {
+fn asked(pruning: &Pruning) -> ployz_core::RpcError {
     let trusted = Trusted {
         approval: Approval::Required,
         ..Trusted::default()
     };
-    let gate = Gate {
-        trusted: &trusted,
-        protection: if protected {
-            Protection::Asks
-        } else {
-            Protection::Unasked
-        },
-    };
+    let gate = Gate::new(&trusted);
     let effects = effects();
     gate.ask(
         json!({ "command": "deploy" }),
@@ -64,7 +57,7 @@ const DIGEST: &str = "3:2:0.1:cc839b623689e205";
 /// keys of what the Store refuses with are frozen.
 #[test]
 fn an_ask_keeps_its_details() {
-    let ask = asked(false, &Pruning::Off);
+    let ask = asked(&Pruning::Off);
     assert_eq!(ask.code.as_str(), "approval_required");
     assert_eq!(ask.message, "A human must approve this first");
     assert_eq!(
@@ -78,25 +71,13 @@ fn an_ask_keeps_its_details() {
 }
 
 #[test]
-fn a_protected_ask_says_so() {
-    let ask = asked(true, &Pruning::Off);
-    let details = ask.details.as_object().unwrap();
-    assert_eq!(
-        details.keys().collect::<Vec<_>>(),
-        ["approval", "diff", "effects", "protected"]
-    );
-    assert_eq!(details["protected"], json!(true));
-    assert_ne!(details["approval"], json!(DIGEST));
-}
-
-#[test]
 fn a_prune_that_may_remove_what_nothing_names_says_so() {
     let unseen = Pruning::On {
         removes: BTreeSet::new(),
         unseen: true,
         dropped: Vec::new(),
     };
-    let ask = asked(false, &unseen);
+    let ask = asked(&unseen);
     let details = ask.details.as_object().unwrap();
     assert_eq!(
         details.keys().collect::<Vec<_>>(),
@@ -109,18 +90,11 @@ fn a_prune_that_may_remove_what_nothing_names_says_so() {
         unseen: true,
         dropped: vec![MachineName::parse("box-1").unwrap()],
     };
-    let ask = asked(true, &dropped);
+    let ask = asked(&dropped);
     let details = ask.details.as_object().unwrap();
     assert_eq!(
         details.keys().collect::<Vec<_>>(),
-        [
-            "approval",
-            "diff",
-            "dropped",
-            "effects",
-            "protected",
-            "prunes"
-        ]
+        ["approval", "diff", "dropped", "effects", "prunes"]
     );
     assert_eq!(details["dropped"], json!(["box-1"]));
 
@@ -129,12 +103,12 @@ fn a_prune_that_may_remove_what_nothing_names_says_so() {
         unseen: false,
         dropped: Vec::new(),
     };
-    assert_eq!(asked(false, &named).details.get("prunes"), None);
+    assert_eq!(asked(&named).details.get("prunes"), None);
 }
 
 #[test]
 fn the_digest_a_human_approves_keeps_its_text() {
-    let ask = asked(false, &Pruning::Off);
+    let ask = asked(&Pruning::Off);
     let digest: ApprovalDigest =
         serde_json::from_value(ask.details.get("approval").cloned().unwrap()).unwrap();
     assert_eq!(digest.as_str(), DIGEST);
@@ -157,7 +131,6 @@ fn a_destructive_kind_names_what_it_does_in_the_words_the_release_tool_lists() {
         RevokesInvite,
         StopsService,
         RestartsService,
-        UnprotectsEnvironment,
         RemovesOrganization,
         RestoresVolume,
     ]
@@ -176,7 +149,6 @@ fn a_destructive_kind_names_what_it_does_in_the_words_the_release_tool_lists() {
             "revokes invite",
             "stops service",
             "restarts service",
-            "unprotects environment",
             "removes organization",
             "restores volume",
         ]

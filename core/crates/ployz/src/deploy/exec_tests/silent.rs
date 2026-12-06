@@ -117,14 +117,10 @@ async fn destination_and_holder(
                 RpcRequestBody::PullImageFromMachine(_) if silent == Silent::PeerPull => {
                     return Err(powered_off());
                 }
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_)
-                    if silent == Silent::RegistryPull =>
-                {
+                RpcRequestBody::PullImage(_) if silent == Silent::RegistryPull => {
                     return Err(powered_off());
                 }
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_)
-                    if silent == Silent::ClusterDown =>
-                {
+                RpcRequestBody::PullImage(_) if silent == Silent::ClusterDown => {
                     return Err(Status::unavailable("Cluster is not available"));
                 }
                 RpcRequestBody::ListContainers(_) | RpcRequestBody::EnsureContainer(_)
@@ -238,6 +234,7 @@ async fn a_machine_that_never_settles_a_container_is_named() {
         ContainerWant::Running {
             container: RunTarget::Existing(ContainerLocator::Id(container('a'))),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await
@@ -277,9 +274,10 @@ async fn a_machine_silent_while_a_global_start_checks_its_slot_is_named() {
                 answer: AnswerWhen::Started,
                 image_id: None,
                 replaces: None,
-                free_receipt: None,
+                source_built: None,
             }),
             rotation: RunRotation::Pending,
+            run: None,
         },
     )
     .await
@@ -393,7 +391,7 @@ async fn live_and_second(
                     })
                 }
                 RpcRequestBody::ListImages(_) => RpcResponse::from(images("alpine:3.23.3", true)),
-                RpcRequestBody::PullImage(_) | RpcRequestBody::PullFreeImage(_) => {
+                RpcRequestBody::PullImage(_) => {
                     RpcResponse::from(ployz_core::ImagePulled::default())
                 }
                 RpcRequestBody::ListContainers(_) if target == Some(machine('2')) => {
@@ -412,7 +410,7 @@ async fn live_and_second(
                 RpcRequestBody::ListContainers(_) => RpcResponse::from(ployz_core::ContainerList {
                     containers: pair.listed,
                 }),
-                RpcRequestBody::ReadRoutesBatch(asked) => {
+                RpcRequestBody::ReadLiveRoutes(asked) => {
                     let read = {
                         let mut reads = reads.lock().unwrap();
                         *reads += 1;
@@ -429,18 +427,12 @@ async fn live_and_second(
                             .into_iter()
                             .chain(stale.map(|stale| (machine('2'), stale)))
                             .collect();
-                    RpcResponse::from(ployz_core::RoutesBatch {
-                        services: asked
-                            .services
-                            .into_iter()
-                            .map(|service| ployz_core::ServiceRoutes {
-                                service,
-                                routes: routes.clone(),
-                            })
-                            .collect(),
-                        complete: true,
+                    RpcResponse::from(ployz_testkit::fake_machine::live_routes(
+                        &asked.questions,
+                        true,
                         down,
-                    })
+                        |_| routes.clone(),
+                    ))
                 }
                 RpcRequestBody::EnsureContainer(request) => {
                     let mut copy = copy.lock().unwrap();
@@ -449,6 +441,7 @@ async fn live_and_second(
                             ContainerWant::Running {
                                 container: RunTarget::New(new),
                                 rotation: RunRotation::Pending,
+                                ..
                             },
                             None,
                         ) => (
@@ -460,6 +453,7 @@ async fn live_and_second(
                             ContainerWant::Running {
                                 container: RunTarget::Existing(_),
                                 rotation: RunRotation::In { .. },
+                                ..
                             },
                             Some((spec, r#gen)),
                         ) => (spec, r#gen, ployz_core::CopyRotation::In),
@@ -487,6 +481,7 @@ async fn live_and_second(
                             log_driver: None,
                             admission: None,
                             replaced_by: None,
+                            handed_off: None,
                         })
                         .unwrap();
                     RpcResponse::from(ployz_core::EnsuredContainer::Ensured {

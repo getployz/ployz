@@ -41,17 +41,21 @@ pub struct RuleSourceView {
     pub branch: Option<String>,
     pub root_dir: String,
     pub build: ServiceBuildConfig,
-    /// Whether a push to its branch deploys it: its Auto-deploy is on.
-    #[serde(default = "pushes")]
-    pub on_push: bool,
     /// The Saved Services that run its image, which a rule covering it covers too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<ServiceName>>")]
     pub shared_by: Vec<ServiceName>,
-}
-
-const fn pushes() -> bool {
-    true
+    /// Whether Auto-deploy is on and its pushes wait for a live branch rule that names it:
+    /// it reaches data or ran signed, and no such rule approves it as Saved. For display;
+    /// none when the view wasn't lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused: Option<bool>,
+    /// Whether Auto-deploy is on, so a push to its branch deploys it. For display; none
+    /// when the view wasn't lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub auto_deploy: Option<bool>,
 }
 
 /// A Saved Service that runs an image from a registry rather than building one.
@@ -65,6 +69,12 @@ pub struct RuleImageView {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub registry: Option<RegistrySource>,
+    /// Whether Auto-deploy is on and its new images wait for a live registry rule that
+    /// names it: it reaches data or ran signed, and no such rule approves it as Saved. For
+    /// display; none when the view wasn't lowered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub paused: Option<bool>,
 }
 
 impl RuleImageView {
@@ -81,18 +91,22 @@ impl RuleImageView {
             service,
             image,
             registry,
+            paused: None,
         }
     }
 }
 
 /// What a rule is drafted from, as the Store's rule view gives it: the Environment's
-/// Namespace, the rule kept for it, where its Saved Services build from, the latest
+/// Namespace, the rules kept for it, where its Saved Services build from, the latest
 /// Saved revision lowered as a push would deploy it, and the Volumes it mounts. Other
 /// fields of the view are ignored.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct RuleBasis {
     pub namespace: Namespace,
-    pub rule: Option<Signed<AutoDeployRule>>,
+    /// Every rule kept for the Environment, ended or not: at most one per branch and one
+    /// per registry repository.
+    #[serde(default)]
+    pub rules: Vec<Signed<AutoDeployRule>>,
     pub sources: Vec<RuleSourceView>,
     /// The Saved Services that run a registry's image, which a registry rule deploys.
     #[serde(default)]
@@ -180,9 +194,7 @@ pub enum RuleDraftError {
         service: ServiceName,
         repository: String,
     },
-    #[error(
-        "{service} runs {image}. Pin it to a digest, like image@sha256:…, then set up previews again."
-    )]
+    #[error("Couldn't look up the digest {image} runs as, for {service}. Try again.")]
     Unpinned { service: ServiceName, image: String },
     #[error("{0} doesn't build from this repository or run an image, so previews can't run it.")]
     Uncovered(ServiceName),
@@ -223,6 +235,10 @@ pub struct RuleSummary {
     pub generation: u64,
     pub ended: bool,
     pub services: Vec<RuleServiceSummary>,
+    /// The Services the kept generation names that this one no longer does.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional, as = "Option<Vec<ServiceName>>")]
+    pub withdrawn: Vec<ServiceName>,
     /// What a preview rule adds: where previews start from, the Services they run pinned,
     /// and the Sealed values they open.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -273,29 +289,90 @@ pub struct RuleServiceSummary {
 }
 
 impl RuleBasis {
-    /// The rule kept for this Environment, when it reads.
+    /// Each rule kept for this Environment that reads, ended or not.
     #[must_use]
-    pub fn kept(&self) -> Option<AutoDeployRule> {
-        self.rule.as_ref().and_then(|rule| rule.open().ok())
+    pub fn kept(&self) -> Vec<AutoDeployRule> {
+        (self.rules.iter())
+            .filter_map(|rule| rule.open().ok())
+            .collect()
+    }
+
+    /// The kept rule `rule`, when it reads.
+    #[must_use]
+    pub fn kept_rule(&self, rule: RuleId) -> Option<AutoDeployRule> {
+        self.kept().into_iter().find(|kept| kept.rule == rule)
+    }
+
+    /// The kept rule for pushes to `branch` of repository `repository_id` in this
+    /// Environment's Namespace, ended or not.
+    #[must_use]
+    pub fn kept_branch(&self, repository_id: u64, branch: &str) -> Option<AutoDeployRule> {
+        self.kept().into_iter().find(|kept| {
+            kept.preview.is_none()
+                && kept.namespace == self.namespace
+                && kept.source.github().is_some_and(|github| {
+                    github.repository_id == repository_id && github.branch == branch
+                })
+        })
+    }
+
+    /// The kept rule for every image pushed to `source` in this Environment's Namespace,
+    /// ended or not.
+    #[must_use]
+    pub fn kept_registry(&self, source: &RegistrySource) -> Option<AutoDeployRule> {
+        self.kept()
+            .into_iter()
+            .find(|kept| kept.namespace == self.namespace && kept.source.registry() == Some(source))
+    }
+
+    /// The live rule that names `service`: at most one does.
+    #[must_use]
+    pub fn covering(&self, service: &ServiceName) -> Option<AutoDeployRule> {
+        (self.kept().into_iter()).find(|kept| !kept.ended && kept.service(service).is_some())
+    }
+
+    /// Each branch a Saved Service builds from, once, by repository ID and name.
+    #[must_use]
+    pub fn branches(&self) -> Vec<(u64, String)> {
+        let mut branches: Vec<(u64, String)> = (self.sources.iter())
+            .filter_map(|source| Some((source.repository_id, source.branch.clone()?)))
+            .collect();
+        branches.sort();
+        branches.dedup();
+        branches
+    }
+
+    /// The Services that build from `branch` of repository `repository_id`.
+    #[must_use]
+    pub fn on_branch(&self, repository_id: u64, branch: &str) -> Vec<ServiceName> {
+        (self.sources.iter())
+            .filter(|source| {
+                source.repository_id == repository_id && source.branch.as_deref() == Some(branch)
+            })
+            .map(|source| source.service.clone())
+            .collect()
     }
 
     /// The Services a rule approved in the dashboard deploys: every one that builds from
-    /// GitHub with its Auto-deploy on, when they all build from one branch. When they
-    /// build from several, those on the kept rule's branch, if any still do. Otherwise
-    /// every one, so drafting names the branches that keep them from one rule.
+    /// GitHub, whatever its Auto-deploy, when they all build from one branch. When they
+    /// build from several, those on the first live rule's branch, if any still do.
+    /// Otherwise every one, so drafting names the branches that keep them from one rule.
     #[must_use]
     pub fn branch_services(&self) -> Vec<ServiceName> {
-        let pushed = || self.sources.iter().filter(|source| source.on_push);
-        let all = || pushed().map(|source| source.service.clone());
-        let mut branches = pushed().map(|source| (source.repository_id, source.branch.as_deref()));
+        let all = || self.sources.iter().map(|source| source.service.clone());
+        let mut branches =
+            (self.sources.iter()).map(|source| (source.repository_id, source.branch.as_deref()));
         let first = branches.next();
         if branches.all(|branch| Some(branch) == first) {
             return all().collect();
         }
-        let Some(kept) = self.kept().and_then(|kept| kept.source.github().cloned()) else {
+        let live = (self.kept().into_iter())
+            .filter(|kept| !kept.ended)
+            .find_map(|kept| kept.source.github().cloned());
+        let Some(kept) = live else {
             return all().collect();
         };
-        let on_kept: Vec<ServiceName> = pushed()
+        let on_kept: Vec<ServiceName> = (self.sources.iter())
             .filter(|source| {
                 source.repository_id == kept.repository_id
                     && source.branch.as_deref() == Some(kept.branch.as_str())
@@ -379,34 +456,6 @@ impl RuleBasis {
         })
     }
 
-    /// The registry repository a registry rule covering the image Services would name: the
-    /// kept rule's while any of them still runs an image from it, else the one repository
-    /// they all run images from. `None` when there is no image Service, or they run images
-    /// from several repositories with none of them the kept one.
-    #[must_use]
-    pub fn image_source(&self) -> Option<RegistrySource> {
-        let named = |view: &RuleImageView| {
-            crate::registry_image(&view.image)
-                .ok()
-                .map(|named| RegistrySource {
-                    host: named.host,
-                    repository: named.repository,
-                })
-        };
-        let kept = self.kept().and_then(|kept| kept.source.registry().cloned());
-        if let Some(kept) = kept
-            && self
-                .images
-                .iter()
-                .any(|view| named(view).as_ref() == Some(&kept))
-        {
-            return Some(kept);
-        }
-        let mut repositories = self.images.iter().filter_map(named);
-        let first = repositories.next()?;
-        repositories.all(|other| other == first).then_some(first)
-    }
-
     /// The image Services whose Saved image is in `source`.
     #[must_use]
     pub fn image_services(&self, source: &RegistrySource) -> Vec<ServiceName> {
@@ -424,8 +473,8 @@ impl RuleBasis {
 
 impl AutoDeployRule {
     /// The rule that deploys every push of `names`' one branch with their Saved settings
-    /// in `basis`: the kept rule's next generation when it is for the same repository,
-    /// branch and Environment, else a new rule's first. Each Volume `basis` lists as unborn
+    /// in `basis`: the next generation of the rule kept for the same repository, branch
+    /// and Environment, else a new rule's first. Each Volume `basis` lists as unborn
     /// gets a birth first, written into `basis.target` and kept in `basis.minted`, so the
     /// rule approves the specs a push sends once the Store records them.
     ///
@@ -474,18 +523,9 @@ impl AutoDeployRule {
         let mut machines = terms.machines;
         machines.sort_unstable();
         machines.dedup();
-        // A Machine refuses a later generation that moves a rule to another repository,
-        // branch or Environment, so such a change starts a new rule.
-        let (rule, generation) = match basis.kept() {
-            Some(kept)
-                if kept.namespace == basis.namespace
-                    && kept.source.github().is_some_and(|kept| {
-                        kept.repository_id == repository_id && kept.branch == branch
-                    }) =>
-            {
-                (kept.rule, kept.generation + 1)
-            }
-            _ => (terms.new_rule, 1),
+        let (rule, generation) = match basis.kept_branch(repository_id, &branch) {
+            Some(kept) => (kept.rule, kept.generation + 1),
+            None => (terms.new_rule, 1),
         };
         Ok(Self {
             cluster: terms.cluster,
@@ -515,9 +555,8 @@ impl AutoDeployRule {
     }
 
     /// The rule that deploys every image pushed to `source` for `names`, with their Saved
-    /// settings in `basis`: the kept rule's next generation when it is a registry rule in
-    /// the same Environment, for this repository or another, so a Server that takes it
-    /// refuses the generation before; else a new rule's first. Births are minted as
+    /// settings in `basis`: the next generation of the rule kept for `source` in the same
+    /// Environment, else a new rule's first. Births are minted as
     /// [`Self::draft`] mints them. The rule builds nothing, so `terms`' builder, platform
     /// and owner are not read.
     ///
@@ -577,11 +616,9 @@ impl AutoDeployRule {
         let mut machines = terms.machines;
         machines.sort_unstable();
         machines.dedup();
-        let (rule, generation) = match basis.kept() {
-            Some(kept) if kept.namespace == basis.namespace && kept.source.registry().is_some() => {
-                (kept.rule, kept.generation + 1)
-            }
-            _ => (terms.new_rule, 1),
+        let (rule, generation) = match basis.kept_registry(source) {
+            Some(kept) => (kept.rule, kept.generation + 1),
+            None => (terms.new_rule, 1),
         };
         Ok(Self {
             cluster: terms.cluster,
@@ -599,17 +636,18 @@ impl AutoDeployRule {
         })
     }
 
-    /// The generation that switches the kept rule off.
+    /// The generation that switches the kept rule `rule` off.
     ///
     /// # Errors
-    /// Returns [`RuleDraftError::NoRule`] when no rule is kept, or it is already off.
+    /// Returns [`RuleDraftError::NoRule`] when no such rule is kept, or it is already off.
     pub fn ending(
         basis: &RuleBasis,
+        rule: RuleId,
         issued_at: Timestamp,
         signer: SignerKey,
     ) -> Result<Self, RuleDraftError> {
         let kept = basis
-            .kept()
+            .kept_rule(rule)
             .filter(|kept| !kept.ended)
             .ok_or(RuleDraftError::NoRule)?;
         Ok(Self {
@@ -620,6 +658,39 @@ impl AutoDeployRule {
             proposal: None,
             ..kept
         })
+    }
+
+    /// The next generation of each other live rule in `basis` that names a Service this
+    /// rule names, without those Services, so no Service stands under two rules: moving
+    /// one to this rule withdraws it from the other, signed. A rule left naming nothing
+    /// ends. A Service that runs a withdrawn one's build goes with it.
+    #[must_use]
+    pub fn withdrawals(&self, basis: &RuleBasis) -> Vec<Self> {
+        (basis.kept().into_iter())
+            .filter(|kept| kept.rule != self.rule && !kept.ended && kept.preview.is_none())
+            .filter(|kept| {
+                (kept.services.iter()).any(|service| self.service(&service.name).is_some())
+            })
+            .map(|kept| {
+                let taken = |name: &ServiceName| self.service(name).is_some();
+                let services: Vec<RuleService> = (kept.services.iter())
+                    .filter(|service| {
+                        !taken(&service.name)
+                            && service.image_from.as_ref().is_none_or(|from| !taken(from))
+                    })
+                    .cloned()
+                    .collect();
+                Self {
+                    generation: kept.generation + 1,
+                    ended: services.is_empty(),
+                    services,
+                    issued_at: self.issued_at,
+                    signer: self.signer,
+                    proposal: None,
+                    ..kept
+                }
+            })
+            .collect()
     }
 
     /// This rule's canonical body and what it shows the person, compared with the rule
@@ -640,7 +711,12 @@ impl AutoDeployRule {
     /// for what changed.
     #[must_use]
     pub fn summary(&self, basis: &RuleBasis) -> RuleSummary {
-        let kept = basis.kept().filter(|kept| kept.rule == self.rule);
+        let kept = basis.kept_rule(self.rule);
+        let withdrawn = (kept.iter())
+            .flat_map(|kept| &kept.services)
+            .filter(|service| self.service(&service.name).is_none())
+            .map(|service| service.name.clone())
+            .collect();
         let mounts = Mounts {
             namespace: &self.namespace,
             volumes: &basis.volumes,
@@ -674,6 +750,7 @@ impl AutoDeployRule {
             servers: self.machines.len(),
             generation: self.generation,
             ended: self.ended,
+            withdrawn,
             preview: None,
             services: self
                 .services

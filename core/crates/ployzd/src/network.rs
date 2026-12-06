@@ -22,21 +22,18 @@ mod endpoints;
 mod firewall;
 mod linux;
 mod path;
-mod preview_fence;
 
 pub use crate::docker::TUNNEL_NETWORK_NAME;
 pub use endpoints::{DiscoveredNetwork, discover_network};
 pub(crate) use endpoints::{has_ipv4_route, interface_addresses};
 pub use firewall::{
-    BridgeFence, FENCE_FILE, Installed, Restored, apply_firewall_rules, fence_active,
-    fence_builder, remove_fence, remove_unknown_fence, remove_unknown_retired, restore_fence,
+    BridgeFence, Installed, Restored, apply_firewall_rules, fence_builder, remove_unknown_retired,
 };
 pub(crate) use linux::bridge;
 pub use linux::bridge::DOCKER_NETWORK_NAME;
 pub use linux::bridge::retired::Retired;
 pub use linux::{Leftover, NetworkPlane};
 pub(crate) use path::PathBook;
-pub use preview_fence::write_preview_sets;
 
 pub const WIREGUARD_INTERFACE_NAME: &str = "ployz-wg";
 pub const WIREGUARD_KEEPALIVE_SECONDS: u16 = 25;
@@ -111,7 +108,7 @@ pub enum NetworkError {
     )]
     BridgeUnfenced { cause: String },
     #[error(
-        "Docker doesn't pass forwarded IPv4 through iptables' DOCKER-USER chain{}, so the fence that keeps unsigned Containers away from signed data can't hold. Ployz needs Docker's iptables firewall backend: fix Docker's settings, then `systemctl restart docker` and `systemctl restart ployz`",
+        "Docker doesn't pass forwarded IPv4 through iptables' DOCKER-USER chain{}, so Ployz's rules for the bridge never run. Ployz needs Docker's iptables firewall backend: fix Docker's settings, then `systemctl restart docker` and `systemctl restart ployz`",
         cause.as_deref().map(|cause| format!(" ({cause})")).unwrap_or_default()
     )]
     DockerFirewallBackend { cause: Option<String> },

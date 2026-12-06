@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, type RefObject, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { Link, useParams } from "@tanstack/react-router";
@@ -31,6 +31,8 @@ import { CanvasKeepOut } from "#/modules/canvas/routed-edges";
  */
 export const BottomBarSlot = createContext<HTMLElement | null>(null);
 
+export const OpenReview = createContext<RefObject<(() => void) | null>>({ current: null });
+
 const DEPLOYED_SHOWS_MS = 6_000;
 /** Far more Deployments than one bar shows, so the oldest ids it forgets are long ended. */
 const WATCHED_LIMIT = 100;
@@ -47,6 +49,7 @@ type BottomBarProps = {
   /** What the bar counts as changes: edits not yet saved. Defaults to `totalChanges`. */
   stagedChanges?: number;
   moves?: number;
+  pausedServices?: readonly string[];
   waits?: ReviewProps["waits"];
   /** The latest Save when it is all there is to deploy: part of it is neither applied nor shipped by a Deploy in flight, which may ship the rest. */
   undeployedSave?: number | null;
@@ -74,8 +77,6 @@ type BottomBarProps = {
   after?: ReactNode;
   /** The Organization has no Server to deploy to: Deploy becomes Add a server; Save only still works. */
   noServers?: boolean;
-  /** The Environment is Protected and you can't protect it: Deploy asks an owner or admin first. */
-  asks?: boolean;
   /** Secrets without a value: the next Deploy leaves them out. */
   notSet?: number;
   /** A write the Store hasn't answered for yet, in words (Discarding…). */
@@ -96,6 +97,7 @@ export function BottomBar({
   totalChanges,
   stagedChanges = totalChanges,
   moves = 0,
+  pausedServices = [],
   waits,
   undeployedSave = null,
   ranNothingSave = null,
@@ -110,13 +112,13 @@ export function BottomBar({
   storage = () => null,
   after,
   noServers = false,
-  asks = false,
   notSet = 0,
   busy = new Set(),
   discarding,
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
   const dock = useContext(AgentDock);
+  const opener = useContext(OpenReview);
   const keepOut = useContext(CanvasKeepOut);
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const [open, setOpen] = useState(false);
@@ -127,7 +129,7 @@ export function BottomBar({
   const wasOpen = useRef(false);
   // Oldest first: the oldest holds, or is next for, the Environment's one run.
   const active = [...newestFirst].reverse();
-  const hasChanges = totalChanges > 0 || canSave;
+  const hasChanges = totalChanges > 0 || canSave || pausedServices.length > 0;
   // One Save at a time: a second sends the same version and comes back stale.
   const saveable = canSave && !busy.has("saving") && !busy.has("deploying");
   // A double click admits one Deploy: Deploy waits until the Store answers.
@@ -200,6 +202,11 @@ export function BottomBar({
   }
 
   useEffect(() => {
+    opener.current = openReview;
+    return () => { opener.current = null; };
+  });
+
+  useEffect(() => {
     if (wasOpen.current && !open) {
       (triggerRef.current ?? workspaceRef.current)?.focus({ preventScroll: true });
     }
@@ -219,10 +226,10 @@ export function BottomBar({
     return () => document.removeEventListener("keydown", deployOnShiftEnter);
   });
 
-  const subject = toDeploy(stagedChanges > 0 ? stagedChanges + moves : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
+  const subject = toDeploy(stagedChanges > 0 || undeployedSave === null ? stagedChanges + moves : 0, undeployedSave, ranNothingSave !== null && ranNothingSave === undeployedSave, active);
   // With only a Save left to deploy, Discard all returns to that Save: nothing would change.
   const nothingToDiscard = subject.kind === "save";
-  const counted = countedWords(subject);
+  const counted = countedWords(subject) ?? (pausedServices.length > 0 ? "Auto-deploy paused" : null);
   const staged = hasChanges ? (
     <Row staged title={busy.has("discarding") ? "Discarding…" : ((counted ?? "Changes to save") + (notSet > 0 ? ` · ${notSet} not set` : ""))}
       shortTitle={counted ?? "To save"} detail={null}>
@@ -234,7 +241,7 @@ export function BottomBar({
         <TooltipTrigger render={<Button variant="intent" disabled={savesOnly ? !saveable : !deployable || admitting} aria-keyshortcuts="Shift+Enter"
           onClick={(event) => { if (!savesOnly && !event.altKey) deploy(); else if (saveable) save(); }} />}>
           {admitting ? <Spinner data-icon="inline-start" /> : null}
-          {busy.has("deploying") ? "Deploying…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : asks ? "Request deploy" : active.length > 0 ? "Deploy next" : "Deploy"}
+          {busy.has("deploying") ? "Deploying…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}
         </TooltipTrigger>
         <TooltipContent>⇧+Enter</TooltipContent>
       </Tooltip>}
@@ -269,7 +276,7 @@ export function BottomBar({
 
   const reviewProps = {
     environment: params.environmentSlug, groups, totalChanges, unsavedChanges: Math.min(stagedChanges, totalChanges), waits,
-    canDeploy: deployable, asks, canSave: saveable, ranNothingSave,
+    canDeploy: deployable, pausedServices, canSave: saveable, ranNothingSave,
     onClose: () => setOpen(false), onDeploy: () => deploy(), message, onMessageChange: setMessage, busy, discarding,
     onSave: save,
     onDiscardAll: nothingToDiscard ? undefined : discardAll,

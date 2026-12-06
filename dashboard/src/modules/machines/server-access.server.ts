@@ -168,7 +168,7 @@ export const provideServerAccess = Effect.fn("ServerAccess.provide")(function* (
   caller: ServerAccessCaller,
   { checkHolders, entry = false }: { readonly checkHolders: boolean; readonly entry?: boolean },
 ) {
-  if (caller.via === "agent") {
+  if (caller.via === "agent" && caller.credential.kind === "token") {
     return { ok: false as const, refusal: {
       code: "forbidden",
       message: "An agent login reads through Ployz Cloud. Server access is for your own login.",

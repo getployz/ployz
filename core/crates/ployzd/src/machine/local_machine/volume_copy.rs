@@ -128,13 +128,7 @@ impl LocalMachine {
                     )
                     .await
                 {
-                    Ok(_)
-                    | Err(Error::Docker(
-                        crate::docker::Error::ImageAbsent { .. }
-                        | crate::docker::Error::UnsignedImage(
-                            crate::docker_image::UnsignedImage::NeverPulled,
-                        ),
-                    )) => {}
+                    Ok(_) | Err(Error::Docker(crate::docker::Error::ImageAbsent { .. })) => {}
                     Err(error) => return Err(error),
                 }
             }
@@ -935,6 +929,7 @@ impl LocalMachine {
             ContainerWant::Running {
                 container: RunTarget::Existing(ContainerLocator::Id(created.container_id)),
                 rotation: rotation.clone(),
+                run: None,
             },
             None,
         ))

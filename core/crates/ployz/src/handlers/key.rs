@@ -154,6 +154,7 @@ pub(super) fn scope_args(command: Command) -> Command {
 }
 
 pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    person_makes_keys()?;
     let leaf = leaf_matches(root);
     if let Some(typed) = leaf.get_one::<String>("line") {
         return line::add(leaf, typed, out);
@@ -167,11 +168,6 @@ pub(crate) fn add(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error>
         ui::rows(&results(&made.servers));
         ui::stream(format_args!("PLOYZ_KEY={}", made.ployz_key));
         ui::note("Store PLOYZ_KEY as a secret where the key deploys from. It isn't shown again.");
-        if made.cloud_token.is_none() {
-            ui::note(
-                "This computer isn't signed in to Ployz Cloud, so the key deploys only over --connect.",
-            );
-        }
         if partial {
             ui::note(format_args!(
                 "To trust it on the servers that missed it, run ployz key scope {} with the same flags.",
@@ -330,8 +326,17 @@ pub(super) fn make(
     kind: GrantKind,
     check: impl FnOnce(&[(MachineId, String)]) -> Result<(), Error>,
 ) -> Result<(Made, Gaps), Error> {
+    person_makes_keys()?;
     let leaf = leaf_matches(root);
     let typed = Typed::of(leaf)?;
+    if kind == GrantKind::Ci && runtime()?.block_on(person(leaf))?.is_none() {
+        return Err(Error::coded(
+            RpcErrorCode::Unauthenticated,
+            "A CI key deploys through Ployz Cloud, and this computer isn't signed in to it. \
+             Sign in, then make the key. Nothing made.",
+        )
+        .hint(Hint::Next("ployz login".into())));
+    }
     let signing = own_signing(leaf)?;
     let store = super::store::store(root)?;
     let places = wanted::places(&store, &typed)?;
@@ -422,6 +427,16 @@ fn new_key(kind: GrantKind, key: SigningPublicKey, wanted: &Wanted) -> Box<NewKe
             name,
         },
     })
+}
+
+fn person_makes_keys() -> Result<(), Error> {
+    if !ui::unattended() {
+        return Ok(());
+    }
+    Err(Error::coded(
+        RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+        "Only a person makes keys, from their own terminal. Nothing made.",
+    ))
 }
 
 /// This computer's Device, which alone signs a key change here. A CI or agent key in

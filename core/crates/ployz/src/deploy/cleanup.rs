@@ -1,21 +1,33 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 use std::time::Duration;
 
 use ployz_core::{
-    AnonymousVolumes, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
+    AnonymousVolumes, Asked, ContainerId, ContainerKind, ContainerLocator, ContainerNotFoundReason,
     ContainerNow, ContainerObservation, ContainerRefusal, ContainerRefusalReason, ContainerWant,
-    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HealthVerdict, MachineId,
-    QualifiedService, RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, StopOptions,
-    Unacked,
+    CopyRotation, DeploymentLogId, Drain, EnsuredContainer, HandoffOutcome, HandoffsRestored,
+    HealthVerdict, LastInRefused, MachineId, QualifiedService, RestoreStep, RouteQuestion, Routed,
+    RoutesRead, RpcError, RpcErrorCode, RunRotation, RunTarget, SlotKey, StopOptions, Unacked,
+    routes_all, routes_none,
 };
+use serde::Serialize;
+use serde_json::json;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 use super::CopyLifecycle;
+use super::machine_calls::Observer;
 use ployz_core::error_chain::{then_sentence, with_reason};
+pub(crate) use ployz_decide::fenced_skip::{PlannedCopies, fenced_retry_has_nothing_stale};
 
 pub(crate) const ACK_POLL: Duration = Duration::from_millis(200);
+pub(crate) const ROUTE_WITHIN: Duration = Duration::from_secs(5);
+const LAST_IN_BACKOFF: Duration = Duration::from_secs(1);
+const LAST_IN_BACKOFF_CAP: Duration = Duration::from_secs(16);
+
+pub(crate) fn budget(left: Duration) -> u32 {
+    u32::try_from(left.as_millis()).unwrap_or(u32::MAX)
+}
 /// How long a proxy may stay silent once every other proxy has confirmed a route change
 /// before its Server counts as a gap. A live proxy that missed the change still rereads
 /// the store on its 30 s safety tick, so two ticks covers a slow load; a stopped or
@@ -100,6 +112,7 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     run: Option<DeploymentLogId>,
+    by: Option<&DeploymentLogId>,
 ) -> Result<BroughtIn, RpcError> {
     let want = ContainerWant::Running {
         container: RunTarget::Existing(copy.locator()),
@@ -107,6 +120,7 @@ pub(crate) async fn bring_in<C: CopyLifecycle>(
             run,
             expect: Some(copy.rotation.clone()),
         },
+        run: by.cloned(),
     };
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
@@ -200,7 +214,7 @@ pub(crate) async fn wait_listed<C: CopyLifecycle>(
 ) -> Result<Waited, RpcError> {
     wait_listed_beside(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed::of(copy),
         &BTreeSet::new(),
@@ -229,7 +243,7 @@ impl Listed {
 /// dial: nothing there writes its ack.
 pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -250,7 +264,7 @@ pub(crate) async fn wait_listed_beside<C: CopyLifecycle>(
 /// [`wait_listed_beside`] that gives up at `deadline`, for a caller whose next step shares it.
 pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
     copies: &Listed,
     gaps: &BTreeSet<MachineId>,
@@ -264,7 +278,8 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
         client,
         observer,
         service,
-        |routed| copies.ids.is_subset(routed),
+        &copies.ids,
+        |routed| routes_all(routed, &copies.ids),
         gaps,
         cancellation,
         deadline,
@@ -272,8 +287,6 @@ pub(crate) async fn wait_listed_until<C: CopyLifecycle>(
     .await
 }
 
-/// Read through the entry Machine: every Machine reads the same replicated ack rows,
-/// so a cut-off owner in the group does not stop the wait.
 pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     client: &C,
     service: &QualifiedService,
@@ -285,9 +298,10 @@ pub(crate) async fn wait_none_listed<C: CopyLifecycle>(
     }
     wait_routes(
         client,
-        None,
+        Observer::Entry,
         service,
-        |routed| routed.is_disjoint(&copies.ids),
+        &copies.ids,
+        |routed| routes_none(routed, &copies.ids),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -303,11 +317,13 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     if !copy.publishes_hostname {
         return Ok(Waited::Done);
     }
+    let copies = BTreeSet::from([copy.container_id]);
     wait_routes(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
-        |routed| !routed.contains(&copy.container_id),
+        &copies,
+        |routed| routes_none(routed, &copies),
         &BTreeSet::new(),
         cancellation,
         Instant::now() + ACK_WAIT,
@@ -315,23 +331,39 @@ pub(crate) async fn wait_unlisted<C: CopyLifecycle>(
     .await
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each wait names its copies, what it waits for and where it reads"
+)]
 async fn wait_routes<C: CopyLifecycle>(
     client: &C,
-    observer: Option<&MachineId>,
+    observer: Observer,
     service: &QualifiedService,
-    satisfied: impl Fn(&BTreeSet<ContainerId>) -> bool,
+    copies: &BTreeSet<ContainerId>,
+    satisfied: impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
     gaps: &BTreeSet<MachineId>,
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Waited, RpcError> {
+    let mut question = RouteQuestion {
+        token: None,
+        service: service.clone(),
+        asked: Asked::Copies(copies.clone()),
+        satisfied: BTreeSet::new(),
+        budget_ms: budget(deadline.saturating_duration_since(Instant::now())),
+        proxies: BTreeSet::new(),
+    };
     let mut confirmed = BTreeSet::new();
     let mut progressed = Instant::now();
     let mut heard = Heard::default();
     loop {
         let asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
         let read = tokio::select! {
-            read = client.read_routes_once(observer, service) => read,
+            biased;
             () = cancellation.cancelled() => return Ok(Waited::Cancelled),
+            () = tokio::time::sleep_until(deadline) => return heard.out_of_time(),
+            read = client.poll_routes(observer, &question) => read,
         };
         let read = match read {
             Ok(read) => read,
@@ -350,8 +382,10 @@ async fn wait_routes<C: CopyLifecycle>(
             }
         };
         let waiting = still_waiting(&read, &satisfied);
-        for machine in read.routes.keys() {
-            if !waiting.machines.contains(machine) && confirmed.insert(*machine) {
+        question.token = read.token;
+        question.satisfied = read.acked(&satisfied).collect();
+        for machine in &question.satisfied {
+            if confirmed.insert(*machine) {
                 progressed = Instant::now();
             }
         }
@@ -464,7 +498,7 @@ impl Heard {
         &mut self,
         error: RpcError,
         asked: Instant,
-        observer: Option<&MachineId>,
+        observer: Observer,
         deadline: Instant,
     ) -> ControlFlow<Result<Waited, RpcError>> {
         let silence = self.silence.get_or_insert(Silence {
@@ -475,7 +509,8 @@ impl Heard {
         tracing::warn!(
             target: crate::trace::TARGET,
             observer = observer
-                .map_or_else(|| String::from("entry"), ToString::to_string)
+                .machine()
+                .map_or_else(|| String::from("entry"), |machine| machine.to_string())
                 .as_str(),
             code = error.code.as_str(),
             error = error.message.as_str(),
@@ -490,11 +525,21 @@ impl Heard {
         }
         ControlFlow::Break(self.last_waiting.take().map(Waited::TimedOut).ok_or(error))
     }
+
+    fn out_of_time(&mut self) -> Result<Waited, RpcError> {
+        self.last_waiting
+            .take()
+            .map(Waited::TimedOut)
+            .ok_or_else(|| {
+                RpcError::unavailable("No route read was answered before the wait's deadline.")
+                    .timed_out_call()
+            })
+    }
 }
 
 pub(crate) fn still_waiting(
     read: &RoutesRead,
-    satisfied: &impl Fn(&BTreeSet<ContainerId>) -> bool,
+    satisfied: &impl Fn(&BTreeMap<ContainerId, Routed>) -> bool,
 ) -> Unconfirmed {
     let mut waiting = Unconfirmed::default();
     for unacked in read.unacked(satisfied) {
@@ -542,12 +587,14 @@ pub(crate) async fn hold<C: CopyLifecycle>(
     client: &C,
     copy: &Copy,
     run: DeploymentLogId,
+    handoff: Option<SlotKey>,
     cancellation: &CancellationToken,
 ) -> Result<Rotated, RpcError> {
     let want = ContainerWant::Held {
         container: copy.locator(),
         run: run.clone(),
         expect: Some(copy.rotation.clone()),
+        handoff,
     };
     let answer = client.ensure_unsettled(&copy.machine_id, want).await;
     match answer {
@@ -597,37 +644,6 @@ impl ProxyWait {
             Self::Skip => Drain::FENCED,
         }
     }
-}
-
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub(crate) struct PlannedCopies {
-    pub(crate) planned_in: BTreeSet<ContainerId>,
-    pub(crate) retiring: BTreeSet<ContainerId>,
-    pub(crate) in_snapshot: BTreeSet<ContainerId>,
-}
-
-pub(crate) fn retries_cover(
-    read: &RoutesRead,
-    planned: &PlannedCopies,
-    brought_in: &BTreeSet<ContainerId>,
-) -> bool {
-    read.complete
-        && read.routes.values().all(|listed| {
-            listed.as_ref().is_some_and(|listed| {
-                if !listed
-                    .iter()
-                    .all(|copy| planned.in_snapshot.contains(copy) || brought_in.contains(copy))
-                {
-                    return false;
-                }
-                let stale: BTreeSet<&ContainerId> = listed
-                    .iter()
-                    .filter(|copy| !planned.planned_in.contains(copy) && !brought_in.contains(copy))
-                    .chain(&planned.retiring)
-                    .collect();
-                stale.len() <= ployz_core::FENCED_RETIREMENTS
-            })
-        })
 }
 
 impl From<ployz_core::RemoveContainerPurpose> for EmptyPolicy {
@@ -692,23 +708,108 @@ pub(crate) async fn send_out_retrying_last_in<C: CopyLifecycle>(
     cancellation: &CancellationToken,
     deadline: Instant,
 ) -> Result<Result<Sent, ContainerRefusal>, RpcError> {
+    let abandoned = |why: &str| {
+        RpcError::unavailable(format!(
+            "The Out to {} on {} {why} before its answer came back.",
+            copy.container_id, copy.machine_id
+        ))
+        .reply_lost_from(&copy.machine_id)
+    };
+    let mut backoff = LAST_IN_BACKOFF;
     loop {
-        let asked = Instant::now();
-        let refusal = match send_out(client, copy, EmptyPolicy::RequireOtherIn).await? {
+        let sent = tokio::select! {
+            biased;
+            sent = send_out(client, copy, EmptyPolicy::RequireOtherIn) => sent?,
+            () = cancellation.cancelled() => return Err(abandoned("was cancelled")),
+            () = tokio::time::sleep_until(deadline) => {
+                return Err(abandoned("reached its deadline").timed_out_call());
+            }
+        };
+        let refusal = match sent {
             Ok(sent) => return Ok(Ok(sent)),
             Err(refusal) => refusal,
         };
-        if refusal.reason != ContainerRefusalReason::LastIn
-            || Instant::now().max(asked + ACK_POLL) >= deadline
-        {
+        let retry = match (&refusal.reason, &refusal.last_in) {
+            (ContainerRefusalReason::LastIn, Some(LastInRefused::Routes { siblings })) => {
+                routed_elsewhere(client, copy, siblings, cancellation, deadline).await
+            }
+            (ContainerRefusalReason::LastIn, _) => {
+                let floor = if backoff == LAST_IN_BACKOFF_CAP {
+                    0.75
+                } else {
+                    0.5
+                };
+                let wait = backoff.mul_f64(floor + fastrand::f64() * (1.0 - floor));
+                backoff = (backoff * 2).min(LAST_IN_BACKOFF_CAP);
+                tokio::select! {
+                    biased;
+                    () = cancellation.cancelled() => false,
+                    () = tokio::time::sleep_until(deadline) => false,
+                    () = tokio::time::sleep(wait) => true,
+                }
+            }
+            _ => false,
+        };
+        if !retry {
             return Ok(Err(refusal));
         }
+    }
+}
+
+async fn routed_elsewhere<C: CopyLifecycle>(
+    client: &C,
+    copy: &Copy,
+    siblings: &BTreeSet<ContainerId>,
+    cancellation: &CancellationToken,
+    deadline: Instant,
+) -> bool {
+    let mut question = RouteQuestion {
+        token: None,
+        service: copy.service.clone(),
+        asked: Asked::Copies(siblings.clone()),
+        satisfied: BTreeSet::new(),
+        budget_ms: 0,
+        proxies: BTreeSet::new(),
+    };
+    let mut asked = Instant::now();
+    loop {
         tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
             () = tokio::time::sleep_until(asked + ACK_POLL) => {}
-            () = cancellation.cancelled() => return Ok(Err(refusal)),
         }
-        if cancellation.is_cancelled() || Instant::now() >= deadline {
-            return Ok(Err(refusal));
+        asked = Instant::now();
+        question.budget_ms = budget(deadline.saturating_duration_since(asked));
+        let read = tokio::select! {
+            biased;
+            () = cancellation.cancelled() => return false,
+            () = tokio::time::sleep_until(deadline) => return false,
+            read = client.poll_routes(Observer::Machine(copy.machine_id), &question) => read,
+        };
+        if let Ok(read) = read {
+            question.token = read.token;
+            question.satisfied = read
+                .routes
+                .iter()
+                .filter(|(_, routed)| {
+                    routed.as_ref().is_some_and(|routed| {
+                        siblings
+                            .iter()
+                            .any(|sibling| routed.get(sibling) == Some(&Routed::In))
+                    })
+                })
+                .map(|(machine, _)| *machine)
+                .collect();
+            if read.complete
+                && siblings.iter().any(|sibling| {
+                    read.unacked(|routed| routed.get(sibling) == Some(&Routed::In))
+                        .next()
+                        .is_none()
+                })
+            {
+                return true;
+            }
         }
     }
 }
@@ -731,7 +832,7 @@ pub(crate) async fn retire_listed<C: CopyLifecycle>(
     let deadline = Instant::now() + ACK_WAIT;
     let waited = wait_listed_until(
         client,
-        Some(&copy.machine_id),
+        Observer::Machine(copy.machine_id),
         &copy.service,
         &Listed {
             ids: listed.clone(),
@@ -925,6 +1026,19 @@ pub(crate) enum UserStarted {
     NotIn(Option<HealthVerdict>),
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum ServiceStarted {
+    Started(UserStarted),
+    HandedBack(HandedBack),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HandedBack {
+    Restored,
+    KeptReplacement,
+}
+
 pub(crate) async fn user_stop<C: CopyLifecycle>(
     client: &C,
     machine_id: &MachineId,
@@ -941,7 +1055,7 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
             CopyRotation::Pending => observed.deploy_label().unwrap_or_else(fresh_run),
             CopyRotation::In | CopyRotation::Out => fresh_run(),
         };
-        let step = hold(client, &copy, run.clone(), cancellation).await;
+        let step = hold(client, &copy, run.clone(), None, cancellation).await;
         if copy.rotation == CopyRotation::In {
             let failed = match step {
                 Ok(Rotated::Cancelled) => Some(RpcError::unavailable(
@@ -961,6 +1075,9 @@ pub(crate) async fn user_stop<C: CopyLifecycle>(
         // and unrouted everywhere, for good (#3995).
         let step = match step? {
             Rotated::NotConfirmed(_) => Rotated::Done,
+            Rotated::Refused(refusal) if refusal.reason == ContainerRefusalReason::RunRestored => {
+                Rotated::Done
+            }
             step @ (Rotated::Done | Rotated::Refused(_) | Rotated::Cancelled) => step,
         };
         left_running(&copy, "Held", step)?;
@@ -973,12 +1090,161 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
     machine_id: &MachineId,
     container_id: &ContainerId,
 ) -> Result<UserStarted, RpcError> {
+    start_observed(client, &observe(client, machine_id, container_id).await?).await
+}
+
+pub(crate) async fn start_or_take_back_handoff<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    container_id: &ContainerId,
+) -> Result<ServiceStarted, RpcError> {
     let observed = observe(client, machine_id, container_id).await?;
-    let copy = Copy::observed(&observed);
-    if !routable(&observed) {
+    let Some(run) = observed.handed_off.clone() else {
+        return start_unless_replaced(client, &observed).await;
+    };
+    let restored = client
+        .restore_and_fence_handoff(machine_id, &run, &observed.identity())
+        .await;
+    after_restore(client, machine_id, container_id, &restored).await
+}
+
+pub(crate) async fn after_restore<C: CopyLifecycle>(
+    client: &C,
+    machine_id: &MachineId,
+    old: &ContainerId,
+    restored: &Result<HandoffsRestored, RpcError>,
+) -> Result<ServiceStarted, RpcError> {
+    let restored = restored
+        .as_ref()
+        .map_err(|error| not_brought_back(old, error.clone()))?;
+    let outcome = restored
+        .copies
+        .iter()
+        .find(|copy| copy.old == *old)
+        .map(|copy| &copy.outcome);
+    match outcome {
+        Some(HandoffOutcome::Restored) => Ok(ServiceStarted::HandedBack(HandedBack::Restored)),
+        Some(HandoffOutcome::KeptReplacement { .. }) => {
+            Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement))
+        }
+        Some(HandoffOutcome::Failed { step, message }) => {
+            let error = match step {
+                RestoreStep::RemoveReplacement => RpcError::conflict(message.clone()),
+                RestoreStep::StartOld | RestoreStep::BringOldIn => {
+                    RpcError::unavailable(message.clone())
+                }
+            };
+            Err(not_brought_back(
+                old,
+                error.with_details(json!({ "step": step })),
+            ))
+        }
+        Some(HandoffOutcome::Released) | None => {
+            start_unless_replaced(client, &observe(client, machine_id, old).await?).await
+        }
+    }
+}
+
+async fn start_unless_replaced<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<ServiceStarted, RpcError> {
+    if matches!(observed.rotation(), CopyRotation::Held(_))
+        && let Some(replacement) = observed.replaced_by
+    {
+        match observe(client, &observed.machine_id, &replacement).await {
+            Ok(now) if *now.rotation() == CopyRotation::In => {
+                return Ok(ServiceStarted::HandedBack(HandedBack::KeptReplacement));
+            }
+            Err(error) if error.code != RpcErrorCode::NotFound => return Err(error),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    start_observed(client, observed)
+        .await
+        .map(ServiceStarted::Started)
+}
+
+#[derive(Default)]
+pub(crate) struct Handoffs {
+    stopped: BTreeMap<(MachineId, DeploymentLogId), Vec<ContainerId>>,
+    replacements: BTreeSet<ContainerId>,
+}
+
+impl Handoffs {
+    pub(crate) fn of<'a>(copies: impl IntoIterator<Item = &'a ContainerObservation>) -> Self {
+        let mut handoffs = Self::default();
+        for copy in copies {
+            if let Some(run) = &copy.handed_off {
+                handoffs
+                    .stopped
+                    .entry((copy.machine_id, run.clone()))
+                    .or_default()
+                    .push(copy.container_id);
+                handoffs.replacements.extend(copy.replaced_by);
+            }
+        }
+        handoffs
+    }
+
+    pub(crate) fn not_switched<'a>(
+        copies: impl IntoIterator<Item = &'a ContainerObservation>,
+    ) -> Self {
+        let copies = copies.into_iter().collect::<Vec<_>>();
+        let routed = copies
+            .iter()
+            .filter(|copy| *copy.rotation() == CopyRotation::In)
+            .map(|copy| copy.container_id)
+            .collect::<BTreeSet<_>>();
+        Self::of(copies.into_iter().filter(|copy| {
+            !copy
+                .replaced_by
+                .is_some_and(|replacement| routed.contains(&replacement))
+        }))
+    }
+
+    pub(crate) fn holds(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off.as_ref().is_some_and(|run| {
+            self.stopped
+                .get(&(copy.machine_id, run.clone()))
+                .is_some_and(|stopped| stopped.contains(&copy.container_id))
+        })
+    }
+
+    pub(crate) fn awaits_restore(&self, copy: &ContainerObservation) -> bool {
+        copy.handed_off.is_none()
+            && *copy.rotation() != CopyRotation::In
+            && self.replacements.contains(&copy.container_id)
+    }
+}
+
+impl IntoIterator for Handoffs {
+    type Item = ((MachineId, DeploymentLogId), Vec<ContainerId>);
+    type IntoIter =
+        std::collections::btree_map::IntoIter<(MachineId, DeploymentLogId), Vec<ContainerId>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.stopped.into_iter()
+    }
+}
+
+fn not_brought_back(container_id: &ContainerId, error: RpcError) -> RpcError {
+    let message = with_reason(
+        format_args!("Container {container_id} was not brought back"),
+        &error.message,
+    );
+    error.with_message(message)
+}
+
+async fn start_observed<C: CopyLifecycle>(
+    client: &C,
+    observed: &ContainerObservation,
+) -> Result<UserStarted, RpcError> {
+    let copy = Copy::observed(observed);
+    if !routable(observed) {
         return run_pending(client, &copy).await;
     }
-    if never_in(&observed) {
+    if never_in(observed) {
         run_pending(client, &copy).await?;
         return Err(not_admitted(&copy));
     }
@@ -987,7 +1253,7 @@ pub(crate) async fn user_start<C: CopyLifecycle>(
         CopyRotation::Held(run) => Some(run.clone()),
         CopyRotation::Pending | CopyRotation::In => None,
     };
-    started(&copy, bring_in(client, &copy, run).await?)
+    started(&copy, bring_in(client, &copy, run, None).await?)
 }
 
 pub(crate) async fn user_restart<C: CopyLifecycle>(
@@ -1006,7 +1272,10 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
     let run = match (routable(&observed), &copy.rotation) {
         (true, CopyRotation::Out) => return Err(deploy_again(&copy)),
         (true, CopyRotation::Held(run)) => {
-            return started(&copy, bring_in(client, &copy, Some(run.clone())).await?);
+            return started(
+                &copy,
+                bring_in(client, &copy, Some(run.clone()), None).await?,
+            );
         }
         (true, CopyRotation::In) => fresh_run(),
         (false, _) | (true, CopyRotation::Pending) => {
@@ -1017,7 +1286,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let stopped = match hold(client, &copy, run.clone(), cancellation).await {
+    let stopped = match hold(client, &copy, run.clone(), None, cancellation).await {
         Ok(rotated) => match rotated.failure() {
             Ok(()) => stopped(client, &held, stop).await,
             // Answered before the Machine acted, so there is nothing to put back.
@@ -1043,7 +1312,7 @@ pub(crate) async fn user_restart<C: CopyLifecycle>(
             Err(error.with_message(message))
         }
     };
-    let brought = bring_in(client, &held, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run), None).await;
     if let Err(error) = stopped {
         return Err(say_restored(
             error,
@@ -1145,6 +1414,7 @@ async fn stopped<C: CopyLifecycle>(
         container: copy.locator(),
         drain: Drain::DEFAULT,
         stop,
+        run: None,
     };
     client
         .ensure_unsettled(&copy.machine_id, want)
@@ -1168,6 +1438,7 @@ async fn run_pending<C: CopyLifecycle>(client: &C, copy: &Copy) -> Result<UserSt
     let want = ContainerWant::Running {
         container: RunTarget::Existing(copy.locator()),
         rotation: RunRotation::Pending,
+        run: None,
     };
     client
         .ensure_unsettled(&copy.machine_id, want)
@@ -1232,7 +1503,7 @@ async fn not_stopped<C: CopyLifecycle>(
         rotation: CopyRotation::Held(run.clone()),
         ..copy.clone()
     };
-    let brought = bring_in(client, &held, Some(run)).await;
+    let brought = bring_in(client, &held, Some(run), None).await;
     say_restored(error, &brought, "It is left running and Held.")
 }
 

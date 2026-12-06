@@ -339,7 +339,7 @@ mod tests {
                     VersionsView {
                         versions,
                         rule,
-                        free: None,
+                        built: None,
                     },
                 )
             })

@@ -1,8 +1,7 @@
-import { useProtectedAsk } from "#/modules/config-store/use-protected-ask";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { StoreRefused } from "#/lib/refusal";
 import { Suspense, useState, type ComponentProps, type ReactNode } from "react";
-import { useLoaderData, useNavigate, useSearch } from "@tanstack/react-router";
+import { useLoaderData, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Schema } from "effect";
 import { EllipsisIcon, PencilIcon, PlusIcon, Trash2Icon, XIcon } from "lucide-react";
 import type { Change, EnvironmentRef, JsonValue, SealedLogin, ServiceListing, ServiceSettingChange, SettingRow } from "@ployz/sdk";
@@ -49,7 +48,10 @@ import { ServiceSettingInput } from "#/components/settings/ServiceSettingInput";
 import { ServiceCommandField } from "./ServiceCommandField";
 import { HealthcheckSettings } from "./HealthcheckField";
 import { StoreSourceRunning, StoreSourceStrip } from "./StoreSourceStrip";
-import { StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef, useSourceLock } from "./StoreGitFields";
+import { DeployVersionDialog, StoreBranchField, StoreDockerfileField, StorePreferredBuilderField, useRepositoryRef } from "./StoreGitFields";
+import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
+import { admitDeploy } from "#/modules/config-store/admit-deploy";
+import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { SERVICE_SETTINGS_SECTIONS, type ServiceSettingsSectionId } from "./service-settings-sections";
 import { useRemoveStoreService } from "./useRemoveStoreService";
 import { ConfirmDialog } from "#/components/confirm-dialog";
@@ -69,6 +71,7 @@ import { SERVICE_PAGES, servicePageSchema } from "./service-pages";
 import { DEFAULT_RANGE } from "#/lib/time-range";
 import { usePrefetchServiceUptime, useUptimeEnabled } from "#/modules/uptime/uptime.queries";
 import { MonitoringTab } from "./monitoring/MonitoringTab";
+import { StoreAutoDeploy } from "./StoreAutoDeploy";
 import { useGithubWebOrigin } from "#/modules/github/github.queries";
 
 export type StoreService = {
@@ -140,9 +143,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   const uptimeEnabled = useUptimeEnabled(organizationSlug);
   const navigate = useNavigate({ from: ENVIRONMENT_SERVICE_ROUTE_TO });
   const service = services.find((candidate) => candidate.id === params.serviceId);
-  const asks = useProtectedAsk(organizationSlug, store);
   const { machines, volumeCopies } = useRuntimeLens(organizationSlug);
-  const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "", asks });
+  const act = useServiceAct({ organizationSlug, environmentId, service: service?.name ?? "" });
   const move = useServiceMove({ organizationSlug, environmentId, service: service?.name ?? "" });
   const shownName = useStorePendingName(organizationSlug, store, "service", service?.name ?? "");
   const arriving = useStorePendingNodes(organizationSlug, store).arriving.some((ghost) => ghost.id === params.serviceId);
@@ -184,7 +186,8 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
     set: (value: JsonValue | null) => state.set("healthcheck", value),
   };
   const bodies = {
-    source: <StoreSourceSection state={state} services={services} />,
+    source: <StoreSourceSection state={state} services={services}
+      consumers={services.filter((other) => settingText(serviceSettingRows(settings, other.name).get("imageFrom")?.value) === service.name).map(({ name }) => name)} />,
     networking: (
       <StoreNetworkingSection state={state} privateFirst={database}
         validatePrivateDns={(raw) => raw === "" ? null : settingError(serviceSetting("privateDns"), raw)
@@ -222,7 +225,7 @@ export function StoreServiceDrawer({ params }: { params: { organizationSlug: str
   return (
     <div className="flex h-full min-h-0 flex-col">
       <CanvasInspectorHeader params={params}
-        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} asks={asks} />}>
+        actions={<ServiceActions state={state} namespace={namespace} act={act} move={move} environmentId={environmentId} />}>
         <div className="min-w-0"><CanvasInspectorNameEditor
           value={shownName}
           schema={nameSchema(service, services)}
@@ -379,11 +382,8 @@ function StoreSettingInput({ state, name, setting, row, onCommit }: {
   );
 }
 
-/**
- * One scalar Setting as the catalog describes it: its title, help, bounds and choices. With `noted`, the Store's note on
- * the Setting, when it has one, replaces the help.
- */
-function StoreSettingField({ state, name, noted = false }: { state: StoreService; name: ServiceSettingName; noted?: boolean }) {
+/** One scalar Setting as the catalog describes it: its title, help, bounds and choices. */
+function StoreSettingField({ state, name }: { state: StoreService; name: ServiceSettingName }) {
   const { setting, refusal, edit } = useSettingEdit(state, name);
   const row = state.rows.get(name);
   const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
@@ -393,7 +393,7 @@ function StoreSettingField({ state, name, noted = false }: { state: StoreService
 
   if (setting.type === "boolean") {
     return (
-      <SettingsRow label={setting.title} hint={(noted && row.note) || hint(name, setting)} commit="change" control={
+      <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={
         <Switch id={`setting-${name}`} aria-label={setting.title} checked={current === "true"}
           onCheckedChange={(next) => hold(String(next), state.set(name, next))} />
       } />
@@ -608,9 +608,13 @@ function ImageFromItems({ services, onPick }: { services: readonly ServiceListin
   ));
 }
 
-export function StoreSourceSection({ state, services = [] }: { state: StoreService; services?: readonly ServiceListing[] }) {
+export function StoreSourceSection({ state, services = [], consumers = [] }: {
+  state: StoreService; services?: readonly ServiceListing[];
+  consumers?: readonly string[];
+}) {
   const [picking, setPicking] = useState<{ kind: SourceKind; replacing: boolean } | null>(null);
   const [credentials, setCredentials] = useState(false);
+  const [versioning, setVersioning] = useState(false);
   const githubWeb = useGithubWebOrigin();
   const set = (name: SourceKind | "branch", value: string | null) => state.set(name, value);
   const close = (open: boolean) => { if (!open) setPicking(null); };
@@ -623,13 +627,12 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
   // Its parts change as one row, so what was deployed is the whole source.
   const deployed = `Deployed: ${sourceText(state.changes.get("source")?.before ?? null) || "none"}`;
   const gitRef = useRepositoryRef(state.organizationSlug, state.environment, value);
-  const locked = useSourceLock(state.organizationSlug, state.environment);
   const builders = services.filter((service) => service.source === "git" && service.id !== state.service.id);
 
   if (state.source === "uploaded") {
     return (
       <SettingsRow label="Uploaded" commit="none"
-        hint={<>Uploaded from a directory with <code>ployz up</code>; run it again there to ship new code.</>} />
+        hint="Connect a repository or add an image to ship new code." />
     );
   }
 
@@ -656,10 +659,10 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
           {removed.map((candidate) => <RemovedSource key={candidate} state={state} kind={candidate} />)}
         </SettingsList>
       ) : null}
-      <SettingsEmpty title="No source">A deploy without a source fails.{locked ? ` Connecting a repository: ${locked}` : null}</SettingsEmpty>
+      <SettingsEmpty title="No source">A deploy without a source fails.</SettingsEmpty>
       <SettingsFoot>
         {(["repository", "image"] as const).map((candidate) => (
-          <SettingsAddButton key={candidate} disabled={candidate === "repository" && locked !== undefined}
+          <SettingsAddButton key={candidate}
             onClick={() => setPicking({ kind: candidate, replacing: false })}>{SOURCES[candidate].label}</SettingsAddButton>
         ))}
         <DropdownMenu>
@@ -685,7 +688,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
         label={kind === "repository"
           ? <a className="truncate hover:underline" href={`${githubWeb}/${value}`} target="_blank" rel="noreferrer" title={change ? deployed : undefined}>{value}</a>
           : <span className={kind === "image" ? "truncate font-mono" : "truncate"} title={change ? deployed : undefined}>{value}</span>}
-        hint={kind === "repository" && locked ? locked : connecting ? "Connects on your next deploy." : (
+        hint={connecting ? "Connects on your next deploy." : (
           <StoreSourceRunning organizationSlug={state.organizationSlug} environment={state.environment} serviceId={state.service.id}
             fallback={state.service.template ? `From the ${templateLabel(state.service.template)} template.` : undefined} />
         )}
@@ -703,7 +706,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
             </DropdownMenu>
           ) : (
             <Button type="button" variant="ghost" size="icon-sm" aria-label={`Change ${setting.title.toLowerCase()}`}
-              disabled={kind === "repository" && locked !== undefined} onClick={() => setPicking({ kind, replacing: false })}>
+              onClick={() => setPicking({ kind, replacing: false })}>
               <PencilIcon />
             </Button>
           )}
@@ -711,11 +714,21 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
             <DropdownMenuTrigger render={<Button type="button" variant="ghost" size="icon-sm" aria-label="Source actions" />}>
               <EllipsisIcon />
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
+            <DropdownMenuContent align="end" className="w-auto">
+              {kind === "repository" ? (
+                <>
+                  <DropdownMenuGroup>
+                    <DropdownMenuItem disabled={gitRef === undefined || !settingText(state.rows.get("branch")?.value)} onClick={() => setVersioning(true)}>
+                      Deploy a version…
+                    </DropdownMenuItem>
+                  </DropdownMenuGroup>
+                  <DropdownMenuSeparator />
+                </>
+              ) : null}
               <DropdownMenuGroup>
                 {others.map((candidate) => candidate === "imageFrom" ? (
                   <DropdownMenuSub key={candidate}>
-                    <DropdownMenuSubTrigger disabled={builders.length === 0 || (kind === "repository" && locked !== undefined)}>
+                    <DropdownMenuSubTrigger disabled={builders.length === 0}>
                       Switch to {SOURCES.imageFrom.label.toLowerCase()}
                     </DropdownMenuSubTrigger>
                     <DropdownMenuSubContent>
@@ -723,7 +736,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
                     </DropdownMenuSubContent>
                   </DropdownMenuSub>
                 ) : (
-                  <DropdownMenuItem key={candidate} disabled={locked !== undefined && (candidate === "repository" || kind === "repository")}
+                  <DropdownMenuItem key={candidate}
                     onClick={() => setPicking({ kind: candidate, replacing: true })}>
                     Switch to {SOURCES[candidate].label.toLowerCase()}
                   </DropdownMenuItem>
@@ -732,7 +745,7 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
               </DropdownMenuGroup>
               <DropdownMenuSeparator />
               <DropdownMenuGroup>
-                <DropdownMenuItem variant="destructive" disabled={kind === "repository" && locked !== undefined} onClick={disconnect}>
+                <DropdownMenuItem variant="destructive" onClick={disconnect}>
                   Disconnect
                 </DropdownMenuItem>
               </DropdownMenuGroup>
@@ -746,17 +759,45 @@ export function StoreSourceSection({ state, services = [] }: { state: StoreServi
     {kind === "repository" ? (
       <>
         <StoreBranchField organizationSlug={state.organizationSlug} repository={value} gitRef={gitRef} value={settingText(state.rows.get("branch")?.value)}
-          change={state.changes.get("branch")} locked={locked} onSet={(branch) => set("branch", branch)} />
+          change={state.changes.get("branch")} onSet={(branch) => set("branch", branch)} />
         <StoreOptionalField state={state} name="rootDir" addLabel="Root directory" unset="/" />
-        {/* Its Deployment Policy: when a push to the branch deploys. Both Settings share one note, said once. */}
-        <StoreSettingField state={state} name="autoDeploy" noted />
+        <StoreAutoDeploy state={state} />
         {settingText(state.rows.get("autoDeploy")?.value ?? state.rows.get("autoDeploy")?.default) === "true" ? <StoreSettingField state={state} name="waitForCi" /> : null}
         <StoreOptionalField state={state} name="watchPaths" addLabel="Watch paths" />
       </>
     ) : kind === "image" ? (
-      <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
+      <>
+        <StoreRegistryCredentials state={state} image={value} opened={credentials} onClose={() => setCredentials(false)} />
+        <StoreAutoDeploy state={state} />
+      </>
     ) : null}
     {dialogs}
+    {versioning && kind === "repository" && gitRef !== undefined ? (
+      <DeployVersion state={state} consumers={consumers} repository={value} gitRef={gitRef} onDone={() => setVersioning(false)} />
+    ) : null}
+  </>;
+}
+
+function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
+  state: StoreService; consumers: readonly string[]; repository: string; gitRef: { repositoryId: number; installationId: number }; onDone: () => void;
+}) {
+  const [picking, setPicking] = useState(true);
+  const tap = useDeployTap(state.organizationSlug);
+  const params = useParams({ from: SERVICE_ROUTE_FROM });
+  const navigate = useNavigate();
+  const branch = settingText(state.changes.get("branch")?.before ?? state.rows.get("branch")?.value);
+  const deploy = async (commit: string) => {
+    setPicking(false);
+    const id = crypto.randomUUID();
+    const command = { ...admitDeploy(state.environment, id, { services: [state.service.name, ...consumers] }), at: { [state.service.name]: commit } };
+    const started = await tap.admit(command).then(() => true, () => false);
+    onDone();
+    if (started) void navigate(deploymentDestination(params, id));
+  };
+  return <>
+    <DeployVersionDialog open={picking} onOpenChange={(open) => { if (!open) onDone(); }} organizationSlug={state.organizationSlug}
+      repository={repository} gitRef={gitRef} branch={branch} onPick={(commit) => void deploy(commit)} />
+    {tap.sheet}
   </>;
 }
 

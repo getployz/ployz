@@ -2,7 +2,6 @@
 
 use thiserror::Error;
 
-use super::admission::DataReach;
 use super::canonical::Timestamp;
 use super::keys::{Purpose, SigningPublicKey};
 use super::scope::KeyKind;
@@ -40,8 +39,8 @@ pub enum AuthorityRefusal {
         kind: KeyKind,
         volume: DockerVolumeName,
     },
-    #[error("the spec {reach}, and nothing signed it")]
-    NeedsSignature { reach: DataReach },
+    #[error("nothing signed the spec")]
+    NeedsSignature,
     /// No Device or rule signed the spec, but its Service has run signed in this Cluster,
     /// and such a name answers only for a signed Container.
     #[error("{service} has run signed, and nothing signed this spec")]
@@ -125,6 +124,8 @@ pub enum MismatchField {
     Commit,
     /// A person's approval of one commit for one preview.
     CommitApproval,
+    /// A person's pick of one commit for named Services under one exact rule body.
+    SelectedCommit,
     Policy,
     Generation,
     Rule,
@@ -163,6 +164,7 @@ pub enum MismatchField {
     UnusedSubnet,
     JoinConfirmation,
     VerifiedBuild,
+    SourceBuild,
     Audience,
     GitHubClient,
     ApprovalRecord,
@@ -230,6 +232,7 @@ impl MismatchField {
             Self::Stage => "a stage",
             Self::Commit => "a commit",
             Self::CommitApproval => "a commit approval",
+            Self::SelectedCommit => "a picked commit",
             Self::Policy => "a policy",
             Self::Generation => "a generation",
             Self::Rule => "a rule",
@@ -265,6 +268,7 @@ impl MismatchField {
             Self::UnusedSubnet => "an unused subnet",
             Self::JoinConfirmation => "a join confirmation",
             Self::VerifiedBuild => "a verified build",
+            Self::SourceBuild => "a server's build of the signed commit",
             Self::Audience => "an audience",
             Self::GitHubClient => "a GitHub client",
             Self::ApprovalRecord => "the approval record",
@@ -310,7 +314,7 @@ impl MismatchField {
                 "This server kept no record of who approved this container. Deploy it again."
             }
             Self::KeptAdmission => {
-                "This container was made before this server's upgrade, so the server starts it only from a deploy an approved device signed. Deploy the service again with a current CLI."
+                "This container was made before this server's upgrade, so the server starts it only over its own SSH or from a deploy an approved device signed. Run the command again with --connect ssh://root@<this server>."
             }
             Self::Generation => {
                 "A newer approval of the automatic deploy rule replaced the one this container ran under."
@@ -352,6 +356,7 @@ impl MismatchField {
             | Self::Stage
             | Self::Commit
             | Self::CommitApproval
+            | Self::SelectedCommit
             | Self::Policy
             | Self::Rule
             | Self::EndedRule
@@ -380,6 +385,7 @@ impl MismatchField {
             | Self::UnusedSubnet
             | Self::JoinConfirmation
             | Self::VerifiedBuild
+            | Self::SourceBuild
             | Self::Audience
             | Self::GitHubClient
             | Self::ApprovalRecord
@@ -409,7 +415,7 @@ impl MismatchField {
     pub const fn rule_deploy_refusal(self) -> Option<&'static str> {
         Some(match self {
             Self::Payload => {
-                "This service's settings differ from what the automatic deploy rule approves. Approve again under Automatic deploys."
+                "This service's settings differ from what the automatic deploy rule approves. Your next deploy signs a new rule."
             }
             Self::Image => {
                 "This server runs only the image GitHub built for this commit under the rule."
@@ -421,6 +427,9 @@ impl MismatchField {
             Self::CommitApproval => {
                 "This commit was approved for another preview, or not at all. Approve it for this preview."
             }
+            Self::SelectedCommit => {
+                "This commit was picked for other services or another approval of the source. Pick it again."
+            }
             Self::VerifiedBuild => {
                 "No server of this cluster checked this build with GitHub. Push again."
             }
@@ -429,7 +438,7 @@ impl MismatchField {
             Self::EndedRule => "Automatic deploys for this environment are off.",
             Self::Service => "The automatic deploy rule doesn't cover this service.",
             Self::Machine => {
-                "The automatic deploy rule was approved before this server joined. Approve again under Automatic deploys."
+                "The automatic deploy rule was approved before this server joined. Your next deploy signs a new rule."
             }
             Self::Environment => "The automatic deploy rule is for another environment.",
             Self::Cluster => "The automatic deploy rule is for another cluster.",
@@ -442,16 +451,17 @@ impl MismatchField {
                 "This image isn't in the repository the automatic deploy rule approves."
             }
             Self::RuleSource => {
-                "This environment's automatic deploy rule doesn't deploy this kind of source. Approve again under Automatic deploys."
+                "This environment's automatic deploy rule doesn't deploy this kind of source. Your next deploy signs a new rule."
             }
             Self::RegistryDigest => "The registry serves something else under this image's digest.",
             Self::Signer | Self::Passkey => {
-                "An automatic deploy rule needs your passkey or an approved device. Approve again under Automatic deploys."
+                "An automatic deploy rule needs your passkey or an approved device. Your next deploy signs a new rule."
             }
             Self::SigningTime => {
                 "The automatic deploy rule was approved more than 10 minutes ahead of this server's clock. Check the clock of the device that approved it, and this server's."
             }
             Self::SystemNamespace
+            | Self::SourceBuild
             | Self::KeptReach
             | Self::KeptKey
             | Self::Parent

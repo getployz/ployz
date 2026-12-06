@@ -426,6 +426,39 @@ const MIGRATIONS: &[(&str, Step)] = &[
         "0066_github_cohort",
         Step::Sql(include_str!("migrations/0066_github_cohort.sql")),
     ),
+    (
+        "0067_auto_deploy_rules",
+        Step::Rust(|tx, _| {
+            tx.batch(include_str!("migrations/0067_auto_deploy_rules.sql"))?;
+            crate::auto_rule::move_kept_rules_to_rule_ids(tx)?;
+            tx.batch("DROP TABLE config_auto_deploy_rule;")?;
+            Ok(None)
+        }),
+    ),
+    (
+        "0068_tag_delivery",
+        Step::Sql(include_str!("migrations/0068_tag_delivery.sql")),
+    ),
+    (
+        "0069_selected_commit",
+        Step::Sql(include_str!("migrations/0069_selected_commit.sql")),
+    ),
+    (
+        "0070_free_receipt_gone",
+        Step::Sql(include_str!("migrations/0070_free_receipt_gone.sql")),
+    ),
+    (
+        "0071_environment_asks",
+        Step::Sql(include_str!("migrations/0071_environment_asks.sql")),
+    ),
+    (
+        "0072_removal_trash",
+        Step::Sql(include_str!("migrations/0072_removal_trash.sql")),
+    ),
+    (
+        "0073_environment_asks_inherit",
+        Step::Sql(include_str!("migrations/0073_environment_asks_inherit.sql")),
+    ),
 ];
 
 enum Step {
@@ -641,30 +674,6 @@ pub(crate) trait Tx {
     fn query(&mut self, sql: &str, params: &[Param<'_>]) -> Result<Vec<Row>, RpcError>;
     /// Run a script of parameterless statements, as the driver splits it.
     fn batch(&mut self, sql: &str) -> Result<(), RpcError>;
-}
-
-/// The one Protected Environment fence: a caller without
-/// [`EnvironmentsProtect`](crate::Permission::EnvironmentsProtect) is refused when
-/// `touches` says this write reaches into a Protected Environment, and the refusal's
-/// details name what it reaches. `evidence` says whose permissions it checks. It runs in
-/// the write's own transaction, so a protect that lands first still fences the write.
-pub(crate) fn admit_protect(
-    tx: &mut dyn Tx,
-    evidence: crate::trusted::Evidence<'_>,
-    touches: impl FnOnce(&mut dyn Tx) -> Result<Option<serde_json::Value>, RpcError>,
-) -> Result<(), RpcError> {
-    let Err(mut refused) = evidence.admit(crate::Permission::EnvironmentsProtect) else {
-        return Ok(());
-    };
-    let Some(reached) = touches(tx)? else {
-        return Ok(());
-    };
-    if let (serde_json::Value::Object(details), serde_json::Value::Object(reached)) =
-        (&mut refused.details, reached)
-    {
-        details.extend(reached);
-    }
-    Err(refused)
 }
 
 /// Seconds since the Unix epoch, the Store's clock for every time it records.
@@ -1082,5 +1091,63 @@ mod mixed_version_tests {
             })
             .unwrap();
         assert_eq!(migrated.len(), 1);
+    }
+
+    #[test]
+    fn an_environment_that_allowed_agents_keeps_it_once_settings_follow_the_organization() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite:{}", dir.path().join("store.db").display());
+        let project = "00000000-0000-4000-8000-000000000001";
+        let (production, staging) = (
+            "00000000-0000-4000-8000-000000000002",
+            "00000000-0000-4000-8000-000000000003",
+        );
+        let older = Storage::open_through(&url, "0072_removal_trash").unwrap();
+        older
+            .write(|tx| {
+                tx.execute(
+                    "INSERT INTO config_project (id, organization_id, name, default_environment_id) \
+                     VALUES (?1, 'org', 'shop', ?2)",
+                    &[project.into(), production.into()],
+                )?;
+                for (id, name, agents) in [(production, "production", "allow"), (staging, "staging", "ask")] {
+                    tx.execute(
+                        "INSERT INTO config_environment (id, organization_id, project_id, name, \
+                         working_revision, working, agent_deploys) \
+                         VALUES (?1, 'org', ?2, ?3, 1, '{}', ?4)",
+                        &[id.into(), project.into(), name.into(), agents.into()],
+                    )?;
+                }
+                Ok(())
+            })
+            .unwrap();
+        drop(older);
+        let settings = Storage::open(&url)
+            .unwrap()
+            .0
+            .read(|tx| {
+                tx.query(
+                    "SELECT name, agent_deploys, destructive_deploys FROM config_environment \
+                     ORDER BY name",
+                    &[],
+                )
+            })
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row.text(0).unwrap().to_owned(),
+                    row.optional_text(1).unwrap().map(str::to_owned),
+                    row.optional_text(2).unwrap().map(str::to_owned),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            settings,
+            [
+                ("production".to_owned(), Some("allow".to_owned()), None),
+                ("staging".to_owned(), None, None),
+            ]
+        );
     }
 }

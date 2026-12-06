@@ -30,13 +30,14 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use super::build::OutsideBuild;
-use super::preparation::{BuildReceipt, OutsideBuildInput};
+use super::preparation::OutsideBuildInput;
 use super::run_support::{for_build, log_line, only};
 use super::store_call;
 use super::{Dialed, Session};
 use crate::cluster::Call;
 use crate::connect::{ClusterExpectation, ConnectError, Connector, SystemConnector};
 use crate::context::Connection;
+use ployz_build::preparation::BuildReceipt;
 
 /// What starting a GitHub build found.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -129,6 +130,7 @@ pub async fn github_start(
     };
     let deployment = for_build(&built.input, &id.service)?;
     let commit = built.commit;
+    let reuses_only = built.reuses_only;
     let mut receipt: Option<BuildReceipt> = built
         .receipt
         .and_then(|receipt| serde_json::from_value(receipt).ok());
@@ -151,10 +153,22 @@ pub async fn github_start(
         }
         Err(error) => Err(error),
     };
+    let mut refused = None;
+    if reuses_only && !matches!(outside, Ok(OutsideBuild::Reuse { .. })) {
+        refused = Some(GithubEnd::Failed {
+            message: match &outside {
+                Err(error) => format!(
+                    "Cloud couldn't read your Servers: {}",
+                    error_chain::row(error)
+                ),
+                Ok(_) => ployz_store::IMAGE_GONE.to_owned(),
+            },
+        });
+    }
     // Any other build under the rule is for the platforms it signed, when those are what
     // the Service's Servers run.
-    let mut refused = None;
     if let Some(rule) = approved
+        && refused.is_none()
         && let Some(github) = rule.source.github()
         && !matches!(outside, Ok(OutsideBuild::Reuse { .. }))
     {
@@ -356,7 +370,7 @@ pub async fn github_check_in(
     .remove(&id.service)
     .ok_or_else(|| RpcError::internal("The build has no fingerprint"))?;
     let sealed = sealed_record(
-        &super::preparation::frozen_intent(deployment.clone())?,
+        &ployz_build::preparation::frozen_intent(deployment.clone())?,
         &id.service,
     )?;
     let session = session(connections, expect).await?;
@@ -424,7 +438,7 @@ pub async fn github_check_in(
             key,
             commit: commit.to_string(),
             fingerprint,
-            ployz_version: super::preparation::VERSION.to_owned(),
+            ployz_version: ployz_build::preparation::VERSION.to_owned(),
             deployment,
         },
         foreign,
@@ -449,6 +463,10 @@ pub struct RuleCheckIn {
     /// of the branch head and every Server checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub approval: Option<ployz_core::authority::Signed<ployz_core::authority::CommitApproval>>,
+    /// A person's pick of the commit under the rule, for the Services it names, which the
+    /// runner claims in place of the branch head and every Server checks.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub selected: Option<ployz_core::authority::Signed<ployz_core::authority::SelectedCommit>>,
 }
 
 /// What [`github_rule_check_ins`] answers: one check-in per build the run took that
@@ -513,6 +531,7 @@ pub async fn github_rule_check_ins(
                     attest,
                     service: id.service,
                     approval: built.approval,
+                    selected: built.selected,
                 })
             });
         match taken {
@@ -594,7 +613,7 @@ pub async fn github_rule_grant(
     )?
     .remove(&id.service)
     .ok_or_else(|| ployz_core::RpcError::internal("The build has no fingerprint"))?;
-    let intent = super::preparation::frozen_intent(deployment)?;
+    let intent = ployz_build::preparation::frozen_intent(deployment)?;
     let sealed = sealed_record(&intent, &id.service)?;
     let service = QualifiedService::new(intent.namespace, id.service.clone());
     let repository = repository(&id)?;
@@ -669,6 +688,12 @@ async fn rule_build(
                 .with_details(serde_json::json!({ "reason": "no_rule" }))
         })?;
         let rule = rule.signed().clone();
+        if let Some(ended) = rule.open().ok().filter(|terms| terms.ended) {
+            return Err(
+                ployz_core::RpcError::conflict(ployz_store::revoked_reason(&ended))
+                    .with_details(serde_json::json!({ "reason": "rule_ended" })),
+            );
+        }
         let built = store.github_input(&id)?;
         if built.commit.as_str() != commit {
             return Err(ployz_core::RpcError::conflict(
@@ -1126,7 +1151,8 @@ pub async fn github_finish(
                             platforms: platforms.to_vec(),
                             location: "build-grant".to_owned(),
                         },
-                        free: None,
+                        source: None,
+                        rule_built: None,
                     };
                     GithubEnd::Built {
                         receipt: serde_json::to_value(receipt).expect("a build receipt is JSON"),

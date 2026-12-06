@@ -259,9 +259,9 @@ c env "env pr --json" --json env pr
 m env "env pr --from: no repository" env pr acme/app --from production
 m env "env shutdown (never deployed)" env shutdown qa
 m env "env shutdown --json (never deployed)" --json env shutdown qa
-m env "env protect" env protect staging
-m env "env rm: Protected Environment" env rm staging --yes
-m env "env protect --json --off" --json env protect staging --off
+m env "env asks" env asks staging
+m env "env asks --agent-deploys allow" env asks staging --agent-deploys allow
+m env "env asks --json" --json env asks staging
 m env "env rm without --yes" env rm qa
 m env "env rm --json without --yes" --json env rm qa
 m env "env rm --yes" env rm qa --yes

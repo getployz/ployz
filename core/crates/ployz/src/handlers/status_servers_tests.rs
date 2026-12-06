@@ -64,12 +64,17 @@ fn routes_as_ployzd_answers(acked: &[(&Machine, &[char])], down: &[&Machine]) ->
         routes: acked
             .iter()
             .map(|(machine, copies)| {
-                let copies = copies.iter().copied().map(container_id).collect();
+                let copies = copies
+                    .iter()
+                    .map(|copy| (container_id(*copy), ployz_core::Routed::In))
+                    .collect();
                 (machine.id, Some(copies))
             })
+            .chain(down.iter().map(|machine| (machine.id, None)))
             .collect(),
         complete: true,
         down: down.iter().map(|machine| machine.id).collect(),
+        token: None,
     }
 }
 
@@ -117,6 +122,7 @@ fn checked_routing(
     routed: BTreeMap<MachineId, RoutedAddresses>,
 ) -> Check {
     judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines,
         copies: Copies::Listed {
             live: listing(&[]),
@@ -239,6 +245,7 @@ fn listed_copies(copies: Vec<ContainerObservation>) -> LiveServices<RpcError> {
 
 fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Check {
     judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines,
         copies: Copies::Listed {
             live,
@@ -516,6 +523,7 @@ fn no_row_while_the_old_copies_of_a_finished_deploy_still_drain() {
 fn while_a_deploy_is_cancelling_status_skips_the_copy_check() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::RollingOut(rolling_out(&[deployment(12, "cancelling")]).unwrap()),
     });
@@ -607,6 +615,7 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
     };
     let check = judged_deploying(
         Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -638,10 +647,134 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
     assert!(warned(&check).is_empty());
 }
 
+fn stopped_by(
+    machine: &Machine,
+    hex: char,
+    run: &DeploymentLogId,
+    replicas: u32,
+    replacement: char,
+) -> ContainerObservation {
+    edited(
+        web_copy(
+            machine,
+            hex,
+            CopyRotation::Held(run.clone()),
+            ContainerRuntimeObservation::Exited { code: 0 },
+            replicas,
+            1,
+        ),
+        |parts| {
+            parts.stopped = true;
+            parts.handed_off = Some(run.clone());
+            parts.replaced_by = Some(container_id(replacement));
+        },
+    )
+}
+
+fn made_by(copy: ContainerObservation, run: &DeploymentLogId) -> ContainerObservation {
+    edited(copy, |parts| {
+        parts
+            .labels
+            .insert(labels::DEPLOYMENT_ID.into(), run.to_string());
+    })
+}
+
+fn judged_web(copies: Vec<ContainerObservation>) -> Check {
+    let [one, two, three] = machines();
+    judged_deploying(
+        Observed {
+            down_with_full_disk: BTreeSet::new(),
+            machines: listed(&[&one, &two, &three], &[]),
+            copies: Copies::Listed {
+                live: listed_copies(copies),
+                reads: Vec::new(),
+                routed: BTreeMap::new(),
+            },
+        },
+        &[("web", "web")],
+    )
+}
+
+#[test]
+fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
+    let [one, two, _] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 2, '2'),
+        made_by(
+            web_copy(&one, '2', CopyRotation::Pending, healthy(), 2, 2),
+            &run,
+        ),
+        web_copy(&two, '3', CopyRotation::In, healthy(), 2, 1),
+    ]);
+
+    let attention = serde_json::to_value(&check.attention).unwrap();
+    assert_eq!(
+        attention,
+        json!([{
+            "reason": "stopped_for_deploy",
+            "message": "A deploy is replacing it on machine-1, or stopped partway there. If no deploy is running, run `ployz service start web` to bring the old version back.",
+            "next": "ployz service start web",
+            "service": "app/web",
+            "copies": [{
+                "machine": "machine-1",
+                "container": "1".repeat(64),
+                "rotation": {"held": "dead-run"},
+                "runtime": {"state": "exited", "code": 0},
+            }],
+        }])
+    );
+}
+
+#[test]
+fn a_copy_whose_own_replacement_took_over_is_not_named_stopped_for_a_deploy() {
+    let [one, ..] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 1, '2'),
+        made_by(web_copy(&one, '2', CopyRotation::In, healthy(), 1, 2), &run),
+    ]);
+
+    assert!(check.attention.is_empty(), "{:?}", messages(&check));
+}
+
+#[test]
+fn a_copy_is_named_stopped_for_a_deploy_until_its_own_replacement_takes_over() {
+    let [one, ..] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let check = judged_web(vec![
+        stopped_by(&one, '1', &run, 2, '2'),
+        made_by(web_copy(&one, '2', CopyRotation::In, healthy(), 2, 2), &run),
+        stopped_by(&one, '3', &run, 2, '4'),
+        made_by(
+            web_copy(&one, '4', CopyRotation::Pending, healthy(), 2, 2),
+            &run,
+        ),
+    ]);
+
+    let stopped = check
+        .attention
+        .iter()
+        .find(|attention| attention.reason() == "stopped_for_deploy")
+        .map(|attention| serde_json::to_value(attention).unwrap());
+    assert_eq!(
+        stopped.as_ref().map(|stopped| stopped["copies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|copy| copy["container"].clone())
+            .collect::<Vec<_>>()),
+        Some(vec![json!("3".repeat(64))]),
+        "{:?}",
+        messages(&check)
+    );
+}
+
 fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option<String>> {
     let [one, two, three] = machines();
     let check = judged_authoring(
         Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -689,6 +822,7 @@ fn a_left_pending_copy_when_the_store_does_not_say_what_is_authored_names_the_se
     .into();
     let check = judge(
         Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![
@@ -829,6 +963,7 @@ fn web_running_beside_deployed(
 ) -> Check {
     judged_deploying(
         Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines,
             copies: Copies::Listed {
                 live,
@@ -872,6 +1007,7 @@ fn a_service_removed_from_config_with_no_copies_points_at_a_plain_deploy() {
     let [one, two, three] = machines();
     let check = judged_authoring(
         Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::Listed {
                 live: listed_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 1, 1)]),
@@ -1532,6 +1668,7 @@ fn status_names_a_crashing_copy_before_a_machine_that_lacks_a_route() {
         })
         .collect();
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live,
@@ -1671,6 +1808,7 @@ fn routing_a_removed_copy(
 ) -> Check {
     let [one, two, three] = machines();
     judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed_machines,
         copies: Copies::Listed {
             live: listing(unanswered),
@@ -1770,6 +1908,7 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_is_down() {
 fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live: listing(&[]),
@@ -1863,6 +2002,7 @@ fn status_warns_that_it_skips_a_machine_whose_routed_addresses_it_could_not_read
     let mut unsupported = unavailable("unknown method");
     unsupported.code = RpcErrorCode::Unsupported;
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two, &three], &[]),
         copies: Copies::Listed {
             live: listing(&[]),
@@ -2272,6 +2412,7 @@ fn status_shows_a_down_machine_when_no_service_has_copies() {
 fn status_says_the_check_is_partial_when_a_live_machine_did_not_list_its_copies() {
     let [one, two, three] = machines();
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two], &[&three]),
         copies: Copies::Listed {
             live: listing(&[&two, &three]),
@@ -2415,6 +2556,7 @@ fn while_a_deployment_rolls_out_status_says_it_skips_the_check() {
     let [one, two, three] = machines();
     let deploying = [deployment(13, "queued"), deployment(12, "running")];
     let check = judged_in_app(Observed {
+        down_with_full_disk: BTreeSet::new(),
         machines: listed(&[&one, &two], &[&three]),
         copies: Copies::RollingOut(rolling_out(&deploying).unwrap()),
     });
@@ -2520,6 +2662,7 @@ fn a_check_that_could_not_see_every_server_is_partial() {
     );
     assert!(
         !judged_in_app(Observed {
+            down_with_full_disk: BTreeSet::new(),
             machines: listed(&[&one, &two, &three], &[]),
             copies: Copies::RollingOut(rolling_out(&[deployment(12, "running")]).unwrap()),
         })
@@ -2572,7 +2715,16 @@ fn one_of_each_attention() -> Vec<Attention> {
             "1 copy takes no traffic.",
         )
         .next("ployz deploy web"),
-        away_attention(&listed(&[], &[&one]).into_iter().next().unwrap()),
+        Attention::new(
+            Some(Subject::StoppedForDeploy {
+                service: qualified("app", "web"),
+                copies: vec![copy()],
+            }),
+            "stopped_for_deploy",
+            "A deploy is replacing it on machine-1, or stopped partway there.",
+        )
+        .next("ployz service start web"),
+        away_attention(&listed(&[], &[&one]).into_iter().next().unwrap(), false),
         Attention::new(
             Some(Subject::DiskFull {
                 machine: one.name.clone(),
@@ -2609,6 +2761,7 @@ fn every_attention_and_subject_serializes_to_these_bytes() {
             r#"{"reason":"deployment_failed","message":"Deployment 4 did not complete","deployment":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","next":"ployz deploy status"}"#.to_owned(),
             format!(r#"{{"reason":"copies_not_serving","message":"Serving 0 of 1 copy.","next":"ployz logs web","service":"app/web","serving":0,"wanted":1,"copies":[{copy}]}}"#),
             format!(r#"{{"reason":"copies_left_pending","message":"1 copy takes no traffic.","next":"ployz deploy web","service":"app/web","copies":[{copy}]}}"#),
+            format!(r#"{{"reason":"stopped_for_deploy","message":"A deploy is replacing it on machine-1, or stopped partway there.","next":"ployz service start web","service":"app/web","copies":[{copy}]}}"#),
             r#"{"reason":"machine_down","message":"Down. Its copies serve again once it's back.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"disk_full","message":"Its disk is nearly full.","machine":"machine-1"}"#.to_owned(),
             r#"{"reason":"no_copies","message":"No copies running. For a global Service, no Server matches its placement.","next":"deploy web","service":"app/web"}"#.to_owned(),
@@ -2629,10 +2782,75 @@ fn every_attention_renders_under_the_label_its_subject_gives() {
          needs attention  Deployment 4 did not complete\n\
          web              Serving 0 of 1 copy.\n\
          web              1 copy takes no traffic.\n\
+         web              A deploy is replacing it on machine-1, or stopped partway there.\n\
          machine-1        Down. Its copies serve again once it's back.\n\
          machine-1        Its disk is nearly full.\n\
          web              No copies running. For a global Service, no Server matches its placement.\n\
          web              machine-1, machine-2 have not picked up the new copies. Check their network.\n\
          web              machine-1 routes a copy to 10.210.0.1, which its owner does not report. Check its network.\n"
+    );
+}
+
+fn on_a_managed_volume(mut copy: ContainerObservation) -> ContainerObservation {
+    let mut source = ployz_core::RawVolumeSource::Provisioned {
+        name: ployz_core::DockerVolumeName::parse("data").unwrap(),
+        maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes::new(
+            std::num::NonZeroU64::new(ployz_core::STORAGE_GIB).unwrap(),
+        ),
+        labels: Default::default(),
+        birth: None,
+    }
+    .admit()
+    .unwrap();
+    source.scope_to_namespace(&qualified("app", "web").namespace);
+    let reference = ployz_core::ServiceVolumeReference::parse("data").unwrap();
+    let graph = ployz_core::ServiceVolumeGraph::parse(
+        vec![ployz_core::ServiceVolume {
+            reference: reference.clone(),
+            source,
+        }],
+        vec![ployz_core::ServiceMount {
+            volume: reference,
+            target: ployz_core::ContainerPath::parse("/data").unwrap(),
+            read_only: false,
+            no_copy: false,
+            subpath: None,
+        }],
+    )
+    .unwrap();
+    copy.try_update(|parts| {
+        parts
+            .resolved_spec
+            .set_volume_graph(graph.try_into().unwrap())
+            .unwrap();
+    })
+    .unwrap();
+    copy
+}
+
+#[test]
+fn a_copy_that_cannot_start_because_its_storage_pool_is_missing_says_so() {
+    let [one, mut two, three] = machines();
+    two.runtime.storage = Some(ployz_core::StorageReading {
+        storage: None,
+        observed_at_unix_seconds: 0,
+    });
+    let observed = listed(&[&one, &two, &three], &[]);
+    let exited = ContainerRuntimeObservation::Exited { code: 255 };
+    let copy = on_a_managed_volume(web_copy(&two, '1', CopyRotation::In, exited, 1, 1));
+
+    let check = judged(observed, listed_copies(vec![copy]));
+
+    assert_eq!(
+        messages(&check),
+        [
+            "Serving 0 of 1 copy. The storage pool on machine-2 is missing; it starts again once the disk is back."
+        ]
+    );
+    assert!(
+        check
+            .attention
+            .iter()
+            .all(|attention| attention.command().is_none())
     );
 }

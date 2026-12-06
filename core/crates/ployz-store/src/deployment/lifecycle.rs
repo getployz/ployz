@@ -17,8 +17,8 @@ pub(crate) enum Admission<'a> {
     /// This one, waiting for CI, in place: same push, numbered next as it queues.
     /// It supersedes only the queued one.
     Promote(&'a DeploymentId),
-    /// A new one, numbered next, that ships only what already runs: it supersedes
-    /// only the queued one, and what waits for CI still waits.
+    /// A new one, numbered next, that ships only what already runs or a followed tag's
+    /// new image: it supersedes only the queued one, and what waits for CI still waits.
     Beside(&'a DeploymentId),
 }
 
@@ -74,9 +74,7 @@ pub(crate) fn admit(
     // A Service with nothing to run would fail the whole Deploy on the Servers.
     if let (None, Some(name)) = (&upload, frozen.sourceless.first()) {
         return Err(error::invalid(
-            format!(
-                "{name} has nothing to run yet: add an image, connect a repository, or run ployz up in its directory"
-            ),
+            format!("{name} has nothing to run yet: add an image or connect a repository"),
             json!({ "service": name }),
         ));
     }
@@ -236,19 +234,6 @@ pub(crate) fn admitted_by_user(
         &[id.as_str().into(), user.as_str().into()],
     )
     .map(drop)
-}
-
-/// Who admitted Deployment `id`, by the immutable id Cloud authenticated: none for
-/// Cloud's own automation and for one an older Cloud admitted.
-pub(crate) fn admitter(tx: &mut dyn Tx, id: &DeploymentId) -> Result<Option<String>, RpcError> {
-    let rows = tx.query(
-        "SELECT admitted_by_user FROM config_deployment WHERE id = ?1",
-        &[id.as_str().into()],
-    )?;
-    let Some(row) = rows.first() else {
-        return Ok(None);
-    };
-    Ok(row.optional_text(0)?.map(str::to_owned))
 }
 
 /// How a removal of `environment` applies without a runner, if it can: nothing of

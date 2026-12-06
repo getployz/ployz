@@ -59,7 +59,6 @@ use crate::review::history::NotSetVariable;
 use crate::scope::{self, Environment, EnvironmentRef, EnvironmentSummary};
 use crate::storage::Tx;
 use crate::storage::ranked::{self, Lock};
-use crate::trusted::Evidence;
 use crate::{Actor, Trusted, review};
 
 /// Why a pull request's head didn't deploy.
@@ -988,6 +987,9 @@ fn create(
     (event, trusted, preview): (&PullRequest, &Trusted, &PreviewNamespace),
     approval: Option<&Signed<CommitApproval>>,
 ) -> Result<Option<automation::Deploy>, RpcError> {
+    if mark::naming(tx, &start.summary.id)?.is_some() {
+        return Ok(None);
+    }
     let Some(made) = make(tx, who, start, (event, trusted, preview))? else {
         return Ok(None);
     };
@@ -1031,7 +1033,7 @@ fn admit_head(
         tx,
         who,
         (environment, saved),
-        (&[], &[]),
+        (&[], &[], true),
         (cluster_domain, &pins, approval),
         crate::deployment::Admission::New {
             id: &crate::id::DeploymentId::fresh(),
@@ -1052,6 +1054,9 @@ fn redeploy(
     trusted: &Trusted,
 ) -> Result<automation::Deploy, RpcError> {
     let environment = scope::lock_id(tx, who, id)?;
+    if mark::naming(tx, id)?.is_some() {
+        return Ok(automation::Deploy::Idle);
+    }
     let saved = review::latest_saved(tx, id)?.ok_or_else(|| error::corrupt("Saved State"))?;
     let cluster_domain = deployment::cluster_domain(tx, id)?;
     admit_head(
@@ -1101,6 +1106,11 @@ fn make(
     preview::reserve(tx, who, &id, preview)?;
     let mut environment = scope::lock_id(tx, who, &id)?;
     environment.working = derive(environment.working, event);
+    let parent = review::latest_saved(tx, &start.summary.id)?
+        .ok_or_else(deployment::nothing_saved)?
+        .intent;
+    let opening = deployment::Opening::sample(start.summary.id.clone(), parent, preview.clone());
+    environment.working = with_opened_hostnames(environment.working, &opening);
     scope::save_working(tx, &mut environment, trusted)?;
     // Copies keep their Deployment Policy, except that the repository's Services
     // deploy on push whatever the start-from's says; wait for CI and watch paths stay.
@@ -1133,7 +1143,6 @@ fn make(
     let latest = review::latest_saved(tx, &id)?;
     review::publish(
         tx,
-        Evidence::Caller(trusted),
         who,
         &id,
         environment.working.clone(),
@@ -1184,6 +1193,20 @@ fn derive(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvir
     intent
 }
 
+fn with_opened_hostnames(
+    mut intent: SavedEnvironmentIntent,
+    opening: &deployment::Opening,
+) -> SavedEnvironmentIntent {
+    let opened = opening.intent(&intent);
+    for service in &mut intent.services {
+        let served =
+            (opened.services.iter()).find(|theirs| theirs.lineage_id == service.lineage_id);
+        service.config.managed_hostnames =
+            served.map_or_else(Vec::new, |theirs| theirs.config.managed_hostnames.clone());
+    }
+    intent
+}
+
 /// `intent` with the repository's Services tracking the pull request's head branch.
 fn track(mut intent: SavedEnvironmentIntent, event: &PullRequest) -> SavedEnvironmentIntent {
     intent.retarget(event.repository_id.get(), event.head_branch.as_str(), None);
@@ -1204,7 +1227,6 @@ fn retrack(
         let tracked = track(latest.intent.clone(), event);
         review::publish(
             tx,
-            Evidence::Caller(trusted),
             who,
             id,
             tracked,

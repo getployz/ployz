@@ -55,6 +55,17 @@ export const OPERATIONS = {
 } as const;
 
 
+export const VOLUME_ACTIONS = {
+  mirror: "volume.mirror",
+  sync: "volume.sync",
+  move: "volume.move",
+  release: "volume.release",
+  delete_mirror: "volume.remove_mirror",
+  restore: "volume.restore",
+  seed: "volume.seed",
+  resize: "volume.resize",
+} as const satisfies Record<VolumeRunRequestKind, keyof typeof OPERATIONS>;
+
 /** The operation each Volume Run kind a caller requests is. */
 export const VOLUME_OPERATIONS = {
   mirror: OPERATIONS["volume.mirror"],

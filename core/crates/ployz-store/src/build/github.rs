@@ -1,7 +1,7 @@
 //! Builds handed to a GitHub Actions run, from its dispatch through its check-in and reports to its end.
 
 use ployz_core::authority::{
-    AutoDeployRule, BuiltImageDigest, CommitApproval, CommitAuthority, Signed,
+    AutoDeployRule, BuiltImageDigest, CommitApproval, SelectedCommit, Signed,
 };
 use ployz_core::{MachineId, RpcError, RpcErrorCode, ServiceName};
 use ployz_decide::github_build::{
@@ -1132,25 +1132,22 @@ pub(crate) fn github_rule(
     rule_of(tx, &stored, &id.service)
 }
 
-/// The automatic deploy rule `stored`'s build of `service` builds under. A preview's build
-/// of a commit a person approved runs on a dispatch, since no push of the repository holds
-/// that commit. A push's build does whenever the rule covers the Service. A person's Deploy builds under it only
-/// while it is on and approves the Service as the Deployment froze it: its repository,
-/// branch, settings and build policy. Any other builds as it would without a rule.
 pub(crate) fn rule_of(
     tx: &mut dyn Tx,
     stored: &Stored,
     service: &ServiceName,
 ) -> Result<Option<GithubRule>, RpcError> {
-    let Some(signed) = crate::auto_rule::stored(tx, &stored.summary.environment_id)? else {
+    let rules = crate::auto_rule::stored(tx, &stored.summary.environment_id)?;
+    let opened: Vec<_> = rules.iter().filter_map(crate::auto_rule::opened).collect();
+    let Some(rule) = crate::auto_rule::naming(&opened, service).cloned() else {
         return Ok(None);
     };
-    let Some(rule) = crate::auto_rule::opened(&signed) else {
+    let Some(signed) = (rules.iter())
+        .find(|signed| crate::auto_rule::opened(signed).as_ref() == Some(&rule))
+        .cloned()
+    else {
         return Ok(None);
     };
-    if rule.service(service).is_none() {
-        return Ok(None);
-    }
     let approved = rows(tx, &stored.summary.id)?
         .into_iter()
         .any(|row| row.service == *service && row.approval.is_some());
@@ -1378,6 +1375,11 @@ pub(crate) fn github_close_cohort(
             )
             .with_details(json!({ "reason": "starting" })));
         }
+        if let Some(revoked) = revoked_for_run(tx, claims)? {
+            return Err(
+                RpcError::not_found(revoked).with_details(json!({ "reason": "rule_ended" }))
+            );
+        }
         return Err(
             RpcError::not_found("No build holds this run yet".to_owned())
                 .with_details(json!({ "reason": "no_build" })),
@@ -1392,6 +1394,42 @@ pub(crate) fn github_close_cohort(
         builds: accepted,
         timed_out: pending,
     })
+}
+
+fn revoked_for_run(tx: &mut dyn Tx, claims: &GithubClaims) -> Result<Option<String>, RpcError> {
+    let Some(branch) = (claims.workflow_ref.split_once('@'))
+        .and_then(|(_, at)| at.strip_prefix("refs/heads/"))
+        .filter(|_| claims.event_name == "push")
+    else {
+        return Ok(None);
+    };
+    let source = format!("github:{}:{branch}", claims.repository_id);
+    let rows = tx.query(
+        "SELECT rule FROM config_auto_deploy_rules WHERE source = ?1",
+        &[source.as_str().into()],
+    )?;
+    let mut ended = None;
+    for row in &rows {
+        let signed: Signed<AutoDeployRule> = row.json(0, "Automatic deploy rule")?;
+        let Some(rule) = crate::auto_rule::opened(&signed) else {
+            continue;
+        };
+        let Some(github) = rule.source.github() else {
+            continue;
+        };
+        let runs = format!(
+            "{}/{}@refs/heads/{}",
+            github.repository, github.workflow, github.branch
+        );
+        if runs != claims.workflow_ref {
+            continue;
+        }
+        if !rule.ended {
+            return Ok(None);
+        }
+        ended.get_or_insert(rule);
+    }
+    Ok(ended.as_ref().map(crate::auto_rule::revoked_reason))
 }
 
 pub(crate) fn github_starts_recorded(
@@ -1474,6 +1512,11 @@ pub struct GithubInput {
     pub image_token: Option<ImageToken>,
     /// A person's approval of `commit` for a preview, which the check-in relays.
     pub approval: Option<Signed<CommitApproval>>,
+    /// A person's pick of `commit` under the rule, which the check-in relays.
+    pub selected: Option<Signed<SelectedCommit>>,
+    /// Whether it only reuses the image `receipt` names, which a Server verified for a
+    /// pick: with that image gone it fails with [`crate::IMAGE_GONE`], and never builds.
+    pub reuses_only: bool,
 }
 
 /// What GitHub build `id` builds. In-process only.
@@ -1518,6 +1561,8 @@ pub(crate) fn github_input(tx: &mut dyn Tx, id: &GithubBuildId) -> Result<Github
         receipt,
         image_token: row.image_token,
         approval: row.approval,
+        selected: row.selected,
+        reuses_only: row.reuses_only,
     })
 }
 
@@ -1755,10 +1800,7 @@ fn built_token(
         token: token.clone(),
         image: image.to_owned(),
         generation: rule.generation,
-        authority: row
-            .approval
-            .clone()
-            .map_or(CommitAuthority::Head, CommitAuthority::Approved),
+        authority: row.authority(),
     }))
 }
 
