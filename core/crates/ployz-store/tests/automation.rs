@@ -3539,6 +3539,35 @@ fn a_picked_commit_builds_under_its_signed_pick_on_the_rules_branch_and_leaves_a
 }
 
 #[test]
+fn a_picked_commit_runs_the_services_running_its_image_with_it() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateService {
+                id: ployz_store::ServiceLineageId::parse("00000000-0000-4000-8000-000000000007")
+                    .unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: None,
+                template: None,
+            },
+        )
+        .unwrap();
+    set(&store, &who, "worker.imageFrom", json!("web"));
+    publish(&store, &who);
+
+    let pick = plan_pick(&store, &who, H2);
+    assert_eq!(
+        pick.run_services,
+        [
+            ServiceName::parse("web").unwrap(),
+            ServiceName::parse("worker").unwrap()
+        ]
+    );
+}
+
+#[test]
 fn a_pick_that_signs_is_refused_without_its_statement_or_with_one_under_another_generation() {
     let (store, who) = shop();
     publish(&store, &who);

@@ -172,7 +172,7 @@ fn lines(change: &NodeChange, labels: &BTreeMap<String, String>) -> Vec<String> 
 }
 
 /// A value on one line, cut long.
-fn shown(value: &Value) -> String {
+pub(crate) fn shown(value: &Value) -> String {
     let text = match value {
         Value::String(text) => format!("{text:?}"),
         Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_) => {
@@ -199,6 +199,10 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         config: Option<ConfigName>,
+        /// Discard only this Setting's change, e.g. `web.env.LOG_LEVEL`.
+        #[serde(default)]
+        #[schemars(length(min = 1))]
+        setting: Option<String>,
         @revision,
         @place(named),
     }
@@ -217,23 +221,34 @@ impl Tool for DiscardInput {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let (path, what) = match (&self.service, &self.volume, &self.config) {
-            (None, None, None) => (None, "everything".to_owned()),
-            (Some(service), None, None) => {
+        let (path, what) = match (&self.service, &self.volume, &self.config, &self.setting) {
+            (None, None, None, None) => (None, "everything".to_owned()),
+            (Some(service), None, None, None) => {
                 (Some(service.to_string()), format!("service {service}"))
             }
-            (None, Some(volume), None) => (
+            (None, Some(volume), None, None) => (
                 Some(format!("volumes.{volume}")),
                 format!("volume {volume}"),
             ),
-            (None, None, Some(config)) => (
+            (None, None, Some(config), None) => (
                 Some(format!("configs.{config}")),
                 format!("config {config}"),
             ),
-            (Some(_) | None, Some(_) | None, Some(_) | None) => {
-                return Err(
-                    Refusal::invalid("Give one of service, volume or config", "service").into(),
-                );
+            (None, None, None, Some(setting)) => {
+                SettingPath::parse(setting).map_err(|_| {
+                    Refusal::invalid(
+                        "A setting is a path as review shows it, like web.env.LOG_LEVEL",
+                        "setting",
+                    )
+                })?;
+                (Some(setting.clone()), format!("setting {setting}"))
+            }
+            _ => {
+                return Err(Refusal::invalid(
+                    "Give one of service, volume, config or setting",
+                    "service",
+                )
+                .into());
             }
         };
         let path = path

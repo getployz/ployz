@@ -45,7 +45,7 @@ For each string, ask what the user does differently after reading it. If nothing
 - Show values, not prose about values. `shop/production` · `web.ada.ployz.test → web-production.acme-apps.com` beats "Moves web.ada.ployz.test to web-production.acme-apps.com in shop/production".
 - A copyable thing is a copy block, not a sentence that contains it.
 - An error says what is valid: "Keys start with tskey-auth-.", not "That isn't a Tailscale auth key."
-- Use the terms in `dashboard/CONTEXT.md` or `core/CONTEXT.md`. Never internal names (ZFS, Inngest, container IDs, Corrosion).
+- Use the product's terms. Never internal names (ZFS, Inngest, container IDs, Corrosion).
 
 ## Confirm dialogs
 
@@ -77,7 +77,7 @@ Now it reads:
 
 ## Keep it consistent
 
-- **One casing per term per surface.** Take the term from the CONTEXT.md that owns the surface: `core/CONTEXT.md` for CLI and engine text, `dashboard/CONTEXT.md` for the dashboard. Match the casing the surface's existing strings use, so a new string never puts "the Cluster" beside "the cluster".
+- **One casing per term per surface.** Match the casing the surface's existing strings use, so a new string never puts "the Cluster" beside "the cluster".
 - **One rule, one wording.** When the engine and the dashboard enforce the same rule, both say it in the same words. A Cluster Name check reads "Use up to 63 lowercase letters, digits and hyphens. Start and end with a letter or digit." in both places, not that in the dashboard and "one DNS label: up to 63 lowercase letters, digits and '-'" from the engine.
 - **A success line is true when it prints.** Report only what has happened. If the change is saved but waits on a Server, say "Saved. Applies when a Server is online.", not "Named the Cluster beta."
 

@@ -446,7 +446,7 @@ commands! {
     Admit(Admit) -> Deployment(crate::DeploymentSummary)
         keyed [c.id().as_str()] if crate::replay::admit
         needs ChangesDeploy
-        agent [deploy, deployment_retry]
+        agent [deploy, deployment_retry, environment_remove]
         => crate::deployment::admit::admit(tx, who, c, trusted);
     /// Hand a queued Deployment to a runner now.
     Start(Start) -> Deployment(crate::DeploymentSummary)
@@ -477,7 +477,7 @@ commands! {
     /// another: staged there, never removing or deploying.
     Sync(crate::SyncChanges) -> Synced(crate::Synced)
         needs ChangesStage
-        agent none "No tool syncs Environments."
+        agent [environment_create]
         => crate::branch::sync(tx, who, c, trusted);
     /// Set the Organization's Build Order, at once.
     SetBuildOrder(crate::SetBuildOrder) -> BuildOrder(crate::BuildOrderView)
@@ -493,7 +493,7 @@ commands! {
     SetDefaultEnvironment(crate::SetDefaultEnvironment)
         -> DefaultEnvironment(crate::EnvironmentsView)
         needs ProjectEdit
-        agent none "No tool sets the default Environment."
+        agent [project_rename]
         => crate::teardown::set_default(tx, who, c);
     /// Change whether an agent's deploys into an Environment, and its deploys that
     /// destroy something, ask a person first.

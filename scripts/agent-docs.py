@@ -25,11 +25,11 @@ GRANDFATHERED_DESCRIPTION_CEILINGS = {
     "verify-volume-marks": 2156,
     "verify-volume-runs": 1731,
 }
-DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/CONTEXT.md", "**/DESIGN.md",
+DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/DESIGN.md",
              ".agents/**/*.md", ".claude/**/*.md"]
 EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
 PATH = re.compile(rf"`((?:\.{{1,2}}/|[\w.-]+/)[\w./$~@#+-]*\.(?:{EXT})|[\w.-]+/[\w./$~@#+-]+/)`")
-SYMBOL_DOCS = re.compile(r"(^|/)(AGENTS|CODING_STANDARDS|CONTEXT|DESIGN)\.md$|^\.claude/skills/verify-")
+SYMBOL_DOCS = re.compile(r"(^|/)(AGENTS|CODING_STANDARDS|DESIGN)\.md$|^\.claude/skills/verify-")
 SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z]\w+::[a-z_]\w*)\(?\)?`")
 SKILL_SCRATCH_TEST_PREFIX = "scratch_"
 BETTER_AUTH_SYMBOLS = {"consumeOne", "createSession"}
