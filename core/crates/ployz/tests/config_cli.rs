@@ -18,7 +18,7 @@ use ployz_core::{Keypair, RpcError, RpcErrorCode, SealedIdentity, SealedLogin};
 use ployz_store::{
     Actor, AuthorizedRepository, ClusterDomain, ClusterDomainStatus, Command as StoreCommand,
     ConfigStore, DomainEvidence, Hostname, OrganizationId, Permission, Principal, Removal,
-    RunnerId, SealingKey, Trusted, Written,
+    RunnerId, SealingKey, SealingRecipient, Trusted, Written,
 };
 use serde_json::{Value, json};
 
@@ -1173,6 +1173,64 @@ fn a_service_takes_a_stop_signal_and_grace_period() {
         assert_eq!(setting(store, "web.stopSignal"), Value::Null);
         assert_eq!(setting(store, "web.stopGracePeriod"), json!(30));
     }
+}
+
+/// A Cloud whose Cluster has a Server, so the Store can seal a secret it makes.
+fn cloud_with_a_server() -> Target {
+    let observe: Observe = |_| Trusted {
+        sealing: Some(SealingRecipient {
+            public_key: KEYPAIR.public(),
+        }),
+        ..evidence()
+    };
+    Target::Cloud {
+        url: cloud(dispatch, std::sync::Arc::default(), observe, None),
+        who: "alice",
+    }
+}
+
+// Catches a template that loses its Volume, healthcheck, exported variables or marker,
+// or a password the CLI chooses or prints.
+#[test]
+fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
+    let local = &Target::Local(tempfile::tempdir().unwrap());
+    ok(local, &["project", "new", "shop"]);
+    let refused = error(local, &["service", "add", "db", "--template", "postgres"]);
+    assert_eq!(
+        refused["message"], "Add a server to set sealed values.",
+        "{refused}"
+    );
+
+    let cloud = &cloud_with_a_server();
+    ok(cloud, &["project", "new", "shop"]);
+    ok(cloud, &["volume", "add", "db-data"]);
+    let added = ok(cloud, &["service", "add", "db", "--template", "postgres"]);
+    assert_eq!(added.pointer("/service/name"), Some(&json!("db")));
+    assert_eq!(
+        setting(cloud, "db.env.POSTGRES_PASSWORD"),
+        json!({ "secret": true })
+    );
+    assert_eq!(
+        setting(cloud, "db.env.DATABASE_URL"),
+        json!(
+            "postgresql://${{ PGUSER }}:${{ POSTGRES_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:5432/${{ PGDATABASE }}"
+        )
+    );
+    assert_eq!(
+        setting(cloud, "db.template"),
+        json!({ "id": "postgres", "version": 1 })
+    );
+    assert_eq!(
+        setting(cloud, "db.mounts.db-data-2"),
+        json!("/var/lib/postgresql/data")
+    );
+    let writes = requests_to(cloud, "/api/config/write");
+    let batch = writes.last().unwrap();
+    assert_eq!(batch["command"], "batch", "{batch}");
+    assert_eq!(
+        batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"],
+        json!({ "value": { "secret": { "generate": true } }, "exported": true })
+    );
 }
 
 fn shop_with_web(store: &Target) {

@@ -24,6 +24,9 @@ fn every_generated_file_is_named_once() {
             "cloud-contract.d.ts",
             "cloud-contract.mjs",
             "cloud-contract.js",
+            "database-presets.d.ts",
+            "database-presets.mjs",
+            "database-presets.js",
         ]
     );
 }

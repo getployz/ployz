@@ -13,6 +13,7 @@ pub mod catalog;
 mod client_sealed;
 mod command;
 mod config_item;
+mod database;
 mod deployment;
 mod digest;
 mod domain;
@@ -78,6 +79,9 @@ pub use build::{
 pub use builders::{BuildOrder, BuildOrderQuery, BuildOrderView, Builder, SetBuildOrder};
 pub use client_sealed::SecretValue;
 pub use command::*;
+pub use database::{
+    DATABASE_PASSWORD, DatabasePreset, DatabaseTemplate, NewDatabase, data_volume_name,
+};
 pub use deployment::loss::{VolumeLoss, docker_volume};
 pub use deployment::pick::{IMAGE_GONE, Pick};
 pub use deployment::{

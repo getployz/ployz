@@ -15,9 +15,10 @@ use ployz_core::{RpcError, RpcErrorCode, ServiceName};
 use ployz_store::catalog::{NODE_NAME, VARIABLE_KEY};
 use ployz_store::followup::FollowUp;
 use ployz_store::{
-    BatchCommand, BranchName, Change, CreateGitService, CreateService, DestructiveKind,
-    DomainsView, Edit, EnvironmentRef, RemoveService, RenameService, RepositoryName, SecretInput,
-    ServiceView, ServicesQuery, SettingPath, SourceKind, Written,
+    BatchCommand, BranchName, Change, CreateGitService, CreateService, DatabaseTemplate,
+    DestructiveKind, DomainsView, Edit, EnvironmentRef, NewDatabase, RemoveService, RenameService,
+    RepositoryName, SecretInput, ServiceView, ServicesQuery, SettingPath, SourceKind,
+    VolumesQuery, Written, data_volume_name,
 };
 
 pub(crate) fn inspect(view: ServiceView, domains: &DomainsView) -> Value {
@@ -81,16 +82,29 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", length(min = 1))]
         branch: Option<BranchName>,
+        #[serde(default)]
+        #[schemars(schema_with = "template_schema")]
+        template: Option<DatabaseTemplate>,
         @revision,
         @place(named),
     }
+}
+
+fn template_schema(_: &mut SchemaGenerator) -> Schema {
+    let names = DatabaseTemplate::ALL.map(DatabaseTemplate::as_str);
+    Schema::try_from(json!({
+        "type": "string",
+        "enum": names,
+        "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
+    }))
+    .unwrap_or_default()
 }
 
 impl Tool for ServiceAdd {
     const NAME: &'static str = "service_add";
     const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Create a Service";
-    const DESCRIPTION: &'static str = "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
+    const DESCRIPTION: &'static str = "Create a Service from a container image, a GitHub repository or a database template. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
     // The same input again finds the name taken and is refused.
     const EFFECT: Effect = Effect::Change { idempotent: true };
     // On Cloud, a repository is looked up on GitHub, and a branch checked there
@@ -103,6 +117,9 @@ impl Tool for ServiceAdd {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        if let Some(template) = self.template {
+            return self.add_database(cx, scope, template);
+        }
         let staged = match (self.image, self.repository) {
             (None, None) => {
                 return Err(Refusal::invalid("Give an image or a repository", "image").into());
@@ -160,6 +177,63 @@ impl Tool for ServiceAdd {
             "at": staged.environment.to_string(),
             "service": staged.service.name,
             "source": source,
+            "private_dns": staged.service.private_dns,
+            "staged": true,
+        }))
+    }
+}
+
+impl ServiceAdd {
+    /// One Batch that creates `template`'s Service and its data Volume.
+    fn add_database(
+        self,
+        cx: &mut Cx<'_>,
+        scope: EnvironmentRef,
+        template: DatabaseTemplate,
+    ) -> Result<Value, Stop> {
+        if self.image.is_some() || self.repository.is_some() || self.branch.is_some() {
+            return Err(Refusal::invalid(
+                "A template brings its own image: give template alone",
+                "template",
+            )
+            .into());
+        }
+        let volumes = cx.one(&VolumesQuery {
+            environment: scope.clone(),
+        })?;
+        let volume_name = data_volume_name(
+            &self.name,
+            volumes
+                .volumes
+                .iter()
+                .map(|listing| listing.volume.name.as_str()),
+        );
+        let key = cx.request_key(None);
+        let preset = template.preset();
+        let new = NewDatabase {
+            service: cx.mint(None)?,
+            volume: cx.mint_as(&format!("{}-volume", Self::NAME), &key)?,
+            environment: scope.clone(),
+            name: self.name,
+            volume_name: volume_name.clone(),
+        };
+        let commands = preset
+            .commands(new)
+            .map_err(|_| Stop::from(Refusal::internal("The template could not be built")))?;
+        let results = cx.batch(&scope, self.expect_revision, commands)?;
+        let staged = written(results, |one| {
+            if let Written::Service(staged) = one {
+                Some(staged)
+            } else {
+                None
+            }
+        })?;
+        Ok(json!({
+            "at": staged.environment.to_string(),
+            "service": staged.service.name,
+            "source": { "template": template },
+            "volume": volume_name,
+            "variables": preset.env.keys().collect::<Vec<_>>(),
             "private_dns": staged.service.private_dns,
             "staged": true,
         }))

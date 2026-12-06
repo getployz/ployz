@@ -2,7 +2,7 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { useLoaderData, useNavigate, useRouter } from "@tanstack/react-router";
 import type { ConfigCommand, EnvironmentRef } from "@ployz/sdk";
 import { createServiceCommand, newServiceName, serviceName, uniqueName, type NewServiceSource } from "#/modules/config-store/store-services";
-import { GENERATED_PASSWORD, databaseCommand, passwordKey, type DatabasePreset } from "#/modules/config-store/database-presets";
+import { databaseCommand, passwordGenerator, type DatabasePreset } from "#/modules/config-store/database-presets";
 import { madeSecret } from "#/modules/sealing/made-secret";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { servicesQuery, storeViewOptions, volumesQuery } from "#/modules/config-store/store-view.queries";
@@ -72,9 +72,9 @@ export function useCreateStoreDatabase(organizationSlug: string) {
     const ids = { service, volume, environment: target.store, name, volumeName: uniqueName(`${name}-data`, volumeNames(target.store)) };
     let sealed: Promise<ConfigCommand> | undefined;
     const seal = async () => {
-      const key = passwordKey(preset);
-      const value = await (await sealing.sealer())({ key, value: await madeSecret(GENERATED_PASSWORD), target: { environment: target.environmentId, service } });
-      return databaseCommand(preset, ids, { ...value, generated: GENERATED_PASSWORD });
+      const generated = passwordGenerator(preset);
+      const value = await (await sealing.sealer())({ key: preset.password, value: await madeSecret(generated), target: { environment: target.environmentId, service } });
+      return databaseCommand(preset, ids, { ...value, generated });
     };
     const shown = databaseCommand(preset, ids, { sealing: true });
     return { service: { id: service }, persisted: writer.commit(shown, [], () => sealed ??= seal()) };
