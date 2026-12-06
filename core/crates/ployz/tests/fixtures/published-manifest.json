@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6a60d39facd4",
+  "revision": "a82eb05fdd9d",
   "permissions": [
     "org:read",
     "org:settings",
@@ -953,6 +953,503 @@
         }
       },
       "render": "table"
+    },
+    {
+      "name": "org_rename",
+      "path": [
+        "org",
+        "rename"
+      ],
+      "about": "Change the Organization's display name. Its slug, and so its URL, stays the same",
+      "title": "Rename the Organization",
+      "examples": [
+        "ployz org rename \"Acme Corp\""
+      ],
+      "requires": "org:settings",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "name"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "\\S",
+            "maxLength": 64,
+            "description": "The new display name, up to 64 characters"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "org_token_ls",
+      "path": [
+        "org",
+        "token",
+        "ls"
+      ],
+      "about": "List the Organization's Cloud tokens, CI keys' and agent logins', with each one's scope, owner and expiry. Owners and admins see every member's; others see their own",
+      "title": "List Cloud tokens",
+      "examples": [
+        "ployz org token ls"
+      ],
+      "requires": "org:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "owner": {
+              "type": "string"
+            },
+            "expires_at": {
+              "type": "string"
+            },
+            "expired": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "scope",
+            "owner",
+            "expires_at",
+            "expired"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
+      "name": "org_token_rm",
+      "path": [
+        "org",
+        "token",
+        "rm"
+      ],
+      "about": "Revoke a Cloud token by ID. Whatever uses it, a CI job or an agent, is cut off at once",
+      "title": "Revoke a Cloud token",
+      "examples": [
+        "ployz org token rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"
+      ],
+      "requires": "org:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": true,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "token"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+            "format": "uuid",
+            "description": "The token's ID, from ployz org token ls"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "account_notifications",
+      "path": [
+        "account",
+        "notifications"
+      ],
+      "about": "Show or change which emails Ployz Cloud sends you. Your choices apply in every Organization you belong to",
+      "title": "Change your email notifications",
+      "examples": [
+        "ployz account notifications",
+        "ployz account notifications --crashes none",
+        "ployz account notifications --deploys email"
+      ],
+      "requires": "org:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "uptime": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Uptime incidents: when a check goes down, and when it recovers: email or none. Leave it out to keep it as it is"
+          },
+          "deploys": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Failed GitHub deploys: email or none. Leave it out to keep it as it is"
+          },
+          "upgrades": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Failed automatic Server upgrades: email or none. Leave it out to keep it as it is"
+          },
+          "crashes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ],
+            "description": "Crashed Services: email or none. Leave it out to keep it as it is"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "uptime": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "deploys": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "upgrades": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          },
+          "crashes": {
+            "type": "string",
+            "enum": [
+              "email",
+              "none"
+            ]
+          }
+        },
+        "required": [
+          "uptime",
+          "deploys",
+          "upgrades",
+          "crashes"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
+      "name": "account_session_ls",
+      "path": [
+        "account",
+        "session",
+        "ls"
+      ],
+      "about": "List every browser and computer where you're signed in, most recently active first",
+      "title": "List your sessions",
+      "examples": [
+        "ployz account session ls"
+      ],
+      "requires": "org:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "device": {
+              "type": "string"
+            },
+            "ip_address": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "last_active_at": {
+              "type": "string"
+            },
+            "this_device": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "id",
+            "device",
+            "ip_address",
+            "last_active_at",
+            "this_device"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
+      "name": "account_session_rm",
+      "path": [
+        "account",
+        "session",
+        "rm"
+      ],
+      "about": "Sign out one of your sessions at once. A signed-out CLI also loses its access to your Servers",
+      "title": "Sign out a session",
+      "examples": [
+        "ployz account session rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"
+      ],
+      "requires": "org:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": true,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "session"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "session": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+            "format": "uuid",
+            "description": "The session's ID, from ployz account session ls"
+          }
+        },
+        "required": [
+          "session"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "device"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "account_agent_ls",
+      "path": [
+        "account",
+        "agent",
+        "ls"
+      ],
+      "about": "List the agents you connected to Ployz Cloud that can still use it, newest first",
+      "title": "List your connected agents",
+      "examples": [
+        "ployz account agent ls"
+      ],
+      "requires": "org:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "organization": {
+              "type": "string"
+            },
+            "allowed_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "organization",
+            "allowed_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
+      "name": "account_agent_rm",
+      "path": [
+        "account",
+        "agent",
+        "rm"
+      ],
+      "about": "Disconnect one of your connected agents. It stops at once",
+      "title": "Disconnect an agent",
+      "examples": [
+        "ployz account agent rm 0b5d6c1e-1f0e-4a8e-9a43-3f4b7c2d9e10"
+      ],
+      "requires": "org:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": true,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "agent"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "agent": {
+            "type": "string",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|[fF]{8}-[fF]{4}-[fF]{4}-[fF]{4}-[fF]{12})$",
+            "format": "uuid",
+            "description": "The agent's ID, from ployz account agent ls"
+          }
+        },
+        "required": [
+          "agent"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
     },
     {
       "name": "uptime",

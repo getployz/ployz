@@ -2445,13 +2445,17 @@
       "title": "Start, stop or restart a Service"
     },
     {
-      "description": "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve. Without a server, change the Organization's upgrade policy instead: its Release Channel and whether Servers upgrade on their own, at once. May need a person.",
+      "description": "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. A region that moves Services off it is refused first, listing them. Turning web traffic off on the last Server serving your domains asks a human to approve. Without a server, change the Organization's upgrade policy instead: its Release Channel and whether Servers upgrade on their own, at once. May need a person.",
       "destructive": false,
       "gate": "cloud",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "accept_moves": {
+            "description": "true once the member accepts the moves a refusal listed.",
+            "type": "boolean"
+          },
           "accepts_builds": {
             "description": "Whether builds run there. Omit to keep it.",
             "type": "boolean"
@@ -2598,13 +2602,17 @@
       "title": "Drain a Server"
     },
     {
-      "description": "Upgrade Ployz on one Server now, to the newest release on the Organization's Release Channel. Services keep running.",
+      "description": "Upgrade Ployz on one Server, or with `all` every Server behind, to the newest release on the Organization's Release Channel. Services keep running.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "all": {
+            "description": "true upgrades every Server behind, one at a time.",
+            "type": "boolean"
+          },
           "approve": {
             "description": "From its refusal.",
             "type": "string"
@@ -2615,7 +2623,7 @@
             "type": "string"
           },
           "server": {
-            "description": "Server name, e.g. `web-1`. It must be answering.",
+            "description": "Server name, e.g. `web-1`. It must be answering. Omit with `all`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -2626,9 +2634,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "server"
-        ],
         "type": "object"
       },
       "name": "server_upgrade",

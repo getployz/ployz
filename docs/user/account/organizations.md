@@ -34,13 +34,13 @@ were. A CI key can't make an organization, so sign in with `ployz login` first.
 In the sidebar, click **Organization** for its settings:
 
 - **General**: your organization's **Display name**. Owners and admins can change it: type a new
-  one and press Enter or click the check. Its URL stays the same. Below it, **Allow support
+  one and press Enter or click the check, or run `ployz org rename "Acme Corp"`. Its URL stays the same. Below it, **Allow support
   access**, and **Forget all servers** for when your servers were deleted.
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
-- **Tokens**: the Cloud tokens of CI keys and agent logins. See
-  [Deploy from CI](../cli/overview.md#deploy-from-ci).
+- **Tokens**: the Cloud tokens of CI keys and agent logins, also listed by `ployz org token ls`
+  and revoked by `ployz org token rm ID`. See [Deploy from CI](../cli/overview.md#deploy-from-ci).
 - **Permissions**: **Agent deploys**, **Destructive deploys** and **Server removals**, whether an
   agent asks a person first. Environments follow the first two unless they set their own. See
   [Permissions](permissions.md#choose-what-asks-first).

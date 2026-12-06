@@ -64,6 +64,9 @@ sign-in gave it, as `ployz logout` takes it away. Its device stays trusted until
 `ployz device rm`. Your agents that no remaining signed-in browser
 [connected](connect-an-agent.md#disconnect) are disconnected too.
 
+From the CLI, `ployz account session ls` lists them, and `ployz account session rm ID` signs one
+out. To sign out the computer you're on, run `ployz logout`.
+
 ## Connected agents
 
 The agents you [connected](connect-an-agent.md) to Ployz Cloud that can still use it, newest first,
