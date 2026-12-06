@@ -394,7 +394,7 @@ it.live("a connected agent lists the tools, reads Shop, and a refused call leave
     expect(hints("service_add")).toMatchObject({ readOnlyHint: false, destructiveHint: false });
     expect(hints("environment_show")).toMatchObject({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     expect(hints("org_member_role")).toMatchObject({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
-    expect(hints("uptime_check")).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: true });
+    expect(hints("uptime")).toMatchObject({ readOnlyHint: true, idempotentHint: true, openWorldHint: true });
     // A host shows a title and decides what to confirm from the hints, so no tool leaves one for it to guess.
     const unlabelled = tools.filter((tool) => {
       const given = [tool.annotations?.readOnlyHint, tool.annotations?.destructiveHint, tool.annotations?.idempotentHint, tool.annotations?.openWorldHint];
@@ -430,12 +430,12 @@ it.live("a Cloud command refuses a remote agent as a Store tool does: the field,
     const shop = yield* shopCloud();
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const input = { service: "web", from: "yesterday" };
-    const refused = yield* agent.call("uptime_show", input);
+    const refused = yield* agent.call("uptime", input);
     expect(refused).toMatchObject({
       isError: true,
       body: {
         ok: false,
-        refusal: { code: "invalid_argument", field: "from", expected: { type: "string" }, writes: "none", retry: { tool: "uptime_show", input } },
+        refusal: { code: "invalid_argument", field: "from", expected: { type: "string" }, writes: "none", retry: { tool: "uptime", input } },
       },
     });
   }).pipe(Effect.scoped), 30_000);

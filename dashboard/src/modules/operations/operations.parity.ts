@@ -14,6 +14,7 @@ import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/v
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
 import { VolumeInput } from "#/modules/volume-run/volume-run";
 import { MoveServiceInput } from "#/modules/service-move/service-move";
+import { ActServiceInput } from "#/modules/service-act/service-act";
 
 /** How one surface carries an option: the field (or fields, together) that holds it, or why it has none. */
 type Carried = { readonly via: string | readonly [string, ...string[]] } | { readonly omitted: string };
@@ -49,18 +50,49 @@ const AGENT_LOSS = { via: ["accept_volume_loss", "version"] } as const;
 const STAGED = { absent: "The dashboard stages it in the Volume's placement, and the deploy runs it." } as const;
 const VOLUME_RUNS = "POST volumes/:id/runs";
 
-/** Restart, start or stop a Service's containers, on one Server or all. */
-const serviceAct = () =>
+const SERVICE_ACT_SURFACES = {
+  cli: { absent: "`ployz service` reaches the Servers through Server Access, not a Cloud run." },
+  agentOptions: { service: { via: "service" }, environment: AGENT_ENVIRONMENT, only: { via: "server" }, wait: { via: "wait_seconds" } },
+  uiOptions: {
+    service: { via: "service" },
+    environment: { via: "environmentId" },
+    only: { omitted: "The dashboard acts on the Service on every Server." },
+    wait: UI_FOLLOWS,
+  },
+} as const;
+
+const serviceStart = operation({
+  options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds }),
+  surfaces: {
+    cli: SERVICE_ACT_SURFACES.cli,
+    agent: { tool: "service_action", selects: "action", options: SERVICE_ACT_SURFACES.agentOptions },
+    ui: { fn: "actServiceServerFn", input: ActServiceInput, options: SERVICE_ACT_SURFACES.uiOptions },
+  },
+});
+
+const serviceStopping = () =>
   operation({
-    options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds }),
+    options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds, signal: Name, timeout: Seconds }),
     surfaces: {
-      cli: { absent: "`ployz service` reaches the Servers through Server Access, not a Cloud run." },
+      cli: SERVICE_ACT_SURFACES.cli,
       agent: {
         tool: "service_action",
         selects: "action",
-        options: { service: { via: "service" }, environment: AGENT_ENVIRONMENT, only: { via: "server" }, wait: { via: "wait_seconds" } },
+        options: {
+          ...SERVICE_ACT_SURFACES.agentOptions,
+          signal: { omitted: "The agent stops with the Service's own stop signal." },
+          timeout: { omitted: "The agent waits the Service's own stop grace period." },
+        },
       },
-      ui: { absent: "The dashboard has no control to restart, start or stop a Service." },
+      ui: {
+        fn: "actServiceServerFn",
+        input: ActServiceInput,
+        options: {
+          ...SERVICE_ACT_SURFACES.uiOptions,
+          signal: { omitted: "The dashboard stops with the stop signal the Service deployed with, set in its settings." },
+          timeout: { omitted: "The dashboard waits the stop grace period the Service deployed with, set in its settings." },
+        },
+      },
     },
   });
 
@@ -362,9 +394,9 @@ export const OPERATION_PARITY = {
       },
     },
   }),
-  "service.restart": serviceAct(),
-  "service.start": serviceAct(),
-  "service.stop": serviceAct(),
+  "service.restart": serviceStopping(),
+  "service.start": serviceStart,
+  "service.stop": serviceStopping(),
   "service.move": operation({
     options: Schema.Struct({ service: Name, environment: Name, from: Name, to: Name }),
     surfaces: {
@@ -376,6 +408,32 @@ export const OPERATION_PARITY = {
         ungated: "A move starts the new copy before it stops the old one, so it interrupts nothing, like a start.",
         options: { service: { via: "service" }, environment: { via: "environmentId" }, from: { via: "from" }, to: { via: "to" } },
       },
+    },
+  }),
+  "deploy": operation({
+    options: Schema.Struct({ recreate: Schema.Boolean, forgetOlder: Schema.Boolean, image: Names, at: Name }),
+    surfaces: {
+      cli: { absent: "`ployz deploy` admits its Deployment through the Config Store, not an /api/cli operation; --forget-older rides in the Service versions the device signs." },
+      agent: {
+        tool: "deploy",
+        options: {
+          recreate: { omitted: "Replacing unchanged containers, to readmit them or spread them onto a new Server, is a person's repair from the CLI." },
+          forgetOlder: { omitted: "Refusing older versions is signed by the person's own key." },
+          image: { omitted: "The agent sets the image with service_update, then deploys." },
+          at: { via: "at" },
+        },
+      },
+      ui: {
+        absent: "The dashboard deploys through Store writes. An older commit deploys from the Service's Git settings (--at), and the image is set in the Service's settings before Deploy (--image). Replacing unchanged containers (--recreate) is a repair, and refusing older versions (--forget-older) is signed by the person's device key, both from the CLI.",
+      },
+    },
+  }),
+  "volume.add": operation({
+    options: Schema.Struct({ sharedWrites: Schema.Boolean }),
+    surfaces: {
+      cli: { absent: "`ployz volume add --shared-writes` stages the Volume in the Store, not a Cloud run." },
+      agent: { absent: "The agent's volume_add stages a Volume; volume_update sets shared writes before the deploy." },
+      ui: { absent: "The dashboard's Volume drawer sets Allow shared writes before the deploy that creates it." },
     },
   }),
   "cluster.rename": operation({
