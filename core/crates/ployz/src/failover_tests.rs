@@ -277,7 +277,15 @@ fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
     ];
     let data = ployz_store::VolumeName::parse("data").unwrap();
     let services: Vec<&ServiceName> = mounting(&data, &listed).collect();
-    assert_eq!(services, vec![&ServiceName::parse("db").unwrap()]);
+    let db = ServiceName::parse("db").unwrap();
+    assert_eq!(services, vec![&db]);
+    assert_eq!(staged_elsewhere(&listed, &data, &db, 1), None);
+    assert_eq!(
+        staged_elsewhere(&listed, &data, &db, 2).map(|name| name.as_str()),
+        Some("data-restored")
+    );
+    let web = ServiceName::parse("web").unwrap();
+    assert_eq!(staged_elsewhere(&listed, &data, &web, 2), None);
 }
 
 #[test]
