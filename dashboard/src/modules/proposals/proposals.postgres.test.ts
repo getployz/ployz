@@ -12,6 +12,7 @@ import { findService } from "#/modules/config-store/store-lookup.server";
 import type { Caller } from "#/modules/identity/actor";
 import { session, user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
+import { refusalFor } from "#/modules/organization/permissions";
 import {
   advanceProposal,
   fillDeploy,
@@ -727,9 +728,15 @@ it.live("the CLI follows a Deploy's proposal only through the credential that as
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });
   }));
 
-it.live("an agent's role change or removal of a member waits for a person, and their approval makes it", () =>
+it.live("an agent's role change or removal of a member waits for a person who manages members, and their approval makes it", () =>
   Effect.gen(function* () {
     const { call, cluster, provided, owner } = yield* deployable();
+    const plain: Caller = { ...owner, role: "member", userId: yield* provided(Effect.flatMap(Database, ({ drizzle }) => Effect.gen(function* () {
+      const [person] = yield* drizzle.insert(user).values({ email: "mo@example.test", name: "Mo" }).returning();
+      const id = person?.id ?? expect.fail("no person");
+      yield* drizzle.insert(member).values({ userId: id, organizationId: ORGANIZATION, role: "member" });
+      return id;
+    }))) };
     const roleOf = (email: string) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(
       sql`select m.role from member m join "user" u on u.id = m.user_id where u.email = ${email} and m.organization_id = ${ORGANIZATION}`, "objects",
     ).pipe(Effect.map((rows) => (rows[0] as { role?: string } | undefined)?.role ?? null))));
@@ -743,6 +750,8 @@ it.live("an agent's role change or removal of a member waits for a person, and t
     ] as const) {
       const asked = yield* call(tool, input);
       const id = idOf(asked);
+      expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
+      expect(yield* cluster(approveSigned(plain, id)), tool).toMatchObject({ ok: false, message: refusalFor("members:manage") });
       expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
       expect(yield* cluster(approveSigned(owner, id)), tool).toMatchObject({ ok: true, proposal: { status: "approved" } });
       expect(yield* roleOf("bob@example.test"), tool).toBe(after);
