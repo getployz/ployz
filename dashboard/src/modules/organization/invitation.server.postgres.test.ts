@@ -11,7 +11,7 @@ import { invitation, member, organization } from "#/modules/organization/tables"
 import { operationProposals } from "#/modules/proposals/tables";
 import { InngestClient } from "#/modules/inngest/client";
 import { acceptInvite, readInvite, revokeInvite } from "#/modules/organization/invitation.server";
-import { orgLeave, orgMemberInvite, orgMemberRemove, orgMemberRole, orgMembers } from "#/modules/organization/members.commands.server";
+import { orgInviteLs, orgLeave, orgMemberInvite, orgMemberRemove, orgMemberRole, orgMembers } from "#/modules/organization/members.commands.server";
 import { getOrganizationState } from "#/modules/organization/organization-state.server";
 import { Auth, type AuthService } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
@@ -40,6 +40,7 @@ const COMMANDS = {
   org_member_invite: orgMemberInvite,
   org_member_role: orgMemberRole,
   org_members: orgMembers,
+  org_invite_ls: orgInviteLs,
   org_member_remove: orgMemberRemove,
   org_leave: orgLeave,
 };
@@ -142,12 +143,12 @@ describe("invite links", () => {
 
     const revoked = await invite("carol", { email: "dan@example.test" });
     const pendingIds = async () => {
-      const listed = await as("carol", "org_members", {});
-      return listed.ok ? (listed.output as { invites: Array<{ id: string }> }).invites.map((row) => row.id) : [];
+      const listed = await as("carol", "org_invite_ls", {});
+      return listed.ok ? (listed.output as Array<{ id: string }>).map((row) => row.id) : [];
     };
-    expect(await as("carol", "org_members", {})).toMatchObject({
+    expect(await as("carol", "org_invite_ls", {})).toMatchObject({
       ok: true,
-      output: { invites: expect.arrayContaining([expect.objectContaining({ id: revoked.id, email: "dan@example.test", invited_by: "Carol" })]) },
+      output: expect.arrayContaining([expect.objectContaining({ id: revoked.id, email: "dan@example.test", invited_by: "Carol" })]),
     });
     expect(await pendingIds()).not.toContain(expired.id);
     expect(await as("carol", "org_member_remove", { invite: "dan@example.test" })).toMatchObject({ ok: true });
@@ -217,8 +218,8 @@ describe("invite links", () => {
     const sent = await invite("carol", { email: "dan@example.test" });
     await harness.db.update(member).set({ role: "member" }).where(and(eq(member.organizationId, ACME), eq(member.userId, ids.carol)));
     expect((await run(readInvite(tokenOf(sent.link), null)))?.state).toBe("revoked");
-    const listed = await as("ada", "org_members", {});
-    expect(listed.ok ? (listed.output as { invites: Array<{ id: string }> }).invites.map((row) => row.id) : null).not.toContain(sent.id);
+    const listed = await as("ada", "org_invite_ls", {});
+    expect(listed.ok ? (listed.output as Array<{ id: string }>).map((row) => row.id) : null).not.toContain(sent.id);
     const again = await invite("ada", { email: "dan@example.test" });
     expect(await as("ada", "org_member_remove", { invite: "dan@example.test" })).toMatchObject({ ok: true, output: { id: again.id } });
     await harness.db.update(member).set({ role: "admin" }).where(and(eq(member.organizationId, ACME), eq(member.userId, ids.carol)));
@@ -231,7 +232,7 @@ describe("member commands", () => {
     await run(acceptInvite(tokenOf(link), ids.eve));
     expect(await roleOf(ids.eve)).toBe("member");
     await invite("ada", { email: "frank@example.test" });
-    expect(await as("eve", "org_members", {})).toMatchObject({ ok: true, output: { invites: null } });
+    expect(await as("eve", "org_invite_ls", {})).toEqual({ ok: false, refusal: expect.objectContaining({ code: "forbidden" }) });
     expect(await as("eve", "org_member_invite", {})).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
     expect(await as("eve", "org_member_role", { member: "carol@example.test", role: "member" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });
     expect(await as("eve", "org_member_remove", { member: "Carol" })).toMatchObject({ ok: false, refusal: { code: "forbidden" } });

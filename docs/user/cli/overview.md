@@ -281,14 +281,15 @@ ployz org member ls
 ployz org member invite bob@example.com --role admin
 ployz org member role bob@example.com member
 ployz org member rm bob@example.com
+ployz org invite ls
 ployz org member rm --invite bob@example.com
 ```
 
 `invite` prints the link, which works once and lasts 7 days. When Ployz Cloud sends email, it
 emails the link to the address you gave and says so. Otherwise, send the link yourself.
 Roles are `owner`, `admin` and `member`. Only an owner can make, change or remove an owner.
-`member ls` lists the members, then the pending invites. Any member can run it, but pending
-invites name who was invited, so only an owner or admin sees them. `member rm --invite` revokes
+Any member can run `ployz org member ls`. Pending invites name who was invited, so
+`ployz org invite ls` refuses anyone but an owner or admin. `member rm --invite` revokes
 an invite, by its ID or the email it names.
 
 Through Ployz Cloud, commands that talk to your servers directly need an owner or admin too: `exec`,

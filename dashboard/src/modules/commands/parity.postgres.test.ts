@@ -225,7 +225,6 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
-    expect(yield* sidebar("org_members", {})).toMatchObject({ ok: true, value: { invites: null } });
   }));
 
 it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>

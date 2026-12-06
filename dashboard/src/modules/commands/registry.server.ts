@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import {
+  orgInviteLs,
   orgLeave,
   orgMemberInvite,
   orgMemberRemove,
@@ -23,6 +24,7 @@ export const COMMANDS = [
   orgMemberInvite,
   orgMemberRole,
   orgMemberRemove,
+  orgInviteLs,
   uptimeCommand,
 ] as const;
 

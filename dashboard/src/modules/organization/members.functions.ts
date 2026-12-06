@@ -3,6 +3,7 @@ import { getRequest } from "@tanstack/react-start/server";
 import type { JsonValue } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { type CommandName, runCommand } from "#/modules/commands/commands.server";
+import { decide } from "#/modules/policy/decide";
 import type { Caller } from "#/modules/identity/actor";
 import { acceptInvite, readInvite } from "#/modules/organization/invitation.server";
 import { InviteRole, MemberRole } from "#/modules/organization/permissions";
@@ -31,10 +32,11 @@ export const listMembersServerFn = createServerFn({ method: "GET" })
   .handler(({ context }) => {
     const { caller } = context;
     return runActor(context, Effect.all({
-      listed: ranAs(caller, "org_members", {}),
+      members: ranAs(caller, "org_members", {}),
+      invites: decide({ ...caller, support: null }, "members:manage").effect === "allow" ? ranAs(caller, "org_invite_ls", {}) : Effect.succeed([]),
       mail: Effect.map(AppConfig, (config) => config.mail !== null),
       support: Effect.succeed(caller.support !== null),
-    }).pipe(Effect.map(({ listed, ...rest }) => ({ members: listed.members, invites: listed.invites ?? [], ...rest }))));
+    }));
   });
 
 export const inviteMemberServerFn = createServerFn({ method: "POST" })
