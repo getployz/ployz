@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6bd2fc7591a2",
+  "revision": "c531138c65c1",
   "permissions": [
     "org:read",
     "org:settings",
@@ -731,12 +731,118 @@
       "render": "message"
     },
     {
+      "name": "uptime_ls",
+      "path": [
+        "uptime",
+        "ls"
+      ],
+      "about": "List every Service with an uptime check in an Environment: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over a time range, and its open incident with when it opened and what the check got back. Use it to find which Services are down; uptime_show has one Service's detail",
+      "title": "List uptime for an Environment",
+      "examples": [
+        "ployz uptime ls",
+        "ployz uptime ls --project shop --env staging --from 24h"
+      ],
+      "requires": "project:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": true,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Environment, by name, e.g. staging. Defaults to the Project's Default Environment"
+          },
+          "from": {
+            "type": "string",
+            "description": "Start of the range: how far back from now, e.g. 15m, 6h or 7d, or a UTC instant, e.g. 2026-10-11T14:00:00.000Z (default 1h)"
+          },
+          "to": {
+            "type": "string",
+            "description": "End of the range: now, or an offset or UTC instant like from (default now)"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "service": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "up",
+                "unreachable"
+              ]
+            },
+            "url": {
+              "type": "string"
+            },
+            "uptime": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "incident": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "opened_at": {
+                      "type": "string"
+                    },
+                    "cause": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "opened_at",
+                    "cause"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "service",
+            "status",
+            "url",
+            "uptime",
+            "incident"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
       "name": "uptime_show",
       "path": [
         "uptime",
         "show"
       ],
-      "about": "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, and its incidents with what each region saw",
+      "about": "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: the median across regions, then each region's, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 61 values, null where no probe passed",
       "title": "Show a Service's uptime",
       "examples": [
         "ployz uptime show web",
@@ -912,6 +1018,65 @@
               "additionalProperties": false
             }
           },
+          "series_from": {
+            "type": "string"
+          },
+          "series_step_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ms": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "ms"
+              ],
+              "additionalProperties": false
+            }
+          },
           "incidents": {
             "type": "array",
             "items": {
@@ -979,6 +1144,9 @@
           "checking",
           "uptime",
           "regions",
+          "series_from",
+          "series_step_seconds",
+          "series",
           "incidents"
         ],
         "additionalProperties": false

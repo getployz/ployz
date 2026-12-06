@@ -35,9 +35,19 @@ the result is in, and the status line moves with it.
 
 ## From the CLI or an agent
 
-On a Ployz Cloud backend, `ployz uptime show` prints what the **Monitoring** tab shows: the
-status, the share of checks that passed, what each region's latest check got back, its last
-error, and the incidents in the range.
+On a Ployz Cloud backend, `ployz uptime ls` lists every checked service in an Environment with
+its status, address, the share of checks that passed and its open incident, so you can see which
+services are down at a glance.
+
+```sh
+ployz uptime ls
+ployz uptime ls --project shop --env staging --from 24h
+```
+
+`ployz uptime show` prints what the **Monitoring** tab shows for one service: the status, the
+share of checks that passed, what each region's latest check got back, its last error, its
+**Response time** over the range, and the incidents in the range. The response time is the
+median across regions, then each region's, in at most 61 steps however long the range.
 
 ```sh
 ployz uptime show web
@@ -59,8 +69,8 @@ so, and `ployz uptime show` shows the result once it lands.
 ployz uptime check web
 ```
 
-The sidebar and `ployz mcp` offer both as `uptime_show` and `uptime_check`, so an agent can see
-that a service answers 500 and check it again after a fix. A service with no public address
+The sidebar and `ployz mcp` offer them as `uptime_ls`, `uptime_show` and `uptime_check`, so an
+agent can find the services that are down, see that one answers 500 and check it again after a fix. A service with no public address
 answers `not_checked`. An Organization without Production answers `needs_production` and changes
 nothing.
 

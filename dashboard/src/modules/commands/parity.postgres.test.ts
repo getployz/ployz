@@ -209,6 +209,7 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["server_upgrade_policy_set", { channel: "beta" }],
       ["org_member_ls", {}],
       ["uptime_show", { service: "web" }],
+      ["uptime_ls", {}],
     ];
     const personOnly = ["org_invite_ls"];
     const raced = ["uptime_check"];
@@ -223,7 +224,11 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(yield* rows, `${name} restored`).toEqual(before);
       const viaSidebar = yield* sidebar(name, input);
       expect(viaRoute.status, name).toBe(200);
-      expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
+      const output = asRecord(viaRoute.body)?.["output"];
+      const record = asRecord(output);
+      // A relative range starts where each call's now puts it.
+      const value = record !== null && "series_from" in record ? { ...record, series_from: expect.any(String) } : output;
+      expect(viaSidebar, name).toEqual({ ok: true, value });
       expect(yield* rows, name).toEqual(afterRoute);
     }
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
@@ -349,6 +354,11 @@ it.live("shows a Service's 500s and open incident by name over a short range or 
     });
     const missing = yield* route("uptime_show", { service: "api" });
     expect(missing).toMatchObject({ body: { error: { code: "not_found" } } });
+    const listed = yield* route("uptime_ls", {});
+    expect(listed).toMatchObject({
+      status: 200,
+      body: { output: [{ service: "web", status: "unreachable", url: "https://web.shop.test/", uptime: "0%", incident: { cause: "500" } }] },
+    });
   }));
 
 it.live("checks a Service now through ployz and the sidebar alike, returns the round the checker answered, and changes no setting", () =>
@@ -367,7 +377,7 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
     expect(yield* rows).toEqual(before);
   }), 15_000);
 
-it.live("refuses uptime_show and uptime_check to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
+it.live("refuses uptime_show, uptime_check and uptime_ls to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
   Effect.gen(function* () {
     const { route, sidebar, probesAsked } = yield* parity("free");
     const refusal = { code: "needs_production", message: expect.stringContaining("Production") };
@@ -375,6 +385,8 @@ it.live("refuses uptime_show and uptime_check to a hosted Organization without P
       expect(yield* route(name, { service: "web" }), name).toMatchObject({ body: { error: refusal } });
       expect(yield* sidebar(name, { service: "web" }), name).toMatchObject({ ok: false, refusal });
     }
+    expect(yield* route("uptime_ls", {})).toMatchObject({ body: { error: refusal } });
+    expect(yield* sidebar("uptime_ls", {})).toMatchObject({ ok: false, refusal });
     expect(yield* probesAsked).toBe(0);
   }));
 

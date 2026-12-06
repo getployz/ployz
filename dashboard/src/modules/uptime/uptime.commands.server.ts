@@ -5,19 +5,25 @@ import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
-import { causeText, observationText, uptimePercent } from "./uptime";
-import { DEFAULT_RANGE, isRangeEdge } from "#/lib/time-range";
+import { causeText, chartWindow, checkSteps, observationText, openIncident, uptimePercent } from "./uptime";
+import { DEFAULT_RANGE, isRangeEdge, resolveRange, type TimeRange } from "#/lib/time-range";
 import { type RegionNames, type ServiceUptime, type UptimeCheckResult, IncidentObservation } from "./uptime-status";
-import { readServiceUptime, requestUptimeProbe } from "./uptime-status.server";
+import { readEnvironmentUptime, readServiceUptime, requestUptimeProbe } from "./uptime-status.server";
 
 const Name = (description: string) => Schema.NonEmptyString.annotate({ description });
+
+const EnvironmentScope = {
+  project: Schema.optionalKey(Name("The Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
+  environment: Schema.optionalKey(Name("The Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
+};
+type EnvironmentScope = { readonly project?: string; readonly environment?: string };
 
 const ServiceScope = {
   service: Name("The Service's name, e.g. web. Fails if it has no public address, since nothing checks it"),
   project: Schema.optionalKey(Name("The Service's Project, by name, e.g. shop. Leave it out when the Organization has only one Project")),
   environment: Schema.optionalKey(Name("The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment")),
 };
-type ServiceScope = { readonly service: string; readonly project?: string; readonly environment?: string };
+type ServiceScope = EnvironmentScope & { readonly service: string };
 
 const Edge = (description: string) => Schema.optionalKey(Schema.String.annotate({ description }).check(isRangeEdge));
 
@@ -50,6 +56,16 @@ const Incident = Schema.Struct({
 
 const Status = Schema.Literals(["pending", "up", "unreachable"]);
 
+const Series = Schema.Struct({
+  name: Schema.String,
+  ms: Schema.Array(Schema.NullOr(Schema.Number)),
+});
+
+const Range = {
+  from: Edge("Start of the range: how far back from now, e.g. 15m, 6h or 7d, or a UTC instant, e.g. 2026-10-11T14:00:00.000Z (default 1h)"),
+  to: Edge("End of the range: now, or an offset or UTC instant like from (default now)"),
+};
+
 const Shown = Schema.Struct({
   service: Schema.String,
   url: Schema.String,
@@ -57,8 +73,19 @@ const Shown = Schema.Struct({
   checking: Schema.Boolean,
   uptime: Schema.NullOr(Schema.String),
   regions: Schema.Array(Region),
+  series_from: Schema.String,
+  series_step_seconds: Schema.Number,
+  series: Schema.Array(Series),
   incidents: Schema.Array(Incident),
 });
+
+const Listed = Schema.Array(Schema.Struct({
+  service: Schema.String,
+  status: Status,
+  url: Schema.String,
+  uptime: Schema.NullOr(Schema.String),
+  incident: Schema.NullOr(Schema.Struct({ opened_at: Schema.String, cause: Schema.String })),
+}));
 
 const Checked = Schema.Struct({
   service: Schema.String,
@@ -70,10 +97,12 @@ const Checked = Schema.Struct({
 
 type Found = { readonly name: string; readonly environmentId: string; readonly serviceId: string };
 
+const environmentOf = (scope: EnvironmentScope) => ({ project: scope.project ?? null, environment: scope.environment ?? null });
+
 const found = (caller: Caller, scope: ServiceScope) =>
   readStore(caller.organization.id, {
     query: "service",
-    environment: { project: scope.project ?? null, environment: scope.environment ?? null },
+    environment: environmentOf(scope),
     service: scope.service,
   }).pipe(
     Effect.map((view): Found => ({ name: view.name, environmentId: view.environment.id, serviceId: view.id })),
@@ -90,7 +119,29 @@ const resultLine = (regions: RegionNames, result: UptimeCheckResult): typeof Res
   ms: result.ms,
 });
 
-const shown = (name: string, uptime: ServiceUptime): typeof Shown.Type => ({
+const SERIES_STEPS = 60;
+
+/**
+ * The Monitoring tab's response time over the range in at most 61 steps: the median across regions, then each region's
+ * when there is more than one. Empty when no probe passed.
+ */
+function series(uptime: ServiceUptime, range: TimeRange) {
+  const window = chartWindow(resolveRange(range, uptime.at), uptime.at, uptime.check.intervalSeconds * 1000, SERIES_STEPS);
+  const steps = checkSteps(uptime.points, window);
+  const ms = (value: number | null | undefined) => value === null || value === undefined ? null : Math.round(value);
+  const median = { name: "median", ms: steps.map((step) => ms(step.medianMs)) };
+  const regions = Object.keys(uptime.regions).length <= 1 ? [] : Object.keys(uptime.regions).sort().flatMap((code) => {
+    const values = steps.map((step) => ms(step.regions.find((point) => point.region === code)?.medianMs));
+    return values.some((value) => value !== null) ? [{ name: regionName(uptime.regions, code), ms: values }] : [];
+  });
+  return {
+    series_from: new Date(window.from).toISOString(),
+    series_step_seconds: window.stepMs / 1000,
+    series: median.ms.some((value) => value !== null) ? [median, ...regions] : [],
+  };
+}
+
+const shown = (name: string, uptime: ServiceUptime, range: TimeRange): typeof Shown.Type => ({
   service: name,
   url: uptime.check.url,
   status: uptime.status,
@@ -105,6 +156,7 @@ const shown = (name: string, uptime: ServiceUptime): typeof Shown.Type => ({
       last_error: error === null ? null : { at: error.at, error: error.text },
     };
   }),
+  ...series(uptime, range),
   incidents: uptime.incidents.map((incident) => ({
     opened_at: incident.openedAt,
     closed_at: incident.closedAt,
@@ -128,31 +180,67 @@ export const uptimeShow = defineCommand({
   name: "uptime_show",
   requires: "project:read",
   path: ["uptime", "show"],
-  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, and its incidents with what each region saw",
+  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: the median across regions, then each region's, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 61 values, null where no probe passed",
   title: "Show a Service's uptime",
   examples: ["ployz uptime show web", "ployz uptime show web --project shop --env staging --from 6h"],
   kind: "read",
   agents: true,
   openWorld: false,
   positional: ["service"],
-  input: Schema.Struct({
-    ...ServiceScope,
-    from: Edge("Start of the range: how far back from now, e.g. 15m, 6h or 7d, or a UTC instant, e.g. 2026-10-11T14:00:00.000Z (default 1h)"),
-    to: Edge("End of the range: now, or an offset or UTC instant like from (default now)"),
-  }),
+  input: Schema.Struct({ ...ServiceScope, ...Range }),
   output: Shown,
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
     const service = yield* found(caller, input);
+    const range = { from: input.from ?? DEFAULT_RANGE.from, to: input.to ?? DEFAULT_RANGE.to };
     const uptime = yield* readServiceUptime(caller, {
       organizationSlug: caller.organization.slug,
       environmentId: service.environmentId,
       serviceId: service.serviceId,
-      from: input.from ?? DEFAULT_RANGE.from,
-      to: input.to ?? DEFAULT_RANGE.to,
+      ...range,
     });
     if (isNeedsProduction(uptime)) return needsProductionRefusal();
-    return uptime === null ? notChecked(service.name) : { ok: true, output: shown(service.name, uptime) } as const;
+    return uptime === null ? notChecked(service.name) : { ok: true, output: shown(service.name, uptime, range) } as const;
+  }),
+});
+
+/** The canvas's checks for the Environment, each read the way uptime_show reads one. */
+export const uptimeLs = defineCommand({
+  name: "uptime_ls",
+  requires: "project:read",
+  path: ["uptime", "ls"],
+  about: "List every Service with an uptime check in an Environment: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over a time range, and its open incident with when it opened and what the check got back. Use it to find which Services are down; uptime_show has one Service's detail",
+  title: "List uptime for an Environment",
+  examples: ["ployz uptime ls", "ployz uptime ls --project shop --env staging --from 24h"],
+  kind: "read",
+  agents: true,
+  openWorld: false,
+  positional: [],
+  input: Schema.Struct({ ...EnvironmentScope, ...Range }),
+  output: Listed,
+  render: "table",
+  run: (caller, input) => Effect.gen(function* () {
+    const view = yield* readStore(caller.organization.id, { query: "services", environment: environmentOf(input) });
+    const scope = { organizationSlug: caller.organization.slug, environmentId: view.environment.id };
+    const checks = yield* readEnvironmentUptime(caller, scope);
+    if (isNeedsProduction(checks)) return needsProductionRefusal();
+    const names = new Map(view.services.map((service) => [service.id, service.name]));
+    const range = { from: input.from ?? DEFAULT_RANGE.from, to: input.to ?? DEFAULT_RANGE.to };
+    const rows = yield* Effect.forEach(checks, (check) => Effect.gen(function* () {
+      const name = names.get(check.serviceId);
+      if (name === undefined) return [];
+      const uptime = yield* readServiceUptime(caller, { ...scope, serviceId: check.serviceId, ...range });
+      if (uptime === null || isNeedsProduction(uptime)) return [];
+      const open = openIncident(uptime.incidents);
+      return [{
+        service: name,
+        status: uptime.status,
+        url: check.url,
+        uptime: uptimePercent(uptime.uptime),
+        incident: open === null ? null : { opened_at: open.openedAt, cause: causeText(open) },
+      }];
+    }), { concurrency: 4 });
+    return { ok: true, output: rows.flat().sort((a, b) => a.service.localeCompare(b.service)) } as const;
   }),
 });
 

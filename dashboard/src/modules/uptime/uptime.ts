@@ -78,12 +78,12 @@ export function wrongPathIncident(uptime: ServiceUptime): UptimeIncidentEntry | 
 const SOURCE_STEP_MS = { raw: 0, hourly: HOUR_MS, sixHourly: 6 * HOUR_MS } satisfies Record<PointSource, number>;
 
 /**
- * `window` cut into at most 288 round steps, never finer than `intervalMs` or the points the server reads for it fill, or
- * the line would break between them.
+ * `window` cut into at most `maxSteps` round steps, never finer than `intervalMs` or the points the server reads for it
+ * fill, or the line would break between them.
  */
-export function chartWindow(window: RangeWindow, now: number, intervalMs: number): TimeWindow {
+export function chartWindow(window: RangeWindow, now: number, intervalMs: number, maxSteps = 288): TimeWindow {
   const source = pointSource(window, now);
-  return { ...window, stepMs: roundStep(Math.max(intervalMs, SOURCE_STEP_MS[source], (window.to - window.from) / 288)) };
+  return { ...window, stepMs: roundStep(Math.max(intervalMs, SOURCE_STEP_MS[source], (window.to - window.from) / maxSteps)) };
 }
 
 /** An incident's span; an open one runs to `to`. */
