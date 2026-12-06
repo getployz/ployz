@@ -1973,7 +1973,7 @@
         "additionalProperties": false,
         "properties": {
           "deploy": {
-            "description": "Pull request to deploy.",
+            "description": "Pull request to deploy, in every Project previewing it.",
             "minimum": 1,
             "type": "integer"
           },

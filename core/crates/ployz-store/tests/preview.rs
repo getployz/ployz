@@ -331,6 +331,7 @@ fn deploy(
         number: backend::pr_number(number),
         head: backend::sha(HEAD),
         approval: None,
+        keep_failed: None,
     };
     store.write_trusted(who, &asked, trusted)
 }
@@ -1751,6 +1752,17 @@ fn a_preview_whose_deploy_failed_deploys_again_as_a_new_one() {
         .record(id, &runner, RunEvidence::NotExecuted("no Servers".into()))
         .unwrap();
     let was = preview_of(&store, &who, 5).unwrap();
+    let agents = DeployPullRequestPreview {
+        repository_id: backend::repo_id(11),
+        number: backend::pr_number(5),
+        head: backend::sha(HEAD),
+        approval: None,
+        keep_failed: Some(true),
+    };
+
+    let kept = store.write_trusted(&who, &agents, &trusted).unwrap_err();
+    assert_eq!(kept.code.as_str(), "forbidden", "{kept:?}");
+    assert_eq!(preview_of(&store, &who, 5), Some(was.clone()));
 
     let again = deploy(&store, &who, 5, &trusted).unwrap();
 
@@ -1811,6 +1823,7 @@ fn deploy_approved(
         number: backend::pr_number(number),
         head: backend::sha(head),
         approval,
+        keep_failed: None,
     };
     store.write_trusted(who, &asked, trusted)
 }

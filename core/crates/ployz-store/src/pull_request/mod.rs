@@ -899,7 +899,16 @@ pub(crate) fn deploy_preview(
     let mut automated = Automated::default();
     preview::reconcile(tx, who, &previews, trusted, &mut automated)?;
     let asked_for = (&event, asked.approval.as_ref());
-    preview::deploy(tx, who, &previews, asked_for, trusted, &mut automated)?;
+    let keep_failed = asked.keep_failed == Some(true);
+    preview::deploy(
+        tx,
+        who,
+        &previews,
+        asked_for,
+        keep_failed,
+        trusted,
+        &mut automated,
+    )?;
     automated.checks.push(PullRequestRef {
         repository_id,
         number,

@@ -63,7 +63,8 @@ pub(super) fn deploy_command(command: Command) -> Command {
         .long_about(
             "Deploy a pull request's latest commit as a preview: a copy of the Environment \
              previews start from, with empty databases, on one of the Servers previews run on. \
-             Each later push to a member's pull request redeploys it.",
+             It deploys in every Project that previews the repository. Each later push to a \
+             member's pull request redeploys it.",
         )
         .arg(number_arg())
         .arg(repo_arg())
@@ -289,6 +290,7 @@ pub(super) fn deploy(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Err
         number: row.number,
         head: head.clone(),
         approval: None,
+        keep_failed: None,
     })?;
     let follow = store::next(
         matches,

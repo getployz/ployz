@@ -37,6 +37,11 @@ pub struct DeployPullRequestPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub approval: Option<Signed<CommitApproval>>,
+    /// Refuse instead of closing a failed preview of it to open a new one, which deletes
+    /// the failed one's data. Agents send it, so only a person replaces a failed preview.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub keep_failed: Option<bool>,
 }
 
 /// Close one live preview, freeing its place under the cap. Its pull request can deploy
@@ -475,7 +480,15 @@ pub(super) fn reconcile(
             let opened = match trusts(&event, trusted.members.as_deref()) {
                 true => {
                     let at = (&project, repository_id, &plan);
-                    open_one(tx, who, at, (&mut live, &event, None), trusted, automated)
+                    open_one(
+                        tx,
+                        who,
+                        at,
+                        (&mut live, &event, None),
+                        false,
+                        trusted,
+                        automated,
+                    )
                 }
                 false => Err(needs_approval(&event.author)),
             };
@@ -522,6 +535,7 @@ pub(super) fn deploy(
     who: &Actor,
     locked: &Locked,
     (event, approval): (&PullRequest, Option<&Signed<CommitApproval>>),
+    keep_failed: bool,
     trusted: &Trusted,
     automated: &mut Automated,
 ) -> Result<(), RpcError> {
@@ -559,6 +573,7 @@ pub(super) fn deploy(
             who,
             at,
             (&mut live, event, approval),
+            keep_failed,
             trusted,
             automated,
         )?;
@@ -590,6 +605,7 @@ fn open_one(
         &PullRequest,
         Option<&Signed<CommitApproval>>,
     ),
+    keep_failed: bool,
     trusted: &Trusted,
     automated: &mut Automated,
 ) -> Result<(), RpcError> {
@@ -622,6 +638,15 @@ fn open_one(
         let theirs = crate::pr_environment::of(tx, &open.environment)?
             .is_some_and(|pr| pr.number == event.number);
         match (theirs, shown) {
+            (true, Shown::Failed(_)) if keep_failed => {
+                return Err(error::forbidden(
+                    format!(
+                        "#{}'s last preview failed. Deploying it again deletes that preview's data, so a person does it",
+                        event.number
+                    ),
+                    json!({}),
+                ));
+            }
             (true, Shown::Failed(_)) => {
                 let because = crate::removal::mark::Closed::Person;
                 crate::removal::close(tx, who, &open.environment, because, automated)?;

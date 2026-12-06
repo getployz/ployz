@@ -18,7 +18,7 @@ pub(crate) struct Preview {
     #[serde(default)]
     #[schemars(with = "Option<String>")]
     repository: Option<RepositoryName>,
-    /// Pull request to deploy.
+    /// Pull request to deploy, in every Project previewing it.
     #[serde(default)]
     #[schemars(range(min = 1))]
     deploy: Option<u64>,
@@ -86,6 +86,7 @@ impl Tool for Preview {
             number,
             head: head.clone(),
             approval: None,
+            keep_failed: Some(true),
         })?;
         Ok(json!({
             "repository": view.repository,
