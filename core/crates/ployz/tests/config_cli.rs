@@ -426,6 +426,17 @@ fn serve(
                 }),
             )
         }
+        (Some(_), "/api/cli/github/builds") => (
+            200,
+            json!({
+                "path": ".github/workflows/ployz-build.yml",
+                "templates": { "build": "name: Ployz build\n", "rule": "name: Ployz build\non:\n  push:\n" },
+                "repositories": [{
+                    "repository": "acme/web", "default_branch": "main", "workflow": "setup_needed",
+                    "template": "rule", "rule_branch": "main",
+                }],
+            }),
+        ),
         (Some(_), "/api/cli/github/branches?repository=acme%2Fweb") => (
             200,
             json!({ "repository": "acme/web", "access": "connected", "default_branch": "main", "branches": ["dev", "main"] }),
@@ -5520,7 +5531,13 @@ fn github_lists_branches_reads_files_and_disconnects_in_cloud() {
     let [_, cloud] = targets();
     let listed = ok(&cloud, &["github", "ls"]);
     assert_eq!(listed["repositories"][0]["repository"], "acme/web");
-    assert!(listed.get("next").is_none(), "{listed}");
+    assert_eq!(listed["workflows"][0]["workflow"], "setup_needed");
+    assert_eq!(listed["next"], "ployz github workflow acme/web");
+    let workflow = ok(&cloud, &["github", "workflow", "acme/web"]);
+    assert_eq!(workflow["template"], "rule");
+    assert_eq!(workflow["content"], "name: Ployz build\non:\n  push:\n");
+    let unbuilt = ok(&cloud, &["github", "workflow", "acme/api"]);
+    assert_eq!(unbuilt["template"], "build");
     let branches = ok(&cloud, &["github", "ls", "acme/web"]);
     assert_eq!(branches["branches"], json!(["dev", "main"]));
     let missing = error(&cloud, &["github", "ls", "acme/nope"]);

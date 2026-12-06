@@ -212,6 +212,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::Answer>();
     declarations.add::<ployz_agent_tools::cloud::ServersAnswer>();
     declarations.add::<ployz_agent_tools::cloud::GithubAnswer>();
+    declarations.add::<ployz_agent_tools::cloud::GithubWorkflow>();
+    declarations.add::<ployz_agent_tools::cloud::WorkflowReadiness>();
     declarations.add::<ployz_agent_tools::cloud::ContainersAnswer>();
     declarations.add::<ployz_agent_tools::cloud::LogsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();

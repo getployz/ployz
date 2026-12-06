@@ -2088,13 +2088,25 @@
       "title": "Set up an Environment"
     },
     {
-      "description": "Show whether GitHub is connected and the repositories Ployz can read. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
+      "description": "Show the GitHub connection, the repositories Ployz can read, the Build Order and each built repository's workflow. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "build_order": {
+            "description": "Set the Build Order.",
+            "enum": [
+              "auto",
+              "servers-only",
+              "github-then-servers",
+              "servers-then-github",
+              "github-only",
+              null
+            ],
+            "type": "string"
+          },
           "commits": {
             "description": "List ref's newest 20 commits instead.",
             "type": "boolean"
@@ -2112,7 +2124,7 @@
             "type": "string"
           },
           "repository": {
-            "description": "GitHub repository, e.g. `acme/api`. Leave out to show the connection: whether GitHub is connected, the repositories Ployz can read, and where a member connects more.",
+            "description": "GitHub repository, e.g. `acme/api`. Omit for the connection.",
             "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
             "type": "string"
           }
@@ -2124,7 +2136,7 @@
       "output_schema": {
         "type": "object"
       },
-      "read_only": true,
+      "read_only": false,
       "title": "Show GitHub and read repositories"
     },
     {

@@ -1,6 +1,6 @@
 import { getRequestIP } from "@tanstack/react-start/server";
 import { Effect, Schema } from "effect";
-import { MANIFEST_HEADER, MANIFEST_REVISION } from "#/modules/commands/commands.server";
+import { MANIFEST_HEADER, manifestRevision } from "#/modules/commands/commands.server";
 import { organizationSlugSchema } from "#/modules/organization/tables";
 import { AppConfig } from "#/server/config.server";
 import { ClientAddress, observedIp } from "#/server/client-ip";
@@ -39,7 +39,7 @@ export const isApiRoute = (handlers: RouteHandlers) => apiRoutes.has(handlers);
 
 function withManifest(response: Response) {
   const headers = new Headers(response.headers);
-  headers.set(MANIFEST_HEADER, MANIFEST_REVISION);
+  headers.set(MANIFEST_HEADER, manifestRevision());
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 

@@ -16,6 +16,7 @@ import {
   orgMemberRole,
   orgMembers,
 } from "#/modules/organization/members.commands.server";
+import { approvalApprove, approvalDeny, approvalLs, approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { webTrafficUse } from "#/modules/ingress/doors.commands.server";
 import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.server";
 import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
@@ -46,11 +47,13 @@ export const COMMANDS = [
   accountAgentLs,
   accountAgentRm,
   uptimeCommand,
+  approvalLs,
+  approvalShow,
+  approvalDeny,
   analyticsShow,
   analyticsOn,
   analyticsGoalAdd,
   analyticsGoalRm,
 ] as const;
 
-/** What Cloud runs: every published command, plus `org_leave`, which `ployz` compiles in because leaving switches the device. */
-export const RUNNABLE = [...COMMANDS, orgLeave] as const;
+export const RUNNABLE = [...COMMANDS, orgLeave, approvalApprove] as const;

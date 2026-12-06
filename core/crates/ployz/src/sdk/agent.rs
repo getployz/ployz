@@ -97,7 +97,7 @@ pub async fn ask(
         CloudQuery::Operations(_)
         | CloudQuery::GithubTree(_)
         | CloudQuery::GithubFile(_)
-        | CloudQuery::GithubConnection
+        | CloudQuery::GithubConnection { .. }
         | CloudQuery::GithubBranches { .. }
         | CloudQuery::GithubCommits { .. } => Err(RpcError::unsupported(
             "Operations and GitHub are Ployz Cloud's records; the Servers do not hold them",
