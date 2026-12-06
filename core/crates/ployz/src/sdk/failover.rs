@@ -36,15 +36,11 @@ pub async fn failover_terms_kept(
     (store, organization): (Arc<ployz_store::ConfigStore>, ployz_store::OrganizationId),
     query: FailoverTermsQuery,
 ) -> Result<ConfirmationTerms, RpcError> {
-    if query.staged.namespace != query.choice.birth.namespace {
-        return Err(RpcError::invalid_argument(
-            "The restore was staged in another environment than the mirror's service.",
-        ));
-    }
     let who = ployz_store::Actor {
         organization,
         principal: None,
     };
+    let staged = staged_restore(&store, who.clone(), &query).await?;
     let moves = in_flight_moves(&store, who, query.environment.clone()).await?;
     let session = super::connect_expecting(
         connections,
@@ -53,21 +49,92 @@ pub async fn failover_terms_kept(
     )
     .await?;
     let terms = match session.client() {
-        Ok(client) => {
+        Ok(mut client) => {
             session
-                .until_closed(crate::failover::failover_terms(
-                    &client,
-                    &query.choice,
-                    query.service,
-                    (&query.staged.into, &query.staged.birth),
-                    &moves,
-                ))
+                .until_closed(async {
+                    let choice = crate::failover::choices(&mut client, &staged.source)
+                        .await?
+                        .into_iter()
+                        .find(|choice| choice.server == query.choice.server)
+                        .ok_or_else(|| {
+                            RpcError::new(
+                                ployz_core::RpcErrorCode::Conflict,
+                                "That Server's Mirror can't take over anymore. Fail over again.",
+                            )
+                        })?;
+                    crate::failover::failover_terms(
+                        &client,
+                        &choice,
+                        staged.service,
+                        (&staged.into, &staged.birth),
+                        &moves,
+                    )
+                    .await
+                })
                 .await
         }
         Err(error) => Err(error),
     };
     session.close().await;
     terms
+}
+
+struct Staged {
+    source: DockerVolumeName,
+    into: DockerVolumeName,
+    birth: ployz_core::VolumeBirth,
+    service: ServiceName,
+}
+
+async fn staged_restore(
+    store: &Arc<ployz_store::ConfigStore>,
+    who: ployz_store::Actor,
+    query: &FailoverTermsQuery,
+) -> Result<Staged, RpcError> {
+    let environment = query.environment.clone();
+    let listed = super::store_call(store, move |store| {
+        store.read(&who, &ployz_store::VolumesQuery { environment })
+    })
+    .await?;
+    let not_staged = || {
+        RpcError::invalid_argument(
+            "The restore this failover lands in isn't staged in this environment. Fail over again.",
+        )
+    };
+    let listing = listed
+        .volumes
+        .iter()
+        .find(|listing| listing.volume.id == query.staged.volume.id)
+        .ok_or_else(not_staged)?;
+    let restore = listing
+        .restore
+        .as_ref()
+        .filter(|restore| restore.state == ployz_store::RestoreState::Pending && !restore.moved)
+        .ok_or_else(not_staged)?;
+    let (Some(source), Some(into), Some(birth)) = (
+        restore.source.clone(),
+        restore.into.clone(),
+        restore.birth.clone(),
+    ) else {
+        return Err(not_staged());
+    };
+    let mut services = listing.mounts.iter().map(|mount| &mount.service);
+    let service = match (services.next(), services.next()) {
+        (Some(service), None) => service.clone(),
+        _ => {
+            return Err(RpcError::new(
+                ployz_core::RpcErrorCode::Conflict,
+                "Exactly one service must mount the restored volume to fail over.",
+            ));
+        }
+    };
+    crate::failover::one_governed_volume(&listed.volumes, &service)?;
+    Ok(Staged {
+        source,
+        into,
+        birth,
+        service,
+    })
 }
 
 async fn in_flight_moves(

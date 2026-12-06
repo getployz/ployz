@@ -103,6 +103,9 @@ pub trait Recipients: Clone + Send + Sync + 'static {
     /// Whether the mesh address `peer` may read this Machine's Volumes. An error is a
     /// record this Machine could not read.
     fn accepts(&self, peer: IpAddr) -> impl Future<Output = Result<bool, Error>> + Send;
+
+    /// Whether a Server of this Cluster made `stamp`.
+    fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool;
 }
 
 impl Recipients for crate::machine::LocalMachine {
@@ -114,6 +117,11 @@ impl Recipients for crate::machine::LocalMachine {
             .machine_at(&ManagementAddress(address))
             .await?
             .is_some())
+    }
+
+    fn made_stamp(&self, stamp: &ployz_core::baton::StampedBaton) -> bool {
+        self.held_sealing_key(self.record().phase())
+            .is_some_and(|key| key.made_stamp(stamp))
     }
 }
 
@@ -229,7 +237,9 @@ async fn mirror<R: Recipients>(sender: &Sender<R>, peer: IpAddr, request: Reques
                 slot: ask.slot,
                 from: ManagementAddress(address),
                 upto: ask.upto,
-                stamp: ask.stamp,
+                stamp: ask
+                    .stamp
+                    .filter(|stamp| sender.recipients.made_stamp(stamp)),
             },
         )
         .await;
@@ -650,6 +660,10 @@ mod tests {
         async fn accepts(&self, _: IpAddr) -> Result<bool, Error> {
             Ok(true)
         }
+
+        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
+            true
+        }
     }
 
     /// Answers each ask from a fixed table.
@@ -659,6 +673,10 @@ mod tests {
     impl Recipients for Asked {
         async fn accepts(&self, peer: IpAddr) -> Result<bool, Error> {
             (self.0)(peer)
+        }
+
+        fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
+            false
         }
     }
 

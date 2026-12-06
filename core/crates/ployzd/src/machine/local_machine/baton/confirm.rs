@@ -6,7 +6,7 @@ use ployz_core::{
     },
     baton::{
         BatonHanded, BatonStatus, BatonStatusRequest, KeptBaton, Landing, MirroredBaton, Number,
-        Pass, Proof, Record, To,
+        Pass, Passed, Passing, Proof, Record, To,
     },
     error_chain::inline,
 };
@@ -91,12 +91,10 @@ impl LocalMachine {
                 "a start past a Server that isn't answering lands every volume from a mirror, or none".to_owned(),
             ));
         }
-        for landing in &lands {
-            self.stamped_past(key, body, landing).await?;
-        }
         let origins: Vec<VolumeOrigin> = body.volumes.iter().map(|volume| volume.origin).collect();
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
+        let answers = lands.is_empty() && self.answers(body.skipped.machine).await;
         let number = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -115,7 +113,11 @@ impl LocalMachine {
                 .find(|kept| kept.birth == body.birth)
                 .map(|kept| kept.record.clone());
             if lands.is_empty() {
-                gave_to_skipped(kept.as_ref(), body)?;
+                start_anyway_past(kept.as_ref(), body, &verified.digest, answers)?;
+            } else if !taken_by(kept.as_ref(), &verified.digest) {
+                for landing in &lands {
+                    self.stamped_past(key, body, landing).await?;
+                }
             }
             let asked = Take {
                 proof: Proof::Confirmation(body.baton(verified.digest)),
@@ -156,6 +158,14 @@ impl LocalMachine {
                 ));
             }
             if lands.is_empty() {
+                for volume in &body.volumes {
+                    if self.root_origin(&volume.name).await != Some(volume.origin) {
+                        return Err(refused(format!(
+                            "{} here holds other data than the confirmation names",
+                            volume.name
+                        )));
+                    }
+                }
                 for volume in &body.volumes {
                     self.set_readonly(&volume.name, false).await?;
                 }
@@ -284,7 +294,7 @@ impl LocalMachine {
             }
             Ok(_) | Err(_) => Steps::Failed { stopped: false },
         };
-        let ended = end_pass(&passing, &steps);
+        let ended = retired(&passing, &steps);
         lifecycle.keep_baton(birth, &ended).await?;
         tracing::info!(
             ?birth,
@@ -338,6 +348,24 @@ fn stamp_names(
             landing.source
         )));
     }
+    let taken_at = body
+        .volumes
+        .iter()
+        .find(|volume| volume.name == landing.into)
+        .map(|volume| volume.taken_at.as_millis());
+    let at_point = mirrored.newest.as_ref().is_some_and(|newest| {
+        newest.guid == landing.point
+            && u64::try_from(newest.created_unix_seconds)
+                .ok()
+                .and_then(|seconds| seconds.checked_mul(1000))
+                == taken_at
+    });
+    if !at_point {
+        return Err(refused(format!(
+            "the mirror of {} here isn't at the point the confirmation names; confirm again",
+            landing.source
+        )));
+    }
     if let Some(passed) = &stamp.passed {
         return Err(refused(match passed {
             To::Machine(to) => format!(
@@ -351,6 +379,49 @@ fn stamp_names(
         }));
     }
     Ok(())
+}
+
+fn retired(
+    passing: &Passing<ployz_core::baton::MachineIds>,
+    steps: &Steps<ployz_core::baton::MachineIds>,
+) -> Record<ployz_core::baton::MachineIds> {
+    match end_pass(passing, steps) {
+        Record::Passed(passed) => Record::Passed(Passed {
+            gave: passing
+                .held
+                .volumes
+                .iter()
+                .map(|mount| mount.volume)
+                .collect(),
+            ..passed
+        }),
+        other @ (Record::Held(_) | Record::Passing(_)) => other,
+    }
+}
+
+fn taken_by(
+    kept: Option<&Record<ployz_core::baton::MachineIds>>,
+    digest: &ployz_core::authority::StepDigest,
+) -> bool {
+    matches!(kept, Some(Record::Held(held)) if held.branch.as_ref() == Some(digest))
+}
+
+fn start_anyway_past(
+    kept: Option<&Record<ployz_core::baton::MachineIds>>,
+    body: &ConfirmationStep,
+    digest: &ployz_core::authority::StepDigest,
+    answers: bool,
+) -> Result<(), Error> {
+    if taken_by(kept, digest) {
+        return Ok(());
+    }
+    if answers {
+        return Err(refused(format!(
+            "{} answers, so there is nothing to start past; deploy instead",
+            body.skipped.machine
+        )));
+    }
+    gave_to_skipped(kept, body)
 }
 
 fn gave_to_skipped(

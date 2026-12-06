@@ -49,6 +49,20 @@ fn parse_tag(tag: &str) -> Option<(SlotId, MachineId)> {
     ))
 }
 
+fn of_this_line(
+    holds: Vec<(SlotId, MachineId)>,
+    record: Option<&Record<ployz_core::baton::MachineIds>>,
+) -> Vec<(SlotId, MachineId)> {
+    let skipped: Vec<MachineId> = record
+        .and_then(Record::held)
+        .map(|held| held.skipped.iter().map(|past| past.machine).collect())
+        .unwrap_or_default();
+    holds
+        .into_iter()
+        .filter(|(_, to)| !skipped.contains(to))
+        .collect()
+}
+
 enum Answer {
     Seen(MirrorSeen),
     Silent(String),
@@ -323,17 +337,30 @@ impl LocalMachine {
     }
 
     async fn mirrors(&self, name: &DockerVolumeName) -> Result<Vec<VolumeMirror>, Error> {
-        let asks = self
+        let holds: Vec<(SlotId, MachineId)> = self
             .mirror_holds(Some(name))
             .await?
             .into_iter()
             .filter_map(|hold| parse_tag(&hold.tag))
+            .collect();
+        let record = self.line_of(name).await;
+        let asks = of_this_line(holds, record.as_ref())
+            .into_iter()
             .map(|(slot, to)| self.mirror_seen(name, slot, to));
         Ok(futures_util::future::join_all(asks)
             .await
             .into_iter()
             .flatten()
             .collect())
+    }
+
+    async fn line_of(
+        &self,
+        name: &DockerVolumeName,
+    ) -> Option<Record<ployz_core::baton::MachineIds>> {
+        let origin = self.root_origin(name).await?;
+        let batons = self.docker().ok()?.lifecycle().batons().await.ok()?;
+        naming(&batons, &[origin]).map(|kept| kept.record.clone())
     }
 
     async fn mirror_seen(
@@ -510,5 +537,32 @@ mod tests {
         let slot = SlotId::new(42);
         assert_eq!(parse_tag(&tag(slot, &to)), Some((slot, to)));
         assert_eq!(parse_tag("ployz-backup:42:x"), None);
+    }
+
+    #[test]
+    fn a_mirror_on_a_server_this_line_went_past_isnt_listed_as_its_own() {
+        let skipped = MachineId::parse("b".repeat(32)).unwrap();
+        let keeper = MachineId::parse("c".repeat(32)).unwrap();
+        let held = Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+            number: ployz_core::baton::Number(9),
+            branch: Some(ployz_core::authority::StepDigest::of("anyway")),
+            owner: ployz_core::DeploymentLogId::parse("r9").unwrap(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped: vec![ployz_core::baton::Skipped {
+                machine: skipped,
+                number: ployz_core::baton::Number(8),
+            }],
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        });
+        let holds = vec![(SlotId::new(1), skipped), (SlotId::new(2), keeper)];
+        assert_eq!(
+            of_this_line(holds.clone(), Some(&held)),
+            vec![(SlotId::new(2), keeper)]
+        );
+        assert_eq!(of_this_line(holds.clone(), None), holds);
     }
 }

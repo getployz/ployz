@@ -138,14 +138,17 @@ fn a_plan_reads_batons_only_for_an_environment_with_a_managed_volume() {
         DeployIntent::apply_all(app(), specs, ployz_core::PlanOptions::default())
     };
     let stateless = spec(serde_json::json!([]), serde_json::json!([]));
-    assert!(!mounts_managed_volume(&intent(std::slice::from_ref(
-        &stateless
-    ))));
+    assert!(!may_have_batons(&intent(std::slice::from_ref(&stateless))));
     let stateful = spec(
         serde_json::json!([{"reference": "data", "source": {"kind": "provisioned", "name": "data", "maximum_bytes": 1_073_741_824_u64}}]),
         serde_json::json!([{"volume": "data", "target": "/data"}]),
     );
-    assert!(mounts_managed_volume(&intent(&[stateless, stateful])));
+    assert!(may_have_batons(&intent(&[stateless.clone(), stateful])));
+    let mut outgoing = intent(std::slice::from_ref(&stateless));
+    outgoing
+        .deployed_volumes
+        .insert(ployz_core::DockerVolumeName::parse("app_vol-data").unwrap());
+    assert!(may_have_batons(&outgoing));
 }
 
 fn choice() -> FailoverChoice {
@@ -221,4 +224,79 @@ fn start_anyway_names_each_volume_by_the_point_it_was_handed_at() {
         ),
         None
     );
+}
+
+fn listing(
+    name: &str,
+    storage: ployz_core::config::VolumeKind,
+    mounts: &[&str],
+    restore: Option<ployz_store::RestoreListing>,
+) -> ployz_store::VolumeListing {
+    ployz_store::VolumeListing {
+        volume: ployz_store::VolumeSummary {
+            id: ployz_store::VolumeId::parse(uuid::Uuid::new_v4().to_string()).unwrap(),
+            name: ployz_store::VolumeName::parse(name).unwrap(),
+            storage,
+            shared_writes: false,
+        },
+        mounts: mounts
+            .iter()
+            .map(|service| ployz_store::Mount {
+                service: ServiceName::parse(*service).unwrap(),
+                path: "/data".to_owned(),
+            })
+            .collect(),
+        deployed: true,
+        storage_locked: true,
+        born: false,
+        recorded_storage: None,
+        change: None,
+        restore,
+    }
+}
+
+fn restoring(from: &str) -> ployz_store::RestoreListing {
+    ployz_store::RestoreListing {
+        from: Some(ployz_store::VolumeName::parse(from).unwrap()),
+        at: 1,
+        moved: false,
+        state: ployz_store::RestoreState::Pending,
+        source: None,
+        source_birth: None,
+        into: None,
+        birth: None,
+    }
+}
+
+#[test]
+fn a_failover_retried_after_its_restore_was_staged_still_finds_its_service() {
+    let managed = ployz_core::config::VolumeKind::provisioned_default;
+    let listed = [
+        listing("data", managed(), &[], None),
+        listing("data-restored", managed(), &["db"], Some(restoring("data"))),
+    ];
+    let data = ployz_store::VolumeName::parse("data").unwrap();
+    let services: Vec<&ServiceName> = mounting(&data, &listed).collect();
+    assert_eq!(services, vec![&ServiceName::parse("db").unwrap()]);
+}
+
+#[test]
+fn a_service_on_two_managed_volumes_is_refused_before_anything_is_signed() {
+    let managed = ployz_core::config::VolumeKind::provisioned_default;
+    let db = ServiceName::parse("db").unwrap();
+    let one = [
+        listing("data", managed(), &["db"], None),
+        listing(
+            "cache",
+            ployz_core::config::VolumeKind::Docker {},
+            &["db"],
+            None,
+        ),
+    ];
+    assert!(one_governed_volume(&one, &db).is_ok());
+    let two = [
+        listing("data", managed(), &["db"], None),
+        listing("logs", managed(), &["db"], None),
+    ];
+    assert!(one_governed_volume(&two, &db).is_err());
 }

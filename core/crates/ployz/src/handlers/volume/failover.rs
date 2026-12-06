@@ -64,6 +64,7 @@ struct Located {
     docker: DockerVolumeName,
     service: ServiceName,
     environment: EnvironmentRef,
+    listed: ployz_store::VolumesView,
 }
 
 fn located(root: &ArgMatches) -> Result<Located, Error> {
@@ -77,16 +78,17 @@ fn located(root: &ArgMatches) -> Result<Located, Error> {
     })?;
     let (namespace, docker) =
         docker_volume(&store, &volume, &view.volume.volume.id, &view.environment)?;
-    let service = only_service(
-        &volume,
-        view.volume.mounts.iter().map(|mount| &mount.service),
-    )?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: environment.clone(),
+    })?;
+    let service = only_service(&volume, crate::failover::mounting(&volume, &listed.volumes))?;
     Ok(Located {
         volume,
         namespace,
         docker,
         service,
         environment,
+        listed,
     })
 }
 
@@ -142,6 +144,7 @@ fn located_back(root: &ArgMatches) -> Result<Located, Error> {
         docker,
         service,
         environment,
+        listed: view,
     })
 }
 
@@ -279,6 +282,7 @@ pub(in crate::handlers) fn failover(
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let at = located(root)?;
+    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
     let store = store::store(root)?;
     let runtime = crate::handlers::runtime()?;
     let (client, machines, choice) = runtime.block_on(async {
@@ -391,6 +395,7 @@ pub(in crate::handlers) fn start_anyway(
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
     let at = located_back(root)?;
+    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
     let store = store::store(root)?;
     let on = matches
         .get_one::<String>("on")

@@ -139,6 +139,49 @@ pub async fn confirm(
     }
 }
 
+pub(crate) fn one_governed_volume(
+    listed: &[ployz_store::VolumeListing],
+    service: &ServiceName,
+) -> Result<(), RpcError> {
+    let governed = listed
+        .iter()
+        .filter(|listing| {
+            matches!(
+                listing.volume.storage,
+                ployz_core::config::VolumeKind::Provisioned { .. }
+            ) && !listing.volume.shared_writes
+                && listing.mounts.iter().any(|mount| mount.service == *service)
+        })
+        .count();
+    if governed > 1 {
+        return Err(RpcError::new(
+            RpcErrorCode::Conflict,
+            format!(
+                "{service} mounts more than one volume, and it starts somewhere else only with one. Nothing changed."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+pub(crate) fn mounting<'a>(
+    volume: &'a ployz_store::VolumeName,
+    listed: &'a [ployz_store::VolumeListing],
+) -> impl Iterator<Item = &'a ServiceName> {
+    listed
+        .iter()
+        .filter(move |listing| {
+            listing.volume.name == *volume
+                || listing.restore.as_ref().is_some_and(|restore| {
+                    restore.state == ployz_store::RestoreState::Pending
+                        && !restore.moved
+                        && restore.from.as_ref() == Some(volume)
+                })
+        })
+        .flat_map(|listing| &listing.mounts)
+        .map(|mount| &mount.service)
+}
+
 const TERMS_WINDOW_MILLIS: u64 = 10 * 60 * 1000;
 
 pub async fn failover_terms(
@@ -416,12 +459,13 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
 
 const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
 
-pub(crate) fn mounts_managed_volume(intent: &DeployIntent) -> bool {
-    intent.target.iter().any(|spec| {
-        spec.volume_graph()
-            .mounted_volumes()
-            .any(|volume| volume.source.managed_docker_volume_name().is_some())
-    })
+pub(crate) fn may_have_batons(intent: &DeployIntent) -> bool {
+    !intent.deployed_volumes.is_empty()
+        || intent.target.iter().any(|spec| {
+            spec.volume_graph()
+                .mounted_volumes()
+                .any(|volume| volume.source.managed_docker_volume_name().is_some())
+        })
 }
 
 pub(crate) async fn old_copies(
@@ -429,7 +473,7 @@ pub(crate) async fn old_copies(
     machines: &[MachineObservation],
     intent: &DeployIntent,
 ) -> Vec<DeployWarning> {
-    if !mounts_managed_volume(intent) {
+    if !may_have_batons(intent) {
         return Vec::new();
     }
     old_copies_on(client, machines, &intent.namespace).await

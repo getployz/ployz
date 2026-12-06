@@ -1,12 +1,13 @@
-use std::time::Duration;
+use std::{collections::HashSet, future::Future, time::Duration};
 
-use futures_util::future::join_all;
+use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use ployz_core::{
     MachineId,
     baton::{BatonStatus, ServiceBirth},
 };
+use tokio::time::Instant;
 
-use crate::machine::local_machine::LocalMachine;
+use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
 
 const PEER_ASK: Duration = Duration::from_secs(3);
 
@@ -19,36 +20,81 @@ pub(super) enum PeersSay {
     NoAnswer,
 }
 
+pub(crate) struct BootGate {
+    boot: BootPassWait,
+    gave_up: std::sync::atomic::AtomicBool,
+    asked: tokio::sync::Mutex<HashSet<ServiceBirth>>,
+}
+
+impl BootGate {
+    pub(crate) fn new(boot: BootPassWait) -> Self {
+        Self {
+            boot,
+            gave_up: std::sync::atomic::AtomicBool::new(false),
+            asked: tokio::sync::Mutex::new(HashSet::new()),
+        }
+    }
+
+    pub(super) async fn clear_to_restart<F: Future<Output = PeersSay>>(
+        &self,
+        birth: &ServiceBirth,
+        ask: impl FnOnce() -> F,
+        bound: Duration,
+    ) -> bool {
+        if !self.gave_up.load(std::sync::atomic::Ordering::Relaxed)
+            && !self.boot.until_passed(bound).await
+        {
+            self.gave_up
+                .store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        let mut asked = self.asked.lock().await;
+        if LocalMachine::held_back(birth) {
+            return false;
+        }
+        if asked.insert(birth.clone()) && ask().await == PeersSay::Skipped {
+            LocalMachine::hold_back(birth);
+            return false;
+        }
+        true
+    }
+}
+
 impl LocalMachine {
     pub(super) async fn peers_on(&self, birth: &ServiceBirth) -> PeersSay {
         let me = self.record().id();
+        let deadline = Instant::now() + PEER_ASK;
         let Ok(replicated) = self.replicated() else {
             return PeersSay::NoAnswer;
         };
+        let Ok(Ok(machines)) = tokio::time::timeout_at(deadline, replicated.machines()).await
+        else {
+            return PeersSay::NoAnswer;
+        };
+        let replicated = &replicated;
+        let asks = machines
+            .observations
+            .into_iter()
+            .filter(|machine| machine.id != me)
+            .map(|machine| async move {
+                let peer = replicated.peer(&machine.id).await.ok()??;
+                crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
+            });
+        first_skip(asks, birth, me, deadline).await
+    }
+
+    pub(super) async fn answers(&self, machine: MachineId) -> bool {
+        let Ok(replicated) = self.replicated() else {
+            return false;
+        };
         let asked = async {
-            let Ok(machines) = replicated.machines().await else {
-                return PeersSay::NoAnswer;
-            };
-            let asks = machines
-                .observations
-                .into_iter()
-                .filter(|machine| machine.id != me)
-                .map(|machine| async move {
-                    let peer = replicated.peer(&machine.id).await.ok()??;
-                    crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
-                });
-            let answers: Vec<BatonStatus> = join_all(asks).await.into_iter().flatten().collect();
-            if answers.iter().any(|status| lists(status, birth, me)) {
-                PeersSay::Skipped
-            } else if answers.is_empty() {
-                PeersSay::NoAnswer
-            } else {
-                PeersSay::NotListed
-            }
+            let peer = replicated.peer(&machine).await.ok()??;
+            crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
         };
         tokio::time::timeout(PEER_ASK, asked)
             .await
-            .unwrap_or(PeersSay::NoAnswer)
+            .ok()
+            .flatten()
+            .is_some()
     }
 
     pub(super) fn hold_back(birth: &ServiceBirth) {
@@ -72,6 +118,34 @@ impl LocalMachine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+}
+
+pub(super) async fn first_skip<F: Future<Output = Option<BatonStatus>>>(
+    asks: impl IntoIterator<Item = F>,
+    birth: &ServiceBirth,
+    me: MachineId,
+    deadline: Instant,
+) -> PeersSay {
+    let mut pending: FuturesUnordered<F> = asks.into_iter().collect();
+    let mut heard = false;
+    let until = tokio::time::sleep_until(deadline);
+    tokio::pin!(until);
+    loop {
+        tokio::select! {
+            () = &mut until => break,
+            next = pending.next() => match next {
+                None => break,
+                Some(Some(status)) if lists(&status, birth, me) => return PeersSay::Skipped,
+                Some(Some(_)) => heard = true,
+                Some(None) => {}
+            },
+        }
+    }
+    if heard {
+        PeersSay::NotListed
+    } else {
+        PeersSay::NoAnswer
     }
 }
 
