@@ -20,8 +20,8 @@ tool_input! {
         /// Config name, e.g. `nginx`. Created if the Environment has none by that name.
         #[schemars(with = "String", pattern(NODE_NAME))]
         config: ConfigName,
-        /// Relative file paths (1 to 4 segments) mapped to their full text, e.g. `nginx.conf`. Each file is at most 256 KB.
-        #[schemars(length(min = 1))]
+        /// Relative file paths (1 to 4 segments) mapped to their full text, e.g. `nginx.conf`. Each file is at most 256 KB. Omit for an empty Config.
+        #[serde(default)]
         files: BTreeMap<String, String>,
         /// Octal mode for every file written, e.g. `0440`. By default a file keeps its mode and a new one gets 0444.
         #[serde(default)]
@@ -86,9 +86,6 @@ impl Tool for ConfigWrite {
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        if files.is_empty() {
-            return Err(Refusal::invalid("Give at least one file", "files").into());
-        }
         let configs = cx.one(&ConfigsQuery {
             environment: scope.clone(),
         })?;
@@ -96,6 +93,13 @@ impl Tool for ConfigWrite {
             .configs
             .iter()
             .any(|listing| listing.config.name == self.config);
+        if exists && files.is_empty() && mount.is_none() {
+            return Err(Refusal::invalid(
+                "Give a file to write, or service and path to mount it",
+                "files",
+            )
+            .into());
+        }
         let mut commands = Vec::new();
         if !exists {
             commands.push(BatchCommand::CreateConfig(CreateConfig {

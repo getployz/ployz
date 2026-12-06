@@ -405,20 +405,25 @@ impl Tool for ServiceUpdate {
         super::environment::refuse_unknown_regions(cx, &edit.regions())?;
         let mut sealed = None;
         let edited =
-            cx.write_expecting(
-                &edit,
-                self.expect_revision,
-                |error, call, writes| match self.sealed_key(&error) {
-                    Some(key) => {
-                        sealed = Some(key);
+            cx.write_expecting(&edit, self.expect_revision, |error, call, writes| {
+                match (self.sealed_key(&error), self.unsealed_key(&error)) {
+                    (Some(key), _) => {
+                        sealed = Some((key, false));
                         from_store(error, call, writes)
                     }
-                    None => refuse_referenced_rename(error, call, writes),
-                },
-            );
+                    (None, Some(key)) => {
+                        sealed = Some((key, true));
+                        from_store(error, call, writes)
+                    }
+                    (None, None) => refuse_referenced_rename(error, call, writes),
+                }
+            });
         let edited = match (edited, sealed) {
-            (Err(_), Some(key)) => {
+            (Err(_), Some((key, false))) => {
                 return Err(self.plaintext_secret(cx, scope, &format!("env.{key}")));
+            }
+            (Err(_), Some((key, true))) => {
+                return Err(self.seals_plain(cx, scope, &key));
             }
             (edited, _) => edited?,
         };
@@ -529,18 +534,58 @@ impl ServiceUpdate {
         (given.and_then(|env| env.get(key)).is_some() && !renamed_onto).then(|| key.to_owned())
     }
 
-    /// A secret's value sent by an agent: the member sets it, and this names how, in the
-    /// Environment the call resolved to even when it named none.
-    fn plaintext_secret(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, path: &str) -> Stop {
-        let view = match cx.one(&ServicesQuery { environment: scope }) {
-            Ok(view) => view,
+    fn unsealed_key(&self, error: &RpcError) -> Option<String> {
+        let key = match error.code == RpcErrorCode::InvalidArgument {
+            true => error.details.get("variable").and_then(Value::as_str)?,
+            false => return None,
+        };
+        let given = self.set.as_ref().and_then(|set| set.get("env"))?.get(key)?;
+        matches!(SecretInput::in_object(given), Some(SecretInput::Keep)).then(|| key.to_owned())
+    }
+
+    fn seals_plain(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, key: &str) -> Stop {
+        let command = match self.set_command(cx, scope, &format!("env.{key}")) {
+            Ok(command) => command,
             Err(stop) => return stop,
         };
         let service = self.service.as_str();
+        Refusal {
+            secret_sent: true,
+            ..Refusal::invalid(
+                format!(
+                    "{service}.env.{key} holds no secret to keep. Sealing a plain variable needs its value, which never passes through an agent. The member chooses Seal on it in the dashboard under Variables, or runs: {command}."
+                ),
+                &format!("set.env.{key}"),
+            )
+        }
+        .with_fix(&Fix::OpenDashboard {
+            page: DashboardPage::Variables,
+        })
+        .into()
+    }
+
+    fn set_command(
+        &self,
+        cx: &mut Cx<'_>,
+        scope: EnvironmentRef,
+        path: &str,
+    ) -> Result<String, Stop> {
+        let view = cx.one(&ServicesQuery { environment: scope })?;
+        let service = self.service.as_str();
         let (project, environment) = (&view.environment.project, &view.environment.name);
-        let command = format!(
+        Ok(format!(
             "printf %s \"$VALUE\" | ployz set {service}.{path} --secret --env {environment} --project {project}"
-        );
+        ))
+    }
+
+    /// A secret's value sent by an agent: the member sets it, and this names how, in the
+    /// Environment the call resolved to even when it named none.
+    fn plaintext_secret(&self, cx: &mut Cx<'_>, scope: EnvironmentRef, path: &str) -> Stop {
+        let command = match self.set_command(cx, scope, path) {
+            Ok(command) => command,
+            Err(stop) => return stop,
+        };
+        let service = self.service.as_str();
         let random = match path.starts_with("env.") {
             true => format!(" For a random one, send generate_secret: [\"{path}\"] instead."),
             false => String::new(),

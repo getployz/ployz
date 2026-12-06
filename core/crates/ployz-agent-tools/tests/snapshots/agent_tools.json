@@ -101,6 +101,11 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "default_environment": {
+            "description": "Make this its Default Environment instead.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
           "project": {
             "description": "The Project's current name.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
@@ -113,8 +118,7 @@
           }
         },
         "required": [
-          "project",
-          "to"
+          "project"
         ],
         "type": "object"
       },
@@ -124,7 +128,7 @@
         "type": "object"
       },
       "read_only": false,
-      "title": "Rename a Project"
+      "title": "Rename a Project or set its Default"
     },
     {
       "description": "Show one Service as saved: its source, Private DNS name, Settings, variables, mounts, public domains with any DNS records still to create, what is staged for the next deploy, and the Environment's revision. Secret values are never shown. To see if it is running, use `service_status`.",
@@ -1215,6 +1219,10 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "default_port": {
+            "description": "Go back to the container's PORT. Not with port.",
+            "type": "boolean"
+          },
           "domain": {
             "description": "The domain's hostname, or a generated domain's prefix.",
             "examples": [
@@ -1316,6 +1324,10 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "docker": {
+            "description": "A plain Docker volume instead: no size limit, backups or moves. Not with size.",
+            "type": "boolean"
+          },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
@@ -1496,7 +1508,8 @@
             "additionalProperties": {
               "type": "string"
             },
-            "description": "Relative file paths (1 to 4 segments) mapped to their full text, e.g. `nginx.conf`. Each file is at most 256 KB.",
+            "default": {},
+            "description": "Relative file paths (1 to 4 segments) mapped to their full text, e.g. `nginx.conf`. Each file is at most 256 KB. Omit for an empty Config.",
             "type": "object"
           },
           "gid": {
@@ -1531,8 +1544,7 @@
           }
         },
         "required": [
-          "config",
-          "files"
+          "config"
         ],
         "type": "object"
       },
@@ -1701,6 +1713,11 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
+          "setting": {
+            "description": "Discard only this Setting's change, e.g. `web.env.LOG_LEVEL`.",
+            "minLength": 1,
+            "type": "string"
+          },
           "volume": {
             "description": "Discard only this Volume's changes, e.g. `data`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
@@ -1728,6 +1745,11 @@
           "accept_overwrite": {
             "description": "Replace the staged changes a refusal listed, once the member accepts losing them. Needs that refusal's version.",
             "type": "boolean"
+          },
+          "change": {
+            "description": "With undo, reverse only this change, by its path, e.g. `web.env.LOG_LEVEL`.",
+            "minLength": 1,
+            "type": "string"
           },
           "environment": {
             "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
@@ -1869,6 +1891,10 @@
             "description": "Project name. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
+          },
+          "versions": {
+            "description": "List Saved revisions instead, with each change's path.",
+            "type": "boolean"
           }
         },
         "type": "object"
@@ -2073,6 +2099,10 @@
             "description": "A key you choose. Send it again and you get back the Environment it created, not a failure for a taken name.",
             "pattern": "^[A-Za-z0-9_-]{8,64}$",
             "type": "string"
+          },
+          "sync": {
+            "description": "Stage from's changes into this existing Environment instead. Secrets stay out, listed in left_out.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -2164,6 +2194,10 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "commits": {
+            "description": "List ref's newest 20 commits instead.",
+            "type": "boolean"
+          },
           "match": {
             "description": "Glob, e.g. `*.rs` or `src/**`. Lists every matching file under path and reads none.",
             "type": "string"
@@ -3264,6 +3298,10 @@
             "description": "Project name. Defaults to the one you are in.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
+          },
+          "shutdown": {
+            "description": "Only take it off the Servers, deleting Volume data but keeping its configuration; deploying turns it back on.",
+            "type": "boolean"
           },
           "version": {
             "description": "The version the refusal gave. Fails if what it covers changed since.",

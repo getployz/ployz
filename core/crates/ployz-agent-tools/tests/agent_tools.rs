@@ -8,7 +8,7 @@ use ployz_agent_tools::{
 use ployz_store::OrganizationId;
 use serde_json::{Value, json};
 
-const CAP_BYTES: usize = 81_000;
+const CAP_BYTES: usize = 82_500;
 
 fn snapshot_path() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots/agent_tools.json")

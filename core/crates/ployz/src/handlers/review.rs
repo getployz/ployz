@@ -25,6 +25,11 @@ pub(super) fn history_command(command: Command) -> Command {
         .mut_arg("project", |arg| arg.global(true))
         .mut_arg("env", |arg| arg.global(true))
         .subcommand_required(false)
+        .arg(
+            value("limit", None)
+                .value_parser(clap::value_parser!(u32).range(1..))
+                .help("How many of the newest versions to show [default: 50]"),
+        )
 }
 
 pub(super) fn restore_command(command: Command) -> Command {
@@ -38,6 +43,10 @@ pub(super) fn undo_command(command: Command) -> Command {
     history_action(
         command,
         "Undo one saved version's changes. Deploy to apply.",
+    )
+    .arg(
+        value("change", None)
+            .help("Undo only this change, by its path in ployz history, e.g. web.env.LOG_LEVEL"),
     )
 }
 
@@ -413,10 +422,17 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
         .cloned()
         .collect();
     let labels = ployz_store::NodeChange::labels(&updated);
+    let nodes: Vec<String> = revision
+        .changes
+        .iter()
+        .map(ployz_store::NodeChange::path)
+        .collect();
+    let node_labels = ployz_store::NodeChange::shown_paths(&revision.changes, &nodes);
     let changed: Vec<String> = revision
         .changes
         .iter()
-        .flat_map(|change| {
+        .zip(&node_labels)
+        .flat_map(|(change, node)| {
             if listed(change) {
                 change
                     .settings
@@ -426,7 +442,7 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
             } else {
                 vec![format!(
                     "{} ({})",
-                    change.name,
+                    crate::ui::escaped(node),
                     super::store::word(&change.lifecycle)
                 )]
             }
@@ -455,10 +471,8 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 .map(|(_, action)| *action)
         });
     let Some(action) = action else {
-        let view = store.read(&ployz_store::HistoryQuery {
-            environment,
-            limit: None,
-        })?;
+        let limit = matches.try_get_one::<u32>("limit").ok().flatten().copied();
+        let view = store.read(&ployz_store::HistoryQuery { environment, limit })?;
         let mut table = Table::new(
             ["VERSION", "SAVED", "BY", "CHANGES", "MESSAGE"],
             "No saved versions.",
@@ -489,7 +503,14 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
         return out.reply(&view, || {
             crate::ui::rows(&table);
             if view.more {
-                crate::ui::note("Older versions not shown.");
+                let shown = u32::try_from(view.revisions.len()).unwrap_or(u32::MAX);
+                crate::ui::note(format_args!(
+                    "Older versions not shown. Show more: {}",
+                    store
+                        .again()
+                        .set("limit", &shown.saturating_mul(2).to_string())
+                        .line()
+                ));
             }
         });
     };
@@ -498,11 +519,16 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             .get_one::<u64>("revision")
             .expect("revision is required"),
     );
+    let change = matches
+        .try_get_one::<String>("change")
+        .ok()
+        .flatten()
+        .cloned();
     let preview = store.read(&ployz_store::HistoryPreviewQuery {
         environment: environment.clone(),
         revision,
         action,
-        change: None,
+        change: change.clone(),
     })?;
     if matches.get_flag("preview") {
         return out.reply(&preview, || {
@@ -537,7 +563,7 @@ pub(super) fn history(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             environment,
             revision,
             action,
-            change: None,
+            change,
             version: matches
                 .get_one::<String>("version")
                 .cloned()

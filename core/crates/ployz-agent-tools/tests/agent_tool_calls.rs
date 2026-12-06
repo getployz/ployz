@@ -4395,6 +4395,14 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
             "github_ls",
             json!({ "repository": "acme/api", "match": "*.zig" }),
         ),
+        (
+            "github_ls",
+            json!({ "repository": "acme/api", "ref": "nope", "commits": true }),
+        ),
+        (
+            "deployment_list",
+            json!({ "environment": "nope", "versions": true }),
+        ),
         ("server_show", json!({ "server": "web-9" })),
         ("server_metrics", json!({ "server": "web-9" })),
         ("server_logs", json!({ "server": "web-9" })),
@@ -4435,6 +4443,7 @@ fn empty_cloud(cloud: Cloud) -> Result<Value, RpcError> {
             Ok(json!({ "containers": [], "servers": [], "seen": seen }))
         }
         Cloud::Ask(CloudQuery::Copies { .. }) => Ok(json!({ "volumes": [], "seen": seen })),
+        Cloud::Ask(CloudQuery::GithubCommits { .. }) => Ok(json!({ "commits": [] })),
         Cloud::Ask(CloudQuery::Operations(_)) => Ok(json!({ "operations": [] })),
         Cloud::Ask(CloudQuery::Logs(_) | CloudQuery::ServerLogs(_)) => {
             Ok(json!({ "servers": [], "seen": seen, "notes": [] }))
@@ -4919,4 +4928,204 @@ fn server_show_reads_its_page_from_a_cloud_that_names_no_settled_drain() {
         ("drain web-1", "failed", None, Some(never)),
     ));
     assert_eq!(past_page["failed_drain"], Value::Null, "{past_page}");
+}
+
+#[test]
+fn listed_versions_name_each_change_that_history_undoes_alone() {
+    let store = shop();
+    let publish = || {
+        store
+            .write_trusted(
+                &who(),
+                &ployz_store::Publish {
+                    id: None,
+                    environment: EnvironmentRef::default(),
+                    version: None,
+                    message: None,
+                    accept_volume_loss: Vec::new(),
+                    rule: None,
+                },
+                &ployz_store::Trusted {
+                    approval: ployz_store::Approval::NotRequired,
+                    ..ployz_store::Trusted::default()
+                },
+            )
+            .unwrap();
+    };
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "web", "image": "traefik/whoami:v1" }),
+        "add-1",
+    )
+    .ok();
+    publish();
+    call(
+        &store,
+        "service_update",
+        json!({ "service": "web", "set": { "image": "traefik/whoami:v2", "env": { "LOG_LEVEL": "debug" } } }),
+        "update-1",
+    )
+    .ok();
+    publish();
+
+    let listed = call(
+        &store,
+        "deployment_list",
+        json!({ "versions": true }),
+        "list-1",
+    )
+    .ok();
+    let newest = &listed["revisions"][0];
+    let paths: Vec<&str> = newest["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| change["path"].as_str().unwrap())
+        .collect();
+    assert!(paths.contains(&"web.source"), "{listed}");
+    assert!(paths.contains(&"web.env.LOG_LEVEL"), "{listed}");
+    assert_eq!(listed["more"], false);
+
+    let revision = newest["revision"].as_u64().unwrap();
+    let wrong = call(
+        &store,
+        "history",
+        json!({ "revision": revision, "change": "web.env.LOG_LEVEL" }),
+        "history-1",
+    )
+    .refused();
+    assert_eq!(wrong.field.as_deref(), Some("change"));
+    let staged = call(
+        &store,
+        "history",
+        json!({ "revision": revision, "undo": true, "change": "web.env.LOG_LEVEL" }),
+        "history-2",
+    )
+    .ok();
+    assert_eq!(staged["changed"], true, "{staged}");
+    let shown = call(
+        &store,
+        "service_inspect",
+        json!({ "service": "web" }),
+        "inspect-1",
+    )
+    .ok()
+    .to_string();
+    assert!(shown.contains("traefik/whoami:v2"), "{shown}");
+    assert!(!shown.contains("LOG_LEVEL"), "{shown}");
+}
+
+#[test]
+fn a_sync_brings_plain_rows_and_leaves_secrets_for_a_person() {
+    let store = shop();
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "web", "image": "traefik/whoami:v1" }),
+        "add-1",
+    )
+    .ok();
+    call(
+        &store,
+        "environment_create",
+        json!({ "name": "staging", "from": "production", "request_key": "staging-env-0001" }),
+        "create-1",
+    )
+    .ok();
+    call(
+        &store,
+        "service_update",
+        json!({ "environment": "staging", "service": "web", "set": { "env": { "LOG_LEVEL": "debug" } } }),
+        "update-1",
+    )
+    .ok();
+    drive_as(
+        &store,
+        (&who(), &with_server()),
+        in_org(),
+        "service_update",
+        json!({ "environment": "staging", "service": "web", "generate_secret": ["env.KEY"] }),
+        "secret-1",
+        &mut no_cloud,
+    )
+    .ok();
+
+    let synced = call(
+        &store,
+        "environment_create",
+        json!({ "name": "production", "from": "staging", "sync": true }),
+        "sync-1",
+    )
+    .ok();
+    assert_eq!(synced["staged"], true, "{synced}");
+    assert_eq!(synced["left_out"], json!(["web.env.KEY"]), "{synced}");
+    let shown = call(
+        &store,
+        "service_inspect",
+        json!({ "service": "web" }),
+        "inspect-1",
+    )
+    .ok()
+    .to_string();
+    assert!(shown.contains("LOG_LEVEL"), "{shown}");
+    assert!(!shown.contains("\"KEY\""), "{shown}");
+}
+
+#[test]
+fn sealing_a_plain_variable_is_left_to_the_member_with_the_way_to_do_it() {
+    let store = shop();
+    call(
+        &store,
+        "service_add",
+        json!({ "name": "web", "image": "traefik/whoami:v1" }),
+        "add-1",
+    )
+    .ok();
+    call(
+        &store,
+        "service_update",
+        json!({ "service": "web", "set": { "env": { "TOKEN": "plain" } } }),
+        "update-1",
+    )
+    .ok();
+    let refused = call(
+        &store,
+        "service_update",
+        json!({ "service": "web", "set": { "env": { "TOKEN": { "secret": true } } } }),
+        "update-2",
+    )
+    .refused();
+    assert_eq!(refused.field.as_deref(), Some("set.env.TOKEN"));
+    assert!(
+        refused.message.contains("ployz set web.env.TOKEN --secret"),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn domain_update_puts_a_domain_back_on_the_containers_port() {
+    let store = shop();
+    let service = json!({ "name": "web", "image": "traefik/whoami" });
+    call(&store, "service_add", service, "add-1").ok();
+    for (added, domain) in [
+        (
+            json!({ "service": "web", "prefix": "shop", "port": 8080 }),
+            "shop",
+        ),
+        (
+            json!({ "service": "web", "hostname": "app.example.com", "port": 8080 }),
+            "app.example.com",
+        ),
+    ] {
+        call(&store, "domain_add", added, &format!("add-{domain}")).ok();
+        let reset = call(
+            &store,
+            "domain_update",
+            json!({ "domain": domain, "default_port": true }),
+            &format!("reset-{domain}"),
+        )
+        .ok();
+        assert_eq!(reset["domain"]["port"], Value::Null, "{reset}");
+    }
 }
