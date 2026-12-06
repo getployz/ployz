@@ -31,18 +31,19 @@ type SealedValue = { readonly project: string; readonly environment: string; rea
 
 export function SealingAlerts({ organizationSlug, servers }: { organizationSlug: string; servers: readonly Server[] }) {
   const { allowed } = useRoleGate(organizationSlug, "servers:remove");
+  const [starting, setStarting] = useState(false);
   if (!allowed) return null;
+  const dialog = starting ? <StartFreshDialog organizationSlug={organizationSlug} onClose={() => setStarting(false)} /> : null;
   if (awaitedSealingKey(servers.map(({ machine }) => machine.sealing)) !== null) {
-    return <LockedAlert organizationSlug={organizationSlug} />;
+    return <><LockedAlert onStart={() => setStarting(true)} />{dialog}</>;
   }
   const holders = servers.filter(({ machine }) => machine.sealing?.kind === "held");
-  if (holders.length === 0) return null;
-  const address = holders.find(({ machine }) => machine.publicIp !== null)?.machine.publicIp ?? "SERVER_IP";
-  return <NoRecoveryCode organizationSlug={organizationSlug} address={address} />;
+  const ip = holders.find(({ machine }) => machine.publicIp !== null)?.machine.publicIp;
+  const address = ip === undefined || ip === null ? "SERVER_IP" : ip.includes(":") ? `[${ip}]` : ip;
+  return <>{holders.length > 0 ? <NoRecoveryCode organizationSlug={organizationSlug} address={address} /> : null}{dialog}</>;
 }
 
-function LockedAlert({ organizationSlug }: { organizationSlug: string }) {
-  const [open, setOpen] = useState(false);
+function LockedAlert({ onStart }: { onStart: () => void }) {
   return (
     <Alert>
       <KeyRoundIcon />
@@ -51,9 +52,8 @@ function LockedAlert({ organizationSlug }: { organizationSlug: string }) {
         Run <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.
       </AlertDescription>
       <AlertAction>
-        <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Start fresh</Button>
+        <Button variant="outline" size="sm" onClick={onStart}>Start fresh</Button>
       </AlertAction>
-      {open ? <StartFreshDialog organizationSlug={organizationSlug} onClose={() => setOpen(false)} /> : null}
     </Alert>
   );
 }
@@ -152,7 +152,7 @@ function StartFreshDialog({ organizationSlug, onClose }: { organizationSlug: str
               : check.status === "failed" ? null
               : !check.awaits ? "Your servers aren't waiting for recovery."
               : check.values.length === 0 ? "Your servers make a new key. Nothing needs re-entering."
-              : <>Your servers make a new key. These values <span className="text-destructive">need re-entering</span>:</>}
+              : "Your servers make a new key. These values need re-entering:"}
           </AlertDialogDescription>
           {check.status === "failed" ? (
             <p role="alert" className="text-sm text-destructive">
