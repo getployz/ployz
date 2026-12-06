@@ -521,12 +521,16 @@ fn view_of(
     if let Some(saved) = saved.as_ref().filter(|_| !target.is_empty()) {
         for rule in rules.iter().filter_map(opened).filter(|rule| !rule.ended) {
             let ships = following(tx, id, saved, &rule)?;
-            let held = changed(&rule, &namespace, &target, &sources, &ships);
-            let approves = approved(&rule, &namespace, saved, &target);
-            if !held.is_empty()
-                || (rule.source.registry().is_some()
-                    && (rule.services.iter()).any(|service| !approves.contains(&service.name)))
-            {
+            let mut held = changed(&rule, &namespace, &target, &sources, &ships);
+            if rule.source.registry().is_some() {
+                let approves = approved(&rule, &namespace, saved, &target);
+                for service in &rule.services {
+                    if !approves.contains(&service.name) && !held.contains(&service.name) {
+                        held.push(service.name.clone());
+                    }
+                }
+            }
+            if !held.is_empty() {
                 held_rules.push(rule.source.clone());
             }
             if let Some(github) = rule.source.github().filter(|_| !held.is_empty()) {

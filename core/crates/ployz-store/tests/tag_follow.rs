@@ -395,4 +395,14 @@ fn an_image_rule_is_on_hold_once_its_service_runs_another_repository() {
     set(&store, &who, "hello.image", json!(OTHER));
     publish(&store, &who);
     assert_eq!(state(&store), [ployz_store::RuleState::OnHold]);
+    let view: ployz_store::RuleView = store
+        .read(
+            &who,
+            &ployz_store::RuleQuery {
+                environment: EnvironmentRef::default(),
+                staged: false,
+            },
+        )
+        .unwrap();
+    assert_eq!(view.changed, [ServiceName::parse("hello").unwrap()]);
 }
