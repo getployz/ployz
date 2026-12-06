@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Fail when agent-facing docs point at things that don't exist or outgrow their context budget."""
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ROOT_BUDGET = 3_000
+DESCRIPTION_BUDGET = 400
+DOC_GLOBS = ["AGENTS.md", "**/AGENTS.md", "**/CLAUDE.md", "**/CODING_STANDARDS.md", "**/CONTEXT.md", "**/DESIGN.md",
+             ".agents/**/*.md", ".claude/**/*.md"]
+EXT = "rs|ts|tsx|js|mjs|cjs|md|json|ya?ml|toml|sh|py|sql|css|html|txt|lock"
+PATH = re.compile(rf"`((?:\.{{1,2}}/|[\w.-]+/)[\w./$~@#+-]*\.(?:{EXT})|[\w.-]+/[\w./$~@#+-]+/)`")
+SYMBOL_DOCS = re.compile(r"(^|/)(AGENTS|CODING_STANDARDS|CONTEXT|DESIGN)\.md$|^\.claude/skills/verify-")
+SYMBOL = re.compile(r"`([a-z][a-z0-9]*(?:[A-Z][a-z0-9]+)+|[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z]\w+::[a-z_]\w*)\(?\)?`")
+LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
+
+
+def tracked(root: Path) -> list[str]:
+    out = subprocess.run(["git", "ls-files", "-z", *DOC_GLOBS], cwd=root, capture_output=True, check=True).stdout
+    return sorted({p for p in out.decode().split("\0") if p and (root / p).is_file()})
+
+
+def exists(root: Path, doc: Path, ref: str, files: set[str], dirs: set[str]) -> bool:
+    is_dir = ref.endswith("/")
+    ref = ref.split("#")[0].rstrip("/")
+    if ref.startswith("#/"):
+        ref = "dashboard/src/" + ref[2:]
+    if re.match(r"[A-Z_]+/", ref) or any(c in ref for c in "$<*{"):
+        return True
+    if (doc.parent / ref).exists() or re.search(r"(^|/)(\.verify|evidence)/|\.(log|pid|db|jsonl)$", ref):
+        return True
+    for base in {doc.parent, root, root / "core", root / "dashboard"}:
+        rel = (base / ref).resolve().relative_to(root.resolve(), walk_up=True)
+        if not str(rel).startswith("..") and subprocess.run(
+                ["git", "check-ignore", "-q", "--no-index", str(rel)], cwd=root).returncode == 0:
+            return True
+    while ref.startswith(("./", "../")):
+        ref = ref.split("/", 1)[1]
+    anchored = ref.split("/")[0] in {p.name for p in root.iterdir()}
+    parent = ref.rsplit("/", 1)[0]
+    if not anchored and (is_dir or not any(d == parent or d.endswith("/" + parent) for d in dirs)):
+        return True
+    return any(f == ref or f.endswith("/" + ref) for f in files) or any(d == ref or d.endswith("/" + ref) for d in dirs)
+
+
+def symbols_in_code(root: Path, names: set[str]) -> set[str]:
+    if not names:
+        return set()
+    found = set()
+    pattern = "|".join(sorted(re.escape(n.split("::")[-1]) for n in names))
+    out = subprocess.run(["git", "grep", "-ohwE", pattern, "--", "core", "dashboard", "minter", "scripts", ".agents",
+                          ":!*.md", ":!**/docs/**"], cwd=root, capture_output=True, text=True).stdout
+    present = set(out.split())
+    for n in names:
+        if n.split("::")[-1] in present:
+            found.add(n)
+    return found
+
+
+def frontmatter(text: str) -> dict[str, str]:
+    m = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    fields = {}
+    for line in (m.group(1).splitlines() if m else []):
+        k, _, v = line.partition(":")
+        fields[k.strip()] = v.strip().strip("'\"")
+    return fields
+
+
+def check(root: Path) -> list[str]:
+    problems = []
+    docs = tracked(root)
+    files = {f for f in subprocess.run(["git", "ls-files", "-z"], cwd=root, capture_output=True, check=True).stdout.decode().split("\0")
+             if f and (root / f).exists()}
+    dirs = {str(Path(f).parents[i]) for f in files if f for i in range(len(Path(f).parents) - 1)}
+    symbol_refs: dict[str, list[str]] = {}
+    for rel in docs:
+        doc = root / rel
+        text = doc.read_text()
+        bare = re.sub(r"```.*?```", "", text, flags=re.S)
+        for n, line in enumerate(bare.splitlines(), 1):
+            for ref in PATH.findall(line) + LINK.findall(line):
+                if "://" in ref or ref.startswith(("mailto:", "~", "/")):
+                    continue
+                if not exists(root, doc, ref, files, dirs):
+                    problems.append(f"{rel}: `{ref}` does not exist")
+            for sym in SYMBOL.findall(line) if SYMBOL_DOCS.search(rel) else []:
+                symbol_refs.setdefault(sym, []).append(rel)
+    missing = set(symbol_refs) - symbols_in_code(root, set(symbol_refs))
+    for sym in sorted(missing):
+        for rel in sorted(set(symbol_refs[sym])):
+            problems.append(f"{rel}: `{sym}` names no symbol in code")
+
+    agents = root / "AGENTS.md"
+    if agents.exists() and len(agents.read_bytes()) > ROOT_BUDGET:
+        problems.append(f"AGENTS.md: {len(agents.read_bytes())} bytes, over the {ROOT_BUDGET}-byte budget for always-loaded text")
+
+    for skills in [root / ".agents/skills", root / ".claude/skills"]:
+        for entry in sorted(skills.iterdir()) if skills.is_dir() else []:
+            skill = entry / "SKILL.md"
+            if not skill.exists():
+                problems.append(f"{entry.relative_to(root)}: no SKILL.md (dangling or empty skill)")
+                continue
+            meta = frontmatter(skill.read_text())
+            if meta.get("name") != entry.name:
+                problems.append(f"{skill.relative_to(root)}: name {meta.get('name')!r} differs from its folder")
+            if len(meta.get("description", "")) > DESCRIPTION_BUDGET:
+                problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "
+                                f"{DESCRIPTION_BUDGET}; it loads into every session")
+
+    lock = root / "skills-lock.json"
+    if lock.exists():
+        for name, entry in json.loads(lock.read_text()).get("skills", {}).items():
+            skill = root / ".agents/skills" / name / "SKILL.md"
+            if not skill.exists():
+                problems.append(f"skills-lock.json: {name} is not installed")
+            elif hashlib.sha256(skill.read_bytes()).hexdigest() != entry.get("computedHash"):
+                problems.append(f"skills-lock.json: {name} differs from its locked hash")
+    return problems
+
+
+if __name__ == "__main__":
+    found = check(ROOT)
+    print("\n".join(found))
+    sys.exit(1 if found else 0)

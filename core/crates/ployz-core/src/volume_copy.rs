@@ -94,7 +94,7 @@ impl From<CreationKey> for String {
 pub const FENCED_RETIREMENTS: usize = 4;
 
 /// How long the Machine keeps a running Container out of ingress before it
-/// stops it. Patience, not a safety wait (DESIGN.md bet 6). The
+/// stops it. Patience, not a safety wait. The
 /// Machine does not check that any other Machine's proxy reloaded.
 ///
 /// Invariant: `0 ..= MAX` milliseconds, checked at deserialize. Required on the

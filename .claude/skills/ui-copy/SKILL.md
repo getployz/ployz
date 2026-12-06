@@ -5,7 +5,7 @@ description: Rewrite user-facing strings in the dashboard, CLI and engine so the
 
 # UI copy
 
-The rule is `dashboard/DESIGN.md` rule 9: plain words, short sentences, and a hint line only when it changes what the user decides. For CLI and engine text, the CLI output section of `core/CODING_STANDARDS.md` also holds. Agents break the rule by explaining the feature. Run this over every string your diff adds or changes, on every surface: the dashboard, CLI output and help, `ployz status`, refusals and errors, Approval cards and their terminal prompts, published-command descriptions that agents read, and `docs/user`.
+Plain words, short sentences: buttons use sentence case and start with a verb, a message is one short sentence, and a hint line appears only when it changes what the user decides. Agents break this by explaining the feature. Run this over every string your diff adds or changes, on every surface: the dashboard, CLI output and help, `ployz status`, refusals and errors, Approval cards and their terminal prompts, published-command descriptions that agents read, and `docs/user`.
 
 ## Find the strings
 

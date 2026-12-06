@@ -2,7 +2,7 @@
 //! names the addresses of what Caddy serves; and after a pass that published its acks,
 //! the acks name the copies Caddy dials, or no Caddy runs and the Caddyfile dials them.
 //! The harm when they break: status shows every route confirmed while Caddy serves an
-//! older config, so a Deploy reads reachable when it is not (DESIGN.md bet 8), and an ack
+//! older config, so a Deploy reads reachable when it is not, and an ack
 //! lets an owner stop a copy Caddy still dials.
 //!
 //! Caddy restarts in place under the same id (`docker restart`), which the watcher never

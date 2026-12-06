@@ -1,6 +1,8 @@
 import { defineRule, eslintCompatPlugin } from "@oxlint/plugins";
 import type { ESTree } from "@oxlint/plugins";
 
+import { noLinkPreloadRule } from "./no-link-preload.ts";
+
 const OFF_SCALE_CLASS = /(?:^|[\s:"'`])text-(?:lg|xl|[3-9]xl|\[\d[^\]]*\])(?=$|[\s"'`])/;
 const ON_SCALE_VALUE = /^var\(--text-(?:xs|sm|base|2xl)\)$/;
 
@@ -10,11 +12,11 @@ function staticText(node: ESTree.Node): string | null {
   return null;
 }
 
-/** DESIGN.md rule 3: text is 12, 14, 16 or 24px, through `text-xs`, `text-sm`, `text-base` and `text-2xl`. */
+/** Text is 12, 14, 16 or 24px, through `text-xs`, `text-sm`, `text-base` and `text-2xl`. */
 const typeScaleRule = defineRule({
   meta: {
     type: "problem",
-    docs: { description: "Keep text on the 12, 14, 16 and 24px scale (dashboard/DESIGN.md rule 3)." },
+    docs: { description: "Keep text on the 12, 14, 16 and 24px scale." },
     messages: {
       offScaleClass: "Use `text-xs`, `text-sm`, `text-base` or `text-2xl`. The type scale is 12, 14, 16 and 24px.",
       offScaleStyle: "Set `fontSize` to `var(--text-xs)`, `var(--text-sm)`, `var(--text-base)` or `var(--text-2xl)`, or use the matching class.",
@@ -47,4 +49,4 @@ const typeScaleRule = defineRule({
   },
 });
 
-export default eslintCompatPlugin({ meta: { name: "design" }, rules: { "type-scale": typeScaleRule } });
+export default eslintCompatPlugin({ meta: { name: "design" }, rules: { "type-scale": typeScaleRule, "no-link-preload": noLinkPreloadRule } });

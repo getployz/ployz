@@ -55,7 +55,7 @@ function dropSecretUrls(event: CaptureResult | null): CaptureResult | null {
 
 /**
  * Starts PostHog once per page load. Sign-in arrives through a full page load, so identifying here covers it.
- * Replays show inputs: anything secret carries `ph-no-capture` (see CODING_STANDARDS.md).
+ * Replays show inputs: anything secret carries `ph-no-capture`.
  */
 export function startPostHog(config: PostHogBrowserConfig, session: AuthSession | null, router: AnyRouter) {
   opensSecretPage = secretPagesOf(router);
