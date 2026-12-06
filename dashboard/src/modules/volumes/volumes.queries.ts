@@ -9,7 +9,7 @@ import type { FailoverChoice, MachineId, RestoreStaged } from "@ployz/sdk";
 import { approvedConfirmation } from "./confirmation";
 import { approvedRetire } from "./retire";
 import {
-  addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
+  addMirrorServerFn, confirmStartServerFn, readEnvironmentPlacesServerFn, recordStartServerFn, readFailoverChoicesServerFn, readFailoverTermsServerFn, readSnapshotsServerFn,
   readStartAnywayTermsServerFn, removeMirrorServerFn, retireOldCopyServerFn, runRestoreServerFn, takeSnapshotServerFn,
 } from "./volumes.functions";
 
@@ -46,27 +46,44 @@ export const startAnywayTermsQuery = (organizationSlug: string, environment: Env
 });
 
 /**
+ * One dialog's way through a confirmation: the person's signed approval once there is one, and whether its target took
+ * it. A retry after the Store's write failed only records; one after the target refused signs fresh terms.
+ */
+export type StartProgress = { approval: string | null; taken: boolean };
+
+/**
  * Take a Volume's Service past a Server that isn't answering, under the person's passkey approval of the terms the
- * Engine reads: on a Mirror into the Volume a restore `staged` (a failover, then recorded), or again on the Server a
- * move left (Start anyway). The terms are read fresh, so the approval's window starts when the person confirms.
+ * Engine reads: on a Mirror into the Volume a restore `staged` (a failover), or again on the Server a move left (Start
+ * anyway). The terms are read when the person confirms, so the approval's window starts then; the Store records it once
+ * the target took it.
  */
 export function useConfirmStart(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {
   const queryClient = useQueryClient();
-  const confirm = async (terms: Parameters<typeof approvedConfirmation>[0], shown: Parameters<typeof approvedConfirmation>[1], failover: boolean) =>
-    confirmStartServerFn({ data: { organizationSlug, environment, failover, approval: await approvedConfirmation(terms, shown) } });
   const settled = () => queryClient.invalidateQueries({ queryKey: placesKey(organizationSlug, environment) });
+  const run = async (progress: StartProgress, failover: boolean, read: () => Promise<Parameters<typeof approvedConfirmation>>) => {
+    progress.approval ??= await approvedConfirmation(...await read());
+    if (!progress.taken) {
+      await confirmStartServerFn({ data: { organizationSlug, approval: progress.approval } }).catch((refused: Error) => {
+        progress.approval = null;
+        throw refused;
+      });
+      progress.taken = true;
+    }
+    return recordStartServerFn({ data: { organizationSlug, environment, failover, approval: progress.approval } });
+  };
   return {
     failover: useMutation({
-      mutationFn: async ({ choice, service, staged }: { choice: FailoverChoice; service: string; staged: RestoreStaged }) => {
-        const terms = await readFailoverTermsServerFn({ data: {
-          organizationSlug, environment, volumeId, service, choice: JSON.stringify(choice), staged: JSON.stringify(staged) } });
-        return confirm(terms, { target: choice.server, lossSeconds: Math.floor(choice.taken_at / 1000) }, true);
-      },
+      mutationFn: ({ progress, choice, service, staged }: { progress: StartProgress; choice: FailoverChoice; service: string; staged: RestoreStaged }) =>
+        run(progress, true, async () => [
+          await readFailoverTermsServerFn({ data: {
+            organizationSlug, environment, volumeId, service, choice: JSON.stringify(choice), staged: JSON.stringify(staged) } }),
+          { target: choice.server, lossSeconds: Math.floor(choice.taken_at / 1000) },
+        ]),
       onSettled: settled,
     }),
     startAnyway: useMutation({
-      mutationFn: async ({ server, lossSeconds }: { server: MachineId; lossSeconds: number }) =>
-        confirm(await readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }), { target: server, lossSeconds }, false),
+      mutationFn: ({ progress, server, lossSeconds }: { progress: StartProgress; server: MachineId; lossSeconds: number }) =>
+        run(progress, false, async () => [await readStartAnywayTermsServerFn({ data: { organizationSlug, environment, volumeId, server } }), { target: server, lossSeconds }]),
       onSettled: settled,
     }),
   };
