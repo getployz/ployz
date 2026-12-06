@@ -187,7 +187,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     }).pipe(
       Effect.catchIf((failure) => failure instanceof NotFound, (missing) => Effect.succeed(refused("not_found", missing.message))),
       Effect.catchIf((failure) => failure instanceof StoreRefused, (store) => Effect.succeed({ ok: false, refusal: store.refusal } as const)),
-      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { writes: started && !reads ? "unknown" : "none", ...ran.refusal } }),
+      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { ...ran.refusal, writes: started && !reads && !("writes" in ran.refusal && ran.refusal.writes === "none") ? "unknown" : "none" } }),
       Effect.withSpan("Commands.invoke", { attributes: { command: def.name } }),
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };
