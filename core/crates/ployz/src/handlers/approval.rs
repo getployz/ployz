@@ -1,0 +1,163 @@
+//! `ployz approval approve`: this computer's Device approves a proposal. It signs Cloud's
+//! statement of the proposal and, for a Deploy, a version of each Service it ships, which
+//! the Servers check as they would a `ployz deploy` from here.
+
+use std::collections::BTreeMap;
+
+use clap::{ArgMatches, Command};
+use ployz_core::{RpcErrorCode, ServiceName};
+use ployz_store::{CommitSha, EnvironmentName, EnvironmentRef, ProjectName};
+use serde::Deserialize;
+use serde_json::{Map, Value, json};
+
+use super::store::store;
+use super::{Error, config_path, leaf_matches, required, runtime};
+use crate::cli::{base, positional};
+use crate::cloud;
+use crate::cloud::login::CredentialStore;
+use crate::device::DeviceSigning;
+
+pub(super) fn approve_command(command: Command) -> Command {
+    base(
+        command,
+        "Approve a proposal with this computer's device key",
+    )
+    .long_about(
+        "Approve a proposal with this computer's device key, which starts its first step. \
+             A deploy in it is signed here, as ployz deploy signs one. It shows each step and \
+             asks first; without a terminal, pass --yes.",
+    )
+    .arg(positional("proposal", true).help("The proposal's ID, from ployz approval ls"))
+    .arg(crate::cli::yes("Approve without asking"))
+}
+
+#[derive(Deserialize)]
+struct Shown {
+    status: String,
+    place: String,
+    steps: Vec<Step>,
+    deploy: Option<Shipped>,
+    statement: String,
+}
+
+#[derive(Deserialize)]
+struct Step {
+    title: String,
+    destroys: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct Shipped {
+    project: Option<ProjectName>,
+    environment: Option<EnvironmentName>,
+    services: Vec<ServiceName>,
+    at: BTreeMap<ServiceName, CommitSha>,
+}
+
+pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let id = required(matches, "proposal")?;
+    let config = config_path(matches)?;
+    let runtime = runtime()?;
+    let credential =
+        runtime.block_on(cloud::account::from_env(&CredentialStore::beside(&config)))?;
+    let shown = runtime.block_on(crate::published::run_on(
+        &credential,
+        "approval_show",
+        json!({ "proposal": id }),
+        cloud::http::Carried::default(),
+    ))?;
+    let shown: Shown = serde_json::from_value(shown.output).map_err(|_| {
+        Error::coded(
+            RpcErrorCode::Internal,
+            "Ployz Cloud's proposal didn't read. Nothing was approved.",
+        )
+    })?;
+    if shown.status != "presented" {
+        return Err(Error::coded(
+            RpcErrorCode::Conflict,
+            format!("This proposal was already decided ({}).", shown.status),
+        ));
+    }
+    let Ok(Some(signing)) = DeviceSigning::load(&crate::device::key::path(&config)) else {
+        return Err(Error::usage(
+            "This computer has no device key to approve with. Approve it in Ployz Cloud. \
+             Nothing was approved.",
+        ));
+    };
+    if !crate::yes::said(matches) {
+        crate::ui::confirm(
+            &asking(&id, &shown),
+            |why| {
+                Error::coded(
+                    RpcErrorCode::ConfirmationRequired,
+                    format!("Approving {id} needs your yes, and {why}. Nothing was approved."),
+                )
+                .hint(crate::cli::Rerun::again(root).switch("yes"))
+            },
+            "Nothing was approved.",
+        )?;
+    }
+    let mut approval = Map::new();
+    approval.insert(
+        "device".into(),
+        json!(signing.sign_proposal(&shown.statement)),
+    );
+    if let Some(deploy) = &shown.deploy {
+        let environment = EnvironmentRef {
+            project: deploy.project.clone(),
+            environment: deploy.environment.clone(),
+        };
+        let store = store(root)?;
+        let signed = super::deploy::approve::sign(
+            matches,
+            &store,
+            (&environment, &deploy.services),
+            &[],
+            &deploy.at,
+        )?;
+        let Some(signed) = signed else {
+            return Err(Error::usage(
+                "This computer can't sign the deploy. Approve it in Ployz Cloud. Nothing was \
+                 approved.",
+            ));
+        };
+        approval.insert("versions".into(), json!(signed.versions));
+        if let Some(rule) = signed.rule {
+            approval.insert("rule".into(), json!(rule));
+        }
+        if !signed.selected.is_empty() {
+            approval.insert("selected".into(), json!(signed.selected));
+        }
+    }
+    let key = uuid::Uuid::new_v4().to_string();
+    let decided = runtime.block_on(crate::published::run_on(
+        &credential,
+        "approval_approve",
+        json!({ "proposal": id, "approval": Value::Object(approval).to_string() }),
+        cloud::http::Carried::key(&key),
+    ))?;
+    out.done(
+        &decided.output,
+        format_args!(
+            "{}",
+            decided
+                .message
+                .as_deref()
+                .unwrap_or("Approved. It's running.")
+        ),
+    )
+}
+
+fn asking(id: &str, shown: &Shown) -> String {
+    let mut lines = vec![format!("Approve {id} in {}?", shown.place)];
+    for step in &shown.steps {
+        lines.push(format!("  {}", step.title));
+        lines.extend(
+            step.destroys
+                .iter()
+                .map(|loss| format!("    destroys {loss}")),
+        );
+    }
+    lines.join("\n")
+}

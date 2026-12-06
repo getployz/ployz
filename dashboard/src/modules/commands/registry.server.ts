@@ -8,6 +8,7 @@ import {
   orgMemberRm,
   orgMemberRole,
 } from "#/modules/organization/members.commands.server";
+import { approvalApprove, approvalDeny, approvalLs, approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { webTrafficUse } from "#/modules/ingress/doors.commands.server";
 import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.server";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
@@ -29,7 +30,13 @@ export const COMMANDS = [
   orgInviteRevoke,
   uptimeShow,
   uptimeCheck,
+  approvalLs,
+  approvalShow,
+  approvalDeny,
 ] as const;
 
-/** What Cloud runs: every published command, plus `org_leave`, which `ployz` compiles in because leaving switches the device. */
-export const RUNNABLE = [...COMMANDS, orgLeave] as const;
+/**
+ * What Cloud runs: every published command, plus the ones `ployz` compiles in: `org_leave`, because leaving switches the
+ * device, and `approval_approve`, because the device signs the approval.
+ */
+export const RUNNABLE = [...COMMANDS, orgLeave, approvalApprove] as const;

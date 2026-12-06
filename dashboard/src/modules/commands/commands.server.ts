@@ -42,7 +42,9 @@ export function manifest() {
   return { format: 1, revision, permissions: PERMISSIONS, commands } as const;
 }
 
-export const MANIFEST_REVISION = manifest().revision;
+let revision: string | undefined;
+/** Worked out on first use: a command's run can reach this module back through the registry while it loads. */
+export const manifestRevision = () => (revision ??= manifest().revision);
 
 /** On every `/api/cli` reply, so `ployz` sees its cached manifest is stale on whatever call it makes next. */
 export const MANIFEST_HEADER = "x-ployz-manifest";

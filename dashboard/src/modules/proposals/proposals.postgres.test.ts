@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { it } from "@effect/vitest";
 import type { RuntimeView, TrustedPasskey } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
@@ -17,7 +18,9 @@ import {
   fillDeploy,
   createProposal,
   decideProposal,
+  getProposal,
   MISMATCHED_APPROVAL,
+  MISMATCHED_DEVICE,
   UNSIGNED_APPROVAL,
   pendingProposals,
   presentProposal,
@@ -45,7 +48,9 @@ import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
-import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { signingInput } from "#/modules/passkeys/passkey-statement";
+import { proposalStatement } from "#/modules/proposals/proposal-statement";
 import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
@@ -230,6 +235,27 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("an agent lists what waits, and a Device a Server trusts approves with its signature of the proposal as it stands", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    expect(yield* call("approvals", {})).toMatchObject({ ok: true, value: [{ id, at: "shop/production", yours: true }] });
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const key = Buffer.from(publicKey.export({ format: "jwk" }).x ?? expect.fail("no key"), "base64url").toString("hex");
+    const proposal = yield* provided(getProposal(ORGANIZATION, id));
+    const statement = yield* Effect.promise(() => proposalStatement(proposal));
+    const sign = (body: string) => cryptoSign(null, signingInput(body, "proposal"), privateKey).toString("hex");
+    const servers = (devices: string[]) => ({ entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: { devices, grants: [], passkeys: [] } }]) });
+    const decide = (signature: string, trust: ReturnType<typeof servers>) =>
+      cluster(decideProposal(owner, id, { approve: { device: { key, signature } } })).pipe(Effect.provideService(PasskeyTrust, trust));
+    expect(yield* decide(sign(`${statement}\n`), servers([key]))).toEqual({ ok: false, message: MISMATCHED_DEVICE });
+    expect(yield* decide(sign(statement), servers(["0".repeat(64)]))).toEqual({ ok: false, message: UNTRUSTED_DEVICE });
+    expect(yield* acts).toEqual([]);
+    expect(yield* decide(sign(statement), servers([key]))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
   }));
 

@@ -207,7 +207,7 @@ pub(super) fn deployment_group(command: Command) -> Command {
 }
 
 pub(super) fn approval_group(command: Command) -> Command {
-    command.about("Follow a request waiting for a person's approval")
+    command.about("List, approve, deny and follow requests waiting for a person's approval")
 }
 
 pub(super) fn approval_wait_command(command: Command) -> Command {

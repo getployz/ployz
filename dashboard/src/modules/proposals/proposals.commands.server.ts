@@ -194,7 +194,7 @@ export const approvalDeny = defineCommand({
   positional: ["proposal"],
   input: Schema.Struct({
     proposal: ProposalId,
-    reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024)).annotate({ description: "Why, for the agent that asked" })),
+    reason: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(1024)).annotate({ description: "Why, for the agent that asked" })),
   }),
   output: Decided,
   render: "message",
