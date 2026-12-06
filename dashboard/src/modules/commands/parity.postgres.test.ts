@@ -208,7 +208,7 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["server_upgrade_policy_show", {}],
       ["server_upgrade_policy_set", { channel: "beta" }],
       ["org_member_ls", {}],
-      ["uptime_show", { service: "web" }],
+      ["uptime_show", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
       ["uptime_ls", {}],
     ];
     const personOnly = ["org_invite_ls"];
@@ -224,11 +224,7 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(yield* rows, `${name} restored`).toEqual(before);
       const viaSidebar = yield* sidebar(name, input);
       expect(viaRoute.status, name).toBe(200);
-      const output = asRecord(viaRoute.body)?.["output"];
-      const record = asRecord(output);
-      // A relative range starts where each call's now puts it.
-      const value = record !== null && "series_from" in record ? { ...record, series_from: expect.any(String) } : output;
-      expect(viaSidebar, name).toEqual({ ok: true, value });
+      expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
     expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);

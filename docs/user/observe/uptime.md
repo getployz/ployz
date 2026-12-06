@@ -47,7 +47,7 @@ ployz uptime ls --project shop --env staging --from 24h
 `ployz uptime show` prints what the **Monitoring** tab shows for one service: the status, the
 share of checks that passed, what each region's latest check got back, its last error, its
 **Response time** over the range, and the incidents in the range. The response time is the
-median across regions, then each region's, in at most 61 steps however long the range.
+median across regions, then each region's, in at most 60 steps however long the range.
 
 ```sh
 ployz uptime show web

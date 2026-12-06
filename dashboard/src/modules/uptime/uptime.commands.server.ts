@@ -119,14 +119,10 @@ const resultLine = (regions: RegionNames, result: UptimeCheckResult): typeof Res
   ms: result.ms,
 });
 
-const SERIES_STEPS = 60;
+const SERIES_MAX_VALUES = 60;
 
-/**
- * The Monitoring tab's response time over the range in at most 61 steps: the median across regions, then each region's
- * when there is more than one. Empty when no probe passed.
- */
 function series(uptime: ServiceUptime, range: TimeRange) {
-  const window = chartWindow(resolveRange(range, uptime.at), uptime.at, uptime.check.intervalSeconds * 1000, SERIES_STEPS);
+  const window = chartWindow(resolveRange(range, uptime.at), uptime.at, uptime.check.intervalSeconds * 1000, SERIES_MAX_VALUES - 1);
   const steps = checkSteps(uptime.points, window);
   const ms = (value: number | null | undefined) => value === null || value === undefined ? null : Math.round(value);
   const median = { name: "median", ms: steps.map((step) => ms(step.medianMs)) };
@@ -180,7 +176,7 @@ export const uptimeShow = defineCommand({
   name: "uptime_show",
   requires: "project:read",
   path: ["uptime", "show"],
-  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: the median across regions, then each region's, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 61 values, null where no probe passed",
+  about: "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms over the range, and its incidents with what each region saw. The response time is `series`: the median across regions, then each region's, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 60 values, null where no probe passed",
   title: "Show a Service's uptime",
   examples: ["ployz uptime show web", "ployz uptime show web --project shop --env staging --from 6h"],
   kind: "read",
@@ -204,7 +200,6 @@ export const uptimeShow = defineCommand({
   }),
 });
 
-/** The canvas's checks for the Environment, each read the way uptime_show reads one. */
 export const uptimeLs = defineCommand({
   name: "uptime_ls",
   requires: "project:read",

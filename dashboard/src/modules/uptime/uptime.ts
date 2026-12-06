@@ -77,13 +77,9 @@ export function wrongPathIncident(uptime: ServiceUptime): UptimeIncidentEntry | 
 /** The finest step each source's points fill: a probe interval, an hour, 6 hours. */
 const SOURCE_STEP_MS = { raw: 0, hourly: HOUR_MS, sixHourly: 6 * HOUR_MS } satisfies Record<PointSource, number>;
 
-/**
- * `window` cut into at most `maxSteps` round steps, never finer than `intervalMs` or the points the server reads for it
- * fill, or the line would break between them.
- */
-export function chartWindow(window: RangeWindow, now: number, intervalMs: number, maxSteps = 288): TimeWindow {
+export function chartWindow(window: RangeWindow, now: number, intervalMs: number, maxRoundSteps = 288): TimeWindow {
   const source = pointSource(window, now);
-  return { ...window, stepMs: roundStep(Math.max(intervalMs, SOURCE_STEP_MS[source], (window.to - window.from) / maxSteps)) };
+  return { ...window, stepMs: roundStep(Math.max(intervalMs, SOURCE_STEP_MS[source], (window.to - window.from) / maxRoundSteps)) };
 }
 
 /** An incident's span; an open one runs to `to`. */
