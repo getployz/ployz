@@ -3463,10 +3463,36 @@
                 },
                 "staged": true
               }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "rule",
+                "environment": {
+                  "project": "shop",
+                  "environment": "staging"
+                }
+              }
             }
           ]
         },
         "answers": [
+          {
+            "error": {
+              "code": "not_found",
+              "message": "No Environment named staging in Project shop",
+              "details": {
+                "follow_up": {
+                  "kind": "environment_list",
+                  "project": "shop"
+                },
+                "next": "ployz env ls --project shop",
+                "valid_children": [
+                  "production"
+                ]
+              }
+            }
+          },
           {
             "error": {
               "code": "not_found",
@@ -3571,10 +3597,36 @@
                 },
                 "staged": true
               }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "rule",
+                "environment": {
+                  "project": "shop",
+                  "environment": "staging"
+                }
+              }
             }
           ]
         },
         "answers": [
+          {
+            "error": {
+              "code": "not_found",
+              "message": "No Environment named staging in Project shop",
+              "details": {
+                "follow_up": {
+                  "kind": "environment_list",
+                  "project": "shop"
+                },
+                "next": "ployz env ls --project shop",
+                "valid_children": [
+                  "production"
+                ]
+              }
+            }
+          },
           {
             "error": {
               "code": "not_found",

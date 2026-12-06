@@ -865,5 +865,6 @@ one again.
 - The first message, and the server shows **Needs recovery**. Give it your recovery code with
   `ployz recover`, then deploy again. See
   [When a server shows Needs recovery](../servers/recovery-code.md#when-a-server-shows-needs-recovery).
+  Without the code, [start fresh](../servers/recovery-code.md#start-fresh).
 - The second message names a variable sealed with a key no server has any more. Delete the
   variable and add it again with its value, then deploy again.

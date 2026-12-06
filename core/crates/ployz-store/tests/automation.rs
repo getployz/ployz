@@ -1875,6 +1875,42 @@ fn a_deploy_whose_rule_was_ended_since_its_tap_deploys_nothing_and_leaves_it_end
     assert!(kept.ended && kept.generation == 2, "{kept:?}");
 }
 
+#[test]
+fn the_rule_list_says_whether_each_rule_is_on_on_hold_or_revoked() {
+    let (store, who) = shop();
+    publish(&store, &who);
+    approve_rule(&store, &who, 1).unwrap();
+    let listed = |store: &ConfigStore| {
+        let view: ployz_store::RuleView = store
+            .read(
+                &who,
+                &ployz_store::RuleQuery {
+                    environment: EnvironmentRef::default(),
+                    staged: false,
+                },
+            )
+            .unwrap();
+        view.listed()
+            .into_iter()
+            .map(|rule| (rule.from, rule.state))
+            .collect::<Vec<_>>()
+    };
+    let [(from, ployz_store::RuleState::On)] = &listed(&store)[..] else {
+        panic!("one rule, on: {:?}", listed(&store));
+    };
+    assert!(
+        from.starts_with("pushes to ") && from.ends_with(":main"),
+        "{from}"
+    );
+
+    add_git_service(&store, &who, 5, "worker");
+    publish(&store, &who);
+    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::OnHold);
+
+    end_rule(&store, &who, 2);
+    assert_eq!(listed(&store)[0].1, ployz_store::RuleState::Revoked);
+}
+
 /// What the plan says a person's Deploy needs for each built Service that reaches data.
 fn plan(store: &ConfigStore, who: &Actor) -> ployz_store::PlanView {
     store

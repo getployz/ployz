@@ -1,5 +1,14 @@
 import "@tanstack/react-start/server-only";
 import {
+  accountAgentLs,
+  accountAgentRm,
+  accountNotifications,
+  accountSessionLs,
+  accountSessionRm,
+} from "#/modules/account/account.commands.server";
+import { orgTokenLs, orgTokenRm } from "#/modules/identity/tokens.commands.server";
+import { orgRename } from "#/modules/organization/organization.commands.server";
+import {
   orgInviteLs,
   orgLeave,
   orgMemberInvite,
@@ -28,6 +37,14 @@ export const COMMANDS = [
   orgMemberRole,
   orgMemberRemove,
   orgInviteLs,
+  orgRename,
+  orgTokenLs,
+  orgTokenRm,
+  accountNotifications,
+  accountSessionLs,
+  accountSessionRm,
+  accountAgentLs,
+  accountAgentRm,
   uptimeCommand,
   approvalLs,
   approvalShow,

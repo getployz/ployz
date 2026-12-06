@@ -2102,6 +2102,100 @@ fn server_set_sends_only_the_values_it_was_given() {
 }
 
 #[test]
+fn server_set_lists_what_a_new_region_moves_off_the_server_before_it_changes() {
+    let (store, _) = deploying();
+    let owned = store.read(&who(), &NamespacesQuery {}).unwrap();
+    let production = owned.namespaces[0].namespace.clone();
+    let mut roster = servers(&[("web-1", 'a'), ("web-2", 'b')]);
+    roster["servers"][0]["namespaces"] = json!([production]);
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(roster.clone()),
+        Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
+            "containers": [{
+                "server": "web-1", "service": "web", "state": "running", "exit_code": null,
+                "health": null, "restarts": null, "image": "nginx", "deployment": null,
+            }],
+            "servers": ["web-1", "web-2"],
+            "seen": {
+                "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                "from": "server", "unanswered": [],
+            },
+        })),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(operation(&act, "accepted"))
+        }
+    };
+
+    let input = json!({ "server": "web-1", "region": "syd" });
+    let refusal = drive(&store, in_org(), "server_set", input, "set-1", &mut cloud).refused();
+    assert_eq!(refusal.code.as_str(), "confirmation_required");
+    assert_eq!(
+        refusal.details["leaving"],
+        json!([{
+            "service": "web", "environment": "shop/production",
+            "next": "moves", "to": ["web-2"], "regions": ["default"],
+        }])
+    );
+    assert_eq!(refusal.retry.input["accept_moves"], true);
+
+    let input = json!({ "server": "web-1", "region": "syd", "accept_moves": true });
+    let set = drive(&store, in_org(), "server_set", input, "set-2", &mut cloud).ok();
+    assert_eq!(set["state"], "accepted");
+    assert!(
+        matches!(acted.as_slice(), [Action::SetServer { region: Some(LabelChange::Set(region)), .. }] if region == "syd"),
+        "{acted:?}"
+    );
+}
+
+#[test]
+fn server_upgrade_takes_one_server_or_all_of_those_behind() {
+    let store = shop();
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(query) => panic!("all asks nothing first: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(json!({
+                "attempt": act.attempt, "run": "upgrade every server behind stable",
+                "state": "accepted", "requested_at": 0, "ended_at": null, "reason": null,
+                "servers": [{ "server": "web-1", "stopped": null, "started": null, "reason": null }],
+                "kept": [], "unanswered": [],
+            }))
+        }
+    };
+
+    for input in [json!({}), json!({ "server": "web-1", "all": true })] {
+        let refusal = drive(
+            &store,
+            in_org(),
+            "server_upgrade",
+            input,
+            "up-2",
+            &mut cloud,
+        )
+        .refused();
+        assert_eq!(refusal.field.as_deref(), Some("server"));
+    }
+    let all = drive(
+        &store,
+        in_org(),
+        "server_upgrade",
+        json!({ "all": true }),
+        "up-1",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(all["servers"], json!(["web-1"]));
+    assert!(
+        matches!(acted.as_slice(), [Action::UpgradeBehind]),
+        "{acted:?}"
+    );
+}
+
+#[test]
 fn volume_show_with_no_volumes_lists_none_without_asking_cloud() {
     let store = shop();
     let mut cloud =

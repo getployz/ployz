@@ -14,6 +14,7 @@ import { FleetHealth } from "./-components/fleet-health";
 import { JoiningRow, PendingJoins, usePendingJoins } from "./-components/pending-joins";
 import { SERVER_LIST, ServerRow } from "./-components/server-row";
 import { serversPageState } from "./-components/servers-page-state";
+import { SealingAlerts } from "./-components/sealing-alerts";
 import { ServersSkeleton } from "./-components/servers-skeleton";
 import { ServersStaleAlert, ServersUnreachable } from "./-components/servers-unreachable";
 import { ServersUpgradeBar, useServersUpgrade } from "./-components/servers-upgrade";
@@ -59,6 +60,7 @@ function RouteComponent() {
         />
       )}
     </>}>
+      <SealingAlerts organizationSlug={organizationSlug} servers={servers} />
       {page.kind === "fleet" ? <FirstTunnelStatus organizationSlug={organizationSlug} /> : null}
       {page.kind === "fleet" ? <PendingJoins organizationSlug={organizationSlug} joins={joins.filter((join) => !join.cliApproving)} /> : null}
       {page.kind === "loading" ? (

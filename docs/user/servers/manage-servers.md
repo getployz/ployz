@@ -231,9 +231,9 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. `ployz server forget` with no server named drops this computer's pin with the cluster, and the
-next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
-example because you started a new cluster from another computer, run `pin` again. Over
+computer. The pin stays when you forget your servers, since the next server may recover the same
+key, and the next cluster you start over SSH pins its own key. If your cluster's key changed, for
+example after you [started fresh](recovery-code.md#start-fresh) or started a new cluster without a recovery code, run `pin` again. Over
 `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
 that server and need no pin.
 
@@ -703,11 +703,18 @@ own value. If the server hasn't reported it after a minute, the page goes back t
 reports and says so. Changing a region only changes the label: nothing restarts and no service
 moves until your next deploy. Only an owner or admin can change it; other members see the field read-only.
 
-The CLI sets the same label, and the list shows it on its next refresh:
+The CLI sets the same label, and the list shows it on its next refresh. `--region ''` moves the
+server back to `default`:
 
 ```sh
-ployz server set web-1 --label-add region=fsn
+ployz server set web-1 --region fsn
 ```
+
+When the change takes services off the server, the CLI lists them first, as the dialog does, such
+as `web (shop/production) moves to web-3` or `cron (shop/production) waits for a server in syd`, and
+asks `Move Server web-1 to region fsn?`. `--yes` answers it. Without a terminal or `--yes` it fails
+with exit 4 and changes nothing, naming what leaves. Setting the label with `--label-add region=fsn`
+asks the same. Without Ployz Cloud there are no environments, so nothing leaves and nothing asks.
 
 `ployz server ls` shows each server's region in its **REGION** column, `-` for a server with none.
 
@@ -716,8 +723,9 @@ To keep a server for the services that ask for it, put it in a pool with
 pool place replicas there (see [Run replicas on chosen servers](../services/scaling.md#run-replicas-on-chosen-servers)),
 and the list shows it in its **POOL** column.
 
-Cloud can't set or clear a label other than `region`, and the
-[Ployz agent](../account/agent-sidebar.md) can't set a region yet.
+Cloud can't set or clear a label other than `region`. The
+[Ployz agent](../account/agent-sidebar.md) can set a region too. When that takes services off the
+server, it gets the same list first and changes the region only once you accept it.
 
 ## List and rename regions
 
@@ -829,6 +837,12 @@ of the **Servers** page links **Ployz 1.0 is out** to its release notes. Nothing
 line for you: your servers stay on 0.x and keep getting its upgrades.
 
 ### Upgrade from the CLI
+
+`ployz server upgrade --all` does what **Upgrade to `0.3.1`** does: Ployz Cloud upgrades every server
+behind your organization's channel, one at a time in name order. It names those servers and returns
+once the upgrade starts; `ployz server ls` shows each server's release as it goes. It needs you
+signed in, without `--context` or `--connect`. Without Ployz Cloud, name each server instead. The
+[Ployz agent](../account/agent-sidebar.md) can upgrade every server behind the same way.
 
 `ployz server upgrade stable web-1 web-2` upgrades web-1, then web-2. When you're signed in,
 Ployz Cloud runs the upgrade, so it follows your organization's channel. Naming the other channel fails with `channel_mismatch`. Ployz Cloud upgrades only to the newest
@@ -1346,5 +1360,6 @@ Ployz refuses while any server answers. Your projects, settings and deployment h
 volume data on the forgotten servers can't be recovered. Forgetting also deletes your organization's
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
 for each server you add. When you add a server again, Ployz deploys
-your environments to it. If your organization has a [recovery code](recovery-code.md), that
-server shows **Needs recovery** until you give it the code with `ployz recover`.
+your environments to it. If your organization has sealed values and a
+[recovery code](recovery-code.md), that server shows **Needs recovery** until you give it the
+code with `ployz recover`, or you [start fresh](recovery-code.md#start-fresh).

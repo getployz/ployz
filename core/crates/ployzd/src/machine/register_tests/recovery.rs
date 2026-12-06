@@ -231,7 +231,7 @@ async fn generate_refuses_on_a_seeded_founder_before_its_awaits_marker_replicate
     assert_eq!(replicated.sealing_awaits_recovery().await.unwrap(), None);
 
     let generated = local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await;
 
     assert!(
@@ -291,6 +291,7 @@ async fn install_refuses_another_key_on_a_seeded_founder_before_its_awaits_marke
             from: holder.id,
             sealed,
             public_key: other,
+            replaces: None,
         })
         .await;
 
@@ -359,6 +360,7 @@ async fn install_refuses_to_publish_a_held_key_on_a_seeded_founder_before_its_aw
             from: founder.id,
             sealed,
             public_key: other_key,
+            replaces: None,
         })
         .await;
 

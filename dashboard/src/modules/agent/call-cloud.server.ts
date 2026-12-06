@@ -25,6 +25,7 @@ import {
   runVolume,
   setServer,
   refusedFor,
+  upgradeBehind,
   upgradeServer,
 } from "#/modules/operations/operations.server";
 import { landsIn } from "#/modules/policy/decide";
@@ -349,6 +350,23 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
         "Server",
         action.server.name,
       );
+    case "upgrade_behind": {
+      const started = yield* upgradeBehind(caller, undefined);
+      if (!started.ok) return { ok: false, refusal: started.refusal } as const;
+      const { channel, servers } = started.value;
+      const now = unixSeconds(Date.now());
+      return answer<Operation>({
+        attempt: dashedAttempt(attempt),
+        run: `upgrade every server behind ${channel}`,
+        state: servers.length === 0 ? "done" : "accepted",
+        requested_at: now,
+        ended_at: servers.length === 0 ? now : null,
+        reason: servers.length === 0 ? `No server online is behind ${channel}.` : null,
+        servers: servers.map(({ name }) => ({ server: name, stopped: null, started: null, reason: null })),
+        kept: [],
+        unanswered: [],
+      });
+    }
     case "set_server": {
       if (action.accepts_ingress === true) return refused("invalid_argument", "Turn web traffic on from the Server page or the terminal.");
       return yield* admitted(
