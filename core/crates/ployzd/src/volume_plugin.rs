@@ -30,6 +30,7 @@ mod error;
 mod holders;
 mod inspect;
 mod marks;
+mod mirror;
 mod origin;
 mod pool;
 mod removal;
@@ -48,11 +49,13 @@ pub(crate) use trash::TrashSwept;
 use crate::{
     dataset_layout::VolumeName,
     volume_copy::{
-        CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE,
-        ROLLBACK_ROUTE, SEND_POINT_ROUTE, SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE,
-        STORAGE_DEMOTE_ROUTE, STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE,
-        TRASH_EMPTY_ROUTE, TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE,
-        VOLUME_INSPECT_ROUTE, VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE,
+        CUT_ROUTE, DESTROY_ROUTE, FORGET_ROUTE, INSPECT_ROUTE, MIRROR_HOLD_ROUTE,
+        MIRROR_HOLDS_ROUTE, MIRROR_POINT_ROUTE, MIRROR_PULL_ROUTE, MIRROR_START_ROUTE,
+        MIRROR_STOP_ROUTE, PREVIEW_CLOSE_ROUTE, PULL_ROUTE, ROLLBACK_ROUTE, SEND_POINT_ROUTE,
+        SNAPSHOT_ROUTE, SNAPSHOT_TAKE_ROUTE, SNAPSHOT_TICK_ROUTE, STORAGE_DEMOTE_ROUTE,
+        STORAGE_INSPECT_ROUTE, STORAGE_PREPARE_ROUTE, STORAGE_SEAL_ROUTE, TRASH_EMPTY_ROUTE,
+        TRASH_LIST_ROUTE, TRASH_RESTORE_ROUTE, TRASH_SWEEP_ROUTE, VOLUME_INSPECT_ROUTE,
+        VOLUME_SEED_COPY_ROUTE, VOLUME_SEED_ROUTE, VOLUME_SIZE_SET_ROUTE, VOLUME_USAGE_ROUTE,
         WRITER_ROUTE,
     },
 };
@@ -185,6 +188,13 @@ async fn serve(listener: UnixListener, storage: VolumeStorage) -> io::Result<()>
         .route(&at(SEND_POINT_ROUTE), post(send_point::send_point))
         .route(&at(SNAPSHOT_TAKE_ROUTE), post(snapshots::take))
         .route(&at(ROLLBACK_ROUTE), post(rollback::rollback))
+        .route(&at(MIRROR_START_ROUTE), post(mirror::start))
+        .route(&at(MIRROR_STOP_ROUTE), post(mirror::stop))
+        .route(&at(MIRROR_PULL_ROUTE), post(mirror::pull))
+        .route(&at(MIRROR_POINT_ROUTE), post(mirror::point))
+        .route(&at(MIRROR_HOLD_ROUTE), post(mirror::hold))
+        .route(&at(MIRROR_HOLDS_ROUTE), post(mirror::holds))
+        .route(&at(VOLUME_USAGE_ROUTE), post(mirror::usage))
         .route(&at(SNAPSHOT_TICK_ROUTE), post(snapshots::tick))
         .route(&at(TRASH_LIST_ROUTE), post(trash::list))
         .route(&at(TRASH_RESTORE_ROUTE), post(trash::restore))

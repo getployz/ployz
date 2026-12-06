@@ -196,6 +196,7 @@ const CALLS: &[Call] = &[
         "volume mirror",
         &["volume", "mirror", "data", "--to", "web-2"],
     ),
+    call("volume mirror ls", &["volume", "mirror", "ls", "data"]),
     call(
         "volume mirror rm",
         &["volume", "mirror", "rm", "data-web-2"],

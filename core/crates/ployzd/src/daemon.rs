@@ -405,6 +405,7 @@ impl Daemon {
         if !matches!(config.containers, ContainerMode::Absent) {
             tokio::spawn(serving_local.clone().watch_batons(shutdown.clone()));
             tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
+            tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
         }
         tokio::spawn(crate::storage::sweep_trash_hourly(
             plugin.clone(),

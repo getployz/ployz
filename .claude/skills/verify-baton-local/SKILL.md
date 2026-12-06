@@ -5,7 +5,7 @@ description: Model-check one Server's Baton for a stateful Service (the start ga
 
 # Verify one Server's Baton
 
-The model in `core/crates/ployz-verify/src/baton_local.rs` explores one Server, one stateful Service and one governed Volume. Two runs, one of them stale, send any start or pass under any number. The gate and the pass call the real `ployz_decide::baton` decisions. Around them are Docker, which may stop, kill and (only with its restart policy on) restart a Container, the supervisor's restarts, writes to the Volume, and one crash or reboot that daemon start reconciles. The module doc lists every step and the order it copies.
+The model in `core/crates/ployz-verify/src/baton_local.rs` explores one Server, one stateful Service and one governed Volume. Two runs, one of them stale, send any start or pass under any number. The gate and the pass call the real `ployz_decide::baton` decisions. Around them are Docker, which may stop, kill and (only with its restart policy on) restart a Container, the supervisor's restarts, writes to the Volume, and one crash or reboot that daemon start reconciles, its start of the named Container possibly refused by storage and retried by the supervisor once storage is back. The module doc lists every step and the order it copies.
 
 The properties, in one sentence each:
 
@@ -23,7 +23,7 @@ Each `sometimes` is reached. A pass to itself ends Held with its point, a pass t
 cd core && cargo test -p ployz-verify baton_local -- --nocapture
 ```
 
-Green means the shipped model keeps L1 to L5 twice, once with C1 stopping (about 113,000 states) and once with C1 stuck (about 63,000), reaches every `sometimes`, and each mutation test breaks its property:
+Green means the shipped model keeps L1 to L5 twice, once with C1 stopping (about 203,000 states) and once with C1 stuck (about 124,000), reaches every `sometimes`, and each mutation test breaks its property:
 
 - `the_supervisor_restarts_only_the_named_container` (L2): the supervisor restarts whatever died, so the old copy starts after a pass to itself.
 - `the_gate_names_the_container_before_docker_starts_it` (L2): the record names the Container after Docker starts it.

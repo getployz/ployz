@@ -34,7 +34,18 @@ mounts one there; `/data/` and `/data` are the same directory. A volume can't mo
 type: a discard, a sync from another environment or a restore from history that would break one is
 refused the same way. A mount saved before these rules existed doesn't block your other changes.
 
-`ployz volume ls` lists an environment's volumes and what the next deploy does to them.
+`ployz volume ls` lists an environment's volumes and what the next deploy does to them. For each
+deployed managed volume it also asks your servers which one writes it, how much of its storage
+limit it uses, and how its mirrors stand, such as "Not protected yet" or "Live · 6 min old".
+
+`ployz volume inspect data` shows the same for one volume, line by line: the server that writes it
+and what runs on it, the space it uses with what its snapshots hold on top, each mirror with its
+server, state and size, and each copy that isn't in use, with why, such as an old copy a move left.
+With `--json`, both answer under `places`, so a script or an agent reads each mirror's server and
+name instead of guessing them. A server that doesn't answer is named with why.
+
+Once a volume's data passes 90% of its storage limit, `ployz volume ls` and `ployz volume inspect`
+read "Nearly full: 7.3 GB of 8 GB", and its server logs a warning every hour until it drops below.
 
 ## Choose the storage limit
 

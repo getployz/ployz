@@ -1993,7 +1993,7 @@ fn results_on_stdout_side_channel_on_stderr() {
     let (stdout, stderr) = run(&["volume", "ls"]);
     assert_eq!(
         stdout,
-        "VOLUME\tSTORAGE\tSHARED WRITES\tMOUNTS\tDEPLOYED\tNEXT DEPLOY\n"
+        "VOLUME\tSTORAGE\tSHARED WRITES\tMOUNTS\tDEPLOYED\tNEXT DEPLOY\tSERVER\tUSED\tMIRRORS\n"
     );
     assert_eq!(stderr, "No Volumes in production yet.\n");
 

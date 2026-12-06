@@ -143,6 +143,11 @@ impl VolumeStorage {
             else {
                 continue;
             };
+            if dataset.bound().is_some_and(|bound| {
+                u128::from(dataset.referenced_bytes) * 10 >= u128::from(bound.get()) * 9
+            }) {
+                ticked.nearly_full.push(name.to_string());
+            }
             let root = Root {
                 dataset,
                 name,

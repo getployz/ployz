@@ -1,0 +1,526 @@
+use std::collections::BTreeMap;
+
+use axum::{Json, extract::State};
+use ployz_core::{
+    CopyRefusal, DockerVolumeName, PullState, RpcError, SetVolumeCopyRefused, Snapshot,
+    SnapshotName, VolumeCopy, VolumeGen,
+};
+
+use super::{
+    PluginError, Result, VolumeName, VolumeStorage,
+    copy::{Scope, no_room, refuse},
+    marks::{Mark, Write},
+    transfer::STOP_DEADLINE,
+};
+use crate::{
+    dataset_layout::DatasetLayout,
+    volume_copy::{
+        MIRROR_HOLD_PREFIX as HOLD_PREFIX, MirrorHold, MirrorHoldRequest, MirrorHoldsRequest,
+        MirrorPointRequest, MirrorPullRequest, MirrorSeen, MirrorStartRequest, MirrorStarted,
+        MirrorStopRequest, PullRequest, SnapshotRequest, VolumeUsageRequest,
+    },
+};
+
+pub(super) async fn start(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorStartRequest>,
+) -> Json<std::result::Result<MirrorStarted, RpcError>> {
+    Json(storage.mirror_start(&request).await)
+}
+
+pub(super) async fn stop(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorStopRequest>,
+) -> Json<std::result::Result<(), RpcError>> {
+    Json(storage.mirror_stop(&request).await)
+}
+
+pub(super) async fn pull(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorPullRequest>,
+) -> Json<std::result::Result<MirrorSeen, RpcError>> {
+    Json(storage.mirror_pull(&request).await)
+}
+
+pub(super) async fn point(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorPointRequest>,
+) -> Json<std::result::Result<Snapshot, RpcError>> {
+    Json(storage.mirror_point(&request).await)
+}
+
+pub(super) async fn hold(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorHoldRequest>,
+) -> Json<std::result::Result<(), RpcError>> {
+    Json(storage.mirror_hold(&request).await.map_err(RpcError::from))
+}
+
+pub(super) async fn usage(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<VolumeUsageRequest>,
+) -> Json<std::result::Result<ployz_core::baton::VolumeUsage, RpcError>> {
+    Json(storage.volume_usage(&request.name).await)
+}
+
+pub(super) async fn holds(
+    State(storage): State<VolumeStorage>,
+    Json(request): Json<MirrorHoldsRequest>,
+) -> Json<std::result::Result<Vec<MirrorHold>, RpcError>> {
+    Json(storage.mirror_holds(&request).await.map_err(RpcError::from))
+}
+
+fn refused(message: String) -> RpcError {
+    refuse(CopyRefusal::NoTransition, None, message)
+}
+
+fn busy(error: &RpcError) -> bool {
+    matches!(
+        error.evidence::<SetVolumeCopyRefused>(),
+        Some(SetVolumeCopyRefused {
+            reason: CopyRefusal::Busy,
+            ..
+        })
+    )
+}
+
+impl VolumeStorage {
+    async fn mirror_start(
+        &self,
+        request: &MirrorStartRequest,
+    ) -> std::result::Result<MirrorStarted, RpcError> {
+        let admitted = self.admit(&request.name).await?;
+        let (scope, fetched) = match self.pool.one_usable().await? {
+            Some(pool) => (self.enter(admitted, pool).await?, None),
+            None => {
+                let bound = self.fetch_bound(&request.name, request.home).await?;
+                let pool = self.first_pool(bound, &admitted.name).await?;
+                (self.enter(admitted, pool).await?, Some(bound))
+            }
+        };
+        let name = &scope.name;
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
+        if self
+            .started_elsewhere(&scope, &parent, &request.request)
+            .await?
+        {
+            return Ok(MirrorStarted::Stopped);
+        }
+        if scope.root()?.is_some() {
+            return Err(refused(format!(
+                "Volume {name} is written on this Server, so it can't hold its own Mirror"
+            )));
+        }
+        if scope.slot().is_some() {
+            if self
+                .marks(&parent)
+                .local(Mark::MirrorRequest)
+                .await?
+                .is_none()
+            {
+                return Err(refused(format!(
+                    "this Server already holds another copy of Volume {name}; delete it before mirroring here"
+                )));
+            }
+            return Ok(MirrorStarted::Slot {
+                slot: self.slot_id(&parent).await?,
+            });
+        }
+        let bound = match fetched {
+            Some(bound) => bound,
+            None => self.fetch_bound(&request.name, request.home).await?,
+        };
+        if let Err(error) = self
+            .ensure_commitment(&scope.pool, &scope.datasets, bound)
+            .await
+        {
+            return Err(if error.is_capacity() {
+                no_room(bound, name, &error)
+            } else {
+                RpcError::from(error)
+            });
+        }
+        self.ensure_mirror_root(&scope.pool, &scope.datasets)
+            .await?;
+        self.create_marked_slot(
+            &parent,
+            bound,
+            &[
+                (Mark::MirrorRequest, request.request.clone()),
+                (Mark::MirrorHome, request.home.0.to_string()),
+            ],
+        )
+        .await?;
+        Ok(MirrorStarted::Slot {
+            slot: self.slot_id(&parent).await?,
+        })
+    }
+
+    async fn started_elsewhere(&self, scope: &Scope, parent: &str, request: &str) -> Result<bool> {
+        let output = self
+            .zfs(&[
+                "get",
+                "-H",
+                "-s",
+                "local",
+                "-o",
+                "name,value",
+                "-r",
+                Mark::MirrorRequest.name(),
+                scope.pool.name(),
+            ])
+            .await?;
+        Ok(output
+            .lines()
+            .filter_map(|line| line.split_once('\t'))
+            .any(|(dataset, value)| value == request && dataset != parent))
+    }
+
+    async fn mirror_scope(
+        &self,
+        wire: &DockerVolumeName,
+        slot: ployz_core::SlotId,
+    ) -> std::result::Result<Option<(Scope, String)>, RpcError> {
+        let Some(scope) = self.scope(wire).await? else {
+            return Ok(None);
+        };
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
+        if scope.slot().is_none() || self.slot_id(&parent).await? != slot {
+            return Ok(None);
+        }
+        Ok(Some((scope, parent)))
+    }
+
+    async fn mirror_stop(&self, request: &MirrorStopRequest) -> std::result::Result<(), RpcError> {
+        let Some((scope, _)) = self.mirror_scope(&request.name, request.slot).await? else {
+            return Ok(());
+        };
+        let name = scope.name.clone();
+        drop(scope);
+        self.receives.stop(&name, STOP_DEADLINE).await;
+        let Some((scope, parent)) = self.mirror_scope(&request.name, request.slot).await? else {
+            return Ok(());
+        };
+        if self.receives.status(&name).busy() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::Busy,
+                    format!("Volume {name}'s Mirror is still stopping its pull; try again"),
+                )
+                .await);
+        }
+        self.discard_slot(&parent, &name).await?;
+        self.receives.forget(&name);
+        Ok(())
+    }
+
+    async fn mirror_pull(
+        &self,
+        request: &MirrorPullRequest,
+    ) -> std::result::Result<MirrorSeen, RpcError> {
+        let Some((scope, parent)) = self.mirror_scope(&request.name, request.slot).await? else {
+            return Ok(MirrorSeen::Gone);
+        };
+        let home = self.marks(&parent).local(Mark::MirrorHome).await?;
+        if home.as_deref() != Some(request.from.0.to_string().as_str()) {
+            return Err(refused(format!(
+                "this Mirror of {} pulls only from the Server that started it",
+                scope.name
+            )));
+        }
+        let Some(upto) = &request.upto else {
+            return self.seen(&scope, &parent).await;
+        };
+        if let Ok(Some(failure)) = self.receives.take_failure(&scope.name, Some(upto)) {
+            self.lagging(&scope, &parent, &failure).await?;
+        }
+        let pull = PullRequest {
+            name: request.name.clone(),
+            from: request.from,
+            target: upto.clone(),
+            r#gen: VolumeGen::default(),
+        };
+        let pulled = self.pull_into(scope, &pull, None).await;
+        let Some((scope, parent)) = self.mirror_scope(&request.name, request.slot).await? else {
+            return Ok(MirrorSeen::Gone);
+        };
+        let failure = match pulled {
+            Err(error) if busy(&error) => None,
+            Err(error) => Some(error.message),
+            Ok(copy) => match copy {
+                Some(VolumeCopy::Slot {
+                    pull_state: Some(PullState::Failed { failure, .. }),
+                    ..
+                }) => Some(failure),
+                _ => None,
+            },
+        };
+        if let Some(failure) = failure {
+            self.lagging(&scope, &parent, &failure).await?;
+        }
+        self.seen(&scope, &parent).await
+    }
+
+    async fn lagging(
+        &self,
+        scope: &Scope,
+        parent: &str,
+        failure: &str,
+    ) -> std::result::Result<(), RpcError> {
+        let newest = match self.copy_now(scope).await? {
+            Some(VolumeCopy::Slot {
+                newest: Some(newest),
+                ..
+            }) => newest.name.to_string(),
+            _ => "-".to_owned(),
+        };
+        self.marks(parent)
+            .apply(&[Write::Set(Mark::MirrorLag, format!("{newest} {failure}"))])
+            .await?;
+        Ok(())
+    }
+
+    async fn seen(&self, scope: &Scope, parent: &str) -> std::result::Result<MirrorSeen, RpcError> {
+        let Some(VolumeCopy::Slot {
+            newest, pull_state, ..
+        }) = self.copy_now(scope).await?
+        else {
+            return Ok(MirrorSeen::Gone);
+        };
+        let (pulling, failed) = match pull_state {
+            Some(PullState::Receiving { target, .. }) => (Some(target), None),
+            Some(PullState::Failed { failure, .. }) => (None, Some(failure)),
+            _ => (None, None),
+        };
+        let failure = match failed {
+            Some(failure) => Some(failure),
+            None => self
+                .marks(parent)
+                .local(Mark::MirrorLag)
+                .await?
+                .and_then(|lag| {
+                    let (held, failure) = lag.split_once(' ')?;
+                    let now = newest.as_ref().map_or("-", |newest| newest.name.as_str());
+                    (now == held).then(|| failure.to_owned())
+                }),
+        };
+        let size_bytes = VolumeStorage::slot_fs(&scope.datasets, &scope.pool, &scope.name)
+            .map(|fs| fs.referenced_bytes);
+        Ok(MirrorSeen::Here {
+            newest,
+            pulling,
+            failure,
+            size_bytes,
+        })
+    }
+
+    async fn volume_usage(
+        &self,
+        wire: &DockerVolumeName,
+    ) -> std::result::Result<ployz_core::baton::VolumeUsage, RpcError> {
+        let root = self.mirror_root(wire).await?;
+        let output = self
+            .zfs(&[
+                "get",
+                "-Hp",
+                "-o",
+                "value",
+                "referenced,usedbysnapshots,refquota",
+                &root,
+            ])
+            .await?;
+        let mut values = output.lines().map(|line| line.trim().parse::<u64>().ok());
+        let (Some(Some(used_bytes)), Some(Some(snapshot_bytes)), Some(limit)) =
+            (values.next(), values.next(), values.next())
+        else {
+            return Err(RpcError::from(PluginError::from(format!(
+                "{root}'s space doesn't read: {output:?}"
+            ))));
+        };
+        Ok(ployz_core::baton::VolumeUsage {
+            used_bytes,
+            snapshot_bytes,
+            limit_bytes: limit.filter(|limit| *limit > 0),
+            running: None,
+        })
+    }
+
+    async fn mirror_root(&self, wire: &DockerVolumeName) -> std::result::Result<String, RpcError> {
+        let scope = self.scope(wire).await?.ok_or_else(|| {
+            RpcError::from(PluginError::from(
+                "this Server has no Machine Pool".to_owned(),
+            ))
+        })?;
+        let root = scope.root()?.map(|root| root.name.clone());
+        root.ok_or_else(|| {
+            refused(format!(
+                "Volume {} has no writer on this Server, so it sends no Mirror",
+                scope.name
+            ))
+        })
+    }
+
+    async fn mirror_point(
+        &self,
+        request: &MirrorPointRequest,
+    ) -> std::result::Result<Snapshot, RpcError> {
+        if !request.tag.starts_with(HOLD_PREFIX) {
+            return Err(refused(format!("{:?} isn't a Mirror's hold", request.tag)));
+        }
+        let root = self.mirror_root(&request.name).await?;
+        let epoch = self
+            .marks(&root)
+            .local(Mark::Epoch)
+            .await?
+            .unwrap_or_else(|| "0".to_owned());
+        let seconds = chrono::Utc::now().timestamp();
+        let snapshot: SnapshotName = format!("w-{epoch}-{seconds}")
+            .parse()
+            .map_err(|error| RpcError::from(PluginError::from(format!("{error}"))))?;
+        self.copy_run_snapshot(&SnapshotRequest {
+            name: request.name.clone(),
+            snapshot,
+            r#gen: VolumeGen::default(),
+        })
+        .await?;
+        let root = self.mirror_root(&request.name).await?;
+        let newest = self
+            .snapshots(&root)
+            .await?
+            .into_iter()
+            .next()
+            .ok_or_else(|| refused(format!("{root} took no point to send")))?;
+        let held = self.holds_on(&root, std::slice::from_ref(&newest)).await?;
+        if !held.iter().any(|(_, tag)| *tag == request.tag) {
+            self.zfs(&["hold", &request.tag, &format!("{root}@{}", newest.name)])
+                .await?;
+        }
+        Ok(newest)
+    }
+
+    async fn mirror_hold(&self, request: &MirrorHoldRequest) -> Result<()> {
+        if !request.tag.starts_with(HOLD_PREFIX) {
+            return Err(PluginError::from(format!(
+                "{:?} isn't a Mirror's hold",
+                request.tag
+            )));
+        }
+        let root = self
+            .mirror_root(&request.name)
+            .await
+            .map_err(|error| PluginError::from(error.message))?;
+        let snapshots = self.snapshots(&root).await?;
+        let held = self.holds_on(&root, &snapshots).await?;
+        for (snapshot, tag) in &held {
+            if *tag == request.tag && !request.keep.contains(snapshot) {
+                self.zfs(&["release", tag, &format!("{root}@{snapshot}")])
+                    .await?;
+            }
+        }
+        for keep in &request.keep {
+            let present = snapshots.iter().any(|snapshot| snapshot.name == *keep);
+            let holding = held
+                .iter()
+                .any(|(snapshot, tag)| snapshot == keep && *tag == request.tag);
+            if present && !holding {
+                self.zfs(&["hold", &request.tag, &format!("{root}@{keep}")])
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn mirror_holds(&self, request: &MirrorHoldsRequest) -> Result<Vec<MirrorHold>> {
+        let Some(pool) = self.pool.one_usable().await? else {
+            return Ok(Vec::new());
+        };
+        let layout = DatasetLayout::of(&pool);
+        let mut found = Vec::new();
+        for dataset in self.datasets(&pool).await? {
+            let Some(name) = layout.place(&dataset.name).writer_root() else {
+                continue;
+            };
+            let Ok(wire) = DockerVolumeName::parse(name) else {
+                continue;
+            };
+            if name.parse::<VolumeName>().is_err()
+                || request.name.as_ref().is_some_and(|asked| *asked != wire)
+            {
+                continue;
+            }
+            let snapshots = self.snapshots(&dataset.name).await?;
+            let mut tags: BTreeMap<String, Vec<Snapshot>> = BTreeMap::new();
+            for (snapshot, tag) in self.holds_on(&dataset.name, &snapshots).await? {
+                if !tag.starts_with(HOLD_PREFIX) {
+                    continue;
+                }
+                if let Some(held) = snapshots.iter().find(|listed| listed.name == snapshot) {
+                    tags.entry(tag).or_default().push(held.clone());
+                }
+            }
+            found.extend(tags.into_iter().map(|(tag, snapshots)| MirrorHold {
+                name: wire.clone(),
+                tag,
+                snapshots,
+            }));
+        }
+        Ok(found)
+    }
+
+    async fn holds_on(
+        &self,
+        dataset: &str,
+        snapshots: &[Snapshot],
+    ) -> Result<Vec<(SnapshotName, String)>> {
+        if snapshots.is_empty() {
+            return Ok(Vec::new());
+        }
+        let named: Vec<String> = snapshots
+            .iter()
+            .map(|snapshot| format!("{dataset}@{}", snapshot.name))
+            .collect();
+        let mut args = vec!["holds", "-H"];
+        args.extend(named.iter().map(String::as_str));
+        let output = self.zfs(&args).await?;
+        Ok(output
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t');
+                let snapshot = fields.next()?.split_once('@')?.1.parse().ok()?;
+                let tag = fields.next()?.to_owned();
+                Some((snapshot, tag))
+            })
+            .collect())
+    }
+
+    /// Releases every Mirror's hold on the snapshots of `dataset` and its children, so a
+    /// destroy of data no Server writes anymore isn't refused for them.
+    pub(super) async fn release_mirror_holds(&self, dataset: &str) -> Result<()> {
+        let output = self
+            .zfs(&[
+                "list",
+                "-H",
+                "-p",
+                "-t",
+                "snapshot",
+                "-o",
+                "name,userrefs",
+                "-r",
+                dataset,
+            ])
+            .await?;
+        for (snapshot, refs) in output.lines().filter_map(|line| line.split_once('\t')) {
+            if refs.trim() == "0" {
+                continue;
+            }
+            let holds = self.zfs(&["holds", "-H", snapshot]).await?;
+            for tag in holds.lines().filter_map(|line| line.split('\t').nth(1)) {
+                if tag.starts_with(HOLD_PREFIX) {
+                    self.zfs(&["release", tag, snapshot]).await?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
