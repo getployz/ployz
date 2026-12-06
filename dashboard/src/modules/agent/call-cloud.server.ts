@@ -6,6 +6,7 @@ import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal
 import { readStore } from "#/modules/config-store/config-store.server";
 import { environmentAsks, findService, namespaceEnvironments, owners, sealedNames, unreadable, unreadableEnvironment } from "#/modules/config-store/store-lookup.server";
 import { githubBranches, githubCommits, githubConnection, GithubRepositories } from "#/modules/github/github-cli.server";
+import { githubBuilds } from "#/modules/config-store/store-github-repositories.server";
 import { type Caller, callerEnvironment } from "#/modules/identity/actor";
 import { requireClaimed } from "#/modules/sandbox/claim-required.server";
 import { clusterExpectation, countOrganizationMachines, loadOrganizationConnections, logForeignServers } from "#/modules/runtime/connections.server";
@@ -217,10 +218,17 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
   switch (query.query) {
     case "github_connection":
       yield* requireClaimed(organizationId, "github_connect");
-      return yield* githubConnection(caller).pipe(Effect.map(({ ready, repositories, connect_url }) => answer({
+      return yield* Effect.all([
+        githubConnection(caller),
+        githubBuilds(caller).pipe(
+          Effect.map((builds) => builds.repositories.map(({ repository, workflow }) => ({ repository, workflow }))),
+          Effect.orElseSucceed(() => null),
+        ),
+      ], { concurrency: 2 }).pipe(Effect.map(([{ ready, repositories, connect_url }, workflows]) => answer({
         connected: ready,
         repositories: repositories.map(({ repository }) => repository),
         connect_at: connect_url,
+        workflows,
       })));
     case "github_branches":
       return yield* githubBranches(caller, query.repository).pipe(Effect.map(answer));

@@ -20,6 +20,7 @@ use crate::cli::{positional, switch, value};
 use crate::cloud::account::Credential;
 use crate::cloud::login::LoginError;
 use crate::ui::{Cell, Table, Tone};
+use ployz_agent_tools::cloud::WorkflowReadiness as Workflow;
 use ployz_core::Hint;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -105,23 +106,12 @@ struct BuildRepository {
     rule_branch: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-enum Workflow {
-    Ready,
-    Outdated,
-    SetupNeeded,
-    NoPermission,
-}
-
-impl Workflow {
-    fn cell(self) -> Cell {
-        match self {
-            Self::Ready => Cell::status("ready", Tone::Good),
-            Self::Outdated => Cell::status("outdated", Tone::Change),
-            Self::SetupNeeded => Cell::status("missing", Tone::Change),
-            Self::NoPermission => Cell::status("no access", Tone::Bad),
-        }
+fn workflow_cell(workflow: Workflow) -> Cell {
+    match workflow {
+        Workflow::Ready => Cell::status("ready", Tone::Good),
+        Workflow::Outdated => Cell::status("outdated", Tone::Change),
+        Workflow::SetupNeeded => Cell::status("missing", Tone::Change),
+        Workflow::NoPermission => Cell::status("no access", Tone::Bad),
     }
 }
 
@@ -569,7 +559,7 @@ fn repositories<T: serde::Serialize>(
                     .repository
                     .eq_ignore_ascii_case(&repository.repository)
             })
-            .map_or_else(|| Cell::from(""), |built| built.workflow.cell());
+            .map_or_else(|| Cell::from(""), |built| workflow_cell(built.workflow));
         table.row([
             Cell::from(repository.repository.to_string()),
             Cell::from(if repository.private {

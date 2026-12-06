@@ -474,16 +474,64 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
         connect(json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })),
         json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "build_order": "auto", "builders": ["github", "servers"],
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })
     );
     assert_eq!(
         connect(json!({})),
-        json!({ "connected": false, "repositories": [], "connect_at": null })
+        json!({
+            "connected": false, "repositories": [], "connect_at": null,
+            "build_order": "auto", "builders": ["github", "servers"], "workflows": null,
+        })
     );
+}
+
+#[test]
+fn github_sets_the_build_order_and_shows_it() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({})),
+        Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
+    };
+    let set = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "servers-only" }),
+        "call-1",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(set["build_order"], "servers-only");
+    assert_eq!(set["builders"], json!(["servers"]));
+    let shown = drive(&store, in_org(), "github", json!({}), "call-2", &mut cloud).ok();
+    assert_eq!(shown["build_order"], "servers-only");
+    let auto = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "auto" }),
+        "call-3",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(auto["build_order"], "auto");
+    let refusal = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "repository": "acme/api", "build_order": "auto" }),
+        "call-4",
+        &mut cloud,
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("build_order"));
 }
 
 #[test]
@@ -4338,6 +4386,8 @@ fn docs_answer_from_the_binary_on_any_store() {
 /// Read tools with no input that names something which might not exist.
 const NO_MISSING_TARGET: &[&str] = &["region_list", "server_add"];
 
+const READS_BY_DEFAULT: &[&str] = &["github"];
+
 /// Each read tool asked about a name or path that does not exist, one row per
 /// input that names one. A new read tool fails
 /// [`every_read_tool_explains_what_it_cannot_find`] until it has a row here or
@@ -4458,7 +4508,7 @@ fn every_read_tool_explains_what_it_cannot_find() {
     let probes = missing_targets();
     let read_tools = catalog(&[])
         .into_iter()
-        .filter(|tool| tool.read_only)
+        .filter(|tool| tool.read_only || READS_BY_DEFAULT.contains(&tool.name.as_str()))
         .map(|tool| tool.name)
         .collect::<Vec<_>>();
     for tool in &read_tools {

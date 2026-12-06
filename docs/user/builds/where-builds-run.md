@@ -118,6 +118,9 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 | **Your servers only** | Never GitHub, unless a service prefers **GitHub Actions**. |
 | **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. A service that prefers one of your servers builds on your servers while any of them runs builds. |
 
+From the CLI, `ployz org build-order` shows the order and `ployz org build-order servers-only`
+sets it. An agent reads and sets it with the `github` tool.
+
 ## Prefer a builder for one service
 
 1. Open the service and go to **Settings → Build**.

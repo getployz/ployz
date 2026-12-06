@@ -14,7 +14,7 @@ use super::machine::{Cx, Effect, Reach, Stop, Tool};
 use super::refusal::{Call, Refusal};
 use super::schema::REPOSITORY;
 use super::step::{Ask, CloudQuery};
-use ployz_store::RepositoryName;
+use ployz_store::{BuildOrder, BuildOrderQuery, RepositoryName, SetBuildOrder};
 use ployz_store::{
     GithubFileBody, GithubFileQuery, GithubFileView, GithubTreeQuery, GithubTreeView,
 };
@@ -38,13 +38,38 @@ pub(crate) struct Github {
     /// List ref's newest 20 commits instead.
     #[serde(default)]
     commits: bool,
+    /// Set which Builders build Git Services, in turn. `auto` tries GitHub first, skipping a repository without Ployz's workflow.
+    #[serde(default)]
+    build_order: Option<BuildOrderName>,
+}
+
+#[derive(Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "kebab-case")]
+enum BuildOrderName {
+    Auto,
+    ServersOnly,
+    GithubThenServers,
+    ServersThenGithub,
+    GithubOnly,
+}
+
+impl BuildOrderName {
+    const fn order(self) -> Option<BuildOrder> {
+        match self {
+            Self::Auto => None,
+            Self::ServersOnly => Some(BuildOrder::ServersOnly),
+            Self::GithubThenServers => Some(BuildOrder::GithubThenServers),
+            Self::ServersThenGithub => Some(BuildOrder::ServersThenGithub),
+            Self::GithubOnly => Some(BuildOrder::GithubOnly),
+        }
+    }
 }
 
 impl Tool for Github {
     const NAME: &'static str = "github";
     const TITLE: &'static str = "Show GitHub and read repositories";
-    const DESCRIPTION: &'static str = "Show whether GitHub is connected and the repositories Ployz can read. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
-    const EFFECT: Effect = Effect::Read;
+    const DESCRIPTION: &'static str = "Show whether GitHub is connected, the repositories Ployz can read, the Build Order, and whether each repository Ployz builds holds its ployz-build.yml workflow (GitHub skips one without it). Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.";
+    const EFFECT: Effect = Effect::Change { idempotent: true };
     const REACH: Reach = Reach::CloudOnly { local_next: None };
     // Cloud answers from GitHub's API (dashboard/src/modules/github/github-cli.server.ts,
     // repositoryTree and repositoryFile).
@@ -64,8 +89,15 @@ impl Tool for Github {
                 )
                 .into());
             }
-            return connection(cx);
+            return connection(cx, self.build_order);
         };
+        if self.build_order.is_some() {
+            return Err(Refusal::invalid(
+                "build_order is the Organization's: leave out the repository",
+                "build_order",
+            )
+            .into());
+        }
         if self.commits {
             return commits(cx, &repository, self.git_ref);
         }
@@ -235,7 +267,13 @@ fn commits(
     }))
 }
 
-fn connection(cx: &mut Cx<'_>) -> Result<Value, Stop> {
+fn connection(cx: &mut Cx<'_>, set: Option<BuildOrderName>) -> Result<Value, Stop> {
+    let order = match set {
+        Some(name) => cx.write(&SetBuildOrder {
+            build_order: name.order(),
+        })?,
+        None => cx.one(&BuildOrderQuery {})?,
+    };
     let mut answers = cx
         .read(vec![Ask::Cloud(CloudQuery::GithubConnection)])?
         .into_iter();
@@ -244,5 +282,8 @@ fn connection(cx: &mut Cx<'_>) -> Result<Value, Stop> {
         "connected": github.connected,
         "repositories": github.repositories,
         "connect_at": github.connect_at,
+        "build_order": order.build_order.map_or("auto", BuildOrder::as_str),
+        "builders": order.builders,
+        "workflows": github.workflows,
     }))
 }

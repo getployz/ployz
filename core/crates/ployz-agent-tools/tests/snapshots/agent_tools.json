@@ -2050,13 +2050,25 @@
       "title": "Set up an Environment"
     },
     {
-      "description": "Show whether GitHub is connected and the repositories Ployz can read. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
+      "description": "Show whether GitHub is connected, the repositories Ployz can read, the Build Order, and whether each repository Ployz builds holds its ployz-build.yml workflow (GitHub skips one without it). Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "build_order": {
+            "description": "Set which Builders build Git Services, in turn. `auto` tries GitHub first, skipping a repository without Ployz's workflow.",
+            "enum": [
+              "auto",
+              "servers-only",
+              "github-then-servers",
+              "servers-then-github",
+              "github-only",
+              null
+            ],
+            "type": "string"
+          },
           "commits": {
             "description": "List ref's newest 20 commits instead.",
             "type": "boolean"
@@ -2086,7 +2098,7 @@
       "output_schema": {
         "type": "object"
       },
-      "read_only": true,
+      "read_only": false,
       "title": "Show GitHub and read repositories"
     },
     {
