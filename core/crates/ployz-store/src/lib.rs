@@ -121,7 +121,7 @@ pub use removal::{
     Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,
     Trashed, Waiting,
 };
-pub use reseal::{LegacyCount, Resealed};
+pub use reseal::{LegacyCount, Resealed, SealedVariable};
 pub use review::history::{HistoryAction, SavedRevision};
 pub use review::{
     ApprovalOperation, ApprovalRequired, ApprovalSubject, DataEffect, DestructiveEffect,
@@ -325,6 +325,20 @@ impl ConfigStore {
     pub fn legacy_count(&self, organization: &OrganizationId) -> Result<LegacyCount, RpcError> {
         self.storage
             .read(|tx| reseal::legacy_count(tx, organization))
+    }
+
+    /// Every Sealed variable in the Working State of `organization`'s Environments, whoever
+    /// sealed it, ordered by Project, Environment, Service and key. Empty when the
+    /// Organization holds no Sealed value. In-process only.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    pub fn sealed_values(
+        &self,
+        organization: &OrganizationId,
+    ) -> Result<Vec<SealedVariable>, RpcError> {
+        self.storage
+            .read(|tx| reseal::sealed_values(tx, organization))
     }
 
     /// The Environments of `organization` whose Working State or Saved head holds a

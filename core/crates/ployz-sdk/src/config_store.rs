@@ -638,6 +638,19 @@ impl ConfigStore {
             .await
     }
 
+    /// Every Sealed variable in the Working State of the Organization's Environments
+    /// (`SealedVariable`), ordered by Project, Environment, Service and key. Empty when
+    /// it holds no Sealed value.
+    ///
+    /// # Errors
+    /// Returns a storage error.
+    #[napi(ts_return_type = "Promise<SealedVariable[]>")]
+    pub async fn sealed_values(&self, organization: String) -> Result<serde_json::Value> {
+        let who = actor(organization, None)?;
+        self.run(move |store| store.sealed_values(&who.organization))
+            .await
+    }
+
     /// The Organization's Environments with a secret the Store sealed itself in
     /// Working State or the Saved head: one reseal step each. Only Cloud's reseal
     /// job calls this.
