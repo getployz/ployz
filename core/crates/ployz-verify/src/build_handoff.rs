@@ -2712,14 +2712,6 @@ impl Model for BuildHandoff {
     }
 }
 
-/// The Build Order moves a build on when its Builder does not start it in time, and a started
-/// build only when GitHub fails it for infrastructure reasons, one being that the run ran out
-/// of time (dashboard/CONTEXT.md): the 2-hour budget on GitHub Actions
-/// (docs/user/builds/overview.md). The start limit's settle writes that message for a
-/// run that checked in after the start limit ran out. The property reads "in time" as
-/// `github_finish`'s Waiting already does (`ployz::sdk::github_build::github_finish`):
-/// a run started in time when its check-in committed before the start limit settled. That is a
-/// reading of the rule, not its words.
 const STARTED_RUN_KEPT: &str = "the start limit never ends a run whose check-in committed, nor cancels one while it holds the build";
 const NO_GRANT_AFTER_CANCEL: &str = "no check-in commits for a Deployment the user cancelled";
 const ONE_GRANT_PER_RUN: &str = "no check-in commits over a grant the run already recorded";

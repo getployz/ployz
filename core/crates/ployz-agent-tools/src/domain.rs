@@ -106,6 +106,9 @@ tool_input! {
         #[serde(default)]
         #[schemars(range(min = 1, max = 65535))]
         port: Option<u16>,
+        /// When changing a domain, go back to the container's PORT. Not with port.
+        #[serde(default)]
+        default_port: bool,
         @revision,
         @place(named),
     }
@@ -147,12 +150,18 @@ impl Tool for DomainSet {
                     domain,
                     prefix: self.prefix,
                     port: self.port,
+                    default_port: self.default_port,
                     expect_revision: self.expect_revision,
                     project: self.project,
                     environment: self.environment,
                 }
                 .plan(cx)
             }
+            (None, Some(_)) if self.default_port => Err(Refusal::invalid(
+                "A new domain already reaches the container's PORT; leave out default_port",
+                "default_port",
+            )
+            .into()),
             (None, Some(service)) => DomainAdd {
                 service,
                 prefix: self.prefix,
@@ -284,6 +293,7 @@ struct DomainUpdate {
     domain: String,
     prefix: Option<DomainPrefix>,
     port: Option<u16>,
+    default_port: bool,
     expect_revision: Option<u64>,
     project: Option<ployz_store::ProjectName>,
     environment: Option<ployz_store::EnvironmentName>,
@@ -303,9 +313,17 @@ impl DomainUpdate {
         let scope = cx.scope(&self);
         let view = domains(cx, scope.clone(), self.expect_revision)?;
         let found = find(&view, &self.domain)?.domain.clone();
-        let staged = match (self.prefix, self.port, &found.name) {
+        let port = match (self.port, self.default_port) {
+            (Some(_), true) => {
+                return Err(Refusal::invalid("Give port or default_port, not both", "port").into());
+            }
+            (Some(port), false) => Some(Some(port)),
+            (None, true) => Some(None),
+            (None, false) => None,
+        };
+        let staged = match (self.prefix, port, &found.name) {
             (None, None, _) => {
-                return Err(Refusal::invalid("Give prefix or port", "prefix").into());
+                return Err(Refusal::invalid("Give prefix, port or default_port", "prefix").into());
             }
             (Some(_), _, DomainName::Custom { .. }) => {
                 return Err(
@@ -318,26 +336,26 @@ impl DomainUpdate {
                     service: found.service.clone(),
                     domain: Some(self.domain),
                     prefix,
-                    port: port.map(Some),
+                    port,
                 })?
             }
-            (None, Some(port), name) => {
-                let (hostname, prefix) = match name {
-                    DomainName::Custom { hostname } => (Some(hostname.clone()), None),
-                    DomainName::Generated { prefix, .. } => (
-                        None,
-                        Some(
-                            DomainPrefix::parse(prefix.clone())
-                                .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
-                        ),
-                    ),
-                };
+            (None, Some(port), DomainName::Generated { prefix, .. }) => {
+                cx.write(&SetGeneratedDomain {
+                    environment: scope,
+                    service: found.service.clone(),
+                    domain: Some(self.domain),
+                    prefix: DomainPrefix::parse(prefix.clone())
+                        .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
+                    port: Some(port),
+                })?
+            }
+            (None, Some(port), DomainName::Custom { hostname }) => {
                 cx.write(&AddDomain {
                     environment: scope,
                     service: found.service.clone(),
-                    hostname,
-                    prefix,
-                    port: Some(port),
+                    hostname: Some(hostname.clone()),
+                    prefix: None,
+                    port,
                 })?
                 .written
             }

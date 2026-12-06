@@ -2194,13 +2194,18 @@ pub(super) fn prepare_history(
         let plan = Plan::between(previous, selected)?;
         let selection: Vec<usize> = match change {
             Some(path) => {
-                let (_, rows) = plan.render(previous, selected)?;
-                let row = rows.iter().find(|row| row.path == path).ok_or_else(|| {
-                    error::not_found(
-                        "This saved version has no change at this path",
-                        json!({ "path": path }),
-                    )
-                })?;
+                let (summary, rows) = plan.render(previous, selected)?;
+                let paths: Vec<String> = rows.iter().map(|row| row.path.clone()).collect();
+                let shown = NodeChange::shown_paths(&summary.changes, &paths);
+                let row = (rows.iter().zip(&shown))
+                    .find(|(row, shown)| row.path == path || *shown == path)
+                    .map(|(row, _)| row)
+                    .ok_or_else(|| {
+                        error::not_found(
+                            "This saved version has no change at this path",
+                            json!({ "path": path }),
+                        )
+                    })?;
                 plan.links(&rows, (previous, selected))
                     .closure(&row.effects)
                     .into_iter()

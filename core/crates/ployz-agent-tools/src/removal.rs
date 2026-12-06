@@ -8,16 +8,16 @@ use serde_json::{Map, Value, json};
 use super::ToolId;
 use super::act::{server_show, servers};
 use super::cloud::ServersAnswer;
-use super::deployment::FOLLOW_WAIT_SECONDS;
+use super::deployment::{FOLLOW_WAIT_SECONDS, follow_call};
 use super::input::tool_input;
 use super::machine::{Cx, DiffVerb, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal, Writes, from_store_with, retry_accepting};
-use super::step::{AcceptedLoss, DashboardPage, Fix, Gate, ServerName};
+use super::step::{AcceptedLoss, DashboardPage, Fix, Gate, ServerName, version_for_loss};
 use ployz_store::Accept;
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    EnvironmentName, EnvironmentsQuery, Left, ProjectName, Removal, Remove, RemovedQuery,
-    VolumeName, Waiting,
+    Admit, EnvironmentName, EnvironmentRef, EnvironmentsQuery, Left, ProjectName, Removal, Remove,
+    RemovedQuery, ShutDown, VolumeName, Waiting,
 };
 
 /// Volumes by Environment, as `remove` takes them.
@@ -313,6 +313,9 @@ tool_input! {
         /// The version the refusal gave. Fails if what it covers changed since.
         #[serde(default)]
         version: Option<String>,
+        /// Only take it off the Servers, deleting Volume data but keeping its configuration; deploying turns it back on.
+        #[serde(default)]
+        shutdown: bool,
         @wait,
     }
 }
@@ -336,6 +339,9 @@ impl Tool for EnvironmentRemove {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let project = project(cx, self.project.as_ref())?;
+        if self.shutdown {
+            return shut_down(cx, self, project);
+        }
         AcceptedLoss::from_input(
             self.accept_volume_loss
                 .iter()
@@ -361,6 +367,49 @@ impl Tool for EnvironmentRemove {
         );
         Ok(shown.into())
     }
+}
+
+fn shut_down(
+    cx: &mut Cx<'_>,
+    remove: EnvironmentRemove,
+    project: ProjectName,
+) -> Result<Value, Stop> {
+    if remove.wait_seconds > 0 {
+        return Err(Refusal::invalid(
+            "A shutdown returns once its Deployment is queued; follow it with the next call",
+            "wait_seconds",
+        )
+        .into());
+    }
+    if !remove.every_copy.is_empty() {
+        return Err(Refusal::invalid(
+            "A shutdown deletes no Mirror; omit every_copy",
+            "every_copy",
+        )
+        .into());
+    }
+    version_for_loss(&remove.accept_volume_loss, remove.version.as_ref())?;
+    let deployment = cx.write(&Admit::ShutDown(ShutDown {
+        id: cx.mint(None)?,
+        environment: EnvironmentRef {
+            project: Some(project.clone()),
+            environment: Some(remove.environment.clone()),
+        },
+        version: remove.version,
+        accept_volume_loss: remove.accept_volume_loss,
+    }))?;
+    Ok(json!({
+        "at": format!("{project}/{}", remove.environment),
+        "deployment": deployment.number,
+        "status": deployment.status,
+        "next": follow_call(
+            Map::from_iter([
+                ("project".to_owned(), json!(project)),
+                ("environment".to_owned(), json!(remove.environment)),
+            ]),
+            deployment.number,
+        ),
+    }))
 }
 
 tool_input! {

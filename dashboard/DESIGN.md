@@ -45,7 +45,7 @@ Every rule here is checkable. A reviewer confirms it from a screenshot or a grep
 
 ## Copy
 
-9. **Plain words, short sentences.** Buttons use sentence case and start with a verb ("Generate domain"). Use the terms in [CONTEXT.md](CONTEXT.md), never the machinery behind them (ZFS, Inngest, container IDs in prose). A message is one short sentence. Add a hint line only when it changes what the user decides.
+9. **Plain words, short sentences.** Buttons use sentence case and start with a verb ("Generate domain"). Use the product's terms, never the machinery behind them (ZFS, Inngest, container IDs in prose). A message is one short sentence. Add a hint line only when it changes what the user decides.
    To check, read the changed strings for Title Case buttons and internal names.
 
 ## Where the rest lives
@@ -53,7 +53,6 @@ Every rule here is checkable. A reviewer confirms it from a screenshot or a grep
 - Tokens live in [src/styles.css](src/styles.css).
 - Behaviour lives in the code and its tests.
 - User-visible behaviour lives in [docs/user/](../docs/user/).
-- Domain terms live in [CONTEXT.md](CONTEXT.md).
 
 Feature PRs do not add component specs to this file. A rule joins it only when it holds across the whole dashboard and a reviewer can check it.
 
