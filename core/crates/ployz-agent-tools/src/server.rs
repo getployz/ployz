@@ -146,7 +146,7 @@ impl Tool for ServerShow {
     const NAME: &'static str = "server_show";
     const STATUS: ToolId = ToolId::ServerShow;
     const TITLE: &'static str = "Show Servers";
-    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides.";
+    const DESCRIPTION: &'static str = "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides, and the Organization's upgrade policy: the Release Channel its Servers follow and whether they upgrade on their own.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly { local_next: None };
 
@@ -155,14 +155,16 @@ impl Tool for ServerShow {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let policy = cx.command(POLICY_SHOW, json!({}));
         let mut answers = cx
-            .read(vec![store(&NamespacesQuery {})?, servers()])?
+            .read(vec![store(&NamespacesQuery {})?, servers(), policy])?
             .into_iter();
         let owned = cx.view::<NamespacesQuery>(answers.next())?;
         let mut answer = match &self.server {
             Some(_) => roster(cx, answers.next())?,
             None => cx.cloud::<ServersAnswer>(answers.next())?,
         };
+        let policy = cx.cloud::<Value>(answers.next())?;
         if let Some(name) = &self.server {
             let machine = resolve(&answer, name, "server", false)?.machine;
             answer.servers.retain(|server| server.machine == machine);
@@ -217,7 +219,7 @@ impl Tool for ServerShow {
             })
             .collect::<Result<Vec<_>, Stop>>()?;
         let next = answer.servers.is_empty().then_some(NO_SERVERS_NEXT);
-        Ok(json!({ "servers": shown, "seen": answer.seen, "next": next }))
+        Ok(json!({ "servers": shown, "seen": answer.seen, "upgrade_policy": policy, "next": next }))
     }
 }
 
@@ -367,9 +369,10 @@ impl Tool for ServerDrain {
 
 tool_input! {
     pub(crate) struct ServerSet {
-        /// Server name, e.g. `db-1`. It must be answering.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        server: ServerName,
+        /// Server name, e.g. `db-1`. It must be answering. Leave out to change the upgrade policy.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        server: Option<ServerName>,
         /// Whether builds run there. Omit to keep it.
         #[serde(default)]
         accepts_builds: Option<bool>,
@@ -389,16 +392,32 @@ tool_input! {
         /// Pool, e.g. `boat`; `""` clears it.
         #[serde(default)]
         pool: Option<String>,
+        /// The Release Channel every Server of the Organization follows. Leave out server with it.
+        #[serde(default)]
+        release_channel: Option<ReleaseChannel>,
+        /// Whether every Server of the Organization upgrades on its own. Turning it on starts a Rollout over the Servers that are behind. Leave out server with it.
+        #[serde(default)]
+        automatic_upgrades: Option<bool>,
         @key,
         @approve,
     }
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum ReleaseChannel {
+    Stable,
+    Beta,
+}
+
+const POLICY_SHOW: &str = "server_upgrade_policy_show";
+const POLICY_SET: &str = "server_upgrade_policy_set";
+
 impl Tool for ServerSet {
     const NAME: &'static str = "server_set";
     const STATUS: ToolId = ToolId::ServerShow;
-    const TITLE: &'static str = "Set what a Server accepts";
-    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve.";
+    const TITLE: &'static str = "Change a Server or the upgrade policy";
+    const DESCRIPTION: &'static str = "Change what a Server accepts right away: builds and how many at once, Services, web traffic, region, pool. Turning web traffic off on the last Server serving your domains asks a human to approve. Without a server, change the Organization's upgrade policy instead: its Release Channel and whether Servers upgrade on their own, at once.";
     const GATE: Gate = Gate::Cloud;
     // The same values set again leave the Server's policy as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -409,12 +428,49 @@ impl Tool for ServerSet {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        let Some(server) = self.server else {
+            if self.release_channel.is_none() && self.automatic_upgrades.is_none() {
+                return Err(Refusal::invalid(
+                    "Name the server to change, or give release_channel or automatic_upgrades",
+                    "server",
+                )
+                .into());
+            }
+            if self.accepts_builds.is_some()
+                || self.accepts_services.is_some()
+                || self.accepts_ingress.is_some()
+                || self.build_concurrency.is_some()
+                || self.region.is_some()
+                || self.pool.is_some()
+            {
+                return Err(Refusal::invalid(
+                    "Those settings are a Server's: name the server",
+                    "server",
+                )
+                .into());
+            }
+            let mut change = serde_json::Map::new();
+            if let Some(channel) = self.release_channel {
+                change.insert("channel".into(), json!(channel));
+            }
+            if let Some(automatic) = self.automatic_upgrades {
+                change.insert("automatic".into(), json!(automatic));
+            }
+            let policy = cx.run_command(POLICY_SET, Value::Object(change))?;
+            return Ok(json!({ "upgrade_policy": policy }));
+        };
+        if self.release_channel.is_some() || self.automatic_upgrades.is_some() {
+            return Err(Refusal::invalid(
+                "The upgrade policy is the Organization's: leave out server to change it",
+                "server",
+            )
+            .into());
+        }
         if self.accepts_ingress == Some(true) {
             return Err(Refusal::invalid(
                 format!(
                     "Turn web traffic on from the Server page or the terminal: \
-                     `ployz server set {} --accepts-ingress=true`",
-                    self.server
+                     `ployz server set {server} --accepts-ingress=true`"
                 ),
                 "accepts_ingress",
             )
@@ -468,7 +524,7 @@ impl Tool for ServerSet {
             region: region.clone(),
             pool: pool.clone(),
         };
-        on_server(cx, &self.server, set, (self.request_key, self.approve), 0)
+        on_server(cx, &server, set, (self.request_key, self.approve), 0)
     }
 }
 
@@ -597,6 +653,9 @@ tool_input! {
         /// Server name, e.g. `web-3`. It need not be answering.
         #[schemars(with = "String", pattern(NODE_NAME))]
         server: ServerName,
+        /// For a gone Server: remove it without naming its Volumes. The yes covers every Volume whose only copy was there, and those are lost. Leave out accept_volume_loss and version with it.
+        #[serde(default)]
+        forget: bool,
         @loss,
         @key,
         @approve,
@@ -618,62 +677,33 @@ impl Tool for ServerRemove {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.forget && (self.version.is_some() || !self.accept_volume_loss.is_empty()) {
+            return Err(Refusal::invalid(
+                "forget covers every Volume on the Server; leave out accept_volume_loss and version",
+                "forget",
+            )
+            .into());
+        }
         let loss = AcceptedLoss::from_input(self.accept_volume_loss, self.version)?;
         let mut answers = cx.read(vec![servers()])?.into_iter();
         let answer = roster(cx, answers.next())?;
         // A server that does not answer is the one most often removed.
         let server = resolve(&answer, &self.server, "server", false)?;
-        let run = Run {
-            at: server.name.as_str().to_owned(),
-            subject: Subject::Server {
-                machine: server.machine,
+        let action = match self.forget {
+            true => Action::ForgetServer {
+                server: server.reference(),
             },
-            action: Action::RemoveServer {
+            false => Action::RemoveServer {
                 server: server.reference(),
                 loss,
             },
-            read: server_show(None),
         };
-        operate(cx, run, (self.request_key, self.approve), 0)
-    }
-}
-
-tool_input! {
-    pub(crate) struct ServerForget {
-        /// Server name, e.g. `web-3`. It need not be answering.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        server: ServerName,
-        @key,
-        @approve,
-    }
-}
-
-impl Tool for ServerForget {
-    const NAME: &'static str = "server_forget";
-    const STATUS: ToolId = ToolId::ServerShow;
-    const TITLE: &'static str = "Forget a gone Server";
-    const DESCRIPTION: &'static str = "Take a gone Server out of the Organization, as `server_remove` does, without naming its Volumes first: the yes covers every Volume whose only copy was there, and those are lost, which cannot be undone. Nothing is sent to the Server.";
-    const GATE: Gate = Gate::Cloud;
-    // Once forgotten, no Server has the name and the same call is refused.
-    const EFFECT: Effect = Effect::Remove { idempotent: true };
-    const REACH: Reach = Reach::CloudOnly { local_next: None };
-
-    fn example() -> Value {
-        json!({ "server": "web-3" })
-    }
-
-    fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
-        let mut answers = cx.read(vec![servers()])?.into_iter();
-        let answer = roster(cx, answers.next())?;
-        let server = resolve(&answer, &self.server, "server", false)?;
         let run = Run {
             at: server.name.as_str().to_owned(),
             subject: Subject::Server {
                 machine: server.machine,
             },
-            action: Action::ForgetServer {
-                server: server.reference(),
-            },
+            action,
             read: server_show(None),
         };
         operate(cx, run, (self.request_key, self.approve), 0)

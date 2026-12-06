@@ -7,6 +7,7 @@ import { renameOrganization } from "#/modules/organization/organization-state.se
 
 export const orgRename = defineCommand({
   name: "org_rename",
+  personOnly: true,
   requires: "org:settings",
   path: ["org", "rename"],
   about: "Change the Organization's display name. Its slug, and so its URL, stays the same",

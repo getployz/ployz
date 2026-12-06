@@ -32,7 +32,7 @@ export const listMembersServerFn = createServerFn({ method: "GET" })
   .handler(({ context }) => {
     const { caller } = context;
     return runActor(context, Effect.all({
-      members: ranAs(caller, "org_member_ls", {}),
+      members: ranAs(caller, "org_members", {}),
       invites: decide({ ...caller, support: null }, "members:manage").effect === "allow" ? ranAs(caller, "org_invite_ls", {}) : Effect.succeed([]),
       mail: Effect.map(AppConfig, (config) => config.mail !== null),
       support: Effect.succeed(caller.support !== null),
@@ -55,11 +55,11 @@ export const setMemberRoleServerFn = createServerFn({ method: "POST" })
 
 export const removeMemberServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(Schema.Struct({ organizationSlug: Slug, member: Schema.String }))])
-  .handler(({ context, data }) => runActor(context, ranAs(context.caller, "org_member_rm", { member: data.member })));
+  .handler(({ context, data }) => runActor(context, ranAs(context.caller, "org_member_remove", { member: data.member })));
 
 export const revokeInviteServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(Schema.Struct({ organizationSlug: Slug, invite: Schema.String }))])
-  .handler(({ context, data }) => runActor(context, ranAs(context.caller, "org_invite_revoke", { invite: data.invite })));
+  .handler(({ context, data }) => runActor(context, ranAs(context.caller, "org_member_remove", { invite: data.invite })));
 
 export const leaveOrganizationServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(OrganizationSlugInput)])

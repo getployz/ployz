@@ -17,6 +17,7 @@ const Token = Schema.Struct({
 
 export const orgTokenLs = defineCommand({
   name: "org_token_ls",
+  personOnly: true,
   requires: "org:read",
   path: ["org", "token", "ls"],
   about: "List the Organization's Cloud tokens, CI keys' and agent logins', with each one's scope, owner and expiry. Owners and admins see every member's; others see their own",
@@ -44,6 +45,7 @@ export const orgTokenLs = defineCommand({
 
 export const orgTokenRm = defineCommand({
   name: "org_token_rm",
+  personOnly: true,
   requires: "org:read",
   path: ["org", "token", "rm"],
   about: "Revoke a Cloud token by ID. Whatever uses it, a CI job or an agent, is cut off at once",

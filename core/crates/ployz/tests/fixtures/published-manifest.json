@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "9374005a949b",
+  "revision": "8408eafa6044",
   "permissions": [
     "org:read",
     "org:settings",
@@ -57,7 +57,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -106,7 +106,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -335,7 +335,7 @@
       "render": "message"
     },
     {
-      "name": "org_member_ls",
+      "name": "org_members",
       "path": [
         "org",
         "member",
@@ -557,17 +557,18 @@
       "render": "message"
     },
     {
-      "name": "org_member_rm",
+      "name": "org_member_remove",
       "path": [
         "org",
         "member",
         "rm"
       ],
-      "about": "Remove a member from the Organization. This permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers.",
-      "title": "Remove a member",
+      "about": "Remove a member from the Organization, or revoke a pending invite. Removing a member permanently deletes their Organization Tokens and agent connections there and ends their devices' access to its Servers. A revoked invite's link stops working at once; inviting again makes a new link.",
+      "title": "Remove a member or invite",
       "examples": [
         "ployz org member rm bob@example.com",
-        "ployz org member rm Bob"
+        "ployz org member rm Bob",
+        "ployz org member rm --invite bob@example.com"
       ],
       "requires": "members:manage",
       "kind": "write",
@@ -586,24 +587,50 @@
             "type": "string",
             "minLength": 1,
             "description": "The member's email, e.g. bob@example.com, or their name if no other member shares it"
+          },
+          "invite": {
+            "type": "string",
+            "minLength": 1,
+            "description": "A pending invite to revoke instead, by its ID from the list of invites or by the email it names, e.g. bob@example.com. Give this or member, not both"
           }
         },
-        "required": [
-          "member"
-        ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": []
       },
       "output": {
-        "type": "object",
-        "properties": {
-          "email": {
-            "type": "string"
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "email": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "email"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "email": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "email"
+            ],
+            "additionalProperties": false
           }
-        },
-        "required": [
-          "email"
-        ],
-        "additionalProperties": false
+        ]
       },
       "render": "message"
     },
@@ -625,7 +652,7 @@
       "removes": false,
       "idempotent": true,
       "open_world": false,
-      "agents": true,
+      "agents": false,
       "positional": [],
       "input": {
         "type": "object",
@@ -672,63 +699,6 @@
         }
       },
       "render": "table"
-    },
-    {
-      "name": "org_invite_revoke",
-      "path": [
-        "org",
-        "invite",
-        "revoke"
-      ],
-      "about": "Revoke a pending invite so its link stops working at once. This can't be undone, but inviting again makes a new link.",
-      "title": "Revoke an invite",
-      "examples": [
-        "ployz org invite revoke bob@example.com"
-      ],
-      "requires": "members:manage",
-      "kind": "write",
-      "gate": "ask",
-      "removes": true,
-      "idempotent": true,
-      "open_world": false,
-      "agents": true,
-      "positional": [
-        "invite"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "invite": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The pending invite, by its ID from the list of invites or by the email it names, e.g. bob@example.com"
-          }
-        },
-        "required": [
-          "invite"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string"
-          },
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "email"
-        ],
-        "additionalProperties": false
-      },
-      "render": "message"
     },
     {
       "name": "org_rename",

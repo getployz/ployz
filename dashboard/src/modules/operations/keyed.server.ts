@@ -4,7 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { Data, Effect } from "effect";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
 import { refused, type StoreRefusal } from "#/lib/refusal";
-import type { OperationTool } from "#/modules/operations/operations";
+import type { RequestScope } from "#/modules/operations/operations";
 import { operationRequest } from "#/modules/operations/tables";
 import { Database } from "#/server/database.server";
 import { uuidFrom } from "#/server/uuid-from";
@@ -13,7 +13,7 @@ export const REQUEST_KEY_HEADER = "x-ployz-request-key";
 const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 
 /** What one ask names: the tool, the key it carries (null when it carries none), and the input that key stands for. */
-export type OperationRequest<B> = { readonly tool: OperationTool; readonly key: string | null; readonly body: B };
+export type OperationRequest<B> = { readonly tool: RequestScope; readonly key: string | null; readonly body: B };
 export type Admission = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly refusal: StoreRefusal };
 type Refused = Extract<Admission, { ok: false }>;
 /** Writes the attempt under `attemptId` with its outbox event, or answers the active attempt it joins. */
@@ -29,14 +29,14 @@ export function requestKeyOf(header: string | null): { ok: true; key: string | n
     : refused("invalid_argument", "A request key is 8 to 64 letters, digits, '-' or '_'.");
 }
 
-export const bodyDigest = <B>(tool: OperationTool, body: B) =>
+export const bodyDigest = <B>(tool: RequestScope, body: B) =>
   createHash("sha256").update(canonicalJson({ tool, body: projectJsonValue(body) ?? null })).digest("hex");
 
 /** The attempt a key admits; the Organization is part of it so two Organizations' keys never share one. */
-export const attemptIdOf = (organizationId: string, tool: OperationTool, key: string) =>
+export const attemptIdOf = (organizationId: string, tool: RequestScope, key: string) =>
   uuidFrom(`ployz.operation:${organizationId}:${tool}:${key}`);
 
-const replay = (stored: typeof operationRequest.$inferSelect, tool: OperationTool, digest: string): Admission =>
+const replay = (stored: typeof operationRequest.$inferSelect, tool: RequestScope, digest: string): Admission =>
   stored.tool === tool && stored.digest === digest
     ? { ok: true, id: stored.attemptId }
     : refused("conflict", "This request key already names a different request. Send a new key.", { attempt: stored.attemptId });

@@ -80,10 +80,15 @@ fn only_these_tools_word_an_approval_of_a_diff_otherwise() {
     for entry in TOOLS {
         let expected = match entry.name {
             "environment_remove" | "project_remove" => DiffVerb::Remove,
-            "deployment_retry" => DiffVerb::Retry,
             _ => DiffVerb::Deploy,
         };
         assert_eq!(entry.facts.verb(&json!({})), expected, "{}", entry.name);
+        let retrying = entry.facts.verb(&json!({ "retry": 12 }));
+        let retried = match entry.name {
+            "deploy" => DiffVerb::Retry,
+            _ => expected,
+        };
+        assert_eq!(retrying, retried, "{}", entry.name);
         let skipping = entry.facts.verb(&json!({ "skip_deploy": true }));
         let expected = match entry.name {
             "deploy" => DiffVerb::Publish,

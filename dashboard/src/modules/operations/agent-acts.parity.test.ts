@@ -23,6 +23,6 @@ describe("agent eval acts", () => {
   });
 
   it("reads the real snapshot, so an empty tool list cannot pass", () => {
-    expect(writers).toContain("server_forget");
+    expect(writers).toContain("server_remove");
   });
 });

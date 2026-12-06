@@ -32,6 +32,7 @@ const ConnectedAgent = Schema.Struct({
 
 export const accountNotifications = defineCommand({
   name: "account_notifications",
+  personOnly: true,
   requires: "org:read",
   path: ["account", "notifications"],
   about: "Show or change which emails Ployz Cloud sends you. Your choices apply in every Organization you belong to",
@@ -67,6 +68,7 @@ export const accountNotifications = defineCommand({
 
 export const accountSessionLs = defineCommand({
   name: "account_session_ls",
+  personOnly: true,
   requires: "org:read",
   path: ["account", "session", "ls"],
   about: "List every browser and computer where you're signed in, most recently active first",
@@ -93,6 +95,7 @@ export const accountSessionLs = defineCommand({
 
 export const accountSessionRm = defineCommand({
   name: "account_session_rm",
+  personOnly: true,
   requires: "org:read",
   path: ["account", "session", "rm"],
   about: "Sign out one of your sessions at once. A signed-out CLI also loses its access to your Servers",
@@ -120,6 +123,7 @@ export const accountSessionRm = defineCommand({
 
 export const accountAgentLs = defineCommand({
   name: "account_agent_ls",
+  personOnly: true,
   requires: "org:read",
   path: ["account", "agent", "ls"],
   about: "List the agents you connected to Ployz Cloud that can still use it, newest first",
@@ -140,6 +144,7 @@ export const accountAgentLs = defineCommand({
 
 export const accountAgentRm = defineCommand({
   name: "account_agent_rm",
+  personOnly: true,
   requires: "org:read",
   path: ["account", "agent", "rm"],
   about: "Disconnect one of your connected agents. It stops at once",

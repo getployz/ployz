@@ -879,7 +879,7 @@
     ]
   },
   {
-    "tool": "service_inspect",
+    "tool": "service_show",
     "input": {
       "service": "web"
     },
@@ -891,12 +891,44 @@
         "organization": "org"
       }
     },
-    "call_key": "call-service_inspect",
+    "call_key": "call-service_show",
     "turns": [
       {
         "step": {
           "step": "read",
           "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "services",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "namespace",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "deployments",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                },
+                "limit": 20,
+                "cursor": null
+              }
+            },
             {
               "at": "store",
               "ask": {
@@ -922,6 +954,48 @@
           ]
         },
         "answers": [
+          {
+            "value": {
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "services": [],
+              "view": "services"
+            }
+          },
+          {
+            "value": {
+              "authored": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "namespace": "shop-production",
+              "routes": [],
+              "services": {},
+              "view": "namespace"
+            }
+          },
+          {
+            "value": {
+              "deployments": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "in_flight": [],
+              "latest": null,
+              "next_cursor": null,
+              "view": "deployments"
+            }
+          },
           {
             "error": {
               "code": "not_found",
@@ -949,15 +1023,23 @@
             "ok": false,
             "refusal": {
               "code": "not_found",
-              "message": "No Service named web in Environment production",
+              "message": "No Service by that name here",
               "retry": {
-                "tool": "service_inspect",
+                "tool": "service_show",
                 "input": {
                   "service": "web"
                 }
               },
               "writes": "none",
-              "next": []
+              "next": [
+                {
+                  "tool": "environment_show",
+                  "input": {
+                    "environment": "production",
+                    "project": "shop"
+                  }
+                }
+              ]
             }
           }
         }
@@ -965,7 +1047,7 @@
     ]
   },
   {
-    "tool": "service_inspect",
+    "tool": "service_show",
     "input": {
       "service": "web"
     },
@@ -976,12 +1058,44 @@
         "at": "local"
       }
     },
-    "call_key": "call-service_inspect",
+    "call_key": "call-service_show",
     "turns": [
       {
         "step": {
           "step": "read",
           "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "services",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "namespace",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "deployments",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                },
+                "limit": 20,
+                "cursor": null
+              }
+            },
             {
               "at": "store",
               "ask": {
@@ -1007,6 +1121,48 @@
           ]
         },
         "answers": [
+          {
+            "value": {
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "services": [],
+              "view": "services"
+            }
+          },
+          {
+            "value": {
+              "authored": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "namespace": "shop-production",
+              "routes": [],
+              "services": {},
+              "view": "namespace"
+            }
+          },
+          {
+            "value": {
+              "deployments": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "in_flight": [],
+              "latest": null,
+              "next_cursor": null,
+              "view": "deployments"
+            }
+          },
           {
             "error": {
               "code": "not_found",
@@ -1034,15 +1190,23 @@
             "ok": false,
             "refusal": {
               "code": "not_found",
-              "message": "No Service named web in Environment production",
+              "message": "No Service by that name here",
               "retry": {
-                "tool": "service_inspect",
+                "tool": "service_show",
                 "input": {
                   "service": "web"
                 }
               },
               "writes": "none",
-              "next": []
+              "next": [
+                {
+                  "tool": "environment_show",
+                  "input": {
+                    "environment": "production",
+                    "project": "shop"
+                  }
+                }
+              ]
             }
           }
         }
@@ -1895,7 +2059,7 @@
     ]
   },
   {
-    "tool": "domain_add",
+    "tool": "domain_set",
     "input": {
       "hostname": "app.example.com",
       "service": "web"
@@ -1908,7 +2072,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-domain_add",
+    "call_key": "call-domain_set",
     "turns": [
       {
         "step": {
@@ -1949,7 +2113,7 @@
               "code": "not_found",
               "message": "No Service named web in Environment production",
               "retry": {
-                "tool": "domain_add",
+                "tool": "domain_set",
                 "input": {
                   "hostname": "app.example.com",
                   "service": "web"
@@ -1964,7 +2128,7 @@
     ]
   },
   {
-    "tool": "domain_add",
+    "tool": "domain_set",
     "input": {
       "hostname": "app.example.com",
       "service": "web"
@@ -1976,7 +2140,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-domain_add",
+    "call_key": "call-domain_set",
     "turns": [
       {
         "step": {
@@ -2017,151 +2181,10 @@
               "code": "not_found",
               "message": "No Service named web in Environment production",
               "retry": {
-                "tool": "domain_add",
+                "tool": "domain_set",
                 "input": {
                   "hostname": "app.example.com",
                   "service": "web"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "domain_update",
-    "input": {
-      "domain": "whoami-2",
-      "prefix": "whoami"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-domain_update",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "domains",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "service": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "domains": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "view": "domains"
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No domain by that name in this Environment",
-              "retry": {
-                "tool": "domain_update",
-                "input": {
-                  "domain": "whoami-2",
-                  "prefix": "whoami"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "domain_update",
-    "input": {
-      "domain": "whoami-2",
-      "prefix": "whoami"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-domain_update",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "domains",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "service": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "domains": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "view": "domains"
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No domain by that name in this Environment",
-              "retry": {
-                "tool": "domain_update",
-                "input": {
-                  "domain": "whoami-2",
-                  "prefix": "whoami"
                 }
               },
               "writes": "none",
@@ -4464,171 +4487,6 @@
     ]
   },
   {
-    "tool": "deployment_retry",
-    "input": {
-      "deployment": 12,
-      "request_key": "r8Tq2wLm5XcV"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-deployment_retry",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "numbered_deployment",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "number": 12
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "details": {
-                "follow_up": {
-                  "kind": "deployment_list",
-                  "place": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                },
-                "next": "ployz deployment ls --project shop --env production"
-              }
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "retry": {
-                "tool": "deployment_retry",
-                "input": {
-                  "deployment": 12,
-                  "request_key": "r8Tq2wLm5XcV"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "deployment_list",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "deployment_retry",
-    "input": {
-      "deployment": 12,
-      "request_key": "r8Tq2wLm5XcV"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-deployment_retry",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "numbered_deployment",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "number": 12
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "details": {
-                "follow_up": {
-                  "kind": "deployment_list",
-                  "place": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                },
-                "next": "ployz deployment ls --project shop --env production"
-              }
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "shop/production has no Deployment #12",
-              "retry": {
-                "tool": "deployment_retry",
-                "input": {
-                  "deployment": 12,
-                  "request_key": "r8Tq2wLm5XcV"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "deployment_list",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
     "tool": "deployment_start",
     "input": {
       "deployment": 12
@@ -5088,7 +4946,7 @@
     ]
   },
   {
-    "tool": "environment_region",
+    "tool": "environment_setup",
     "input": {
       "environment": "production",
       "region": "fsn"
@@ -5101,7 +4959,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-environment_region",
+    "call_key": "call-environment_setup",
     "turns": [
       {
         "step": {
@@ -5135,7 +4993,7 @@
               "code": "unavailable",
               "message": "no Ployz Cloud in this transcript",
               "retry": {
-                "tool": "environment_region",
+                "tool": "environment_setup",
                 "input": {
                   "environment": "production",
                   "region": "fsn"
@@ -5150,7 +5008,7 @@
     ]
   },
   {
-    "tool": "environment_region",
+    "tool": "environment_setup",
     "input": {
       "environment": "production",
       "region": "fsn"
@@ -5162,7 +5020,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-environment_region",
+    "call_key": "call-environment_setup",
     "turns": [
       {
         "step": {
@@ -5221,154 +5079,7 @@
     ]
   },
   {
-    "tool": "environment_setup",
-    "input": {
-      "environment": "staging"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-environment_setup",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "servers",
-                "only": null
-              }
-            },
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "github_connection"
-              }
-            },
-            {
-              "at": "store",
-              "ask": {
-                "query": "services",
-                "environment": {
-                  "project": "shop",
-                  "environment": "staging"
-                }
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          },
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          },
-          {
-            "error": {
-              "code": "not_found",
-              "message": "No Environment named staging in Project shop",
-              "details": {
-                "follow_up": {
-                  "kind": "environment_list",
-                  "project": "shop"
-                },
-                "next": "ployz env ls --project shop",
-                "valid_children": [
-                  "production"
-                ]
-              }
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "retry": {
-                "tool": "environment_setup",
-                "input": {
-                  "environment": "staging"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "environment_setup",
-    "input": {
-      "environment": "staging"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-environment_setup",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "environment_setup",
-                "input": {
-                  "environment": "staging"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {
-                    "environment": "staging"
-                  }
-                }
-              ],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "github_ls",
+    "tool": "github",
     "input": {
       "path": "src",
       "repository": "acme/api"
@@ -5381,7 +5092,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-github_ls",
+    "call_key": "call-github",
     "turns": [
       {
         "step": {
@@ -5416,7 +5127,7 @@
               "code": "unavailable",
               "message": "no Ployz Cloud in this transcript",
               "retry": {
-                "tool": "github_ls",
+                "tool": "github",
                 "input": {
                   "path": "src",
                   "repository": "acme/api"
@@ -5431,7 +5142,7 @@
     ]
   },
   {
-    "tool": "github_ls",
+    "tool": "github",
     "input": {
       "path": "src",
       "repository": "acme/api"
@@ -5443,7 +5154,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-github_ls",
+    "call_key": "call-github",
     "turns": [
       {
         "step": {
@@ -5454,7 +5165,7 @@
               "code": "not_here",
               "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
               "retry": {
-                "tool": "github_ls",
+                "tool": "github",
                 "input": {
                   "path": "src",
                   "repository": "acme/api"
@@ -5474,98 +5185,6 @@
     ]
   },
   {
-    "tool": "github_connect",
-    "input": {},
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-github_connect",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "github_connection"
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "retry": {
-                "tool": "github_connect",
-                "input": {}
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "github_connect",
-    "input": {},
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-github_connect",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "github_connect",
-                "input": {}
-              },
-              "writes": "none",
-              "next": [],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
     "tool": "server_show",
     "input": {
       "server": "web-1"
@@ -5596,6 +5215,14 @@
                 "query": "servers",
                 "only": null
               }
+            },
+            {
+              "at": "command",
+              "ask": {
+                "command": "server_upgrade_policy_show",
+                "input": {},
+                "key": "1szSC_64MdKX2EHbG8c3cm"
+              }
             }
           ]
         },
@@ -5604,6 +5231,13 @@
             "value": {
               "namespaces": [],
               "view": "namespaces"
+            }
+          },
+          {
+            "error": {
+              "code": "unavailable",
+              "message": "no Ployz Cloud in this transcript",
+              "details": null
             }
           },
           {
@@ -6043,180 +5677,6 @@
               },
               "writes": "none",
               "next": [],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_status",
-    "input": {
-      "service": "web"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-service_status",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "services",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                }
-              }
-            },
-            {
-              "at": "store",
-              "ask": {
-                "query": "namespace",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                }
-              }
-            },
-            {
-              "at": "store",
-              "ask": {
-                "query": "deployments",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "limit": 20,
-                "cursor": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "services": [],
-              "view": "services"
-            }
-          },
-          {
-            "value": {
-              "authored": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "namespace": "shop-production",
-              "routes": [],
-              "services": {},
-              "view": "namespace"
-            }
-          },
-          {
-            "value": {
-              "deployments": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "in_flight": [],
-              "latest": null,
-              "next_cursor": null,
-              "view": "deployments"
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No Service by that name here",
-              "retry": {
-                "tool": "service_status",
-                "input": {
-                  "service": "web"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_status",
-    "input": {
-      "service": "web"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-service_status",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "service_status",
-                "input": {
-                  "service": "web"
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {}
-                }
-              ],
               "details": {
                 "fix": {
                   "fix": "use_cloud"
@@ -6709,8 +6169,9 @@
     ]
   },
   {
-    "tool": "service_restart",
+    "tool": "service_action",
     "input": {
+      "action": "restart",
       "service": "web",
       "wait_seconds": 60
     },
@@ -6722,7 +6183,7 @@
         "organization": "org"
       }
     },
-    "call_key": "call-service_restart",
+    "call_key": "call-service_action",
     "turns": [
       {
         "step": {
@@ -6767,8 +6228,9 @@
               "code": "not_found",
               "message": "No deployed Service by that name here",
               "retry": {
-                "tool": "service_restart",
+                "tool": "service_action",
                 "input": {
+                  "action": "restart",
                   "service": "web",
                   "wait_seconds": 60
                 }
@@ -6790,8 +6252,9 @@
     ]
   },
   {
-    "tool": "service_restart",
+    "tool": "service_action",
     "input": {
+      "action": "restart",
       "service": "web",
       "wait_seconds": 60
     },
@@ -6802,7 +6265,7 @@
         "at": "local"
       }
     },
-    "call_key": "call-service_restart",
+    "call_key": "call-service_action",
     "turns": [
       {
         "step": {
@@ -6813,266 +6276,9 @@
               "code": "not_here",
               "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
               "retry": {
-                "tool": "service_restart",
+                "tool": "service_action",
                 "input": {
-                  "service": "web",
-                  "wait_seconds": 60
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {}
-                }
-              ],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_start",
-    "input": {
-      "service": "web",
-      "wait_seconds": 60
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-service_start",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "namespace",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                }
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "authored": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "namespace": "shop-production",
-              "routes": [],
-              "services": {},
-              "view": "namespace"
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No deployed Service by that name here",
-              "retry": {
-                "tool": "service_start",
-                "input": {
-                  "service": "web",
-                  "wait_seconds": 60
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_start",
-    "input": {
-      "service": "web",
-      "wait_seconds": 60
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-service_start",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "service_start",
-                "input": {
-                  "service": "web",
-                  "wait_seconds": 60
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {}
-                }
-              ],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_stop",
-    "input": {
-      "service": "web",
-      "wait_seconds": 60
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-service_stop",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "namespace",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                }
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "value": {
-              "authored": [],
-              "environment": {
-                "id": "00000000-0000-4000-8000-000000000002",
-                "name": "production",
-                "project": "shop",
-                "revision": 1
-              },
-              "namespace": "shop-production",
-              "routes": [],
-              "services": {},
-              "view": "namespace"
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No deployed Service by that name here",
-              "retry": {
-                "tool": "service_stop",
-                "input": {
-                  "service": "web",
-                  "wait_seconds": 60
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {
-                    "environment": "production",
-                    "project": "shop"
-                  }
-                }
-              ]
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "service_stop",
-    "input": {
-      "service": "web",
-      "wait_seconds": 60
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-service_stop",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "service_stop",
-                "input": {
+                  "action": "restart",
                   "service": "web",
                   "wait_seconds": 60
                 }
@@ -7763,118 +6969,6 @@
                   "server": "db-2",
                   "volume": "pgdata",
                   "wait_seconds": 120
-                }
-              },
-              "writes": "none",
-              "next": [
-                {
-                  "tool": "environment_show",
-                  "input": {}
-                }
-              ],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "volume_mirror_remove",
-    "input": {
-      "volume": "pgdata"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-volume_mirror_remove",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "store",
-              "ask": {
-                "query": "volume",
-                "environment": {
-                  "project": "shop",
-                  "environment": null
-                },
-                "volume": "pgdata"
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "not_found",
-              "message": "No Volume named pgdata in Environment production",
-              "details": {
-                "valid_children": []
-              }
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_found",
-              "message": "No Volume named pgdata in Environment production",
-              "retry": {
-                "tool": "volume_mirror_remove",
-                "input": {
-                  "volume": "pgdata"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "volume_mirror_remove",
-    "input": {
-      "volume": "pgdata"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-volume_mirror_remove",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "volume_mirror_remove",
-                "input": {
-                  "volume": "pgdata"
                 }
               },
               "writes": "none",
@@ -8675,107 +7769,6 @@
               "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
               "retry": {
                 "tool": "server_remove",
-                "input": {
-                  "server": "web-3"
-                }
-              },
-              "writes": "none",
-              "next": [],
-              "details": {
-                "fix": {
-                  "fix": "use_cloud"
-                }
-              }
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "server_forget",
-    "input": {
-      "server": "web-3"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "cloud",
-        "organization": "org"
-      }
-    },
-    "call_key": "call-server_forget",
-    "turns": [
-      {
-        "step": {
-          "step": "read",
-          "asks": [
-            {
-              "at": "cloud",
-              "ask": {
-                "query": "servers",
-                "only": null
-              }
-            }
-          ]
-        },
-        "answers": [
-          {
-            "error": {
-              "code": "unavailable",
-              "message": "no Ployz Cloud in this transcript",
-              "details": null
-            }
-          }
-        ]
-      },
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "unavailable",
-              "message": "Can't check that name. no Ployz Cloud in this transcript",
-              "retry": {
-                "tool": "server_forget",
-                "input": {
-                  "server": "web-3"
-                }
-              },
-              "writes": "none",
-              "next": []
-            }
-          }
-        }
-      }
-    ]
-  },
-  {
-    "tool": "server_forget",
-    "input": {
-      "server": "web-3"
-    },
-    "place": {
-      "project": "shop",
-      "environment": null,
-      "store": {
-        "at": "local"
-      }
-    },
-    "call_key": "call-server_forget",
-    "turns": [
-      {
-        "step": {
-          "step": "done",
-          "result": {
-            "ok": false,
-            "refusal": {
-              "code": "not_here",
-              "message": "This needs Ployz Cloud; a local Config Store cannot answer it",
-              "retry": {
-                "tool": "server_forget",
                 "input": {
                   "server": "web-3"
                 }
