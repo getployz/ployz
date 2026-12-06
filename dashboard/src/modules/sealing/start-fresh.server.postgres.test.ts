@@ -140,6 +140,17 @@ describe("Start fresh", () => {
     expect(requests).toEqual([{ expected: null, generator: machine("1"), replaces: sealingKey("A") }]);
   });
 
+  it("finishes a Start fresh whose answer was lost, once every Server holds the new key", async () => {
+    sealings = [{ kind: "held", public_key: sealingKey("B") }];
+    reports = [{ result: "distributed", public_key: sealingKey("B"), machines: [] }];
+
+    const started = await run(provide(startFresh({ userId: ownerId }, { organizationSlug: "acme", confirmation: "Acme Inc" })));
+
+    expect(started).toEqual(Result.succeed({ publicKey: sealingKey("B") }));
+    expect(requests).toEqual([{ expected: null, generator: machine("1"), replaces: sealingKey("A") }]);
+    expect((await stored()).cluster).toEqual([sealingKey("B")]);
+  });
+
   it.each<[string, BackfillSealingKeyReport]>([
     ["the Servers make no new key", { result: "no_candidate" }],
     ["the awaited key comes back first", { result: "distributed", public_key: sealingKey("A"), machines: [] }],

@@ -4,10 +4,12 @@ import { Effect } from "effect";
 import type { Actor } from "#/modules/identity/actor";
 import { requireAccess } from "#/modules/organization/access.server";
 import { organization as organizationTable } from "#/modules/organization/tables";
+import { lockWitnessedPairing } from "#/modules/machines/pairing-release.server";
 import { currentFounder } from "#/modules/runtime/connections.server";
 import { firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealedValues } from "#/modules/sealing/sealed-values.server";
+import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { backfillClusterSealingKey, handleSealingBackfillReport } from "#/modules/sealing/sealing-backfill.server";
 import { forgetClusterSealingKey, forgetOrganizationSealingKey, readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
@@ -19,7 +21,22 @@ const readAwaitedKey = Effect.fn("StartFresh.awaitedKey")(function* (organizatio
   const rows = yield* firstRuntimeRows(organizationId).pipe(
     Effect.mapError((cause) => new Unavailable({ message: UNANSWERED, userFacing: true, cause })),
   );
-  return rows === null ? null : awaitedSealingKey(rows.machines.map(({ machine }) => machine.runtime.sealing));
+  if (rows === null) return null;
+  const sealings = rows.machines.map(({ machine }) => machine.runtime.sealing);
+  return awaitedSealingKey(sealings) ?? (yield* unfinishedReplacement(organizationId, sealings));
+});
+
+/** The key Cloud still records after the Servers took another one, as when a Start fresh lost its answer. */
+const unfinishedReplacement = Effect.fn("StartFresh.unfinished")(function* (
+  organizationId: string, sealings: readonly ({ readonly kind: string; readonly public_key?: string } | null | undefined)[],
+) {
+  const held = new Set(sealings.flatMap((sealing) => sealing?.kind === "held" && sealing.public_key !== undefined ? [sealing.public_key] : []));
+  const [key] = held;
+  if (held.size !== 1 || key === undefined) return null;
+  const pairing = yield* currentFounder(organizationId);
+  if (pairing === null) return null;
+  const recorded = yield* readSealingPublicKey(organizationId, pairing.generation);
+  return recorded !== undefined && recorded !== key ? recorded : null;
 });
 
 const organizationName = Effect.fn("StartFresh.organizationName")(function* (organizationId: string) {
@@ -68,17 +85,16 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
   }
   const database = yield* Database;
   const current = yield* database.transaction(Effect.gen(function* () {
-    const now = yield* currentFounder(organizationId);
-    if (now?.generation !== pairing.generation) return false;
+    if ((yield* lockWitnessedPairing(organizationId, pairing.generation)).kind !== "witnessed") return false;
     yield* forgetOrganizationSealingKey(organizationId, replaces);
     yield* forgetClusterSealingKey(organizationId, pairing.generation, replaces);
+    yield* handleSealingBackfillReport(organizationId, target, report);
     return true;
   }));
   if (!current) return yield* new Unavailable({ message: "Your servers didn't make a new key. Try again.", reason: "refounded", userFacing: true });
   yield* Effect.logWarning("Start fresh forgot the Organization's Sealing Key.").pipe(
     Effect.annotateLogs({ organizationId, replaces, publicKey: report.public_key, userId: actor.userId }),
   );
-  yield* handleSealingBackfillReport(organizationId, target, report);
   return { publicKey: report.public_key };
 });
 

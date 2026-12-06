@@ -532,6 +532,24 @@ fn replacing_generates_then_installs_on_the_machines_that_awaited_the_old_key() 
 }
 
 #[test]
+fn replacing_with_a_key_the_generator_already_holds_asks_it_to_publish_first() {
+    let mut fake = Fake {
+        sights: sights(vec![(1, holds(1, 9))]),
+        generate: Some(Ok(key(9))),
+        ..Fake::default()
+    };
+    let replacing = BackfillSealingKeyRequest {
+        replaces: Some(key(7)),
+        ..request(None, Some(1))
+    };
+
+    let (public_key, _) = distributed(run(&mut fake, replacing));
+
+    assert_eq!(public_key, key(9));
+    assert_eq!(fake.calls, vec![Call::Generate(id(1), Some(key(7)))]);
+}
+
+#[test]
 fn a_failing_source_hands_over_to_the_next() {
     let mut fake = Fake {
         sights: sights(vec![(1, holds(1, 7)), (2, holds(2, 7)), (3, needs(3))]),

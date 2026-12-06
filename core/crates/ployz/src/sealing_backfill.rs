@@ -324,7 +324,16 @@ pub(crate) async fn execute<C: BackfillClient>(
         Plan::Distribute {
             public_key,
             sources,
-        } => (public_key, sources, None),
+        } => {
+            if let (Some(replaces), Some(generator)) = (request.replaces, request.generator)
+                && replaces != public_key
+                && sources.contains(&generator)
+                && let Err(error) = client.generate(generator, request.replaces).await
+            {
+                return Ok(BackfillSealingKeyReport::GenerationFailed { generator, error });
+            }
+            (public_key, sources, None)
+        }
         Plan::Generate { generator } => match client.generate(generator, request.replaces).await {
             Ok(public_key) => {
                 let shares = matches!(
