@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "8a6df2fa9d4f",
+  "revision": "67918e023b1f",
   "permissions": [
     "org:read",
     "org:settings",
@@ -2200,6 +2200,940 @@
         "required": [
           "id",
           "status"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "analytics",
+      "path": [
+        "analytics",
+        "show"
+      ],
+      "about": "Read or change an Environment's web analytics, by mode. Reads: web shows visitors, pageviews and the top pages and referrers; api the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests; errors the 4xx and 5xx counts, failures by route and status, and the newest failing requests; goals each goal's visitors, views and conversion rate. Rates are percentages. Changes: on turns analytics on (owner or admin); goal_add adds a goal counting visitors who reach path, where * matches any run of characters; goal_rm deletes a goal by its name or path",
+      "title": "Show or change web analytics",
+      "examples": [
+        "ployz analytics show",
+        "ployz analytics show api --window 1h --service web",
+        "ployz analytics show errors --project shop --env production",
+        "ployz analytics show goals --range 7d"
+      ],
+      "requires": "metrics:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": true,
+      "idempotent": false,
+      "open_world": false,
+      "agents": true,
+      "positional": [
+        "mode"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "web",
+              "api",
+              "errors",
+              "goals",
+              "on",
+              "goal_add",
+              "goal_rm"
+            ],
+            "description": "web, api, errors or goals to read (default web); on, goal_add or goal_rm to change"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+          },
+          "range": {
+            "type": "string",
+            "description": "For web and goals: today, 7d, 30d, or days in the site's time zone as YYYY-MM-DD..YYYY-MM-DD, both included (default 30d)"
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "1h",
+              "6h",
+              "24h",
+              "7d",
+              "30d"
+            ],
+            "description": "For api and errors: how far back to read, 1h, 6h, 24h, 7d or 30d (default 24h)"
+          },
+          "service": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For api and errors: only this Service's requests, by name, e.g. web"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For on: the time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the goal is called, e.g. Signed up",
+            "maxLength": 80
+          },
+          "path": {
+            "type": "string",
+            "description": "The path it counts, e.g. /signup/done or /docs/*"
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For goal_rm: the goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "web",
+              "api",
+              "errors",
+              "goals",
+              "on",
+              "goal_add",
+              "goal_rm"
+            ]
+          },
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "to": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "note": {
+            "type": "string"
+          },
+          "visitors": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "pageviews": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "views_per_visit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "bounce_rate": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "visit_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "pages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "string"
+                },
+                "visitors": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "pageviews": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "page",
+                "visitors",
+                "pageviews"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "referrers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "source": {
+                  "type": "string"
+                },
+                "visitors": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "pageviews": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "source",
+                "visitors",
+                "pageviews"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "services": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "routes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "route": {
+                  "type": "string"
+                },
+                "requests": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "errors": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "error_rate": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "p50_ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "p95_ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "p99_ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "route",
+                "requests",
+                "errors",
+                "error_rate",
+                "p50_ms",
+                "p95_ms",
+                "p99_ms"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "slowest": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "request_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "service",
+                "method",
+                "path",
+                "status",
+                "ms",
+                "request_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "client_errors": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "server_errors": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              }
+            ]
+          },
+          "failing_routes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "route": {
+                  "type": "string"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "requests": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "route",
+                "status",
+                "requests"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "newest_failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "service": {
+                  "type": "string"
+                },
+                "method": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "status": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "request_id": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "service",
+                "method",
+                "path",
+                "status",
+                "ms",
+                "request_id"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "goals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": "string"
+                },
+                "visitors": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "views": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "rate": {
+                  "anyOf": [
+                    {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "path",
+                "visitors",
+                "views",
+                "rate"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "goal": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "path"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "mode",
+          "project",
+          "environment",
+          "from",
+          "to"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
+      "name": "analytics_on",
+      "path": [
+        "analytics",
+        "on"
+      ],
+      "about": "Turn on web analytics for an Environment. Ployz counts visits to its domains, without cookies, starting within five minutes. Its days follow the time zone set the first time, which never changes after",
+      "title": "Turn on web analytics",
+      "examples": [
+        "ployz analytics on",
+        "ployz analytics on --project shop --env production --timezone Europe/Berlin"
+      ],
+      "requires": "org:settings",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "environment"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "analytics_goal_add",
+      "path": [
+        "analytics",
+        "goal",
+        "add"
+      ],
+      "about": "Add a goal that counts the visitors who reach a path. In the path, * matches any run of characters. Fails if a goal already counts that path",
+      "title": "Add an analytics goal",
+      "examples": [
+        "ployz analytics goal add Signed-up /signup/done",
+        "ployz analytics goal add Docs '/docs/*' --project shop --env production"
+      ],
+      "requires": "metrics:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "name",
+        "path"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the goal is called, e.g. Signed up",
+            "maxLength": 80
+          },
+          "path": {
+            "type": "string",
+            "description": "The path it counts, e.g. /signup/done or /docs/*"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+          }
+        },
+        "required": [
+          "name",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "environment",
+          "name",
+          "path"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
+    },
+    {
+      "name": "analytics_goal_rm",
+      "path": [
+        "analytics",
+        "goal",
+        "rm"
+      ],
+      "about": "Delete a goal, by its name or its path. Its counts go with it",
+      "title": "Delete an analytics goal",
+      "examples": [
+        "ployz analytics goal rm Signed-up",
+        "ployz analytics goal rm /signup/done --project shop --env production"
+      ],
+      "requires": "metrics:read",
+      "kind": "write",
+      "gate": "never",
+      "removes": true,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "goal"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done"
+          },
+          "project": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
+          },
+          "environment": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The Environment, by name, e.g. production. Defaults to the Project's Default Environment"
+          }
+        },
+        "required": [
+          "goal"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "project": {
+            "type": "string"
+          },
+          "environment": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "project",
+          "environment",
+          "name",
+          "path"
         ],
         "additionalProperties": false
       },

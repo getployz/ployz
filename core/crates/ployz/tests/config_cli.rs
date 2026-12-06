@@ -8962,3 +8962,30 @@ fn set_names_a_preferred_builder_to_the_servers_that_cloud_keeps() {
         );
     }
 }
+
+#[test]
+fn a_persons_preview_commands_find_the_repository_and_write_nothing_they_cannot_act_on() {
+    let (target, seen) = serving(Seen::default());
+    ok(
+        &target,
+        &["service", "add", "app", "--repo", "acme/web@dev"],
+    );
+    let listed = ok(&target, &["preview", "ls"]);
+    assert_eq!(listed["repository"], json!("acme/web"));
+    assert_eq!(listed["settings"], Value::Null);
+    assert_eq!(listed["pull_requests"], json!([]));
+    let before = seen.writes(0).len();
+    for args in [
+        &["preview", "deploy", "7"][..],
+        &["preview", "close", "7", "--yes"],
+    ] {
+        let missing = error(&target, args);
+        assert_eq!(missing["code"], json!("not_found"), "{args:?}: {missing}");
+        assert_eq!(missing["message"], json!("No pull request #7 in acme/web."));
+    }
+    let off = ok(&target, &["preview", "off", "--repo", "acme/web"]);
+    assert_eq!(off["on"], json!(false));
+    assert_eq!(seen.writes(before), Vec::<Value>::new());
+    let capped = error(&target, &["env", "pr", "--limit", "3"]);
+    assert_eq!(capped["code"], json!("invalid_argument"), "{capped}");
+}

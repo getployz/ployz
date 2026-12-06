@@ -2665,6 +2665,7 @@ mod tool_facts {
         "deployment_show",
         "deployment_start",
         "deployment_cancel",
+        "preview",
         "environment_create",
         "environment_setup",
         "github",
