@@ -215,6 +215,12 @@
                 "limit": 1,
                 "cursor": null
               }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "trash"
+              }
             }
           ]
         },
@@ -328,6 +334,12 @@
                   "production"
                 ]
               }
+            }
+          },
+          {
+            "value": {
+              "entries": [],
+              "view": "trash"
             }
           }
         ]
@@ -450,6 +462,12 @@
                 "limit": 1,
                 "cursor": null
               }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "trash"
+              }
             }
           ]
         },
@@ -563,6 +581,12 @@
                   "production"
                 ]
               }
+            }
+          },
+          {
+            "value": {
+              "entries": [],
+              "view": "trash"
             }
           }
         ]

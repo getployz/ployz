@@ -67,10 +67,7 @@ impl Tool for EnvironmentShow {
         ];
         let mut answers = cx.read(asks)?.into_iter();
         let projects = cx.view::<ProjectsQuery>(answers.next())?;
-        // A Store with no Trash, as without Cloud, lists none rather than failing the read.
-        let trash = cx
-            .view::<TrashQuery>(answers.next_back())
-            .map_or_else(|_| Vec::new(), |trash| in_trash(&trash));
+        let trash = in_trash(&cx.view::<TrashQuery>(answers.next_back())?);
         // An Organization with no Project yet is an empty list, not a refusal; its scoped reads all failed for it.
         if projects.projects.is_empty() && self.project.is_none() {
             return Ok(json!({

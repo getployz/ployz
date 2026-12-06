@@ -165,6 +165,7 @@ const CALLS: &[Call] = &[
     call("service stop", &["service", "stop", "web"]),
     call("set", &["set", "web.replicas=3"]),
     call("status", &["status"]),
+    call("trash rm", &["trash", "rm", "shop", "--yes"]),
     call("unset", &["unset", "web.replicas"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),

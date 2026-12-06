@@ -1,6 +1,3 @@
-//! `ployz trash rm`: delete a Project or Environment in Trash for good, now. Listing and
-//! restoring are Cloud's published `trash ls` and `trash restore`.
-
 use clap::{ArgMatches, Command};
 use ployz_core::RpcErrorCode;
 use ployz_store::{DeleteNow, EnvironmentName, ProjectName};

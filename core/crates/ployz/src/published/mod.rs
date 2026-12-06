@@ -90,16 +90,18 @@ pub(crate) struct PublishedArg {
     pub(crate) help: Option<String>,
 }
 
+/// Inputs whose flag is a compiled command's, not their own name.
+const FLAG_RENAMES: [(&str, &str); 1] = [("environment", "env")];
+
 impl PublishedArg {
-    /// The long flag a named argument takes: Cloud's `agent_deploys` input is
-    /// `--agent-deploys`, and its `environment` input is `--env`, as on every compiled
-    /// command.
     pub(crate) fn flag(&self) -> String {
-        if self.name == "environment" {
-            "env".to_owned()
-        } else {
-            self.name.replace('_', "-")
-        }
+        FLAG_RENAMES
+            .iter()
+            .find(|(input, _)| *input == self.name)
+            .map_or_else(
+                || self.name.replace('_', "-"),
+                |(_, flag)| (*flag).to_owned(),
+            )
     }
 }
 

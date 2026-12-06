@@ -425,7 +425,6 @@ impl Tool for ProjectRemove {
     }
 }
 
-/// Bring `project`, or its `environment`, back from Trash.
 fn restore(
     cx: &mut Cx<'_>,
     project: ProjectName,

@@ -51,7 +51,6 @@ export const trashRestore = defineCommand({
   examples: ["ployz trash restore shop", "ployz trash restore shop/staging"],
   kind: "write",
   removes: false,
-  // Once restored, the same call finds nothing in Trash and is refused.
   idempotent: true,
   gate: "never",
   agents: false,
