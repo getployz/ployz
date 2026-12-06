@@ -760,18 +760,20 @@ fn a_ployz_env_that_is_not_utf8_is_refused_before_cloud_is_asked() {
     refused_before_cloud_is_asked("PLOYZ_ENV", not_utf8(), "Expected an Environment name");
 }
 
-#[test]
-fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_server() {
+const TRASH_SEED: [u8; 32] = [9; 32];
+const TRASH_ENTRY: &str = "aeaqcaibaeaqcaibaeaqcaibae";
+
+fn trash_machine() -> MachineId {
+    MachineId::parse("ab".repeat(16)).unwrap()
+}
+
+fn trash_fixture() -> Fixture {
     let cloud = Fixture::new("one");
-    let seed = [9; 32];
     let key = cloud.home.path().join("device.key");
-    std::fs::write(&key, seed).unwrap();
+    std::fs::write(&key, TRASH_SEED).unwrap();
     std::fs::set_permissions(&key, std::os::unix::fs::PermissionsExt::from_mode(0o600)).unwrap();
-    let machine = MachineId::parse("ab".repeat(16)).unwrap();
-    let cluster = SealingPublicKey::from_bytes([7; 32]);
-    let entry = TrashId::parse("aeaqcaibaeaqcaibaeaqcaibae").unwrap();
     let restored = json!({
-        "id": entry,
+        "id": TRASH_ENTRY,
         "name": "shop-production_vol-1",
         "place": "slot",
         "state": { "kind": "landed" },
@@ -781,8 +783,8 @@ fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_s
             "server_trash_ls".to_owned(),
             json!({
                 "server": "web-1",
-                "machine": machine,
-                "cluster": cluster,
+                "machine": trash_machine(),
+                "cluster": SealingPublicKey::from_bytes([7; 32]),
                 "trash": { "entries": [], "unreadable": [] },
             }),
         ),
@@ -791,16 +793,40 @@ fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_s
             json!({ "restored": [restored], "failed": [] }),
         ),
     ];
+    cloud
+}
 
-    let output = cloud.ployz(&[
-        "volume",
-        "trash",
-        "restore",
-        entry.as_str(),
-        "--server",
-        "web-1",
-        "--json",
-    ]);
+const RESTORE: [&str; 7] = [
+    "volume",
+    "trash",
+    "restore",
+    TRASH_ENTRY,
+    "--server",
+    "web-1",
+    "--json",
+];
+
+#[test]
+fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_server() {
+    let cloud = trash_fixture();
+    let stored = json!({
+        "state": "signed_in",
+        "cloud": cloud.url,
+        "token": "session-token",
+        "account": { "id": "u1", "email": "dev@example.test", "name": "Dev" },
+        "organization": { "id": "o1", "slug": "acme" },
+    });
+    std::fs::write(cloud.home.path().join("cloud.json"), stored.to_string()).unwrap();
+    let machine = trash_machine();
+    let cluster = SealingPublicKey::from_bytes([7; 32]);
+    let entry = TrashId::parse(TRASH_ENTRY).unwrap();
+
+    let output = cloud
+        .command_in(cloud.home.path())
+        .args(RESTORE)
+        .env_remove("PLOYZ_KEY")
+        .output()
+        .unwrap();
 
     assert!(output.status.success(), "{}", text(&output.stderr));
     assert_eq!(stdout_json(&output)["server"], "web-1");
@@ -809,7 +835,7 @@ fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_s
     assert_eq!(bodies[1]["input"]["machine"], json!(machine));
     let approval: Signed<TrashApproval> =
         serde_json::from_str(bodies[1]["input"]["approval"].as_str().unwrap()).unwrap();
-    let device = Signer::from_seed(&seed).public();
+    let device = Signer::from_seed(&TRASH_SEED).public();
     assert_eq!(approval.signatures[0].key, device);
     let body = approval.open().unwrap();
     assert_eq!(
@@ -828,4 +854,15 @@ fn a_restore_through_cloud_carries_this_devices_approval_of_that_entry_on_that_s
             SignerKey::Device(device.into())
         )
     );
+}
+
+#[test]
+fn a_key_from_ployz_key_never_signs_a_trash_approval_with_this_computers_device() {
+    let cloud = trash_fixture();
+
+    let output = cloud.ployz(&RESTORE);
+
+    assert!(!output.status.success(), "{}", text(&output.stdout));
+    let bodies = cloud.cloud.lock().unwrap().bodies.clone();
+    assert_eq!(bodies.len(), 1, "only the list reached Cloud: {bodies:?}");
 }

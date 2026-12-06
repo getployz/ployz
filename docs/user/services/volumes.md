@@ -390,7 +390,7 @@ confirm, except entries being restored. Name entry IDs to delete only those, res
 included, or add `--keep-restoring` to leave those out. An entry Ployz can't read stays in the trash, and
 `trash ls` and `trash empty` print the command that deletes it and exit with code 3. Without a
 terminal, `trash empty` with no IDs deletes nothing and prints the command naming each entry it
-can read. It exits with code 2, or 3 while an entry it can't read remains.
+can read. It exits with code 4, or 3 while an entry it can't read remains.
 
 ## Good to know
 

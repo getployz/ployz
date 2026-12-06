@@ -167,7 +167,7 @@ Data that outlives containers: Managed Volumes on each Server's ZFS pool (and pl
 ### VOL-19 Empty a Server's trash
 - **Surface:** CLI
 - **Reach:** `sudo ployz volume trash empty`, `… empty <ID>`, `… empty --keep-restoring`; `… empty </dev/null` (no terminal)
-- **Proof:** it asks first and then `zfs list` lacks the datasets; restoring entries stay unless named; `--keep-restoring` skips them; with no terminal and no IDs it deletes nothing, prints the command naming each entry and exits 2 (3 while an unreadable entry remains)
+- **Proof:** it asks first and then `zfs list` lacks the datasets; restoring entries stay unless named; `--keep-restoring` skips them; with no terminal and no IDs it deletes nothing, prints the command naming each entry and exits 4 (3 while an unreadable entry remains)
 - **Needs:** 1 Machine · Volumes: Managed (ZFS) · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** CLI→daemon: 0.4 only

@@ -6,8 +6,7 @@ use ployz_core::authority::{SignerKey, Timestamp, TrashAction, TrashApproval, Tr
 use ployz_core::{
     DockerVolumeName, EmptyTrashRequest, Hint, ListTrashRequest, MachineId, MachineLayout,
     PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, SealingPublicKey, TrashEmptied,
-    TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored,
-    UnreadableTrash, op,
+    TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde::Deserialize;
@@ -23,6 +22,7 @@ use crate::connect::{Client, TARGET_RPC_TIMEOUT};
 use crate::device::DeviceSigning;
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, runtime};
+use crate::sdk::TrashRestores;
 use crate::ui::{Cell, Table};
 
 pub(in crate::handlers) fn group(command: Command) -> Command {
@@ -103,12 +103,6 @@ struct Listed {
     trash: TrashList,
 }
 
-#[derive(Deserialize)]
-struct Restores {
-    restored: Vec<TrashRestored>,
-    failed: Vec<TrashFailure>,
-}
-
 pub(in crate::handlers) fn list(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -156,7 +150,7 @@ pub(in crate::handlers) fn restore(
         let server = connect(root).await?;
         let restored = match &server.reach {
             Reach::Socket(client) => restore_here(root, &server, client, id).await?,
-            Reach::Cloud(cloud) => restore_through(cloud, &server, id).await?,
+            Reach::Cloud(cloud) => restore_through(root, cloud, &server, id).await?,
         };
         Ok::<_, Error>((server, restored))
     })?;
@@ -213,6 +207,7 @@ async fn restore_here(
 }
 
 async fn restore_through(
+    root: &ArgMatches,
     cloud: &Cloud,
     server: &Server,
     id: TrashId,
@@ -231,8 +226,9 @@ async fn restore_through(
         json!({ "machine": server.id, "approval": approval }),
         cloud::http::Carried::key(&key),
     )
-    .await?;
-    let restores: Restores = serde_json::from_value(ran.output).map_err(|_| unread())?;
+    .await
+    .map_err(|error| unconfirmed(root, server, id, error.into()))?;
+    let restores: TrashRestores = serde_json::from_value(ran.output).map_err(|_| unread())?;
     if let Some(restored) = restores
         .restored
         .into_iter()
@@ -240,15 +236,30 @@ async fn restore_through(
     {
         return Ok(restored);
     }
-    let reason = restores
+    let (code, reason) = restores
         .failed
         .into_iter()
         .find(|failed| failed.id == id)
-        .map_or_else(|| "it didn't answer".to_owned(), |failed| failed.reason);
-    Err(Error::unavailable(format!(
-        "Didn't restore {id} on {}: {reason}",
-        server.name
-    )))
+        .map_or_else(
+            || (RpcErrorCode::Unavailable, "it didn't answer".to_owned()),
+            |failed| (failed.code, failed.reason),
+        );
+    let refused = Error::coded(
+        code,
+        format!("Didn't restore {id} on {}: {reason}", server.name),
+    );
+    Err(unconfirmed(root, server, id, refused))
+}
+
+fn unconfirmed(root: &ArgMatches, server: &Server, id: TrashId, error: Error) -> Error {
+    if matches!(
+        error.report().code,
+        RpcErrorCode::Unavailable | RpcErrorCode::Internal
+    ) {
+        uncertain(root, server, id, error)
+    } else {
+        error
+    }
 }
 
 async fn restore_call(
@@ -393,18 +404,23 @@ pub(in crate::handlers) fn empty(
 ) -> Result<crate::ui::Done, Error> {
     let named = named(root);
     let runtime = runtime()?;
-    let (server, ids, kept, restoring) = runtime.block_on(async {
+    let (server, ids, kept, restoring, shown) = runtime.block_on(async {
         let server = connect(root).await?;
         // Emptying everything leaves entries a restore pinned, so it names only the others.
-        let (ids, kept, restoring) = if named.is_empty() {
+        let (ids, kept, restoring, shown) = if named.is_empty() {
             let trash = read(&server).await?;
             let (restoring, ids): (Vec<&TrashEntry>, Vec<&TrashEntry>) =
                 trash.entries.iter().partition(|entry| entry.restoring);
             let id = |entry: &&TrashEntry| entry.id;
+            let shown = ids
+                .iter()
+                .map(|entry| format!("  {}  {}  {}", entry.id, entry.name, size(entry.used_bytes)))
+                .collect();
             (
                 ids.iter().map(id).collect(),
                 trash.unreadable,
                 restoring.iter().map(id).collect(),
+                shown,
             )
         } else if let Reach::Cloud(cloud) = &server.reach
             && leaf_matches(root).get_flag("keep-restoring")
@@ -416,11 +432,11 @@ pub(in crate::handlers) fn empty(
                     .iter()
                     .any(|entry| entry.id == **id && entry.restoring)
             });
-            (ids, Vec::new(), restoring)
+            (ids, Vec::new(), restoring, Vec::new())
         } else {
-            (named.clone(), Vec::new(), Vec::new())
+            (named.clone(), Vec::new(), Vec::new(), Vec::new())
         };
-        Ok::<_, Error>((server, ids, kept, restoring))
+        Ok::<_, Error>((server, ids, kept, restoring, shown))
     })?;
     let unread = unreadable(&server.name, &kept);
     let nothing = |out: crate::ui::Answer| {
@@ -455,7 +471,7 @@ pub(in crate::handlers) fn empty(
         cloud.signing("Nothing deleted.")?;
     }
     if named.is_empty()
-        && let Err(refused) = confirm_all(&server.name, empty_retry(root, &ids), ids.len())
+        && let Err(refused) = confirm_all(&server.name, empty_retry(root, &ids), &shown)
     {
         // With unreadable entries left, the result says nothing was deleted and the
         // refusal, with its retry naming the readable entries, ends it partial.
@@ -530,9 +546,13 @@ fn unreadable(server: &str, kept: &[UnreadableTrash]) -> Result<(), Error> {
 }
 
 /// Ask before emptying every entry; `--json` and a script get `retry`, which names each one.
-fn confirm_all(server: &str, retry: Rerun, count: usize) -> Result<(), Error> {
+fn confirm_all(server: &str, retry: Rerun, shown: &[String]) -> Result<(), Error> {
+    let question = format!(
+        "Delete {} in {server}'s Trash for good?",
+        entries(shown.len())
+    );
     crate::ui::confirm(
-        &format!("Delete {} in {server}'s Trash for good?", entries(count)),
+        &[shown, &[question]].concat().join("\n"),
         |why| {
             Error::coded(
                 RpcErrorCode::ConfirmationRequired,
@@ -699,6 +719,15 @@ fn unread() -> Error {
 
 impl Cloud {
     fn signing(&self, nothing: &str) -> Result<DeviceSigning, Error> {
+        if !matches!(self.credential, Credential::Device(_)) {
+            return Err(Error::coded(
+                RpcErrorCode::from(ployz_core::FORBIDDEN_CODE),
+                format!(
+                    "Only a person does this, signed in as themselves. Unset PLOYZ_KEY, or \
+                     run it from your own terminal. {nothing}"
+                ),
+            ));
+        }
         DeviceSigning::load(&crate::device::key::path(&self.config))?.ok_or_else(|| {
             Error::coded(
                 RpcErrorCode::Unauthenticated,
