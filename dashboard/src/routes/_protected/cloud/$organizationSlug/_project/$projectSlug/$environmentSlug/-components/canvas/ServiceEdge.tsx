@@ -2,7 +2,7 @@ import type { EdgeProps } from "@xyflow/react";
 import { edgeRoute, RoutedEdge } from "#/modules/canvas/routed-edges";
 import type { ServiceEdge as ServiceEdgeType } from "./types";
 
-/** A link from a Service into one that reads it; while hovered or picked it darkens and says what is read. */
+/** A link from a Service to one it reads; while hovered or picked it darkens and says what is read. */
 export function ServiceEdge(props: EdgeProps<ServiceEdgeType>) {
   const { id, data, style, markerEnd } = props;
   const { path, labelAt } = edgeRoute(props);
@@ -13,7 +13,7 @@ export function ServiceEdge(props: EdgeProps<ServiceEdgeType>) {
       path={path}
       labelAt={labelAt}
       markerEnd={markerEnd}
-      style={shown ? { ...style, stroke: "var(--foreground)", strokeWidth: 2 } : style}
+      style={shown ? { ...style, stroke: "var(--muted-foreground)", strokeWidth: 1.5 } : style}
       label={shown && data ? (
         <div role="tooltip" className="max-w-xs rounded-md bg-foreground px-3 py-1.5 text-xs text-background">
           {data.keys.length === 1 ? (

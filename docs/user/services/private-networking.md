@@ -102,7 +102,7 @@ WEB_URL=http://${{ web.PLOYZ_PRIVATE_DOMAIN }}:${{ web.PORT }}
 
 A reference tells Ployz the two services are linked: `worker` starts after `web` on every
 deploy, and in a [copy](../environments/environments.md) it reaches the copy's own `web`. The
-canvas draws the link as an arrow from `web` into `worker`. Hover or click it to
+canvas draws the link as an arrow from `worker` to `web`. Hover or click it to
 see which of `web`'s variables `worker` reads. A typed `web.internal` reaches the same place, but
 Ployz can't see the link. The databases Ployz creates connect this way. See
 [Variables](variables.md).

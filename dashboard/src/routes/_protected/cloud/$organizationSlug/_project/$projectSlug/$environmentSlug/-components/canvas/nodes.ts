@@ -183,15 +183,16 @@ export function hangOverhang(hang: readonly VolumeCopies[]) {
   return Math.max(0, (width - SERVICE_NODE_WIDTH) / 2);
 }
 
-/** Links between Services are solid. */
-const SERVICE_EDGE_STYLE = { stroke: "var(--muted-foreground)", strokeWidth: 1.5 };
+/** A link between Services stays in the background: thin, dashed and faint, until hovered or picked. */
+export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 55%, transparent)";
+const SERVICE_EDGE_STYLE = { stroke: SERVICE_EDGE_COLOR, strokeWidth: 1, strokeDasharray: "4 4" };
 
 /** Why `reader` links to `read`: "api references postgres.DATABASE_URL", each key it reads. */
 export const serviceEdgeReason = ({ reader, read, keys }: ServiceEdgeData) =>
   `${reader} references ${keys.map((key) => `${read}.${key}`).join(", ")}`;
 
 /**
- * Links from each Service into the Services here that read it, from a variable or a file of a Config they mount: the
+ * Links from each Service to the Services here it reads, from a variable or a file of a Config it mounts: the
  * references that order a Deploy. Each carries the keys read, to say why it exists. A Service reading itself, or one
  * not drawn here, links nothing; two Services reading each other link both ways.
  */
@@ -202,7 +203,7 @@ export function buildServiceEdges(services: readonly Pick<StoreCanvasService, "s
     if (read === undefined || id === reader.id) return [];
     const data = { reader: reader.name, read, keys };
     return [{
-      id: `service:${id}:${reader.id}`, source: id, target: reader.id, type: "service", style: SERVICE_EDGE_STYLE,
+      id: `service:${reader.id}:${id}`, source: reader.id, target: id, type: "service", style: SERVICE_EDGE_STYLE,
       ariaLabel: serviceEdgeReason(data), data,
     } satisfies ServiceEdge];
   }));

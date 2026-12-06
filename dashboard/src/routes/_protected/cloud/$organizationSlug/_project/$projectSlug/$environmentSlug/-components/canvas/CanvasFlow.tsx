@@ -22,7 +22,7 @@ import { useCanvasPositionMutation, useKeepPlacements } from "./useCanvasPositio
 import { fitViewport, useCanvasNavigation } from "./useCanvasNavigation";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { useBlankServiceCreator, useOpenCreatedService } from "../../../../-components/service-create/useServiceCreator";
-import { canvasNodeOf } from "./nodes";
+import { canvasNodeOf, SERVICE_EDGE_COLOR } from "./nodes";
 import { ServiceEdge } from "./ServiceEdge";
 import { CanvasKeepOut, RoutedStepEdge, useKeepOut, useRoutedEdges } from "#/modules/canvas/routed-edges";
 import { LitVolumeProvider } from "./VolumeTray";
@@ -54,9 +54,9 @@ import type { CanvasPlacement } from "#/modules/canvas/canvas-positions";
 
 const ServiceCreatorDialog = lazy(() => import("./ServiceCreatorDialog").then(({ ServiceCreatorDialog }) => ({ default: ServiceCreatorDialog })));
 
-// A Service's link, solid by `buildServiceEdges`, is routed around the cards and the floating bars, ending in an arrow.
+// A Service's link is routed around the cards and the floating bars, ending in a small arrow as faint as its line.
 const DEFAULT_EDGE_OPTIONS = {
-  markerEnd: { type: MarkerType.ArrowClosed, color: "var(--primary)" },
+  markerEnd: { type: MarkerType.ArrowClosed, color: SERVICE_EDGE_COLOR, width: 20, height: 20 },
 } as const;
 
 const canvasEdgeTypes = { service: ServiceEdge, routed: RoutedStepEdge };
