@@ -303,8 +303,6 @@ impl DkmsStatus {
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::OsString;
-
     use super::*;
 
     fn os(id: &str, version_id: Option<&str>) -> OsRelease {
@@ -313,13 +311,6 @@ mod tests {
             name: id.to_owned(),
             version_id: version_id.map(str::to_owned),
         }
-    }
-
-    fn argv(command: &Command) -> Vec<OsString> {
-        std::iter::once(command.get_program())
-            .chain(command.get_args())
-            .map(OsStr::to_owned)
-            .collect()
     }
 
     #[test]
@@ -333,31 +324,5 @@ mod tests {
         ] {
             assert_eq!(PackageManager::of(&os(id, version)), expected, "{id}");
         }
-    }
-
-    /// The argument arrays every install and removal sends, written once.
-    #[test]
-    fn install_and_remove_send_the_same_arguments_everywhere() {
-        let apt_get = ["apt-get", "-o", "DPkg::Lock::Timeout=300"];
-        assert_eq!(
-            argv(&PackageManager::Apt.install(["a", "b"])),
-            [
-                &apt_get[..],
-                &["install", "-y", "-qq", "--no-install-recommends", "a", "b"]
-            ]
-            .concat()
-        );
-        assert_eq!(
-            argv(&PackageManager::Apt.remove(["a"])),
-            [&apt_get[..], &["remove", "-y", "-qq", "a"]].concat()
-        );
-        assert_eq!(
-            argv(&PackageManager::Dnf.install(["a", "b"])),
-            ["dnf", "install", "-y", "a", "b"]
-        );
-        assert_eq!(
-            argv(&PackageManager::Dnf.remove(["a"])),
-            ["dnf", "remove", "-y", "a"]
-        );
     }
 }

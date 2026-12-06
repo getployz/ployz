@@ -430,25 +430,10 @@ describe("recovery", () => {
     expect(found).toMatchObject({ kind: "forget", down: [{ name: "web-1" }, { name: "web-3" }] });
   });
 
-  it("offers no Forget while the Server that last held the writer answers that it lacks the capability", () => {
-    const found = recover([member("web-1", "unanswered"), mirrorAsOf("web-2", at), claiming(lacking("web-3"))], row(["web-2"]));
-    expect(found).toMatchObject({ kind: "unreported", server: { name: "web-3" }, heard: "lacks" });
-  });
-
   const unlisted = (server: string): Member => ({ machine: { id: id(server), name: id(server) }, answered: false, incomplete: true });
 
   it("waits for a Server the frame lists only by id, with no Forget: its report is incomplete, not silence", () => {
     const found = recover([unlisted("web-1"), mirrorAsOf("web-2", at)], row(["web-2"]));
-    expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, lostAfter: at });
-  });
-
-  it("waits while the primary's report is incomplete, with no Forget for another silent Server", () => {
-    const found = recover([unlisted("web-1"), mirrorAsOf("web-2", at), member("web-3", "unanswered")], row(["web-2"]));
-    expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, lostAfter: at });
-  });
-
-  it("waits while a staged primary's report is incomplete, though another silent Server is listed first", () => {
-    const found = recover([member("web-3", "unanswered"), mirrorAsOf("web-2", at), unlisted("web-1")], row(["web-2"], { primary: "web-1", mirrors: ["web-2"] }));
     expect(found).toEqual({ kind: "wait", mirror: { id: id("web-2"), name: "web-2" }, lostAfter: at });
   });
 

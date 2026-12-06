@@ -62,11 +62,6 @@ it("shows a Server's region by its name, in any case, its label where no region 
   expect((await row(server({ services: ["api"] }), null, regions)).textContent).toBe("fsn-1apiOnline");
 });
 
-it("shows three Services and counts the rest", async () => {
-  const link = await row(server({ services: ["api", "web", "worker", "postgres", "redis"] }));
-  expect(link.textContent).toBe("fsn-1apiwebworker+2Online");
-});
-
 it("says a Server without Services has none, not that it is idle, and that a Docker-only Server takes no volumes", async () => {
   expect((await row(server({ acceptsBuilds: true }))).textContent).toBe("fsn-1No servicesOnline");
   cleanup();

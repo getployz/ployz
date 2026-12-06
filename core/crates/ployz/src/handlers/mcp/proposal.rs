@@ -16,7 +16,7 @@ use crate::agent_call;
 use crate::cloud;
 use crate::cloud::account::{Credential, StoreCallError, StoreClient};
 
-pub(super) const PROPOSAL_STATUS: &str = "proposal_status";
+pub(super) const APPROVALS: &str = "approvals";
 const POLL: Duration = Duration::from_secs(2);
 const FOLLOW_WAIT_SECONDS: u32 = 120;
 
@@ -61,7 +61,7 @@ pub(super) fn tool() -> Tool {
             "proposal": {
                 "type": "string",
                 "format": "uuid",
-                "description": "The proposal's ID, from `details.proposal_id` of the call that asked for it.",
+                "description": "The proposal's ID, from `details.proposal_id` of the call that asked for it. Without it, list what waits on a human.",
             },
             "wait_seconds": {
                 "type": "integer",
@@ -70,15 +70,14 @@ pub(super) fn tool() -> Tool {
                 "description": "Seconds to wait for a person to decide and for what they approved to end, e.g. `120`. By default it answers at once.",
             },
         },
-        "required": ["proposal"],
     }));
     agent_call::mcp::with_intent(&mut input);
     Tool::new(
-        PROPOSAL_STATUS,
-        "Show where a proposal you asked for stands: waiting on a human, denied with their reason, or approved with the Deployment it started and how that went. It can wait for it.",
+        APPROVALS,
+        "Without proposal, list what waits on a human's approval in the Organization. With one you asked for, show where it stands: waiting, denied with their reason, or approved with the Deployment it started and how that went. It can wait for it. Only a human approves.",
         Arc::new(input),
     )
-    .with_title("Show a proposal's status")
+    .with_title("Show approvals")
     .annotate(
         ToolAnnotations::new()
             .read_only(true)
@@ -91,14 +90,14 @@ pub(super) fn tool() -> Tool {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Input {
-    proposal: String,
+    proposal: Option<String>,
     #[serde(default)]
     wait_seconds: u32,
 }
 
 pub(super) async fn status(credential: &Credential, input: Value) -> Result<Value, String> {
     let unread = || {
-        "proposal_status takes `proposal`, a proposal's ID like \
+        "approvals takes optional `proposal`, a proposal's ID like \
          6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a, and optional `wait_seconds`."
             .to_owned()
     };
@@ -106,10 +105,19 @@ pub(super) async fn status(credential: &Credential, input: Value) -> Result<Valu
         proposal,
         wait_seconds,
     } = serde_json::from_value(input).map_err(|_| unread())?;
+    let Some(proposal) = proposal else {
+        return waiting(credential).await;
+    };
     let proposal = uuid::Uuid::parse_str(&proposal).map_err(|_| unread())?;
     followed(credential, &proposal.to_string(), wait_seconds)
         .await
         .map(|shown| shown.value)
+}
+
+async fn waiting(credential: &Credential) -> Result<Value, String> {
+    cloud::account::refusable::<Value>(credential, Method::GET, "proposals", None)
+        .await
+        .map_err(|error| format!("Couldn't list approvals: {}", Error::from(error)))
 }
 
 pub(super) struct Shown {
@@ -256,7 +264,7 @@ fn denied(url: &str, reason: Option<&str>) -> String {
 
 fn follow_call(id: &str) -> Call {
     Call::new(
-        PROPOSAL_STATUS,
+        APPROVALS,
         json!({ "proposal": id, "wait_seconds": FOLLOW_WAIT_SECONDS }),
     )
 }

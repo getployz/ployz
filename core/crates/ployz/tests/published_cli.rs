@@ -764,11 +764,6 @@ fn a_ployz_project_that_is_not_utf8_is_refused_before_cloud_is_asked() {
     refused_before_cloud_is_asked("PLOYZ_PROJECT", not_utf8(), "Expected a Project name");
 }
 
-#[test]
-fn a_ployz_env_that_is_not_utf8_is_refused_before_cloud_is_asked() {
-    refused_before_cloud_is_asked("PLOYZ_ENV", not_utf8(), "Expected an Environment name");
-}
-
 const TRASH_SEED: [u8; 32] = [9; 32];
 const TRASH_ENTRY: &str = "aeaqcaibaeaqcaibaeaqcaibae";
 

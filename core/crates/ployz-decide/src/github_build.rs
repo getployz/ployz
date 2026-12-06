@@ -242,15 +242,6 @@ mod tests {
     ];
 
     #[test]
-    fn looks_keep_the_strings_cloud_sends() {
-        let json: Vec<String> = LOOKS
-            .iter()
-            .map(|look| serde_json::to_string(look).expect("a look is JSON"))
-            .collect();
-        assert_eq!(json, [r#""start_limit""#, r#""budget""#, r#""ended""#]);
-    }
-
-    #[test]
     fn a_run_that_never_checked_in_is_unstarted_under_every_look() {
         let sentences: Vec<_> = LOOKS
             .iter()

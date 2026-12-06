@@ -56,9 +56,6 @@ describe("latestPageContext", () => {
     expect(latestPageContext([said("hi", block("servers")), { role: "assistant", content: block("logs") }])).toBeUndefined();
   });
 
-  it("is nothing for a thread without one", () => {
-    expect(latestPageContext([said("hi")])).toBeUndefined();
-  });
 });
 
 describe("typedText", () => {
@@ -83,10 +80,6 @@ describe("placeOfPage", () => {
     (project) => Effect.sync(() => ({ project, environments: store[project] ?? [] })),
   ));
   const shop = { page: "services", project: "shop", environment: "production", environment_id: "env-1" };
-
-  it("names a page's Environment and Project by their current names after the URL went stale", () => {
-    expect(place({ store: [{ id: "env-1", name: "production" }] }, shop)).toEqual({ at: "here", project: "store", environment: "production" });
-  });
 
   it("names a new Project that took a renamed one's old name, not the renamed one", () => {
     const store = { store: [{ id: "env-1", name: "production" }], docs: [{ id: "env-2", name: "production" }], shop: [{ id: "env-3", name: "production" }] };

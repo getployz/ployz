@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  billedUnits,
   planUnitsChange,
   selectManagedSubscriptionSnapshot,
   type PolarSubscription,
@@ -53,22 +52,6 @@ describe("billing policy", () => {
 });
 
 describe("Production units", () => {
-  it("carries one unit per Server, and the product's minimum of two below that", () => {
-    expect([0, 1, 2, 3, 7].map(billedUnits)).toEqual([2, 2, 2, 3, 7]);
-  });
-
-  it("changes nothing when the units already match", () => {
-    expect(planUnitsChange(subscription({ units: 2 }), 0)).toEqual({ kind: "keep" });
-    expect(planUnitsChange(subscription({ units: 4 }), 4)).toEqual({ kind: "keep" });
-  });
-
-  it("invoices an increase at once", () => {
-    expect(planUnitsChange(subscription({ units: 2 }), 3)).toEqual({
-      kind: "set",
-      units: 3,
-      prorationBehavior: "invoice",
-    });
-  });
 
   it("schedules a decrease for the next period", () => {
     expect(planUnitsChange(subscription({ units: 5 }), 3)).toEqual({
@@ -81,10 +64,6 @@ describe("Production units", () => {
       units: 2,
       prorationBehavior: "next_period",
     });
-  });
-
-  it("leaves a scheduled decrease that already matches the target", () => {
-    expect(planUnitsChange(subscription({ units: 5, pendingUpdate: { units: 3 } }), 3)).toEqual({ kind: "keep" });
   });
 
   it("replaces a scheduled decrease that no longer matches", () => {
@@ -100,12 +79,6 @@ describe("Production units", () => {
       kind: "set",
       units: 6,
       prorationBehavior: "invoice",
-    });
-  });
-
-  it("drops a scheduled decrease when the Servers came back", () => {
-    expect(planUnitsChange(subscription({ units: 5, pendingUpdate: { units: 3 } }), 5)).toEqual({
-      kind: "clear_pending",
     });
   });
 

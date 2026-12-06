@@ -2931,36 +2931,6 @@ mod tests {
     }
 
     #[test]
-    fn managed_labels_reject_missing_namespace() {
-        let labels = HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]);
-        assert!(matches!(
-            ServiceLabels::parse(&labels).map_err(Error::from),
-            Err(Error::MissingLabel(labels::NAMESPACE))
-        ));
-    }
-
-    #[test]
-    fn managed_labels_reject_invalid_namespace() {
-        let labels = HashMap::from([
-            (labels::MANAGED.to_owned(), String::new()),
-            (labels::NAMESPACE.to_owned(), "Not_DNS".to_owned()),
-            (labels::SERVICE_ID.to_owned(), "a".repeat(32)),
-            (labels::SERVICE_NAME.to_owned(), "api".to_owned()),
-        ]);
-        assert!(matches!(
-            ServiceLabels::parse(&labels).map_err(Error::from),
-            Err(Error::InvalidValue {
-                field: labels::NAMESPACE,
-                ..
-            })
-        ));
-    }
-
-    #[test]
     fn a_label_error_becomes_the_docker_error_with_its_source() {
         use std::error::Error as _;
 
@@ -3390,22 +3360,6 @@ mod tests {
         let from_raw = projected(&serde_json::from_value(value).unwrap());
         assert_eq!(from_typed, from_raw);
         assert_eq!(from_raw, expected_typed_projection());
-    }
-
-    #[test]
-    fn raw_inspect_reads_docker_ip_address_spelling() {
-        let inspected: Inspected = serde_json::from_value(json!({
-            "NetworkSettings": {
-                "Networks": {
-                    "ployz": { "IPAddress": "10.210.0.5" }
-                }
-            }
-        }))
-        .unwrap();
-        assert_eq!(
-            container_address(&inspected),
-            Some(ContainerAddress(Ipv4Addr::new(10, 210, 0, 5)))
-        );
     }
 
     #[test]

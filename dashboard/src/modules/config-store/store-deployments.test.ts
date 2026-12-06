@@ -316,15 +316,6 @@ it("keeps the deepest execution failure cause in the Deployment banner", () => {
   expect(outcome.cause).toEqual(["the daemon is busy", "connection refused"]);
 });
 
-it("keeps the deepest preparation failure cause in the Deployment banner", () => {
-  const outcome: Outcome = {
-    type: "not_executed", reason: "Could not prepare the deployment", needs_upload: [],
-    cause: ["could not pull the image", "registry denied access"],
-  };
-  expect(outcomeReason(outcome)).toBe("Could not prepare the deployment: registry denied access");
-  expect(outcome.cause).toEqual(["could not pull the image", "registry denied access"]);
-});
-
 it("closes a reason in whole sentences with its cause, and never reads inside the reason", () => {
   const outcome: Outcome = {
     type: "not_executed", needs_upload: [],

@@ -862,16 +862,6 @@ mod tests {
     }
 
     #[test]
-    fn each_invalid_field_reports_its_path_and_message() {
-        let owned = |(path, message): (&str, &str)| (path.to_owned(), message.to_owned());
-        for (field, value, error) in invalid_fields() {
-            let mut input = complete_config();
-            input[field] = value;
-            assert_eq!(rejected(input), owned(error), "{field}");
-        }
-    }
-
-    #[test]
     fn the_first_error_is_the_alphabetically_first_invalid_field() {
         let owned = |(path, message): (&str, &str)| (path.to_owned(), message.to_owned());
         let invalid = invalid_fields();

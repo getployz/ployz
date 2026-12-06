@@ -16,6 +16,7 @@ import {
   orgMemberRole,
   orgMembers,
 } from "#/modules/organization/members.commands.server";
+import { approvalApprove, approvalDeny, approvalLs, approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { webTrafficUse } from "#/modules/ingress/doors.commands.server";
 import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.server";
 import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
@@ -24,6 +25,7 @@ import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/serve
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
 import { serverTrashEmpty, serverTrashLs, serverTrashRestore } from "#/modules/trash/trash.commands.server";
 import { serverJoins } from "#/modules/machines/add-server/passkey-join.commands.server";
+import { analyticsGoalAdd, analyticsGoalRm, analyticsOn, analyticsShow } from "#/modules/web-analytics/analytics.commands.server";
 
 /** Every command Cloud publishes to `ployz` and the sidebar, in manifest order. Publishing one is adding it here. */
 export const COMMANDS = [
@@ -47,8 +49,15 @@ export const COMMANDS = [
   accountAgentLs,
   accountAgentRm,
   uptimeCommand,
+  approvalLs,
+  approvalShow,
+  approvalDeny,
+  analyticsShow,
+  analyticsOn,
+  analyticsGoalAdd,
+  analyticsGoalRm,
 ] as const;
 
-const COMPILED_IN = [orgLeave, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
+const COMPILED_IN = [orgLeave, approvalApprove, serverTrashLs, serverTrashRestore, serverTrashEmpty, serverJoins] as const;
 
 export const RUNNABLE = [...COMMANDS, ...COMPILED_IN] as const;

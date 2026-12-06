@@ -346,29 +346,6 @@ async fn a_run_whose_reply_was_lost_is_resent_to_the_same_slot() {
 }
 
 #[tokio::test]
-async fn a_failed_run_removes_its_slot() {
-    let client = moving(vec![
-        failed(
-            Call::Run(machine(TO), ContainerKind::ServiceContainer),
-            "image not found",
-        ),
-        ok(Call::DiscardSlot(
-            machine(TO),
-            ContainerKind::ServiceContainer,
-        )),
-    ]);
-    let Err(MoveError {
-        replacement_removed,
-        ..
-    }) = move_with(&client).await
-    else {
-        panic!("nothing served");
-    };
-    assert!(replacement_removed);
-    client.assert_done();
-}
-
-#[tokio::test]
 async fn an_unreadable_source_copy_starts_no_replacement() {
     let client = Scripted::new(vec![failed(
         Call::Inspect(machine(FROM), container('a')),

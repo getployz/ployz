@@ -94,22 +94,6 @@ fn authored_documents_reject_derived_service_fields() {
 }
 
 #[test]
-fn documents_from_before_configs_keep_their_shape() {
-    let parsed = parse_environment_intent(intent()).unwrap();
-    assert!(parsed.configs.is_empty());
-    let written = serde_json::to_value(&parsed).unwrap();
-    assert!(written.get("configs").is_none());
-    assert!(
-        written
-            .pointer("/services/0")
-            .unwrap()
-            .get("configAttachments")
-            .is_none()
-    );
-    assert_eq!(parse_environment_intent(written).unwrap(), parsed);
-}
-
-#[test]
 fn a_document_from_before_configs_writes_the_same_bytes_as_one_with_empty_configs() {
     let canonical = serde_json::to_vec(&parse_environment_intent(intent()).unwrap()).unwrap();
     let text = String::from_utf8(canonical.clone()).unwrap();

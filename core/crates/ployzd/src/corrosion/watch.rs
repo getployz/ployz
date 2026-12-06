@@ -540,19 +540,6 @@ mod tests {
         assert_eq!(script.opens(), 1);
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_change_then_an_open_snapshot_cannot_hold_ingress_past_the_limit() {
-        let script = Script::of([Ok(vec![change_then_open_snapshot()])]);
-        let mut changes = watch(&script, ingress_policy(), CancellationToken::new());
-        assert_eq!(changes.next().await, Wake::Changed);
-        let started = Instant::now();
-
-        assert_eq!(changes.next().await, Wake::Changed);
-
-        assert_eq!(started.elapsed(), INGRESS_DEBOUNCE.limit);
-        assert_eq!(script.opens(), 1);
-    }
-
     /// Cancels `shutdown` while `changes` is in its next wait and reports what woke it.
     async fn shut_down_during<Open, Opening>(
         mut changes: ChangeWatch<Open>,

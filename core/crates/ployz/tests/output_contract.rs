@@ -20,6 +20,15 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 
 const CALLS: &[Call] = &[
     call(
+        "approval approve",
+        &[
+            "approval",
+            "approve",
+            "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a",
+            "--yes",
+        ],
+    ),
+    call(
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
@@ -107,6 +116,11 @@ const CALLS: &[Call] = &[
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
     call("permissions check", &["permissions", "check", "deploy"]),
+    call("preview close", &["preview", "close", "42"]),
+    call("preview deploy", &["preview", "deploy", "42"]),
+    call("preview ls", &["preview", "ls"]),
+    call("preview off", &["preview", "off"]),
+    call("preview on", &["preview", "on"]),
     call("private-access", &["private-access"]),
     call("private-access off", &["private-access", "off"]),
     call(

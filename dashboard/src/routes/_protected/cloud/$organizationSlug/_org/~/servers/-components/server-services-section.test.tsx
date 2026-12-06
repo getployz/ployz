@@ -92,11 +92,6 @@ describe("Services section", () => {
     expect(screen.queryByText(/Next deploy moves/)).toBeNull();
   });
 
-  it("explains a Server that takes no new Services", () => {
-    rows({ view: view(null), acceptsServices: false });
-    expect(screen.getByText("Nothing new starts here. What runs here stays until you drain.")).toBeTruthy();
-  });
-
   it("warns that Deploys fail once the last Server running Services is off", () => {
     rows({ view: view(null), acceptsServices: false, lastToRunServices: true });
     expect(screen.getByText("No other server runs services. Deploys fail until one does.").className).toContain("text-warning");

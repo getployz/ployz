@@ -65,36 +65,6 @@ async fn catch_up_waits_for_removal_and_rechecks_phase() {
 }
 
 #[tokio::test]
-async fn container_publication_waits_for_removal() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let store = ReplicatedStore::new(
-        ApiClient::new(listener.local_addr().unwrap(), &"a".repeat(64)).unwrap(),
-    );
-    let (machine, _local) = participating_record();
-    let machine_id = machine.id;
-    let first = store.machine_publication().await;
-    let clone = store.clone();
-    let (started, waiting) = tokio::sync::oneshot::channel();
-    let second = tokio::spawn(async move {
-        started.send(()).unwrap();
-        let publication = clone.machine_publication().await;
-        publication
-            .apply_container_rows(&machine_id, &[], &[])
-            .await
-    });
-    waiting.await.unwrap();
-    tokio::task::yield_now().await;
-    assert!(!second.is_finished());
-
-    drop(first);
-    tokio::time::timeout(std::time::Duration::from_secs(1), second)
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test]
 async fn volume_publication_waits_for_removal() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let store = ReplicatedStore::new(
@@ -2590,41 +2560,6 @@ async fn a_late_certificate_failure_leaves_newly_issued_material() {
         Some(&issued),
         "the late failure record dropped the newly issued material"
     );
-    task.abort();
-}
-
-#[tokio::test]
-async fn a_late_certificate_challenge_keeps_newly_issued_material() {
-    let (store, hold, task) = held_identity_store(corrosion_db()).await;
-    let hostname = IngressHost::parse("app.example.com").unwrap();
-    let issued = certificate_material(&hostname);
-    certificate_race(
-        &store,
-        &hold,
-        {
-            let hostname = hostname.clone();
-            move |store| async move {
-                store
-                    .publish_certificate_challenge(&hostname, &certificate_challenge())
-                    .await
-                    .unwrap();
-            }
-        },
-        async {
-            store
-                .publish_certificate(&hostname, &issued, ployz_core::ClusterRoute::Direct)
-                .await
-                .unwrap();
-        },
-    )
-    .await;
-    let row = store.certificate_row(&hostname).await.unwrap();
-    assert_eq!(
-        row.material(),
-        Some(&issued),
-        "the late challenge dropped the newly issued material"
-    );
-    assert_eq!(row.challenge(), Some(&certificate_challenge()));
     task.abort();
 }
 

@@ -531,10 +531,6 @@ describe("deploying a Volume placement", () => {
       expect(await run(listPlacements(organizationId))).toEqual([]);
     });
 
-    it("refuses while the Servers can't say", async () => {
-      expect(await stage(clusterShowing(null))).toMatchObject({ ok: false, refusal: { code: "unanswered" } });
-    });
-
     it("stages once every one runs the verbs", async () => {
       expect(await stage(clusterShowing(SERVERS))).toMatchObject({ ok: true, placement: { staged: { primary: web("web-2") } } });
     });

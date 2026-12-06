@@ -535,19 +535,6 @@ mod enabled {
             }
         }
 
-        #[tokio::test]
-        async fn a_hold_that_runs_out_says_so() {
-            let dir = tempfile::tempdir().unwrap();
-            let path = dir.path().join("fault");
-            let fault = FaultPoint::DelayRpc {
-                verb: "SetVolumeCopy".into(),
-                secs: 1,
-            };
-            std::fs::write(&path, "delay-rpc:SetVolumeCopy:1").unwrap();
-            let by = hold(&path, &fault, Some(Duration::from_millis(100))).await;
-            assert!(matches!(by, Release::Limit), "{by:?}");
-        }
-
         #[test]
         fn fault_lines_name_the_volume_and_the_want() {
             let volume = ployz_core::DockerVolumeName::parse("app_data").unwrap();

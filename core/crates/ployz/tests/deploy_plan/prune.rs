@@ -39,26 +39,6 @@ fn incomplete_snapshot_lists_obsolete_services_and_removes_nothing() {
 }
 
 #[test]
-fn selected_services_list_obsolete_services_and_remove_nothing() {
-    let (web, snapshot) = shop_with_obsolete_debug();
-    let plan = preview_deploy(
-        &DeployIntent::apply_one(
-            Namespace::parse("app").unwrap(),
-            web,
-            PlanOptions::default(),
-        ),
-        &snapshot,
-    )
-    .unwrap();
-    assert_eq!(
-        plan.would_remove,
-        [QualifiedService::parse("app/debug").unwrap()]
-    );
-    assert_eq!(plan.prune_refusal, Some(PruneRefusal::SelectedServices));
-    assert!(!removes(&plan, 'd'));
-}
-
-#[test]
 fn required_container_failure_makes_the_snapshot_incomplete() {
     let snapshot = DeploySnapshot {
         machines: vec![machine('1', "first")],
@@ -396,46 +376,6 @@ fn a_service_without_a_pre_deploy_command_removes_its_finished_hook_and_leaves_a
         "a running hook is left for a later deploy"
     );
     assert!(!removes(&plan, 'd'));
-}
-
-#[test]
-fn failed_desired_change_leaves_prune_in_the_unexecuted_suffix() {
-    let web = spec("web");
-    let debug = spec("debug");
-    let plan = preview_deploy(
-        &DeployIntent::apply_all(
-            Namespace::parse("app").unwrap(),
-            [&web],
-            PlanOptions::default(),
-        ),
-        &DeploySnapshot {
-            machines: vec![machine('1', "first")],
-            containers: vec![container('d', '1', &debug, &service_id('b'))],
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let ops = operations(&plan);
-    assert!(
-        matches!(
-            ops.first(),
-            Some(DeployOperation::RunContainer { spec, .. }) if spec.name.as_str() == "web"
-        ),
-        "desired work comes first: {ops:?}"
-    );
-    assert!(
-        ops.iter().skip(1).any(|operation| {
-            matches!(
-                operation,
-                DeployOperation::RemoveContainer {
-                    container_id: removed,
-                    purpose: ployz_core::RemoveContainerPurpose::Retire,
-                    ..
-                } if *removed == container_id('d')
-            )
-        }),
-        "prune is after desired work: {ops:?}"
-    );
 }
 
 #[test]

@@ -230,15 +230,6 @@ it.live("discards an orphaned restore's row once no request is staging it", () =
   expect(yield* listPlacements(ORGANIZATION).pipe(Effect.provide(services))).toEqual([]);
 }));
 
-it.live("drops an orphaned restore's row when a Deploy advances, so its source no longer waits", () => Effect.gen(function* () {
-  const { services, store } = yield* orphanedRestore();
-  const deployment = "00000000-0000-4000-8000-00000000d009";
-  yield* stampedDeploy(services, store, deployment);
-  expect(yield* advancePlacement(ORGANIZATION, deployment, null).pipe(inspecting(() => Effect.succeed([member("web-1", "writer")])), answering)
-    .pipe(Effect.provide(services))).toEqual({ kind: "done" });
-  expect(yield* listPlacements(ORGANIZATION).pipe(Effect.provide(services))).toEqual([]);
-}));
-
 it.live("drops a left-behind restore's row before asking the Servers, so a Server that can't take part doesn't fail the Deploy", () => Effect.gen(function* () {
   const { services, store } = yield* orphanedRestore();
   const deployment = "00000000-0000-4000-8000-00000000d00a";

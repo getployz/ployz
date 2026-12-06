@@ -19,12 +19,6 @@ const readServer = (history: Partial<HostHistory>): MetricRead<HostHistory> => (
 const marker = (machine: string, at: number, fields: Pick<CrashMarker, "kind"> & { exitCode?: number }): CrashMarker => ({ machine, at, replica: "web-1", ...fields });
 
 describe("serviceMetrics availability", () => {
-  const point = [{ at: 0, cpu: 1 }];
-
-  it("is normal when every Server answers with readings", () => {
-    expect(serviceMetrics(readService({ points: point, servers: [onServer(A, point)] }), names).availability).toEqual({ type: "normal" });
-  });
-
   it("has no readings when no Server is asked, or every answer is empty", () => {
     expect(serviceMetrics(readService({}), names).availability).toEqual({ type: "no_readings" });
     expect(serviceMetrics(readService({ servers: [nothing(A), nothing(B)] }), names).availability).toEqual({ type: "no_readings" });

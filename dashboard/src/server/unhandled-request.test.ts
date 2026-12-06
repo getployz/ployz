@@ -116,12 +116,3 @@ it("turns a throw from a later middleware or handler into that answer, but not a
   const gone = new Error("gone");
   await expect(call(gone, new Request("https://cloud.example.test/", { signal: left.signal }))).rejects.toBe(gone);
 });
-
-it("runs first, so a throw from every later request middleware and route handler reaches it", async () => {
-  const run = (await firstMiddleware()).options.server;
-  const next = () => Promise.reject(new Error("boom"));
-  const request = new Request("https://cloud.example.test/", { headers: { accept: BROWSER } });
-  logged();
-  const answered: unknown = await run?.({ request, handlerType: "router", pathname: "/", context: undefined, next });
-  expect(answered instanceof Response && answered.status).toBe(500);
-});

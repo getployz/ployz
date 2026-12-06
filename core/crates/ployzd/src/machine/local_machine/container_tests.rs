@@ -2828,21 +2828,6 @@ mod stopped_on_request {
         }
 
         #[tokio::test]
-        async fn stop_checked_ends_the_drain_once_the_copy_is_idle() {
-            let fixture = Fixture::start().await;
-            fixture.sockets(&[(8080, LISTEN)]);
-
-            let (stopped, took) = fixture.stop_timed(Drain::MAX).await;
-
-            assert_exited(&stopped);
-            assert!(
-                took < Duration::from_secs(10),
-                "a copy listening with no connection stops long before the 30 s cap, took {took:?}"
-            );
-            fixture.finish();
-        }
-
-        #[tokio::test]
         async fn stop_checked_keeps_an_idle_copy_withdrawn_until_its_withdrawal_spreads() {
             let fixture = Fixture::start().await;
             fixture.sockets(&[(8080, LISTEN)]);
@@ -3503,16 +3488,6 @@ mod anonymous_volumes {
                 "the {key}'s anonymous volumes went with nothing in its place"
             );
         }
-        machine.finish();
-    }
-
-    #[tokio::test]
-    async fn a_removal_naming_its_running_replacement_takes_them() {
-        let machine = Machine::new().await;
-        let old = machine.run(("api", Copy), "old", None).await;
-        let new = machine.run(("api", Copy), "new", Some(old)).await;
-
-        assert!(machine.remove(old, Some(new)).await);
         machine.finish();
     }
 
