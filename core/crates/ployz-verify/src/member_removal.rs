@@ -11,10 +11,6 @@
 //!
 //! - Forget (`LocalMachine::forget`, local_machine/departure.rs): the denial, `remove_members`, then
 //!   `forget_machine`'s delete, which may fail and leave the row. Forget may run again.
-//!   Each of these carries a person's authority: a Full caller sent it, or an Operator
-//!   with a person's approval of removing S.
-//! - Cloud's Forget with no approval, once, at any Member: `admit_removal` refuses it
-//!   before the denial.
 //! - An observation (`ReplicatedStore::machines`, corrosion/store.rs): the row read, then
 //!   `record_removed`, which records S only on `removed_machines`' deletion evidence, then
 //!   the accept filter (`accepts_machine`) and the pin commit (`pin_machines`), which runs
@@ -34,8 +30,7 @@
 //! refuses one.
 //!
 //! The properties: a Member that recorded S removed keeps the record, and never pins or
-//! accepts S again; no Member records S removed unless someone forgot S, and a person
-//! approved it; a Member that
+//! accepts S again; no Member records S removed unless someone forgot S; a Member that
 //! read the deletion evidence records it before its observation applies; and a replica
 //! that held S's row deleted never holds it again.
 //!
@@ -137,11 +132,8 @@ struct State {
     crashed: bool,
     /// Ghost: some Forget wrote its denial.
     forgotten: bool,
-    /// Cloud sent its Forget with no approval.
     unsigned_sent: bool,
-    /// Ghost: a Forget with a person's authority wrote its denial.
-    approved: bool,
-    /// Ghost: a Member refused Cloud's Forget for carrying no approval.
+    forgot_with_authority: bool,
     refused_unsigned: bool,
     /// Ghost: a Forget's delete failed.
     delete_failed: bool,
@@ -175,7 +167,6 @@ enum Action {
         at: usize,
         deletes: bool,
     },
-    /// Cloud's Forget at a Member, carrying no approval.
     UnsignedForget(usize),
     Gossip {
         from: usize,
@@ -207,8 +198,6 @@ enum Mutation {
     /// The Register's write trusts its earlier check and inserts over a row its replica
     /// deleted since, as `registration_upsert` did before it asked `machines__crsql_pks`.
     RegisterWritesOverDeleted,
-    /// `forget` skips `admit_removal` and serves an Operator's Forget with no approval, as
-    /// it did while Forget was an unsigned route.
     ForgetServesUnsigned,
 }
 
@@ -263,7 +252,7 @@ impl Model for MemberRemoval {
             crashed: false,
             forgotten: false,
             unsigned_sent: false,
-            approved: false,
+            forgot_with_authority: false,
             refused_unsigned: false,
             delete_failed: false,
             refused_on_denial: false,
@@ -312,7 +301,7 @@ impl Model for MemberRemoval {
             Action::Forget { at, deletes } => {
                 state.forgets += 1;
                 state.forgotten = true;
-                state.approved = true;
+                state.forgot_with_authority = true;
                 let member = state.member_mut(at);
                 Self::remove(member);
                 member.forgot = true;
@@ -449,7 +438,7 @@ impl Model for MemberRemoval {
                 state.forgotten || state.members.iter().all(|member| !member.removed)
             }),
             Property::always(ONLY_A_PERSON_REMOVES, |_, state: &State| {
-                state.approved
+                state.forgot_with_authority
                     || state
                         .members
                         .iter()
@@ -643,15 +632,13 @@ mod tests {
         );
     }
 
-    /// A Forget served with no approval lets Cloud remove S from every Member with nobody
-    /// having said so.
     #[test]
     fn a_forget_from_cloud_needs_a_persons_approval() {
         let path = breaks(
             mutated(Mutation::ForgetServesUnsigned),
             ONLY_A_PERSON_REMOVES,
         );
-        assert!(!last(&path).approved);
+        assert!(!last(&path).forgot_with_authority);
     }
 
     /// Recording removal from a missing row removes S on M3, which joined before S's row

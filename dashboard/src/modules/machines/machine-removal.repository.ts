@@ -160,7 +160,6 @@ export const requestMachineRemoveAttempt = Effect.fn(
   id?: string;
   /** The name the caller showed for the Server, which its run keeps; null when it showed none. */
   serverName: MachineName | null;
-  /** A passkey's or Device's approval of this Server's removal, which the Server that forgets it asks for. */
   approval?: Signed | null;
 }) {
   const { drizzle } = yield* Database;

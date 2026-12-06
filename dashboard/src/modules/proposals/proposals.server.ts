@@ -544,7 +544,6 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
 
 const CarriedRemoval = Schema.decodeUnknownOption(Schema.Struct({ removal: Removal }));
 
-/** The Server's removal the decider signed to approve `row`, as the Servers take it, when it removes one. */
 const removalOf = (row: ProposalRow): Signed | undefined =>
   removedServer(row.steps) === null ? undefined : Option.getOrUndefined(CarriedRemoval(row.bundle))?.removal;
 
@@ -647,9 +646,7 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
 });
 
 /**
- * `passkey` is the decider's passkey answering the proposal's statement. `removal` is what it answered instead for a
- * proposal that removes a Server, which the Servers take only signed: that Server's removal, carrying the statement
- * as its operation. `versions` are what the decider's passkey
+ * `passkey` is the decider's passkey answering the proposal's statement. `versions` are what the decider's passkey
  * signed for a Deploy that Servers run only signed, and `rule` the automatic deploy rule the same tap signed as its
  * Source step, for the Services that build from source with no rule that covers them; their bundle carries the
  * statement as its operation, so it stands for `passkey`.

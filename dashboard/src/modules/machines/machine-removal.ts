@@ -8,7 +8,6 @@ import { requirements, ServerLacks, serverSupports } from "#/modules/runtime/dae
 import { rustMachineIdSchema } from "#/lib/schema";
 import type { MachineRemoveAttemptState, MachineRemoveResult } from "#/modules/machines/machine-removal-states";
 
-/** The passkey-answered approval of the Server's removal as JSON text; the Server that forgets it parses and checks all of it. */
 const SignedRemoval = Schema.String.check(Schema.isMaxLength(64_000));
 
 export const LoadMachineDataLossInput = Schema.Struct({

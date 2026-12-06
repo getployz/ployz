@@ -9,7 +9,6 @@ import type { VolumeRunRequestKind } from "#/modules/volume-run/volume-run-state
 const shownName = { server_name: Schema.optional(Schema.String) };
 
 const isSigned = Schema.is(Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(4)) }));
-/** The CLI's Device approving the Server's removal, when it holds one. Cloud carries it: the Server that forgets checks it. */
 const deviceApproval = { approval: Schema.optional(Schema.NullOr(Schema.declare<Signed>((value): value is Signed => isSigned(value)))) };
 
 /** `server rm`: the reset's DataLossConfirmation, the Volumes the user accepted losing. */

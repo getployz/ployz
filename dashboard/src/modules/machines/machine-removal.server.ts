@@ -1,7 +1,8 @@
 import "@tanstack/react-start/server-only";
 
-import type { MachineId, Signed } from "@ployz/sdk";
-import { Data, Effect, Option } from "effect";
+import type { MachineId } from "@ployz/sdk";
+import { Data, Effect, Option, Schema } from "effect";
+import { Removal } from "#/modules/proposals/proposal-decision";
 import { machineRemoveRequested } from "#/modules/machines/machines.events";
 import type { Actor } from "#/modules/identity/actor";
 import {
@@ -90,8 +91,7 @@ function carriedOnlyBy(name: string, others: readonly string[]) {
 /**
  * Takes the Server out of the Cluster under Cloud's own connection: another Server forgets it, so its row goes and every
  * Member refuses its key. Nothing is sent to the Server itself. The last Server has no other to forget it: the Cluster
- * goes with it, and `releaseServerActivity` lets go of it. The Server that forgets takes it from Cloud only with the
- * approval the attempt carries: the passkey's or Device's of whoever asked or approved. A step retry sends the same Forget again, which is
+ * goes with it, and `releaseServerActivity` lets go of it. A step retry sends the same Forget again, which is
  * idempotent. A run whose attempt is no longer its running attempt asks nothing and answers superseded. The pairing
  * generation Cloud reached the Cluster through comes back with the outcome, as the witness `releaseServerActivity`
  * checks before it lets go of anything.
@@ -291,12 +291,10 @@ export const loadMachineDataLoss = Effect.fn("MachineRemoval.loadDataLoss")(
   },
 );
 
-/** The passkey's approval as the browser sent it. Only its shape is read here: the Server that forgets checks all of it. */
-export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null) : Effect.try({
-  // SAFETY: only the shape is assumed; the SDK and the Server parse the approval in full and refuse one that doesn't check out.
-  try: () => JSON.parse(text) as Signed,
-  catch: () => new Validation({ message: "That approval didn't read. Try again." }),
-});
+const decodeRemoval = Schema.decodeUnknownEffect(Schema.fromJsonString(Removal));
+
+export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null)
+  : decodeRemoval(text).pipe(Effect.mapError(() => new Validation({ message: "That approval didn't read. Try again." })));
 
 export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
   function* (actor: Actor, input: EnqueueMachineRemoveInput) {

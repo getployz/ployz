@@ -54,7 +54,7 @@ export const passkeyOf = Effect.fn(function* (userId: string) {
   return passkey;
 });
 
-/** `decider`'s passkey answering proposal `id` as the row holds it now, as the card sends it: its statement, or the removal of the Server it removes. */
+/** `decider`'s passkey answering proposal `id`'s statement as the row holds it now, as the card sends it. */
 export const signedApproval = Effect.fn(function* (decider: Decider, id: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ id: operationProposals.id, steps: operationProposals.steps }).from(operationProposals)

@@ -1,10 +1,4 @@
 //! A person's approval to take one Server out of its Cluster.
-//!
-//! The approval names the Cluster and the one Machine that goes, for a bounded lifetime.
-//! A Member takes an Operator's Forget only with an approval that names the Machine the
-//! request names, so Cloud can carry it to any Member but can remove no other Machine with
-//! it. Forgetting a Machine twice changes nothing, so an approval sent again within its
-//! window reaches nothing it didn't already; coming back is a join, which a person signs.
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -23,15 +17,12 @@ use crate::{MachineId, OperationId, SealingPublicKey};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RemovalApproval {
-    /// The Cluster's Sealing public key, which every Machine holds and Cloud cannot mint.
     pub cluster: SealingPublicKey,
-    /// The one Machine that leaves the Cluster.
     pub machine: MachineId,
     /// What the signer approved it as part of. No Machine reads it.
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
-    /// A Device, or `"passkey"` for a passkey's own prompt.
     pub signer: SignerKey,
 }
 
@@ -40,7 +31,6 @@ impl Statement for RemovalApproval {
     const TAKES_ASSERTION: bool = true;
 }
 
-/// What a client knows when it drafts an approval.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RemovalTerms {
@@ -52,7 +42,6 @@ pub struct RemovalTerms {
 }
 
 impl RemovalApproval {
-    /// The approval of `terms`, for the longest lifetime a Machine takes.
     #[must_use]
     pub fn drafted(terms: &RemovalTerms) -> Self {
         Self {
@@ -66,11 +55,9 @@ impl RemovalApproval {
     }
 }
 
-/// What a Member knows when it checks a removal approval.
 #[derive(Clone, Copy, Debug)]
 pub struct RemovalFacts<'a> {
     pub trusted: &'a TrustedKeys,
-    /// The Sealing public key this Member holds, or `None` while it holds none.
     pub cluster: Option<SealingPublicKey>,
     pub now: Timestamp,
 }

@@ -275,8 +275,6 @@ const REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(20 * 60
 /// enough for a Server that answers, then the removal goes on in Cloud without them.
 const UNATTENDED_REMOVAL_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// This computer's Device approving a Server's removal, which Cloud carries to the Server
-/// that forgets it.
 pub(crate) type DeviceApproval =
     ployz_core::authority::Signed<ployz_core::authority::RemovalApproval>;
 

@@ -40,7 +40,6 @@ export const machineRemoveAttempt = pgTable(
     confirmDataLoss: jsonb("confirm_data_loss")
       .notNull()
       .$type<DataLossIdentity[]>(),
-    /** A passkey's or Device's approval of this Server's removal, which Cloud carries to the Server that forgets it. */
     approval: jsonb("teardown").$type<Signed | null>(),
     state: text("state")
       .default("pending")

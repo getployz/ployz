@@ -974,7 +974,6 @@ describe("callCloud", () => {
       const passkey = yield* passkeyOf(userId).pipe(Effect.provide(services));
       const decide = (decision: Parameters<typeof decideProposal>[2]) =>
         decideProposal(person, forgetting, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)), cluster, Effect.provide(services));
-      // The Servers take a removal only signed for them: a yes to the proposal alone, or to another proposal's removal, approves nothing.
       expect(yield* decide({ approve: { passkey: answer(passkey, new Uint8Array(32), { id: "localhost", origin: "http://localhost:3000" }) } })).toMatchObject({ ok: false });
       expect(yield* decide(yield* signedApproval(person, proposalOf(removal)).pipe(Effect.provide(services)))).toMatchObject({ ok: false });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);

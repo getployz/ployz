@@ -17,7 +17,6 @@ const Picks = Schema.optional(Schema.Array(Picked).check(Schema.isMaxLength(256)
 const Reject = Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))) }) });
 
 const isRemoval = Schema.is(Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.optional(Schema.Array(Assertion).check(Schema.isMaxLength(1))) }));
-/** A Server's removal a passkey answered or a Device signed. The decision checks it names the proposal's Server, and the Servers the rest. */
 export const Removal = Schema.declare<Signed>((value): value is Signed => isRemoval(value));
 
 export const Decision = Schema.Union([

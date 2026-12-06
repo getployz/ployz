@@ -888,8 +888,6 @@ async fn an_operators_trash_empty_takes_only_an_approval_of_those_entries_here()
     assert_eq!(emptied.emptied, vec![picked]);
 }
 
-/// An Operator's Forget takes only a person's approval of removing that Server: none, or
-/// one for another Server, changes nothing, and a Full caller needs none.
 #[tokio::test]
 async fn an_operators_forget_takes_only_an_approval_of_that_servers_removal() {
     let fixture = fixture().await;

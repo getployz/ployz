@@ -35,7 +35,6 @@ export type OperationCall = {
   readonly loss?: AcceptedLoss | null | undefined;
   /** The Cloud act an agent sent, which a person's proposal holds when the call needs one. */
   readonly act?: Omit<Act, "attempt">;
-  /** A passkey's or Device's approval of the Server this removes, which Cloud carries to the Server that forgets it. */
   readonly removal?: Signed | undefined;
 };
 
@@ -208,8 +207,8 @@ export const removeServer = (
       const asked = { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` };
       const gated = yield* gate(caller, { ...call, act }, asked);
       if (!gated.ok) return refused(gated.refusal);
-      // The Servers take a removal from Cloud only signed. An agent the setting lets through with no Device to sign it asks a person, whose passkey does.
-      if (act !== undefined && call.removal === undefined && (yield* hasApprover(organizationId))) return refused(yield* proposed(caller, null, act, asked));
+      const unsignedAgentRemoval = act !== undefined && call.removal === undefined;
+      if (unsignedAgentRemoval && (yield* hasApprover(organizationId))) return refused(yield* proposed(caller, null, act, asked));
       return (id: string) => startMachineRemove({
         approval: call.removal ?? null,
         id,

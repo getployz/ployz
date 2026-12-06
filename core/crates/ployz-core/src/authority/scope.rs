@@ -231,7 +231,6 @@ pub enum Ask<'a> {
     Copy,
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
-    /// One Machine taken out of the Cluster.
     Removal,
 }
 

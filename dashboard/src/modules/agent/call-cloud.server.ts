@@ -446,7 +446,6 @@ const refusalOf = (error: Failure, acting: boolean) => {
     : refused("unavailable", "Cloud couldn't answer this. Try again.");
 };
 
-/** `removal` is the approver's passkey approval of the Server an approved proposal's act removes, which the Servers ask for. */
 export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, removal?: Signed) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
     return "act" in call ? yield* act(caller, call.act, approved, removal) : yield* ask(caller, call.ask);

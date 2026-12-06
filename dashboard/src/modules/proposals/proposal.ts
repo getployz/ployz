@@ -59,7 +59,6 @@ export const isDeploy = (step: ProposalStep): step is DeployStep => step.verb ==
 
 export const isCall = (step: ProposalStep): step is CallStep => step.verb === "call";
 
-/** The Server a proposal's step removes or forgets, which its approval signs for the Servers, or null when none does. */
 export const removedServer = (steps: readonly ProposalStep[]) => {
   for (const step of steps) {
     if (!isCall(step) || !("act" in step.call)) continue;

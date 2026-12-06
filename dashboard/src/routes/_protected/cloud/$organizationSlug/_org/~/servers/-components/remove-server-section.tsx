@@ -17,7 +17,7 @@ import { withMissingDataLossIdentities, type DataLossList } from "#/modules/runt
 import type { LostVolumeName } from "#/modules/machines/server-operations.server";
 import { removedToast } from "./removed-toast";
 import { waitForMachineRemoveAttempt } from "#/modules/machines/machine-removal.queries";
-import { approvedRemoval } from "#/modules/machines/removal-approval";
+import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import { RowWarning } from "#/components/settings/row-warning";
@@ -109,8 +109,7 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
             // Leaving the page stops the wait too, checked once the enqueue returns and after every poll. It's the location,
             // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
             const stillHere = markHere();
-            // No other Server forgets the last one, so nothing asks for a signature.
-            const approval = last ? undefined : JSON.stringify(await approvedRemoval(queryClient, organizationSlug, machine.id));
+            const approval = last ? undefined : JSON.stringify(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
             const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval } });
             const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
               () => abort.signal.aborted || !stillHere());
@@ -171,7 +170,7 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
 
   const forget = async () => {
     const stillHere = markHere();
-    const approval = JSON.stringify(await approvedRemoval(queryClient, organizationSlug, machine.id));
+    const approval = JSON.stringify(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
     const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID(), approval } });
     const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, answer.id, () => !stillHere());
     if (result === "aborted") return;

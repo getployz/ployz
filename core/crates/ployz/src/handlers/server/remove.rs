@@ -456,9 +456,6 @@ fn start(
     })
 }
 
-/// This computer's Device approving the removal Cloud runs: the Server that forgets
-/// `chosen.selected` takes it from Cloud only signed. None without a device key, and for
-/// the last Server, which no other forgets.
 fn device_approval(
     matches: &ArgMatches,
     chosen: &Chosen,

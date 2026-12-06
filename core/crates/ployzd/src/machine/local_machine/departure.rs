@@ -55,9 +55,6 @@ impl LocalMachine {
         .await
     }
 
-    /// Whether a caller at `scope` may have this Machine forget the one `request` names: a
-    /// Full caller always, an Operator only with a person's approval of removing it, read
-    /// against this Machine's floored clock and the keys it trusts now.
     async fn admit_removal(&self, scope: Scope, request: &ForgetRequest) -> Result<(), Error> {
         if let Scope::Full(_) = scope {
             return Ok(());

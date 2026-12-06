@@ -83,11 +83,6 @@
 //!   claim with the gate shared, or `Installed::exclusive_turn`, `checked_under`)
 //!   (`Command::Machine`). The key change holds the gate exclusive, so every check under
 //!   the gate shared sees the keys before it or after it.
-//! - A Machine takes an Operator's `Forget` of another only with a person's approval of
-//!   that removal: `admit_removal` (`ployzd/src/machine/local_machine/departure.rs`)
-//!   checks it against the keys the Machine trusts when the call arrives, and again under
-//!   `finish_members`' claims, which a key change waits for and is waited for by
-//!   (`Route::Forget`). Here the key the remover revokes is the approval's signer.
 //!
 //! Open paths, which `open_paths` adds and the shipped check leaves out: a Cancel's digest
 //! binds the Deployment and the review version, which stay put when its runner claims it,
@@ -154,10 +149,6 @@ enum Route {
     /// Service claim and the gate shared), and each checks the caller again under it: `ContainerStep::StopThenRemove` and `ContainerStep::Remove`
     /// (`machine/local_machine/container.rs`), `stop_checked`'s stop, and a Volume cut.
     Installed,
-    /// An Operator's `Forget` carrying a person's approval of the removal:
-    /// `LocalMachine::forget` (`machine/local_machine/departure.rs`) runs `admit_removal`
-    /// when the call arrives and again under `finish_members`' claims, each against the
-    /// keys the Machine trusts then. The key here is the one that signed the approval.
     Forget,
 }
 
@@ -556,11 +547,7 @@ struct Broken {
     /// `exclusive_turn`, now `service_turn`) and runs without checking the caller again
     /// under it.
     installed_trusts_arrival: bool,
-    /// The Forget's work runs what `admit_removal` admitted at arrival, without checking
-    /// the approval again under `finish_members`' claims.
     forget_trusts_arrival: bool,
-    /// Up to this change a Machine served an Operator's `Forget` with no approval at all,
-    /// whatever keys it trusted.
     forget_unsigned: bool,
     /// #4567: the Engine drained a Server running a user Global, retiring it, as `main` did
     /// before. Cloud's refusal still holds for one it reads.
@@ -1973,8 +1960,6 @@ mod tests {
         assert!(!ran.trusted, "the key was revoked while the call drained");
     }
 
-    /// A Machine served Cloud's `Forget` of a Server with no approval, so it ran whatever
-    /// keys the Machine trusted: nobody's yes stood behind it.
     #[test]
     fn a_forget_from_cloud_needs_a_key_the_machine_trusts() {
         let broken = Broken {
@@ -1988,8 +1973,6 @@ mod tests {
         assert!(!ran.trusted, "no trusted key approved the Forget that ran");
     }
 
-    /// The approval's signer is removed while the Forget waits behind membership work or
-    /// the key change itself: the Forget must not run on what arrival admitted.
     #[test]
     fn a_forget_checks_its_approval_again_under_its_claims() {
         let broken = Broken {
