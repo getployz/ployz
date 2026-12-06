@@ -1,4 +1,5 @@
 import { BoxIcon, CircleCheckIcon, CircleDashedIcon, CircleMinusIcon, CircleStopIcon, CircleXIcon, GlobeIcon, type LucideIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { plural } from "#/lib/plural";
 import { RelativeTime } from "#/components/relative-time";
 import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
@@ -11,6 +12,7 @@ import { useServerPolicy } from "#/modules/machines/server-policy.hooks";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import { useStagedOffServer } from "#/modules/volume-placement/volume-placement.hooks";
+import { PolicyStalled } from "./policy-stalled";
 
 /** Whether this Server takes Services, and Drain. Off alone is a cordon: nothing new lands here, nothing moves. */
 export function ServerServicesSection({ machine, organizationSlug, lastToRunServices, view, left, onDrain, unavailable, gate }: {
@@ -34,12 +36,14 @@ export function ServerServicesSection({ machine, organizationSlug, lastToRunServ
       acceptsServices={policy.acceptsServices}
       lastToRunServices={lastToRunServices}
       onAcceptsServices={(acceptsServices) => policy.request({ acceptsServices })}
+      applying={policy.applying}
       view={view}
       left={left}
       onDrain={onDrain}
       unavailable={busy ? null : unavailable}
       staged={staged}
       gate={gate}
+      stalledWarning={policy.stalled ? <PolicyStalled machine={machine} onRetry={policy.retry} /> : null}
     />
   );
 }
@@ -49,10 +53,11 @@ export function ServerServicesSection({ machine, organizationSlug, lastToRunServ
  * way it lists what it still has to move, each Service leaving the list as it leaves this Server. Volumes move with the
  * next Deploy, so the row counts those staged to leave.
  */
-export function ServerServicesRows({ acceptsServices, lastToRunServices, onAcceptsServices, view, left, onDrain, unavailable, staged, gate }: {
+export function ServerServicesRows({ acceptsServices, lastToRunServices, onAcceptsServices, applying = false, view, left, onDrain, unavailable, staged, gate, stalledWarning }: {
   acceptsServices: boolean;
   lastToRunServices: boolean;
   onAcceptsServices: (acceptsServices: boolean) => void;
+  applying?: boolean;
   view: DrainView;
   left: readonly DrainRow[];
   onDrain: () => void;
@@ -60,6 +65,7 @@ export function ServerServicesRows({ acceptsServices, lastToRunServices, onAccep
   /** Volume primaries here staged to move off. */
   staged: number;
   gate: RoleGate;
+  stalledWarning?: ReactNode;
 }) {
   const busy = drainBusy(view);
   return (
@@ -72,9 +78,11 @@ export function ServerServicesRows({ acceptsServices, lastToRunServices, onAccep
         commit="change"
         control={(
           // Turning it on mid-drain would leave the rest of the Drain nothing to move: it waits for the Drain.
-          <Switch aria-label="Run services here" checked={acceptsServices} disabled={busy || !gate.allowed} title={gate.reason} onCheckedChange={(checked) => onAcceptsServices(checked)} />
+          <Switch aria-label="Run services here" checked={acceptsServices} disabled={busy || !gate.allowed} pending={applying} title={gate.reason} onCheckedChange={(checked) => onAcceptsServices(checked)} />
         )}
-      />
+      >
+        {stalledWarning}
+      </SettingsRow>
       <SettingsRow
         label="Drain"
         hint={unavailable ?? <DrainLine view={view} left={left.length} />}

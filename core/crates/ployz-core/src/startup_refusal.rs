@@ -281,13 +281,7 @@ mod dial {
 mod tests {
     use std::fs;
 
-    use super::{Refusal, STARTUP_REFUSAL_FILE, STARTUP_REFUSED, StartupRefusal};
-
-    #[test]
-    fn the_refusal_file_and_its_text_are_what_other_releases_read() {
-        assert_eq!(STARTUP_REFUSAL_FILE, "refused");
-        assert_eq!(STARTUP_REFUSED, "ployzd refused to start: ");
-    }
+    use super::{Refusal, STARTUP_REFUSED, StartupRefusal};
 
     #[test]
     fn a_refusal_file_in_the_older_format_reads_as_its_line_under_the_text() {

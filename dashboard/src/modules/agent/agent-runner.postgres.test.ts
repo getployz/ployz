@@ -190,6 +190,14 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
       },
     ],
   },
+  {
+    name: "undo restores a removed Environment from Trash and says so",
+    steps: [
+      { tool: "environment_create", input: { project: "shop", name: "staging" }, hears: { ok: true } },
+      { tool: "environment_remove", input: { project: "shop", environment: "staging" }, hears: { ok: true } },
+      { tool: "environment_remove", input: { project: "shop", environment: "staging", undo: true }, hears: { ok: true, value: { at: "shop/staging", restored: true } } },
+    ],
+  },
 ];
 
 const tools = Effect.fn(function* (seed: boolean) {

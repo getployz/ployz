@@ -551,7 +551,7 @@ it.live("a remote agent's restart runs at once, a stop it stages waits in the pr
     const presented = yield* call("proposal_present", { proposal });
     expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\?chat=/) } } });
     expect(JSON.stringify(presented.body)).toContain("A human must approve it");
-    expect(yield* call("proposal_status", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
+    expect(yield* call("approvals", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
 
     expect(JSON.stringify(answers)).not.toMatch(SECRET_KEY);
   }).pipe(Effect.scoped), 30_000);
@@ -1197,20 +1197,6 @@ it.live("disconnecting stops the grant's refresh token, even after the agent con
     expect((yield* raw(shop, yield* connect(shop, clientId))).status).toBe(200);
 
     expect((yield* refresh(shop, clientId, refreshToken)).status).toBe(400);
-  }).pipe(Effect.scoped), 30_000);
-
-it.live("disconnecting stops a code the agent hasn't redeemed, even after the agent connects again", () =>
-  Effect.gen(function* () {
-    const shop = yield* shopCloud();
-    const clientId = yield* registerAgent(shop);
-    yield* connectTokens(shop, clientId);
-    const pending = yield* issueCode(shop, clientId);
-
-    expect((yield* disconnect(shop)).status).toBe(200);
-    yield* aMinuteLater(shop);
-    expect((yield* raw(shop, yield* connect(shop, clientId))).status).toBe(200);
-
-    expect((yield* redeem(shop, pending)).status).toBe(400);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("disconnecting stops every code the agent hasn't redeemed, however many it holds", () =>

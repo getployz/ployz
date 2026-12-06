@@ -41,18 +41,12 @@ describe("dashboard navigation model", () => {
     expect(back.every((place) => !place.current && place.params.organizationSlug === "acme")).toBe(true);
   });
 
-  it("lists Settings' sections, the first at the page's plain URL and the open one marked", () => {
-    const sections = (search?: { scope?: "environment" | "project" }, section: "settings" | "logs" = "settings") =>
-      createDashboardNavigation(environment, { section, search }).places.find((place) => place.label === "Settings")?.sections;
-
-    expect(sections()?.map(({ label, search, current }) => ({ label, search, current }))).toEqual([
-      { label: "Environment", search: {}, current: true },
-      { label: "Project", search: { scope: "project" }, current: false },
-    ]);
-    expect(sections({ scope: "project" })?.find((item) => item.current)?.label).toBe("Project");
-    expect(sections({}, "logs")?.some((item) => item.current)).toBe(false);
+  it("gives Settings no sections: it is one page", () => {
+    const settings = createDashboardNavigation(environment, { section: "settings" }).places.find((place) => place.current);
+    expect(settings?.label).toBe("Settings");
+    expect(settings?.sections).toEqual([]);
     expect(createDashboardNavigation(environment, { section: "logs" }).places
-      .filter((place) => place.sections.length).map((place) => place.label)).toEqual(["Deployments", "Settings"]);
+      .filter((place) => place.sections.length).map((place) => place.label)).toEqual(["Deployments"]);
   });
 
   it("lists Deployments' Runs and Versions, open by the route", () => {
@@ -69,8 +63,23 @@ describe("dashboard navigation model", () => {
     expect(open(`${environmentRoute}/logs`, "logs")?.sections.some((item) => item.current)).toBe(false);
   });
 
+  it("lists Servers' pages, open by the route, the switch under Public networking", () => {
+    const serversRoute = "/_protected/cloud/$organizationSlug/_org/~/servers";
+    const open = (routeId: RegisteredRouteId) =>
+      createDashboardNavigation(organization, { section: "servers", routeId }).places.find((place) => place.label === "Servers");
+    const current = (routeId: RegisteredRouteId) => open(routeId)?.sections.filter((item) => item.current).map((item) => item.label);
+
+    expect(open(`${serversRoute}/`)?.sections.map((item) => item.label)).toEqual(["Servers", "Public networking", "Private networking", "Builds"]);
+    expect(current(`${serversRoute}/`)).toEqual(["Servers"]);
+    expect(current(`${serversRoute}/$serverId`)).toEqual(["Servers"]);
+    expect(current(`${serversRoute}/public-networking/`)).toEqual(["Public networking"]);
+    expect(current(`${serversRoute}/public-networking/switch`)).toEqual(["Public networking"]);
+    expect(current(`${serversRoute}/private-networking`)).toEqual(["Private networking"]);
+    expect(current(`${serversRoute}/builds`)).toEqual(["Builds"]);
+  });
+
   it("makes Billing a section of Organization, only when billing is configured", () => {
-    const settings = (section: "organization-settings" | "billing", search: { section?: "general" | "network" | "members" | "tokens" | "github" | "builds" }, billingEnabled: boolean) =>
+    const settings = (section: "organization-settings" | "billing", search: { section?: "general" | "members" | "tokens" | "github" }, billingEnabled: boolean) =>
       createDashboardNavigation(organization, { section, search, billingEnabled }).places.find((place) => place.label === "Organization");
 
     const billing = settings("billing", {}, true);
@@ -79,9 +88,7 @@ describe("dashboard navigation model", () => {
     const integrations = createDashboardNavigation(organization, { section: "integrations" }).places.find((place) => place.label === "Organization");
     expect(integrations?.current).toBe(true);
     expect(integrations?.sections.find((item) => item.current)?.label).toBe("Integrations");
-    expect(settings("organization-settings", { section: "builds" }, true)?.sections.find((item) => item.current)?.label).toBe("Builds");
     expect(settings("organization-settings", { section: "github" }, true)?.sections.find((item) => item.current)?.label).toBe("GitHub");
-    expect(settings("organization-settings", { section: "network" }, true)?.sections.find((item) => item.current)?.label).toBe("Network");
     expect(settings("organization-settings", { section: "tokens" }, true)?.sections.find((item) => item.current)?.label).toBe("Tokens");
     expect(settings("organization-settings", {}, false)?.sections.map((item) => item.label)).not.toContain("Billing");
   });

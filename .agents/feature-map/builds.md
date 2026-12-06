@@ -138,9 +138,9 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 - **Docs:** troubleshooting/builds.md#a-build-says-its-builder-stays-quarantined
 
 ### BLD-17 Add the GitHub Actions build workflow to a repository
-- **Surface:** dashboard
-- **Reach:** **Organization → Builds** (`/cloud/ada/~/settings?section=builds`) → **GitHub Actions** → **Add workflow ↗** / **Update workflow**
-- **Proof:** GitHub opens the prefilled `.github/workflows/ployz-build.yml`; the row reads **Waiting for commit**, then a check mark once the fixture holds the file; a different file reads **Uses an older workflow**; missing Actions permission reads **Installation lacks permission**
+- **Surface:** dashboard, CLI
+- **Reach:** **Organization → Builds** (`/cloud/ada/~/settings?section=builds`) → **GitHub Actions** → **Add workflow ↗** / **Update workflow**; `ployz github ls`; `ployz github workflow acme/web`; MCP `github` (no repository) lists `workflows`
+- **Proof:** GitHub opens the prefilled `.github/workflows/ployz-build.yml`; the row reads **Waiting for commit**, then a check mark once the fixture holds the file; a different file reads **Uses an older workflow**; missing Actions permission reads **Installation lacks permission**; `ployz github ls` shows WORKFLOW `missing`, `outdated`, `ready` or `no access`; `ployz github workflow acme/web` prints the same file the dialog shows
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard FAKE_GITHUB=1
 - **Compat:** none
@@ -166,7 +166,7 @@ How Ployz turns a Git service or an upload into an image: Railpack and Dockerfil
 
 ### BLD-20 Choose the Organization's build order
 - **Surface:** dashboard
-- **Reach:** **Organization → Builds → Where builds run**; CLI `ployz org build-order` (show) and `ployz org build-order servers-only` (values `auto`, `servers-only`, `github-then-servers`, `servers-then-github`, `github-only`)
+- **Reach:** **Organization → Builds → Where builds run**; CLI `ployz org build-order` (show) and `ployz org build-order servers-only` (values `auto`, `servers-only`, `github-then-servers`, `servers-then-github`, `github-only`); MCP `github` shows `build_order` and sets it with `build_order`
 - **Proof:** the next build follows the order (build log first line); a member sees the control disabled with the reason, and the CLI as a member is refused (`Needs org:settings`); `ployz org build-order` prints the value set in the dashboard
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: none (FAKE_GITHUB=1)
 - **Drive:** verify-dashboard SERVERS=1 FAKE_GITHUB=1

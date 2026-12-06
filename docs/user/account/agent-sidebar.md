@@ -15,7 +15,8 @@ can create or rename a project, add, change and rename services, [configs](../se
 and volumes, add and change domains, check a domain and list the DNS records it still needs,
 review what's staged, restore or undo a saved version, save without deploying, and deploy. It can
 also remove services, volumes, domains and configs, discard staged changes, remove an environment
-or a project with its volumes' data, and turn preview environments on or off. It can list an
+or a project with its volumes' data, and list pull requests and deploy one as a
+[preview](../environments/preview-environments.md). It can list an
 environment's deployments, follow one to its end and say which variables it left out, as
 `ployz deploy` does, redeploy a failed, cancelled or unknown one, start
 a queued one now, and cancel one, like the
@@ -159,7 +160,7 @@ settings change still asks on its own card.
 ## Your passkey approves
 
 Approving any proposal takes one tap of your passkey, over every step the card shows, in order.
-Denying doesn't. The passkey must be one you added under **Account → Passkeys** that at least one
+Denying doesn't. The passkey must be one you added under **Security** that at least one
 of your servers trusts; before you have a server, any passkey you added works. If the steps change
 after the card drew them, nothing is approved, and you check the card again. So a signed-in
 browser, or an agent's token, can't approve anything on its own.
@@ -179,7 +180,7 @@ runs the step. Your servers don't, so these steps rely on Ployz Cloud itself bei
   even one that only rolls out a new image, changes variables or scales a service. Starting,
   stopping and restarting a service, and draining, upgrading or turning off a server's services,
   never ask. Only a person changes what asks, under the environment's
-  **Settings → Environment → Approvals**.
+  **Approvals**: click it in **Settings**.
 - **You approve one plan.** If the environment changes before you approve a deploy, the page says
   so, and the agent asks again about the new one.
 - **Pictures show as links.** When a reply includes an image, you see its full address as a link

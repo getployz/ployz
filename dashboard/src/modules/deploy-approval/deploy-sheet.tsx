@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
@@ -6,7 +6,9 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { ProblemAlert, useProblemToast } from "#/modules/passkeys/passkey-problem";
+import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import { prepareDeployTapServerFn } from "./deploy-tap.functions";
 import { fillPending } from "./fill-pending";
@@ -25,7 +27,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: string | null; stuck?: boolean; answer?: Answer;
+  problem: Problem | null; stuck?: boolean; answer?: Answer;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -45,8 +47,10 @@ export function useDeployTap(organizationSlug: string) {
   const ownerOf = ownerLookup(scope.queryClient, organizationSlug);
   const [open, setOpen] = useState<Open | null>(null);
   const [busy, setBusy] = useState<"passkey" | "deploying" | null>(null);
+  const [preparing, setPreparing] = useState(false);
   // The answer the caller's pending Volume-loss confirm holds, used once by its retry.
   const pending = useRef<Answered | null>(null);
+  const toastProblem = useProblemToast(organizationSlug, "deploy");
 
   const sealing = useSealing(organizationSlug);
   const read = (command: AdmitDeploy) => prepareDeployTapServerFn({
@@ -72,11 +76,14 @@ export function useDeployTap(organizationSlug: string) {
     answered: pending,
     commit: (command, handles) => writer.commit(command, handles).then(() => undefined),
     prepare: async (command) => {
+      setPreparing(true);
       try {
         return await prepare(command);
       } catch (error) {
         toast.error(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again.");
         throw new DeployNotSent();
+      } finally {
+        setPreparing(false);
       }
     },
     ask: async (ask, handles) => {
@@ -87,8 +94,8 @@ export function useDeployTap(organizationSlug: string) {
       await stale(command);
       return new DeployNotSent();
     },
-    refused: (message) => {
-      toast.error(`${message} Nothing deployed.`);
+    refused: (problem) => {
+      toastProblem(problem, " Nothing deployed.");
       return new DeployNotSent();
     },
     held: warnHeld,
@@ -109,10 +116,7 @@ export function useDeployTap(organizationSlug: string) {
         try {
           answer = await signVersions(current.ask);
         } catch (error) {
-          const problem = error instanceof PasskeyDeclined ? error.message
-            : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
-            : "Your browser couldn't use a passkey here.";
-          return setOpen({ ...current, problem });
+          return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }
       }
       setBusy("deploying");
@@ -127,9 +131,9 @@ export function useDeployTap(organizationSlug: string) {
         }
         return close(current, error);
       }
-      if (error instanceof StoreRefused) return await replan(current, error.message);
+      if (error instanceof StoreRefused) return await replan(current, refusalProblem(error));
       // The Store may have admitted it: a resend carries the same Deploy and versions, so it can't admit twice.
-      setOpen({ ...current, answer, problem: "Couldn't reach Ployz Cloud. Try again." });
+      setOpen({ ...current, answer, problem: { message: "Couldn't reach Ployz Cloud. Try again." } });
     } finally {
       setBusy(null);
     }
@@ -139,7 +143,7 @@ export function useDeployTap(organizationSlug: string) {
    * After the Store refused `current`, the plan as it is now: its lines to sign again, the Deploy itself when it no
    * longer needs a passkey, or the review when it moved. An answer never moves to another plan.
    */
-  async function replan(current: Open, refusal: string) {
+  async function replan(current: Open, refusal: Problem) {
     // The reviewed version, so a plan that moved since takes the review path, never a direct admit.
     const prepared = await prepare(current.ask.command).catch(() => null);
     if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal });
@@ -147,7 +151,7 @@ export function useDeployTap(organizationSlug: string) {
       await stale(current.ask.command);
       return close(current, new DeployNotSent());
     }
-    if (prepared?.kind !== "admit") return setOpen({ ...current, problem: prepared?.message ?? refusal, stuck: true });
+    if (prepared?.kind !== "admit") return setOpen({ ...current, problem: prepared ?? refusal, stuck: true });
     // A Deploy asked to sign the rule never goes on without it unseen: the person reads why and cancels.
     if (current.ask.draft?.source !== undefined) return setOpen({ ...current, problem: refusal, stuck: true });
     try {
@@ -166,7 +170,7 @@ export function useDeployTap(organizationSlug: string) {
   const sheet = open === null ? null : (
     <DeployDialog
       ask={open.ask}
-      problem={open.problem}
+      problem={open.problem === null ? null : <ProblemAlert problem={open.problem} organizationSlug={organizationSlug} from="deploy" />}
       busy={busy !== null}
       stuck={open.stuck === true}
       action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Deploy"}
@@ -175,11 +179,11 @@ export function useDeployTap(organizationSlug: string) {
     />
   );
 
-  return { admit, drop, sheet };
+  return { admit, drop, sheet, preparing };
 }
 
 export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onCancel }: {
-  ask: Pick<Ask, "draft" | "names" | "namespace" | "services" | "picks">; problem: string | null; busy: boolean; stuck: boolean;
+  ask: Pick<Ask, "draft" | "names" | "namespace" | "services" | "picks">; problem: ReactNode; busy: boolean; stuck: boolean;
   action: string; onApprove: () => void; onCancel: () => void;
 }) {
   const approveButton = useRef<HTMLButtonElement>(null);
@@ -198,7 +202,7 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
         </AlertDialogHeader>
         <ChangeList draft={ask.draft} names={ask.names} picks={ask.picks}
           rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
-        {problem === null ? null : <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        {problem}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
           <AlertDialogAction ref={approveButton} disabled={busy || stuck} onClick={onApprove}>{action}</AlertDialogAction>

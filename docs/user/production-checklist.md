@@ -28,8 +28,8 @@ list. Each item links to the page that does it.
 - **Set CPU and memory limits.** Otherwise one busy service can use all of its server's CPU and
   memory and starve the others. See [Scaling](services/scaling.md#run-more-replicas).
 - **Keep agents asking in production.** An agent's deploys, and anything destructive it does, ask
-  a person first until someone changes that. Check production's **Settings → Environment →
-  Approvals** reads **Ask first**. See [Permissions](account/permissions.md#choose-what-asks-first).
+  a person first until someone changes that. In **Settings**, click production and check
+  **Approvals** reads **Ask first**. See [Permissions](account/permissions.md#choose-what-asks-first).
 - **Wait for CI.** A push deploys at once, even when your tests fail. See
   [Wait for CI](deploy/github.md#wait-for-ci).
 - **Use your own domain.** Generated addresses are for getting started. See

@@ -36,10 +36,6 @@ In the sidebar, click **Organization** for its settings:
 - **General**: your organization's **Display name**. Owners and admins can change it: type a new
   one and press Enter or click the check, or run `ployz org rename "Acme Corp"`. Its URL stays the same. Below it, **Allow support
   access**, and **Forget all servers** for when your servers were deleted.
-- **Network**: your **Cluster name**, which your services' long private addresses carry. See
-  [Name your cluster](../services/private-networking.md#name-your-cluster). Below it, your
-  organization's **Domain**, which your services' free addresses live under. Until you generate
-  your first domain, it reads **No domain yet**.
 - **Members**: who's in the organization, their roles, and, for owners and admins, pending
   invites. See
   [Invite people](#invite-people).
@@ -49,8 +45,16 @@ In the sidebar, click **Organization** for its settings:
   agent asks a person first. Environments follow the first two unless they set their own. See
   [Permissions](permissions.md#choose-what-asks-first).
 - **GitHub**: the connected GitHub App. See [Deploy from GitHub](../deploy/github.md).
-- **Builds**: where builds run. See [Where builds run](../builds/where-builds-run.md).
+- **Trash**: what was deleted, until it goes for good.
+- **Integrations**: Tailscale and Cloudflare. Each links to where you set it up.
 - **Billing** (when billing is on): your plan.
+
+Your servers' settings live under **Servers**: **Public networking** (how visitors reach your
+servers, and every public address), **Private networking** (the cluster name, private addresses
+and Tailscale) and **Builds** (where builds run). See
+[Cloudflare Tunnel](../services/cloudflare-tunnel.md),
+[Private networking](../services/private-networking.md) and
+[Where builds run](../builds/where-builds-run.md).
 
 ![Organization → General: the domain and the Danger section](../images/organization-general.png)
 
@@ -146,6 +150,19 @@ How you say yes depends on where the change starts:
   From `ployz`, a removal that waits for a person, such as `ployz server rm`, `ployz env rm` or
   `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
   <id>` waits for the decision.
+
+To answer from a terminal instead of the card, list what waits and approve or deny it by ID:
+
+```sh
+ployz approval ls
+ployz approval show 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
+ployz approval approve 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
+ployz approval deny 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a --reason "Deploy staging first"
+```
+
+`approval approve` shows each step and what it destroys, asks yes or no, and approves with this
+computer's device key; a deploy in it is signed here, as `ployz deploy` signs one. Only a person
+answers: an agent can list what waits with its `approvals` tool, but never approves or denies.
 
 Which commands ask:
 

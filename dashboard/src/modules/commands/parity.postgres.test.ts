@@ -23,7 +23,7 @@ import { Auth, AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
-import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
+import { acmeWeb, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import { orgRename } from "#/modules/organization/organization.commands.server";
 import { AGENT_HEADER } from "@ployz/sdk/cloud-contract";
@@ -52,9 +52,9 @@ const Heard = Schema.fromJsonString(Schema.Union([
  * the agent do; `rows` is everything a published command can change. `checker` answers each probe request the way the
  * uptime checker does, with a triggered 500 from eu-west.
  */
-const parity = Effect.fn(function* (billing?: "free" | "production") {
+const parity = Effect.fn(function* (billing?: "free" | "production", env: Readonly<Record<string, string>> = {}) {
   const stub = ConfigProvider.layer(ConfigProvider.fromEnv({ env: { PLOYZ_AGENT_STUB: "1" } }));
-  const services = yield* storeTestCloudWith(Layer.merge(AuthLive, stub), billing === undefined ? {} : { polar: hostedPolar });
+  const services = yield* storeTestCloudWith(Layer.merge(AuthLive, stub), { env, ...(billing !== undefined && { polar: hostedPolar }) });
   const provided = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.provide(services));
   const userId = yield* provided(seedStoreOrganization(ORGANIZATION));
   if (billing === "production") yield* provided(holdProduction(ORGANIZATION));
@@ -218,7 +218,8 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["cluster_show", {}],
     ];
     const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use", "private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...asked].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    const gated = ["analytics"];
+    expect([...fixtures.map(([name]) => name), ...asked, ...gated].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -230,6 +231,19 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
     }
+  }));
+
+it.live("lists an Environment in Trash and restores it through ployz", () =>
+  Effect.gen(function* () {
+    const { route, provided } = yield* parity();
+    const store = yield* provided(cloudStore);
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "remove", project: "shop", environment: "staging", version: null, accept_volume_loss: {}, every_copy: {} }, { ...acmeWeb(), trash: 3600 }));
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toMatchObject([{ name: "shop/staging", kind: "environment" }]);
+    const restored = yield* route("trash_restore", { name: "shop/staging" });
+    expect(restored.status).toBe(200);
+    expect(asRecord(restored.body)?.["output"]).toEqual({ name: "shop/staging" });
+    expect(asRecord((yield* route("trash_ls", {})).body)?.["output"]).toEqual([]);
   }));
 
 it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and holds the sidebar's for a person, so the agent never changes the team alone", () =>
@@ -505,4 +519,70 @@ it.live("refuses to rename the Organization for a member without org:settings, a
       return yield* drizzle.select({ name: organization.name }).from(organization).where(eq(organization.id, ORGANIZATION));
     }));
     expect(row?.name).not.toBe("Taken over");
+  }));
+
+const NEVER_READ_CLICKHOUSE_URL = "http://127.0.0.1:1";
+
+const CLOSED_ANALYTICS = [
+  { on: "a self-hosted Cloud with analytics off", billing: undefined, env: {}, code: "analytics_off", words: "Analytics is off. Set ANALYTICS_ENABLED=true" },
+  { on: "a hosted Organization without Production", billing: "free", env: {}, code: "needs_production", words: "Analytics is part of Production." },
+  { on: "a Cloud with no ClickHouse", billing: undefined, env: { ANALYTICS_ENABLED: "true" }, code: "no_clickhouse", words: "Analytics needs ClickHouse." },
+  { on: "an Environment with analytics off", billing: undefined, env: { ANALYTICS_ENABLED: "true", OBSERVE_CLICKHOUSE_URL: NEVER_READ_CLICKHOUSE_URL }, code: "site_off", words: "Analytics are off for this site." },
+] as const;
+
+for (const { on, billing, env, code, words } of CLOSED_ANALYTICS) {
+  it.live(`refuses every analytics view on ${on} in the words the Analytics page uses, through ployz and the sidebar alike`, () =>
+    Effect.gen(function* () {
+      const { route, sidebar } = yield* parity(billing, env);
+      const refusal = { code, message: expect.stringContaining(words), writes: "none" };
+      for (const view of ["web", "api", "errors", "goals"]) {
+        expect(yield* route("analytics", { mode: view }), view).toMatchObject({ body: { error: refusal } });
+      }
+      expect(yield* sidebar("analytics", { mode: "errors" })).toMatchObject({ ok: false, refusal });
+    }));
+}
+
+it.live("turns analytics on and adds and deletes a goal through ployz, and the goals view shows what the page shows", () =>
+  Effect.gen(function* () {
+    const { route, sidebar } = yield* parity(undefined, { ANALYTICS_ENABLED: "true", OBSERVE_CLICKHOUSE_URL: NEVER_READ_CLICKHOUSE_URL });
+    expect(yield* route("analytics_on", { timezone: "Europe/Berlin" })).toMatchObject({ status: 200, body: { output: { project: "shop", environment: "production" } } });
+    expect(yield* route("analytics_goal_add", { name: "Signed up", path: "/signup*" })).toMatchObject({ status: 200 });
+    expect(yield* route("analytics_goal_add", { name: "Again", path: "/signup*" })).toMatchObject({ body: { error: { code: "conflict" } } });
+    expect(yield* route("analytics_goal_add", { name: "Spaced", path: "/sign up" })).toMatchObject({ body: { error: { code: "invalid_argument" } } });
+    const goal = { name: "Signed up", path: "/signup*", visitors: 0, views: 0, rate: null };
+    expect(yield* route("analytics", { mode: "goals" })).toMatchObject({ status: 200, body: { output: { mode: "goals", goals: [goal] } } });
+    expect(yield* sidebar("analytics", { mode: "goals" })).toMatchObject({ ok: true, value: { goals: [goal] } });
+    expect(yield* route("analytics", { mode: "api", range: "7d" })).toMatchObject({ body: { error: { code: "invalid_argument" } } });
+    expect(yield* route("analytics_goal_rm", { goal: "signed up" })).toMatchObject({ status: 200, body: { output: { path: "/signup*" } } });
+    expect(yield* route("analytics_goal_rm", { goal: "Signed up" })).toMatchObject({ body: { error: { code: "not_found" } } });
+    expect(yield* route("analytics", { mode: "goals" })).toMatchObject({ status: 200, body: { output: { goals: [] } } });
+  }));
+
+it.live("refuses a token held to staging the analytics of production", () =>
+  Effect.gen(function* () {
+    const { route, provided, userId } = yield* parity(undefined, { ANALYTICS_ENABLED: "true", OBSERVE_CLICKHOUSE_URL: NEVER_READ_CLICKHOUSE_URL });
+    const store = yield* provided(cloudStore);
+    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
+    const { secret } = yield* provided(mintOrganizationTokenUnchecked({
+      organizationId: ORGANIZATION, userId, name: "staging", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000),
+      grant: { ...READ_GRANT, environment: STAGING },
+    }));
+    expect(yield* route("analytics_on", {})).toMatchObject({ status: 200 });
+    for (const view of ["web", "api", "errors", "goals"]) {
+      expect(yield* route("analytics", { mode: view }, { token: secret }), view).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
+    }
+    expect(yield* route("analytics", { environment: "staging" }, { token: secret })).toMatchObject({ body: { error: { code: "site_off" } } });
+  }));
+
+it.live("lets an agent turn analytics on and add and delete a goal through the analytics tool, and sends the CLI to its own commands", () =>
+  Effect.gen(function* () {
+    const { route, sidebar } = yield* parity(undefined, { ANALYTICS_ENABLED: "true", OBSERVE_CLICKHOUSE_URL: NEVER_READ_CLICKHOUSE_URL });
+    expect(yield* route("analytics", { mode: "on" })).toMatchObject({ body: { error: { code: "invalid_argument", message: expect.stringContaining("ployz analytics on"), writes: "none" } } });
+    expect(yield* sidebar("analytics", { mode: "on", timezone: "Europe/Berlin" })).toMatchObject({ ok: true, value: { mode: "on", project: "shop", environment: "production" } });
+    expect(yield* sidebar("analytics", { mode: "goal_add", name: "Signed up", path: "/signup*" })).toMatchObject({ ok: true, value: { goal: { name: "Signed up", path: "/signup*" } } });
+    expect(yield* sidebar("analytics", { mode: "goal_add", name: "Signed up" })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none" } });
+    expect(yield* sidebar("analytics", { mode: "goals", name: "Signed up" })).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none" } });
+    expect(yield* sidebar("analytics", { mode: "goals" })).toMatchObject({ ok: true, value: { goals: [{ name: "Signed up", path: "/signup*" }] } });
+    expect(yield* sidebar("analytics", { mode: "goal_rm", goal: "/signup*" })).toMatchObject({ ok: true, value: { goal: { name: "Signed up" } } });
+    expect(yield* sidebar("analytics", { mode: "goals" })).toMatchObject({ ok: true, value: { goals: [] } });
   }));

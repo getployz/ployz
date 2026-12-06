@@ -20,6 +20,15 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 
 const CALLS: &[Call] = &[
     call(
+        "approval approve",
+        &[
+            "approval",
+            "approve",
+            "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a",
+            "--yes",
+        ],
+    ),
+    call(
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
@@ -84,6 +93,7 @@ const CALLS: &[Call] = &[
     call("github rule end", &["github", "rule", "end"]),
     call("github rule ls", &["github", "rule", "ls"]),
     call("github tree", &["github", "tree", "acme/web"]),
+    call("github workflow", &["github", "workflow", "acme/web"]),
     call("history", &["history"]),
     call("history restore", &["history", "restore", "1", "--preview"]),
     call("history undo", &["history", "undo", "1", "--preview"]),
@@ -107,6 +117,11 @@ const CALLS: &[Call] = &[
     call("org use", &["org", "use", "acme"]),
     call("permissions", &["permissions"]),
     call("permissions check", &["permissions", "check", "deploy"]),
+    call("preview close", &["preview", "close", "42"]),
+    call("preview deploy", &["preview", "deploy", "42"]),
+    call("preview ls", &["preview", "ls"]),
+    call("preview off", &["preview", "off"]),
+    call("preview on", &["preview", "on"]),
     call("private-access", &["private-access"]),
     call("private-access off", &["private-access", "off"]),
     call(
@@ -135,6 +150,7 @@ const CALLS: &[Call] = &[
     call("server clean", &["server", "clean"]),
     call("server drain", &["server", "drain", "web-1"]),
     call("server forget", &["server", "forget", "web-1", "--yes"]),
+    call("server joins", &["server", "joins"]),
     call("server ls", &["server", "ls"]),
     call("server rm", &["server", "rm", "web-1", "--yes"]),
     call(
@@ -166,6 +182,7 @@ const CALLS: &[Call] = &[
     call("service stop", &["service", "stop", "web"]),
     call("set", &["set", "web.replicas=3"]),
     call("status", &["status"]),
+    call("trash rm", &["trash", "rm", "shop", "--yes"]),
     call("unset", &["unset", "web.replicas"]),
     call("volume add", &["volume", "add", "data"]),
     call("volume inspect", &["volume", "inspect", "data"]),

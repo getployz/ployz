@@ -14,6 +14,7 @@ import {
 import { RelativeTime, RunningTime } from "#/components/relative-time";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import {
   admission, deploymentActions, deploymentByline, deploymentLabel, deploymentLight, deploymentStatusLabel, freshRollback, nodeApplied,
@@ -146,11 +147,14 @@ function RunHeader({ deployment, graph, search, onCancel }: {
 }
 
 /** Redeploy ships what the Deployment froze, so copy changes staged since then wait for the next Deploy. */
-export function RedeployAction({ copiesWait, disabled, onRedeploy }: { copiesWait: boolean; disabled: boolean; onRedeploy: () => void }) {
+export function RedeployAction({ copiesWait, pending, onRedeploy }: { copiesWait: boolean; pending: boolean; onRedeploy: () => void }) {
   return (
     <>
       {copiesWait ? <span className="text-xs text-muted-foreground">Copies wait for Deploy</span> : null}
-      <Button size="sm" variant="outline" disabled={disabled} onClick={onRedeploy}>Redeploy</Button>
+      <Button size="sm" variant="outline" disabled={pending} onClick={onRedeploy}>
+        {pending ? <Spinner data-icon="inline-start" /> : null}
+        Redeploy
+      </Button>
     </>
   );
 }
@@ -171,6 +175,7 @@ function StoreDeploymentActions({ deployment, storage, noServers, search, onCanc
   const [cancelOpen, setCancelOpen] = useState(false);
   const [rollbackOpen, setRollbackOpen] = useState(false);
   const [redeploying, setRedeploying] = useState(false);
+  const [starting, setStarting] = useState(false);
   // What it rolls back as the Store last said, once that changed after the page loaded.
   const [fresh, setFresh] = useState<readonly number[] | null>(null);
   const [loss, setLoss] = useState<VolumeLossCheck | null>(null);
@@ -216,15 +221,24 @@ function StoreDeploymentActions({ deployment, storage, noServers, search, onCanc
     setLoss(await redeploy());
   }
 
+  async function start() {
+    setStarting(true);
+    await writer.commit({ command: "start", deployment: deployment.id }).catch(() => undefined);
+    setStarting(false);
+  }
+
   // Deploy now starts a queued one while nothing else runs.
   const buttons = {
     add_server: <Button size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers" params={params} />}>Add a server</Button>,
     redeploy: (
-      <RedeployAction copiesWait={copiesWait} disabled={redeploying}
+      <RedeployAction copiesWait={copiesWait} pending={redeploying}
         onRedeploy={() => (rollback ? setRollbackOpen(true) : void confirmed())} />
     ),
     start: (
-      <Button size="sm" variant="outline" onClick={() => writer.commit({ command: "start", deployment: deployment.id })}>Deploy now</Button>
+      <Button size="sm" variant="outline" disabled={starting} onClick={() => void start()}>
+        {starting ? <Spinner data-icon="inline-start" /> : null}
+        Deploy now
+      </Button>
     ),
     cancel: <Button size="sm" variant="outline" onClick={() => setCancelOpen(true)}>Cancel</Button>,
   } satisfies Record<DeploymentAction, ReactNode>;

@@ -16,19 +16,25 @@ import {
   type PrivateAccessWant,
   TAILSCALE_MACHINES_URL,
 } from "#/modules/private-access/private-access";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { problemOf } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { KeyNotApproved, sealAndApprove } from "#/modules/private-access/approved-key";
 import { setPrivateAccessServerFn } from "#/modules/private-access/private-access.functions";
 import { landAnswer, lastAnswerOptions, type PrivateAccessAnswer, privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";
 
 const LINUX = "tailscale up --accept-routes";
 
-export function Integrations({ organizationSlug, editable }: { organizationSlug: string; editable: boolean }) {
+export function Integrations({ organizationSlug }: { organizationSlug: string }) {
   return (
     <div className="flex flex-col gap-6">
-      <TailscaleSection organizationSlug={organizationSlug} editable={editable} />
+      <SettingsSection id="tailscale" title="Tailscale">
+        <SettingsRow label="Private access" hint="Reach your services' private addresses from your tailnet." commit="none"
+          control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/private-networking" params={{ organizationSlug }} />}>Open private networking</Button>} />
+      </SettingsSection>
       <SettingsSection id="cloudflare" title="Cloudflare">
         <SettingsRow label="Cloudflare Tunnel" hint="Serve through Cloudflare with no open ports." commit="none"
-          control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/settings" params={{ organizationSlug }} search={{ section: "network" }} />}>Open Network</Button>} />
+          control={<Button variant="outline" size="sm" nativeButton={false} render={<Link to="/cloud/$organizationSlug/~/servers/public-networking" params={{ organizationSlug }} />}>Open public networking</Button>} />
       </SettingsSection>
       <SettingsSection id="github" title="GitHub">
         <SettingsRow label="GitHub" hint="Deploy from your repositories." commit="none"
@@ -41,13 +47,13 @@ export function Integrations({ organizationSlug, editable }: { organizationSlug:
 /** The Tailscale section's one flow at a time: the Connect form, a Connect in flight on it, or the Turn off dialog. */
 type Tailscale =
   | { readonly at: "idle"; readonly offRefusal: string | null }
-  | { readonly at: "form"; readonly key: string; readonly refusal: string | null }
+  | { readonly at: "form"; readonly key: string; readonly refusal: Problem | null }
   | { readonly at: "connecting"; readonly key: string }
   | { readonly at: "turning_off" };
 
 const IDLE: Tailscale = { at: "idle", offRefusal: null };
 
-function TailscaleSection({ organizationSlug, editable }: { organizationSlug: string; editable: boolean }) {
+export function TailscaleSection({ organizationSlug, editable }: { organizationSlug: string; editable: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery(privateAccessQueryOptions(organizationSlug));
   const observed = query.data ?? null;
@@ -72,7 +78,7 @@ function TailscaleSection({ organizationSlug, editable }: { organizationSlug: st
       await settle({ to: "on", changed, at: Date.now() });
       settleFrom("connecting", changed.failures.length === 0 ? IDLE : { at: "form", key: "", refusal: null });
     } catch (error) {
-      settleFrom("connecting", { at: "form", key, refusal: error instanceof KeyNotApproved ? error.message : toErrorMessage(error, "Your servers didn't answer. Try again.") });
+      settleFrom("connecting", { at: "form", key, refusal: problemOf(error, (failure) => failure instanceof KeyNotApproved ? failure.message : toErrorMessage(failure, "Your servers didn't answer. Try again.")) });
     }
   };
 
@@ -101,6 +107,7 @@ function TailscaleSection({ organizationSlug, editable }: { organizationSlug: st
       </SettingsRow>
       {formOpen ? (
         <ConnectForm
+          organizationSlug={organizationSlug}
           authKey={state.key}
           pending={state.at === "connecting"}
           refusal={state.at === "form" ? state.refusal : null}
@@ -161,7 +168,7 @@ function stateOf(server: ObservedServer, last: PrivateAccessAnswer | null): RowS
 const putRight = (to: PrivateAccessWant, state: RowState | undefined) => to === "on" ? state === "running" : state === "none";
 
 function hintOf(loading: boolean, routers: { serving: number; placed: number; partial: boolean } | null) {
-  if (loading) return "Checking your servers…";
+  if (loading) return null;
   if (routers === null) return "Your servers aren't answering.";
   if (routers.placed === 0) return "Reach your services' private addresses from your tailnet.";
   if (routers.serving === 0) return "No router is running. Try another key.";
@@ -196,10 +203,11 @@ function Routers({ rows }: { rows: readonly (ObservedServer & { state: RowState 
   );
 }
 
-function ConnectForm({ authKey, pending, refusal, onKey, onConnect, onCancel }: {
+function ConnectForm({ organizationSlug, authKey, pending, refusal, onKey, onConnect, onCancel }: {
+  organizationSlug: string;
   authKey: string;
   pending: boolean;
-  refusal: string | null;
+  refusal: Problem | null;
   onKey: (key: string) => void;
   onConnect: (key: string) => void;
   onCancel: () => void;
@@ -230,8 +238,7 @@ function ConnectForm({ authKey, pending, refusal, onKey, onConnect, onCancel }: 
         )}
       >
         {problem === null ? null : <p id="auth-key-problem" className="text-sm text-destructive">{problem}</p>}
-        {pending ? <p role="status" className="text-sm text-muted-foreground">Connecting servers…</p> : null}
-        {refusal === null ? null : <p role="alert" className="text-sm text-destructive">{refusal}</p>}
+        {refusal === null ? null : <ProblemAlert problem={refusal} organizationSlug={organizationSlug} from="private-access" />}
       </SettingsRow>
     </form>
   );

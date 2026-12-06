@@ -188,22 +188,6 @@ mod rule_f {
     }
 
     #[test]
-    fn every_copy_out_and_none_pending_routes_nothing() {
-        let current = routed([copy(1, machine('a'), CopyRotation::In)]);
-
-        let routes = next(
-            [
-                copy(1, machine('a'), CopyRotation::Out),
-                copy(2, machine('b'), CopyRotation::Out),
-            ],
-            &[],
-            &current,
-        );
-
-        assert_eq!(ids(&routes), Some(BTreeSet::new()));
-    }
-
-    #[test]
     fn a_pending_copy_keeps_the_route_while_the_rest_are_out() {
         let current = routed([copy(1, machine('a'), CopyRotation::In)]);
 

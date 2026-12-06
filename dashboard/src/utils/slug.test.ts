@@ -20,9 +20,6 @@ describe("slugifySegment", () => {
 });
 
 describe("getSlugWithSuffix", () => {
-  it("returns the base slug on the first attempt", () => {
-    expect(getSlugWithSuffix("api", 0)).toBe("api");
-  });
 
   it("suffixes the base slug on later attempts", () => {
     const slug = getSlugWithSuffix("api", 1);

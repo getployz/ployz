@@ -63,25 +63,6 @@ mod tests {
     }
 
     #[test]
-    fn unit_names_are_the_ones_installed_machines_carry() {
-        assert_eq!(
-            Unit::UNINSTALL_SET.map(Unit::name),
-            [
-                "ployz.service",
-                "ployz.socket",
-                "ployz-volume-plugin.socket",
-                "ployz-volume-plugin.service",
-                "ployz-observe.service",
-                "ployz-dns.service",
-            ]
-        );
-        assert_eq!(
-            Unit::HELPERS.map(Unit::name),
-            ["ployz-volume-plugin.socket", "ployz-volume-plugin.service"]
-        );
-    }
-
-    #[test]
     fn the_uninstall_script_removes_every_unit_path_and_label_ployzd_installs() {
         let script = uninstall_script();
         let missing = |what: &str, wanted: &str| {

@@ -7,13 +7,14 @@ import { gate } from "#/modules/deploy-approval/deploy-tap.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import { pinImageDigests } from "#/modules/runtime/ployz.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { previewRuleQuery } from "./previews.contract";
 
 /** What each Server that enforces device approval needs to take a preview rule a passkey signed. */
 const PREVIEW_RULE_NEEDS = ["ployz.container.deploy-rule.v1", "ployz.container.preview-rule.v1"];
 
 export type PreviewSigning =
-  | { readonly kind: "refused"; readonly message: string }
+  | ({ readonly kind: "refused" } & Problem)
   | {
     readonly kind: "ready";
     readonly cluster: string;
@@ -40,7 +41,7 @@ export const preparePreviewSigning = Effect.fn("PreviewSigning.prepare")(functio
     tags = [...new Set(read.value.target.filter((spec) => images.has(spec.name)).map((spec) => spec.container.image)
       .filter((image) => !image.includes("@sha256:") && !/^sha256:[0-9a-f]{64}$/.test(image)))];
   }
-  const tap = yield* gate(actor.userId, access.organization.id, tags, {
+  const tap = yield* gate(actor.userId, access.organization.id, pinImageDigests(tags), {
     namespace: input.namespace, parents: Effect.succeed({}), needs: PREVIEW_RULE_NEEDS,
   });
   if (tap.kind === "refused") return tap satisfies PreviewSigning;

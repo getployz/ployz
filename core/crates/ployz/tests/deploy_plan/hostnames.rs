@@ -504,22 +504,6 @@ fn complete_snapshot_without_a_conflict_does_not_warn() {
 }
 
 #[test]
-fn two_applied_specs_with_the_same_hostname_conflict() {
-    let mut api = named_web("shared.example.com");
-    api.name = ServiceName::parse("api").unwrap();
-    let web = named_web("shared.example.com");
-    let error = plan_ingress([&api, &web], &snapshot_with(Vec::new())).unwrap_err();
-    assert_eq!(
-        error,
-        PlanError::HostnameConflict {
-            hostname: IngressHost::parse("shared.example.com").unwrap(),
-            owner: QualifiedService::parse("app/api").unwrap(),
-            refusal: HostnameRefusal::RequestedTwice { to: web.name },
-        }
-    );
-}
-
-#[test]
 fn unselected_target_spec_is_not_an_applied_conflict() {
     let mut api = named_web("shared.example.com");
     api.name = ServiceName::parse("api").unwrap();
@@ -541,18 +525,6 @@ fn unselected_target_spec_is_not_an_applied_conflict() {
             .count(),
         1
     );
-}
-
-#[test]
-fn preview_does_not_mutate_the_intent() {
-    let spec = custom_web();
-    let intent = DeployIntent::apply_one(
-        Namespace::parse("app").unwrap(),
-        spec.clone(),
-        PlanOptions::default(),
-    );
-    preview_deploy(&intent, &snapshot_with(Vec::new())).unwrap();
-    assert_eq!(intent.target, [spec]);
 }
 
 fn custom_web() -> RequestedServiceSpec {

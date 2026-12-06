@@ -131,6 +131,24 @@ pub enum NotDeployed {
     },
 }
 
+impl NotDeployed {
+    /// Why, as a person reads it, for previews that copy `start_from`.
+    #[must_use]
+    pub fn reason(&self, start_from: Option<&EnvironmentName>) -> String {
+        let parent = start_from.map_or("the Environment previews copy", EnvironmentName::as_str);
+        match self {
+            Self::Full { live, limit } => format!("{live} of {limit} previews are live"),
+            Self::NotCovered { service } => {
+                format!("it changes {service}'s settings, which the preview settings don't cover")
+            }
+            Self::Off => "previews are off".to_owned(),
+            Self::MergesIntoStartFrom => format!("it merges into {parent}'s own branch"),
+            Self::NoServer => "no Server can hold another preview".to_owned(),
+            Self::Failed { message } => message.clone(),
+        }
+    }
+}
+
 /// A pull request's preview in one Project, as its GitHub comment links it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct PreviewLink {

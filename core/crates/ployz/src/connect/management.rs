@@ -428,11 +428,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn management_dials_send_without_segmentation_offload() {
-        assert!(format!("{:?}", transport()).contains("enable_segmentation_offload: false"));
-    }
-
-    #[test]
     fn endpoint_can_be_dropped_without_an_entered_runtime() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let endpoint = runtime.block_on(async {

@@ -61,7 +61,7 @@ export async function recoverWithPasskeyCopy(organizationSlug: string, recovery:
   const salt = await recoverySalt(recovery.organizationId, recovery.sealingKey);
   const { assertion, prf } = await passkeyAnswer(await statementChallenge(body, "recovery"), recovery.copies, salt);
   const copy = recovery.copies.find(({ credentialId }) => credentialId === assertion.credential_id);
-  if (copy === undefined || prf === null) throw new PasskeyDeclined("This passkey can't recover your key.");
+  if (copy === undefined || prf === null) throw new PasskeyDeclined({ message: "This passkey can't recover your key." });
   const key = await openCopy(copy.copy, (await recoveryKeyPair(prf)).keyPair, recovery.sealingKey);
   const sealed = await sealToServer(key, recovery.wireguardKey, recovery.sealingKey);
   key.fill(0);

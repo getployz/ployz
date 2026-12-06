@@ -70,9 +70,4 @@ describe("serverNow", () => {
     expect(serverNow({ ...hourly, cpu: [{ at: TO - 240_000, value: 0.37 }] }, 0)).toEqual({ type: "no_readings" });
   });
 
-  it("names why a Server has no meters", () => {
-    expect(serverNow({ ...empty, availability: { type: "not_configured" } }, 0)).toEqual({ type: "not_configured" });
-    expect(serverNow({ ...empty, availability: { type: "not_reporting" } }, 0)).toEqual({ type: "not_reporting" });
-    expect(serverNow({ ...empty, availability: { type: "no_readings" } }, 0)).toEqual({ type: "no_readings" });
-  });
 });

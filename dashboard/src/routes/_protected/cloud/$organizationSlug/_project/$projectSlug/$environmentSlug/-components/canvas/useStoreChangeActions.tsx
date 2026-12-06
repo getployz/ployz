@@ -52,7 +52,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   const [loss, setLoss] = useState<Loss | null>(null);
   // Settles the Save waiting on the dialog: true once it saves, false when the dialog closes first.
   const savePending = useRef<((saved: boolean) => void) | null>(null);
-  const admitting = useStoreBusy(organizationSlug, environment).has("deploying");
+  const admitting = useStoreBusy(organizationSlug, environment).has("deploying") || tap.preparing;
   // The mark shows only after a render, so two clicks in one tick need this lock to admit one Deployment.
   const inFlight = useRef(false);
   // When the press began: the newest write then, and whether one moving the review was saving. A pointer press starts
@@ -134,6 +134,7 @@ export function useStoreChangeActions(organizationSlug: string, environment: Env
   return {
     deploy,
     admitting,
+    preparingDeploy: tap.preparing,
     save,
     discard,
     dialog: (<>

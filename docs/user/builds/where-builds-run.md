@@ -43,7 +43,7 @@ all landing on one.
 > your variables off GitHub, choose **Your servers only** and don't set any service's
 > **Preferred Builder** to **GitHub Actions**.
 
-1. Go to **Organization → Builds**.
+1. Go to **Servers → Builds**.
 2. Under **GitHub Actions**, click **Add workflow ↗** next to the repository. GitHub opens the
    file, already filled in.
 3. Commit it to the repository's default branch, even if your service deploys another Git
@@ -56,6 +56,13 @@ A repository that shows **Uses an older workflow** has a different file, such as
 `getployz/build@v1`. Click **Update workflow**, copy the file, then **Open in GitHub ↗** and replace
 yours with it. The new file runs the builder at a fixed commit, so a change to the builder can't
 reach your builds until Ployz offers a new file.
+
+From the CLI, `ployz github ls` shows each repository's workflow as `ready`, `missing`,
+`outdated` or `no access`. `ployz github workflow` prints the file a repository needs:
+
+```bash
+ployz github workflow acme/web > .github/workflows/ployz-build.yml
+```
 
 <details>
 <summary>The workflow file</summary>
@@ -98,11 +105,11 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 
 ## Choose the build order
 
-1. Go to **Organization → Builds**.
+1. Go to **Servers → Builds**.
 2. Pick an order under **Where builds run**. Only an owner or admin, or [Ployz support](../account/organizations.md#let-ployz-support-in), can change it. For a
    member it is disabled and says so.
 
-![Organization → Builds: Where builds run, and the servers that run builds](../images/organization-builds.png)
+![Servers → Builds: Where builds run, and the servers that run builds](../images/organization-builds.png)
 
 | Order | What happens |
 | --- | --- |
@@ -110,6 +117,9 @@ When GitHub can't take a build, the build log says why, and the next builder tak
 | **Your servers, then GitHub** | Your servers first. GitHub only when none of your servers runs builds. |
 | **Your servers only** | Never GitHub, unless a service prefers **GitHub Actions**. |
 | **GitHub only** | Only GitHub, and a build waits for a GitHub runner however long that takes. A service that prefers one of your servers builds on your servers while any of them runs builds. |
+
+From the CLI, `ployz org build-order` shows the order and `ployz org build-order servers-only`
+sets it. An agent reads and sets it with the `github` tool.
 
 ## Prefer a builder for one service
 

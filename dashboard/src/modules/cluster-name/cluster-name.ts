@@ -31,17 +31,19 @@ export type ClusterNameRow = {
   readonly refusal: string | null;
 };
 
+export type ClusterServers = "unfounded" | "offline" | "online";
+
 export type ClusterNameView =
-  /** `current`: what the Cluster holds, or what its first Server founds it with. `pending`: saved, not yet on a Server. */
-  | { readonly state: "current" | "pending"; readonly name: string }
+  | { readonly state: "current" | "applying" | "waiting"; readonly name: string }
   | { readonly state: "refused"; readonly name: string; readonly refusal: string }
   /** The Cluster was founded before Cloud named Clusters, and nobody named it since. */
   | { readonly state: "unset"; readonly name: null };
 
-export function clusterNameView(row: ClusterNameRow | undefined, organizationSlug: string, founded: boolean): ClusterNameView {
-  if (row === undefined) return founded ? { state: "unset", name: null } : { state: "current", name: defaultClusterName(organizationSlug) };
+export function clusterNameView(row: ClusterNameRow | undefined, organizationSlug: string, servers: ClusterServers): ClusterNameView {
+  if (row === undefined) return servers === "unfounded" ? { state: "current", name: defaultClusterName(organizationSlug) } : { state: "unset", name: null };
   if (row.refusal !== null) return { state: "refused", name: row.name, refusal: row.refusal };
-  return { state: row.appliedName === row.name || !founded ? "current" : "pending", name: row.name };
+  if (row.appliedName === row.name || servers === "unfounded") return { state: "current", name: row.name };
+  return { state: servers === "online" ? "applying" : "waiting", name: row.name };
 }
 
 export const RenameClusterInput = Schema.Struct({ organizationSlug: Schema.String, name: ClusterName });

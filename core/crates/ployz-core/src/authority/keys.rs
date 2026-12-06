@@ -156,6 +156,16 @@ impl Signer {
     pub fn public(&self) -> SigningPublicKey {
         SigningPublicKey(self.0.verifying_key().to_bytes())
     }
+
+    /// This key's approval of a Proposal, Cloud's `statement` of it signed under the
+    /// reserved `proposal` purpose. Cloud checks it; no Machine takes one.
+    #[must_use]
+    pub fn sign_proposal(&self, statement: &str) -> KeySignature {
+        let mut input = separation::AUTHORITY_SIGNING.to_vec();
+        input.extend_from_slice(b"proposal\n");
+        input.extend_from_slice(statement.as_bytes());
+        KeySignature::new(self, &input)
+    }
 }
 
 impl fmt::Debug for Signer {

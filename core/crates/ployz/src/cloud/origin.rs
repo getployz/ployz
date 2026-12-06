@@ -144,6 +144,16 @@ impl CloudOrigin {
         format!("{}/callback", self.enroll_url())
     }
 
+    /// The key an install code names, by its fingerprint: `POST /api/enroll/key`.
+    pub(crate) fn install_key_url(&self) -> String {
+        format!("{}/key", self.enroll_url())
+    }
+
+    /// One Server's enrollment token for an install code: `POST /api/enroll/code`.
+    pub(crate) fn install_code_url(&self) -> String {
+        format!("{}/code", self.enroll_url())
+    }
+
     /// Best-effort setup report: `POST /api/enroll/report`.
     pub(crate) fn report_url(&self) -> String {
         format!("{}/report", self.enroll_url())

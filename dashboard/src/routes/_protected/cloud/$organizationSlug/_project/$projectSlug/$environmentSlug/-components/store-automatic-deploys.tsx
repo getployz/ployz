@@ -9,6 +9,9 @@ import { Spinner } from "#/components/ui/spinner";
 import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { keptRules, sourceName } from "#/modules/deploy-approval/source-step";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { answerRule, draftEnd, RuleRefused } from "./auto-deploy-rule";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
@@ -56,21 +59,22 @@ export function StoreAutomaticDeploys({ organizationSlug, projectSlug, environme
           : <SettingsEmpty title="No automatic deploys">Turn on Auto-deploy for a service. It starts with your next deploy.</SettingsEmpty>
       ) : null}
       {ending !== null ? (
-        <RevokeDialog view={view} rule={ending} onClose={() => setEnding(null)}
+        <RevokeDialog organizationSlug={organizationSlug} view={view} rule={ending} onClose={() => setEnding(null)}
           commit={async (signed) => { await writer.commit({ command: "approve_rule", environment, rule: signed }); }} />
       ) : null}
     </SettingsSection>
   );
 }
 
-function RevokeDialog({ view, rule, onClose, commit }: {
+function RevokeDialog({ organizationSlug, view, rule, onClose, commit }: {
+  organizationSlug: string;
   view: RuleView;
   rule: AutoDeployRule;
   onClose: () => void;
   commit: (rule: Signed) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Problem | null>(null);
 
   const end = async () => {
     if (busy) return;
@@ -81,7 +85,8 @@ function RevokeDialog({ view, rule, onClose, commit }: {
       onClose();
     } catch (error) {
       // The Store's refusal toasts by itself; a passkey's or the draft's shows here.
-      if (error instanceof RuleRefused) setFailed(error.message);
+      if (error instanceof PasskeyDeclined) setFailed(error.problem);
+      else if (error instanceof RuleRefused) setFailed({ message: error.message });
     } finally {
       setBusy(false);
     }
@@ -96,7 +101,7 @@ function RevokeDialog({ view, rule, onClose, commit }: {
             {"branch" in rule.source ? `Pushes to ${rule.source.branch} stop deploying.` : `New images from ${sourceName(rule.source)} stop deploying.`}
           </DialogDescription>
         </DialogHeader>
-        {failed !== null ? <p role="alert" className="text-sm text-destructive">{failed}</p> : null}
+        {failed !== null ? <ProblemAlert problem={failed} organizationSlug={organizationSlug} from="rule" /> : null}
         <DialogFooter>
           <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
           <Button disabled={busy} onClick={() => void end()}>

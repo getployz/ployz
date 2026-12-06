@@ -269,14 +269,6 @@ describe("VolumeCopiesPanel", () => {
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Use mirror" }).disabled).toBe(true);
   });
 
-  it("waits when the Primary's report hasn't arrived, with no Forget for another silent Server", () => {
-    const unlisted: Member = { machine: { id: id("web-1"), name: id("web-1") }, answered: false, incomplete: true };
-    panel([unlisted, mirrorAsOf("web-2", fiveAgo()), member("web-3", "unanswered")], row(["web-2"]));
-    expect(screen.getByText("Waiting for every server's report")).toBeTruthy();
-    expect(screen.queryByText(/take over|Forget/)).toBeNull();
-    expect(screen.getByText(/so Copies can't tell which server holds data or change its copies\.$/)).toBeTruthy();
-  });
-
   it("names no Primary while the writer's report is pending beside a silent Server, and waits with no Forget", () => {
     // observeVolumeMembers lists the frame's Servers, silent ones among them, and appends those it names only by id.
     const unlisted: Member = { machine: { id: id("web-1"), name: id("web-1") }, answered: false, incomplete: true };

@@ -141,23 +141,23 @@ describe("Config Store nodes", () => {
     const links = (services: ReturnType<typeof reading>[]) =>
       buildServiceEdges(services).map(({ source, target, ariaLabel }) => ({ source, target, ariaLabel }));
 
-    it("links a chain from each Service into the one reading it, saying what it reads", () => {
+    it("links a chain from each Service to the one it reads, saying what it reads", () => {
       expect(links([
         reading("pg", "postgres", []),
         reading("api", "api", [{ service: "pg", keys: ["DATABASE_URL"] }]),
         reading("web", "web", [{ service: "api", keys: ["PLOYZ_PRIVATE_DOMAIN", "PORT"] }]),
       ])).toEqual([
-        { source: "pg", target: "api", ariaLabel: "api references postgres.DATABASE_URL" },
-        { source: "api", target: "web", ariaLabel: "web references api.PLOYZ_PRIVATE_DOMAIN, api.PORT" },
+        { source: "api", target: "pg", ariaLabel: "api references postgres.DATABASE_URL" },
+        { source: "web", target: "api", ariaLabel: "web references api.PLOYZ_PRIVATE_DOMAIN, api.PORT" },
       ]);
     });
 
-    it("links one Service into each of several that read it", () => {
+    it("links each of several Services that read one to it", () => {
       expect(links([
         reading("pg", "postgres", []),
         reading("api", "api", [{ service: "pg", keys: ["DATABASE_URL"] }]),
         reading("backup", "backup", [{ service: "pg", keys: ["PGPASSWORD"] }]),
-      ]).map(({ source, target }) => `${source}->${target}`)).toEqual(["pg->api", "pg->backup"]);
+      ]).map(({ source, target }) => `${source}->${target}`)).toEqual(["api->pg", "backup->pg"]);
     });
 
     it("links nothing for a Service not drawn here, or one reading itself", () => {
@@ -170,7 +170,7 @@ describe("Config Store nodes", () => {
       expect(links([
         reading("a", "a", [{ service: "b", keys: ["X"] }]),
         reading("b", "b", [{ service: "a", keys: ["Y"] }]),
-      ]).map(({ source, target }) => `${source}->${target}`)).toEqual(["b->a", "a->b"]);
+      ]).map(({ source, target }) => `${source}->${target}`)).toEqual(["a->b", "b->a"]);
     });
   });
 

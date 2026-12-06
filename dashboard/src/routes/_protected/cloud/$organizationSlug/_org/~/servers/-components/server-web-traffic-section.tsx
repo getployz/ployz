@@ -10,8 +10,10 @@ import { webTrafficBusy, webTrafficChecked, type WebTrafficView } from "#/module
  * (the dialog is the page's), then stops it. A change under way dims the switch where it sits until the Server shows
  * the outcome; one that didn't take says why above the switch, with Retry.
  */
-export function ServerWebTrafficSection({ view, onTurnOn, onAskOff, unavailable, gate }: {
+export function ServerWebTrafficSection({ view, throughTunnel = false, onTurnOn, onAskOff, unavailable, gate }: {
   view: WebTrafficView;
+  /** The Cluster takes web traffic through Cloudflare Tunnel, so domains point at Cloudflare, not this Server. */
+  throughTunnel?: boolean;
   onTurnOn: () => void;
   onAskOff: () => void;
   /** Why the switch can't move now (the Server is offline, or the page can't see it); null when it can. */
@@ -32,7 +34,7 @@ export function ServerWebTrafficSection({ view, onTurnOn, onAskOff, unavailable,
       ) : null}
       <SettingsRow
         label="Takes web traffic"
-        hint={unavailable ?? <WebTrafficLine view={view} />}
+        hint={unavailable ?? <WebTrafficLine view={view} throughTunnel={throughTunnel} />}
         commit="change"
         control={(
           <Switch
@@ -49,7 +51,8 @@ export function ServerWebTrafficSection({ view, onTurnOn, onAskOff, unavailable,
 }
 
 /** The line under the switch: where your domains point, or what's happening. */
-function WebTrafficLine({ view }: { view: WebTrafficView }) {
+function WebTrafficLine({ view, throughTunnel }: { view: WebTrafficView; throughTunnel: boolean }) {
+  if (throughTunnel && (view.kind === "on" || (view.kind === "failed" && view.on))) return <>Serves visitors through Cloudflare Tunnel.</>;
   switch (view.kind) {
     case "on":
       return view.address === null ? <>No public IP yet, so your domains don’t point here.</> : <>Your domains point at {view.address}.</>;

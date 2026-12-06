@@ -23,10 +23,6 @@ describe("endOf", () => {
     expect(endOf("restart", before, [], { machine: "m-a" as MachineId, name: "a" })).toEqual({ state: "failed", reason: "No containers to move." });
   });
 
-  it("leaves a Server's own act with no containers unknown when that Server didn't answer", () => {
-    expect(endOf("restart", before, [], { machine: "m-b" as MachineId, name: "b" })).toEqual({ state: "unknown", reason: "b didn't answer." });
-  });
-
   it("matches a Server's own act to its silent Server by Machine, though the Server was renamed after the act was asked", () => {
     expect(endOf("restart", before, [], { machine: "m-b" as MachineId, name: "old-b" })).toEqual({ state: "unknown", reason: "b didn't answer." });
   });

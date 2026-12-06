@@ -9,6 +9,7 @@
  */
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
+import type { Problem } from "./passkey-trouble";
 
 /**
  * What a signature is for, as `keys::Purpose` names it. Each purpose signs under its own prefix. `proposal` is Cloud's
@@ -26,8 +27,19 @@ export const signingInput = (body: string, purpose: Purpose = "workflow") =>
 export const statementChallenge = async (body: string, purpose: Purpose) =>
   new Uint8Array(await crypto.subtle.digest("SHA-256", signingInput(body, purpose)));
 
-/** Why a passkey didn't answer, in words a prompt shows as they are. */
-export class PasskeyDeclined extends Error {}
+export class PasskeyDeclined extends Error {
+  constructor(readonly problem: Problem) {
+    super(problem.message);
+  }
+}
+
+const UNANSWERED = "Your passkey didn't answer. Try again.";
+
+export function passkeyDeclined<T>(error: T): PasskeyDeclined {
+  if (error instanceof PasskeyDeclined) return error;
+  if (error instanceof Error && error.name === "NotAllowedError") return new PasskeyDeclined({ message: UNANSWERED, passkey: "unanswered" });
+  return new PasskeyDeclined({ message: "Your browser couldn't use a passkey here." });
+}
 
 const fromBase64url = (text: string) => {
   const binary = atob(text.replace(/-/g, "+").replace(/_/g, "/"));
@@ -51,9 +63,9 @@ export async function passkeyAnswer(
   const credential = await navigator.credentials.get({
     publicKey: { challenge, rpId: location.hostname, userVerification: "required", timeout: 60_000, allowCredentials, extensions },
   }) as PublicKeyCredential | null;
-  if (credential === null) throw new PasskeyDeclined("Your passkey didn't answer. Try again.");
+  if (credential === null) throw new PasskeyDeclined({ message: UNANSWERED, passkey: "unanswered" });
   if (only !== undefined && !only.some((passkey) => base64url(credential.rawId) === passkey.credentialId)) {
-    throw new PasskeyDeclined(`Use passkey ${only.map((passkey) => passkey.code).join(" or ")}. The one you used isn't trusted here.`);
+    throw new PasskeyDeclined({ message: `Use passkey ${only.map((passkey) => passkey.code).join(" or ")}. The one you used isn't trusted here.`, passkey: "untrusted" });
   }
   // SAFETY: a `publicKey` get request answers with an assertion response.
   const response = credential.response as AuthenticatorAssertionResponse;
@@ -77,15 +89,13 @@ export async function signWithPasskey(body: string, purpose: Purpose, only?: rea
 }
 
 /** `prompt`'s answer, or what to tell a person whose passkey didn't give one. */
-export async function askPasskey<T>(prompt: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: string }> {
+export async function askPasskey<T>(prompt: () => Promise<T>): Promise<{ readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: Problem }> {
   try {
     return { ok: true, value: await prompt() };
   } catch (error) {
-    return {
-      ok: false,
-      problem: error instanceof PasskeyDeclined ? error.message
-        : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
-        : "Your browser couldn't use a passkey here.",
-    };
+    return { ok: false, problem: passkeyDeclined(error).problem };
   }
 }
+
+export const problemOf = <T>(error: T, words: (error: T) => string): Problem =>
+  error instanceof PasskeyDeclined ? error.problem : { message: words(error) };

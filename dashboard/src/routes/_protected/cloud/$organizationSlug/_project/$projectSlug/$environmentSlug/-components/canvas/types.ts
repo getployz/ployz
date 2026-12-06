@@ -88,7 +88,7 @@ export type CanvasResourceNode =
 /** `reader` reads `keys` of `read`, by their names; `shown` while it is hovered or picked. */
 export type ServiceEdgeData = RoutedData & { reader: string; read: string; keys: string[]; shown?: boolean };
 
-/** A link from a Service into one that reads it. */
+/** A link from a Service to one it reads. */
 export type ServiceEdge = Edge<ServiceEdgeData, "service">;
 
 export type FlowPosition = { x: number; y: number };

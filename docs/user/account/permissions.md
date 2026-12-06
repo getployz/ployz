@@ -34,7 +34,7 @@ Your organization has three settings, under **Organization → Permissions → A
 | **Server removals** | An agent removing or forgetting a server waits for a person. | The agent confirms which server goes, then it runs. |
 
 Every environment follows the organization's **Agent deploys** and **Destructive deploys** until
-it sets its own, under its **Settings → Environment → Approvals**. There each row shows what it
+it sets its own, under **Approvals** when you click it in **Settings**. There each row shows what it
 follows, such as **Ask first (organization)**, and you can pick **Ask first** or **Allow** for that
 environment alone, or go back to following the organization. Preview environments follow the
 organization too.
@@ -47,8 +47,13 @@ ployz env asks staging --agent-deploys allow
 ployz env asks staging --destructive-deploys organization
 ```
 
-`organization` sets a row back to following the organization's. `ployz permissions` without
-`--env` shows the organization's settings.
+`organization` sets a row back to following the organization's. `ployz org asks` shows the
+organization's three settings, and its flags change them:
+
+```sh
+ployz org asks --agent-deploys allow
+ployz org asks --server-removals ask
+```
 
 Only an owner or admin can change these, and only as themselves. An agent or a key that tries is
 refused.

@@ -260,8 +260,8 @@ who runs it gets "You can't deploy here." and exit code 5. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`, and
-the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`,
+`ployz analytics show`, `on` and `goal`, and the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches
@@ -350,9 +350,9 @@ These `ployz env` commands do what the dashboard's environment controls do. See
 | --- | --- |
 | **New environment**, copying staging | `ployz env new qa --from staging` |
 | **New environment**, **Empty** | `ployz env new qa` |
-| **Default environment** in **Settings → Project** | `ployz env default staging` |
+| **Default environment** in **Settings → General** | `ployz env default staging` |
 | **Sync** on production's canvas, from staging | `ployz env sync --from staging` |
-| **Approvals** in **Settings → Environment** | `ployz env asks production --agent-deploys allow` |
+| **Approvals** in an environment's row in **Settings** | `ployz env asks production --agent-deploys allow` |
 
 A copy's changes arrive staged, not deployed: run `ployz deploy --env qa` to start it. Its volumes
 start empty. `ployz env --help` lists the rest.

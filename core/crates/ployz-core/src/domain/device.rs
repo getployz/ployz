@@ -285,9 +285,104 @@ impl From<CheckCode> for String {
     }
 }
 
+const INSTALL_TOKEN_LEN: usize = 8;
+const INSTALL_FINGERPRINT_LEN: usize = 16;
+const INSTALL_GROUP: usize = 4;
+
+/// What an Install Line's `join` takes: a short enrollment token from Cloud, then the first
+/// 80 bits of the SHA-256 of the `pk1_` key the Server will trust. Cloud serves the key by
+/// that fingerprint, and the Server refuses any key that doesn't hash to it, so Cloud can't
+/// pick the key. The token is a bearer: its [`fmt::Debug`] hides it.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub struct InstallCode {
+    token: [u8; INSTALL_TOKEN_LEN],
+    fingerprint: [u8; INSTALL_FINGERPRINT_LEN],
+}
+
+impl InstallCode {
+    /// Parse a code as a person pastes it: case, dashes and spaces don't matter.
+    ///
+    /// # Errors
+    /// Returns a [`ValueError`] unless `value` holds exactly 24 base32 characters.
+    pub fn parse(value: &str) -> Result<Self, ValueError> {
+        let symbols: Vec<u8> = value
+            .bytes()
+            .filter(|byte| *byte != b'-' && !byte.is_ascii_whitespace())
+            .map(|byte| byte.to_ascii_lowercase())
+            .collect();
+        let refused = || {
+            ValueError::new(
+                "Install code",
+                "",
+                "24 letters and digits 2 to 7, as Ployz Cloud shows them",
+            )
+        };
+        if !symbols.iter().all(|symbol| BASE32.contains(symbol)) {
+            return Err(refused());
+        }
+        let (token, fingerprint) = symbols
+            .split_first_chunk::<INSTALL_TOKEN_LEN>()
+            .ok_or_else(refused)?;
+        Ok(Self {
+            token: *token,
+            fingerprint: fingerprint.try_into().map_err(|_| refused())?,
+        })
+    }
+
+    /// The fingerprint half, which names the key and is not secret.
+    #[must_use]
+    pub fn fingerprint(&self) -> &str {
+        std::str::from_utf8(&self.fingerprint).expect("base32 is ascii")
+    }
+
+    /// Whether `key`, a `pk1_` key as Cloud served it, is the one this code names.
+    #[must_use]
+    pub fn names(&self, key: &str) -> bool {
+        digest_digits::<INSTALL_FINGERPRINT_LEN>(key.as_bytes()) == self.fingerprint
+    }
+
+    /// The whole code, grouped as Cloud shows it. A bearer: do not log it.
+    #[must_use]
+    pub fn reveal(&self) -> String {
+        let digits: Vec<u8> = self
+            .token
+            .iter()
+            .chain(&self.fingerprint)
+            .copied()
+            .collect();
+        digits
+            .chunks(INSTALL_GROUP)
+            .map(|group| std::str::from_utf8(group).expect("base32 is ascii"))
+            .collect::<Vec<_>>()
+            .join("-")
+    }
+}
+
+impl fmt::Debug for InstallCode {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "InstallCode(.., {})", self.fingerprint())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_install_code_names_only_the_key_its_fingerprint_hashes() {
+        let key = "pk1_eyJraW5kIjoiZGV2aWNlIn0";
+        let fingerprint = digest_bits(key.as_bytes(), 80);
+        assert_eq!(fingerprint, "6ncnqpn5dng4mtdj");
+        let code = InstallCode::parse(&format!("ABCD-efgh {fingerprint}")).unwrap();
+        assert_eq!(code.fingerprint(), fingerprint);
+        assert!(code.names(key));
+        assert!(!code.names("pk1_eyJraW5kIjoicGFzc2tleSJ9"));
+        assert_eq!(InstallCode::parse(&code.reveal()).unwrap(), code);
+        assert!(!format!("{code:?}").contains("abcd"));
+        assert!(InstallCode::parse(&format!("abcdefg{fingerprint}")).is_err());
+        assert!(InstallCode::parse(&format!("abcdefgh{fingerprint}a")).is_err());
+        assert!(InstallCode::parse(&format!("abcdefg1{fingerprint}")).is_err());
+    }
 
     #[test]
     fn code_is_the_first_fifty_bits_of_the_key_digest() {

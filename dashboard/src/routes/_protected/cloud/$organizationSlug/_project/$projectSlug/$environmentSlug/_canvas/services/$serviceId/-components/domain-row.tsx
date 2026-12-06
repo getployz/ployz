@@ -34,13 +34,8 @@ export function DomainTitle({
   );
 }
 
-export function PendingLabel({ children = "Saving…" }: { children?: ReactNode }) {
-  return (
-    <span className="flex items-center gap-1 text-muted-foreground text-xs">
-      <Spinner />
-      {children}
-    </span>
-  );
+export function PendingActions({ label = "Saving" }: { label?: string }) {
+  return <Spinner aria-label={label} className="text-muted-foreground" />;
 }
 
 /** The icon is the status; one short phrase and at most one link say what's next. */
@@ -146,7 +141,7 @@ export function PublicDomainRow({
       }
       tone={changed ? "changed" : undefined}
       commit="change"
-      actions={pending ? <PendingLabel /> : (
+      actions={pending ? <PendingActions /> : (
         <>
           <Button type="button" variant="ghost" size="icon-sm" aria-label={`Edit ${label}`} onClick={onEdit}>
             <PencilIcon />

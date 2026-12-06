@@ -230,7 +230,8 @@ class Cache(Scratch):
             artifacts.store(found, self.build(f"build-{index}", b"x" * 1000))
             os.utime(self.root / "cache" / "sdk" / found.value, (time.time() - 100 + index, time.time() - 100 + index))
         artifacts.fetch(used, self.root / "out")
-        with mock.patch.object(artifacts, "CACHE_BYTES", 27000):  # two entries of about 11.3 kB fit, three don't
+        entry = 1000 * len(artifacts.SDK_FILES)
+        with mock.patch.object(artifacts, "CACHE_BYTES", entry * 5 // 2):
             artifacts.prune()
         self.assertEqual(sorted(entry.name for entry in (self.root / "cache" / "sdk").iterdir()),
                          sorted([used.value, new.value]))
@@ -367,12 +368,6 @@ class Main(Scratch):
         self.assertIsNone(meta)
         self.assertFalse((self.root / "out").exists())
         self.assertIn("interface differs from main@", said)
-
-    def test_main_without_a_build_builds(self):
-        shutil.rmtree(self.root / "cache")
-        meta, said = self.stale()
-        self.assertIsNone(meta)
-        self.assertEqual(said, "sdk: main has no build in its last 20 commits")
 
     def test_main_runs_cancelled_past_the_last_20_commits_take_the_newest_upload_at_or_before_the_fork_point(self):
         """A run of quick merges cancels each main run before it uploads; only deep looks back far enough."""

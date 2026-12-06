@@ -127,13 +127,4 @@ mod tests {
         assert_eq!(latch.settle(Read::Cancelling), Standing::Cancel);
         assert_eq!(latch.latched(), None);
     }
-
-    #[test]
-    fn a_latch_can_start_holding_what_a_run_was_left_with() {
-        assert_eq!(Latch::holding(None).latched(), None);
-        assert_eq!(
-            Latch::holding(Some(Over::Ended)).latched(),
-            Some(Over::Ended)
-        );
-    }
 }

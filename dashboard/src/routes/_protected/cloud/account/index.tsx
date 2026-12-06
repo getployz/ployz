@@ -3,7 +3,7 @@ import { requireAccountOrganizationSlug } from "#/modules/organization/organizat
 import { DashboardPage } from "#/components/dashboard-page";
 import { PloyzMark } from "#/components/icons/ployz-logo";
 import { buttonVariants } from "#/components/ui/button-variants";
-import { AccountSections, prefetchAccount } from "../$organizationSlug/_org/-components/account-sections";
+import { AccountSections, ConnectedAgentsSection, prefetchAccount, SessionsSection } from "../$organizationSlug/_org/-components/account-sections";
 
 /**
  * Email footers and older links land here. Account opens inside the Organization the user is acting in, else their
@@ -30,6 +30,8 @@ function AccountWithoutOrganization() {
       </header>
       <DashboardPage width="content" title="Account">
         <AccountSections />
+        <SessionsSection />
+        <ConnectedAgentsSection />
       </DashboardPage>
     </div>
   );

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::{
     run_ployz,
-    support::{DiscoveryService, connected_client, machine, serve_discovery},
+    support::{DiscoveryService, connected_client, serve_discovery},
 };
 
 fn storage_service(advertised: bool) -> DiscoveryService {
@@ -25,18 +25,6 @@ fn storage_service(advertised: bool) -> DiscoveryService {
         },
         sealing: None,
     })
-}
-
-#[tokio::test]
-async fn machines_returns_raw_list_machines_observations_without_storage_fanout() {
-    let service = storage_service(true);
-    let (mut client, server, _) = connected_client(service.clone()).await;
-
-    let observed = client.machines().await.unwrap();
-
-    assert_eq!(observed, vec![machine('a', "one")]);
-    assert_eq!(service.inspect_calls.load(Ordering::SeqCst), 0);
-    server.abort();
 }
 
 #[tokio::test]

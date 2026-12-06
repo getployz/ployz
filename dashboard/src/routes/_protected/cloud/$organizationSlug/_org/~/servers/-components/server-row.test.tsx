@@ -62,11 +62,6 @@ it("shows a Server's region by its name, in any case, its label where no region 
   expect((await row(server({ services: ["api"] }), null, regions)).textContent).toBe("fsn-1apiOnline");
 });
 
-it("shows three Services and counts the rest", async () => {
-  const link = await row(server({ services: ["api", "web", "worker", "postgres", "redis"] }));
-  expect(link.textContent).toBe("fsn-1apiwebworker+2Online");
-});
-
 it("says a Server without Services has none, not that it is idle, and that a Docker-only Server takes no volumes", async () => {
   expect((await row(server({ acceptsBuilds: true }))).textContent).toBe("fsn-1No servicesOnline");
   cleanup();
@@ -93,9 +88,9 @@ it("says a Server needs access only where it lacks its Cluster's Sealing Key", a
   expect((await row(server({ services: ["api"] }))).textContent).toBe("fsn-1apiOnline");
 });
 
-it("says a Server needs recovery where its Cluster's Sealing Key awaits a recovery code", async () => {
+it("keeps a Server quiet on its row while its Cluster's Sealing Key awaits a recovery code", async () => {
   const awaiting = server({ services: ["api"], sealing: { kind: "awaits_recovery", public_key: `${"A".repeat(43)}=` } });
-  expect((await row(awaiting)).textContent).toBe("fsn-1apiNeeds recoveryOnline");
+  expect((await row(awaiting)).textContent).toBe("fsn-1apiOnline");
 });
 
 it("lets a running upgrade explain the Server, and offline outrank a failed one", () => {

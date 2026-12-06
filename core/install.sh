@@ -8,11 +8,16 @@ PLOYZ_FALLBACK_URL=${PLOYZ_FALLBACK_URL:-https://ployz.sh}
 PLOYZ_CHANNEL_URL=${PLOYZ_CHANNEL_URL:-https://ployz.sh}
 ENROLL=
 VERSION_ARG=
-for arg do
-    case "$arg" in
+# `sh -s -- [VERSION] join CODE [FLAG...]` installs, then adds this server with the install code; the flags after
+# the code go to `ployz server add`.
+JOIN=
+while [ "$#" -gt 0 ]; do
+    case "$1" in
         --enroll) ENROLL=1 ;;
-        *) VERSION_ARG=${VERSION_ARG:-$arg} ;;
+        join) JOIN=1; shift; break ;;
+        *) VERSION_ARG=${VERSION_ARG:-$1} ;;
     esac
+    shift
 done
 PLOYZ_VERSION=${PLOYZ_VERSION:-${VERSION_ARG:-stable}}
 INSTALL_BIN_DIR=${INSTALL_BIN_DIR:-/usr/local/bin}
@@ -221,4 +226,12 @@ FLEET_TOKEN_GONE="Ployz Cloud no longer adds Servers from a Fleet Token. Run \`p
 case "${PLOYZ_ENROLL_TOKEN:-}" in
     pflt_*) error "PLOYZ_ENROLL_TOKEN holds a Fleet Token. $FLEET_TOKEN_GONE" ;;
 esac
+[ -z "$JOIN" ] || [ "$#" -gt 0 ] || error "join needs the code from your install command. Copy it from Ployz Cloud again."
 install_cli
+[ -n "$JOIN" ] || exit 0
+rm -rf "$tmp_dir"
+trap - EXIT
+if [ "$(id -u)" = 0 ]; then
+    exec "$INSTALL_BIN_DIR/ployz" server add --code "$@" < /dev/null
+fi
+exec sudo "$INSTALL_BIN_DIR/ployz" server add --code "$@" < /dev/null

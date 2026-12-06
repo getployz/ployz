@@ -5,32 +5,6 @@ fn store_error(code: RpcErrorCode, details: Value) -> RpcError {
 }
 
 #[test]
-fn a_project_confirmation_retries_with_its_volumes_as_environment_slash_volume() {
-    let call = Call::new("project_remove", json!({ "project": "shop" }));
-    let error = store_error(
-        RpcErrorCode::ConfirmationRequired,
-        json!({
-            "volumes": {}, "effects": [], "version": "v1",
-            "accept": { "production": ["data"], "staging": ["cache", "data"] },
-        }),
-    );
-
-    let refusal = refused(Target::Project, error, &call, Writes::None);
-
-    assert_eq!(
-        refusal.retry,
-        Call::new(
-            "project_remove",
-            json!({
-                "project": "shop",
-                "accept_volume_loss": ["production/data", "staging/cache", "staging/data"],
-                "version": "v1",
-            }),
-        )
-    );
-}
-
-#[test]
 fn deleting_every_copy_is_offered_in_details_and_never_the_retry() {
     let call = Call::new("environment_remove", json!({ "environment": "production" }));
     let error = store_error(

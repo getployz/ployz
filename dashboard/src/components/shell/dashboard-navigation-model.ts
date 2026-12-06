@@ -12,6 +12,7 @@ import {
   LayoutGridIcon,
   PlugIcon,
   ServerIcon,
+  ShieldCheckIcon,
   SlidersHorizontalIcon,
   TerminalIcon,
   WorkflowIcon,
@@ -31,15 +32,31 @@ interface Destination {
 /** The pages of Organization settings, in order: the section strip, the `section` search key and the page's body all follow it. */
 export const ORGANIZATION_SETTINGS_SECTIONS = [
   { id: "general", label: "General" },
-  { id: "network", label: "Network" },
   { id: "members", label: "Members" },
   { id: "tokens", label: "Tokens" },
   { id: "permissions", label: "Permissions" },
   { id: "github", label: "GitHub" },
-  { id: "builds", label: "Builds" },
   { id: "trash", label: "Trash" },
 ] as const;
 export type OrganizationSettingsSection = (typeof ORGANIZATION_SETTINGS_SECTIONS)[number]["id"];
+
+/** The pages under Servers, in order: the Cluster's servers, then its settings. A page's routes light it up. */
+const SERVERS_PAGES = [
+  { id: "servers", label: "Servers", path: "/cloud/$organizationSlug/~/servers", routes: [] },
+  {
+    id: "public-networking",
+    label: "Public networking",
+    path: "/cloud/$organizationSlug/~/servers/public-networking",
+    routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/", "/_protected/cloud/$organizationSlug/_org/~/servers/public-networking/switch"],
+  },
+  {
+    id: "private-networking",
+    label: "Private networking",
+    path: "/cloud/$organizationSlug/~/servers/private-networking",
+    routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/private-networking"],
+  },
+  { id: "builds", label: "Builds", path: "/cloud/$organizationSlug/~/servers/builds", routes: ["/_protected/cloud/$organizationSlug/_org/~/servers/builds"] },
+] as const satisfies ReadonlyArray<{ id: string; label: string; path: RegisteredPath; routes: readonly RegisteredRouteId[] }>;
 
 /** Architecture is the Environment's canvas. Pull requests opens from the Environment switcher, so the rail leaves it out. */
 const environmentPlaceOrder = ["architecture", "previews", "deployments", "logs", "analytics", "settings"] as const;
@@ -80,7 +97,7 @@ const environmentPlaces = {
 } satisfies Record<EnvironmentPlace, Destination>;
 
 const organizationPlaceOrder = ["projects", "servers", "activity", "organization-settings"] as const;
-type OrganizationDestination = (typeof organizationPlaceOrder)[number] | "integrations" | "billing" | "account";
+type OrganizationDestination = (typeof organizationPlaceOrder)[number] | "integrations" | "billing" | "account" | "security";
 const organizationDestinations = {
   projects: { label: "Projects", icon: LayoutGridIcon, path: "/cloud/$organizationSlug/~" },
   servers: { label: "Servers", icon: ServerIcon, path: "/cloud/$organizationSlug/~/servers" },
@@ -91,6 +108,7 @@ const organizationDestinations = {
   billing: { label: "Billing", icon: CreditCardIcon, path: "/cloud/$organizationSlug/~/billing" },
   // The user's own settings. No rail entry: the avatar row at the rail's foot is this place.
   account: { label: "Account", icon: CircleUserRoundIcon, path: "/cloud/$organizationSlug/~/account" },
+  security: { label: "Security", icon: ShieldCheckIcon, path: "/cloud/$organizationSlug/~/security" },
 } satisfies Record<OrganizationDestination, Destination>;
 
 export type DashboardSection = EnvironmentPlace | OrganizationDestination;
@@ -131,8 +149,8 @@ export type DashboardNavSection = ReturnType<typeof placeSections>[number];
 
 /** The search keys that pick a Settings page's section. */
 export interface DashboardSectionSearch {
-  scope?: "environment" | "project";
-  section?: OrganizationSettingsSection;
+  /** An Organization settings section, or an old one that moved and redirects. */
+  section?: string;
 }
 
 /** Where `section` lives in `scope`; a section the scope lacks falls back to its home (Architecture or Projects). */
@@ -171,13 +189,12 @@ export function getDashboardSectionLabel(section: DashboardSection) {
 
 const versionsRouteId: RegisteredRouteId = "/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/deployments/versions";
 
-/** The open section of a page with sections: Settings' `scope`, Organization's `section`, Billing, or Deployments' route. */
 function openSection(section: DashboardSection, search: DashboardSectionSearch, routeId: RegisteredRouteId | undefined) {
   switch (section) {
     case "deployments":
       return routeId === versionsRouteId ? "versions" : "runs";
-    case "settings":
-      return search.scope ?? "environment";
+    case "servers":
+      return SERVERS_PAGES.find(({ routes }) => routes.some((route: RegisteredRouteId) => route === routeId))?.id ?? "servers";
     case "organization-settings":
       return search.section ?? "general";
     case "billing":
@@ -203,13 +220,9 @@ function placeSections(
       { label: "Versions", current: open === "versions", ...linkOptions({ to: VERSIONS_ROUTE_TO, params, search: {} }) },
     ];
   }
-  if (scope.kind === "environment" && place === "settings") {
-    const params = { organizationSlug: scope.organizationSlug, projectSlug: scope.projectSlug, environmentSlug: scope.environmentSlug };
-    const to = environmentPlaces.settings.path;
-    return [
-      { label: "Environment", current: open === "environment", ...linkOptions({ to, params, search: {} }) },
-      { label: "Project", current: open === "project", ...linkOptions({ to, params, search: { scope: "project" as const } }) },
-    ];
+  if (scope.kind === "all" && place === "servers") {
+    const params = { organizationSlug: scope.organizationSlug };
+    return SERVERS_PAGES.map(({ id, label, path }) => ({ label, current: open === id, ...linkOptions({ to: path, params, search: {} }) }));
   }
   if (scope.kind === "all" && place === "organization-settings") {
     const params = { organizationSlug: scope.organizationSlug };

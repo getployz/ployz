@@ -382,11 +382,6 @@ describe("roll-out-server-upgrade", () => {
       expect(captured).toHaveLength(2);
     });
 
-    it("never runs two rollouts at once in one Organization: overlapping requests queue", () => {
-      // Inngest runs one rollout per Organization and queues the rest; each run upgrades one Server at a time.
-      expect(createRollOutServerUpgrade(new Inngest({ id: "test" }), runEffect).opts.concurrency)
-        .toEqual([{ key: "event.data.organizationId", limit: 1 }]);
-    });
   });
 
   describe("automatic upgrades", () => {

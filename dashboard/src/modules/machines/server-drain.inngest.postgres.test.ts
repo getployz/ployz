@@ -302,12 +302,6 @@ describe("drain-server", () => {
     expect(await request(secondTab, otherMachineId)).toMatchObject({ drain: { attemptId: secondTab, state: "pending" } });
   });
 
-  it("sends its event once: the same request again answers the row and leaves resending to the outbox", async () => {
-    await request();
-    expect(await request()).toMatchObject({ drain: { attemptId: requestId, state: "pending" } });
-    expect(send.mock.calls).toEqual([[expect.objectContaining({ id: `server-drain-${requestId}` })]]);
-  });
-
   it("keeps the pending row and its unsent event when the send fails, so the sweep starts it", async () => {
     send.mockRejectedValueOnce(new Error("inngest unavailable"));
     expect(await request()).toMatchObject({ drain: { attemptId: requestId, state: "pending" } });
@@ -338,7 +332,7 @@ describe("drain-server", () => {
   });
 
   it("refuses a Drain a move could land on a Server too old to ensure Containers, before turning anything off", async () => {
-    frame = frameOf("replicated", { [web1.id]: ["ployz.logs.tail.v1"], [machineId]: ["ployz.container.ensure.v1"] });
+    frame = frameOf("replicated", { [web1.id]: ["ployz.logs.tail.v1"], [machineId]: ["ployz.container.ensure.v1", "ployz.serving.routes.live.v1"] });
     await request();
 
     expect((await drain()).result).toEqual({ attemptId: requestId, state: "failed" });

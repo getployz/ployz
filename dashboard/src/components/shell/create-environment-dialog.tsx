@@ -24,8 +24,8 @@ import {
   FieldTitle,
 } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
 import { RadioGroup, RadioGroupItem } from "#/components/ui/radio-group";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { listNames, plural } from "#/lib/plural";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -146,12 +146,18 @@ export function CreateEnvironmentDialog({
                     <FieldContent>
                       <FieldTitle>Copy from</FieldTitle>
                       <FieldDescription>Staged to review and deploy. Secrets arrive Not set.</FieldDescription>
-                      <NativeSelect className="mt-2 w-full" aria-label="Environment to copy" value={from}
-                        onChange={(event) => { setFrom(event.target.value); setMode("copy"); }}>
-                        {environments.map((environment) => (
-                          <NativeSelectOption key={environment} value={environment}>{environment}</NativeSelectOption>
-                        ))}
-                      </NativeSelect>
+                      <Select value={from} onValueChange={(next) => { if (next) { setFrom(next); setMode("copy"); } }}>
+                        <SelectTrigger className="mt-2 w-full" aria-label="Environment to copy">
+                          <SelectValue>{from}</SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectGroup>
+                            {environments.map((environment) => (
+                              <SelectItem key={environment} value={environment} label={environment}>{environment}</SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
                     </FieldContent>
                   </Field>
                 </FieldLabel>

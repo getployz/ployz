@@ -81,6 +81,7 @@ type BottomBarProps = {
   notSet?: number;
   /** A write the Store hasn't answered for yet, in words (Discarding…). */
   busy?: ReadonlySet<Busy>;
+  preparingDeploy?: boolean;
   discarding?: ReadonlySet<string>;
 };
 
@@ -114,6 +115,7 @@ export function BottomBar({
   noServers = false,
   notSet = 0,
   busy = new Set(),
+  preparingDeploy = false,
   discarding,
 }: BottomBarProps) {
   const slot = useContext(BottomBarSlot);
@@ -133,7 +135,7 @@ export function BottomBar({
   // One Save at a time: a second sends the same version and comes back stale.
   const saveable = canSave && !busy.has("saving") && !busy.has("deploying");
   // A double click admits one Deploy: Deploy waits until the Store answers.
-  const admitting = busy.has("saving") || busy.has("deploying");
+  const admitting = busy.has("saving") || busy.has("deploying") || preparingDeploy;
   // A rollback to what the Servers already run still deploys: it saves, and its Deployment ends up to date.
   const deployable = hasChanges && !noServers;
   const shown = hasChanges ? undefined : active[0];
@@ -241,7 +243,7 @@ export function BottomBar({
         <TooltipTrigger render={<Button variant="intent" disabled={savesOnly ? !saveable : !deployable || admitting} aria-keyshortcuts="Shift+Enter"
           onClick={(event) => { if (!savesOnly && !event.altKey) deploy(); else if (saveable) save(); }} />}>
           {admitting ? <Spinner data-icon="inline-start" /> : null}
-          {busy.has("deploying") ? "Deploying…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}
+          {busy.has("deploying") ? "Deploying…" : preparingDeploy ? "Preparing…" : busy.has("saving") ? "Saving…" : savesOnly ? "Save only" : active.length > 0 ? "Deploy next" : "Deploy"}
         </TooltipTrigger>
         <TooltipContent>⇧+Enter</TooltipContent>
       </Tooltip>}

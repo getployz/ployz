@@ -38,6 +38,15 @@ Adding Servers (pasted line, SSH, standalone, Fleet Tokens and the waiting list)
 - **Compat:** CLI→Cloud, Server↔Server: 0.3.19 `device approve` has no `--join`
 - **Docs:** servers/add-a-server.md#approve-a-join
 
+### SRV-04a List the Servers waiting to join
+- **Surface:** CLI
+- **Reach:** signed in: `ployz server joins`, `ployz server joins --json`
+- **Proof:** each Server under **Waiting for approval** on the Servers page is a row with its name, the join code `device approve --join` takes, its address, when the join expires and its first key; a Server its own `server add` is approving isn't listed; an agent token is refused
+- **Needs:** 2 Machines (`--bare` for the joiner) · Volumes: none · Cloud: local Cloud
+- **Drive:** verify-server
+- **Compat:** CLI→Cloud: 0.4 only
+- **Docs:** servers/add-a-server.md#approve-a-join
+
 ### SRV-05 Approve a join with a passkey in the dashboard
 - **Surface:** dashboard
 - **Reach:** `/cloud/ada/~/servers` → **Waiting for approval** row → **Approve** → passkey prompt; then **Enroll** the Server again

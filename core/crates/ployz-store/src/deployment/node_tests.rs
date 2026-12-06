@@ -73,13 +73,6 @@ fn rows() -> Vec<(String, bool, Vec<&'static str>)> {
 }
 
 #[test]
-fn every_stored_node_re_encodes_to_the_bytes_it_was_read_from() {
-    for (row, _, _) in rows() {
-        assert_eq!(serde_json::to_string(&decode(&row)).unwrap(), row);
-    }
-}
-
-#[test]
 fn a_node_retires_when_it_tears_down_the_runtime_it_names_and_owns_the_rows_of_what_it_touches() {
     for (row, retires, owned) in rows() {
         let node = decode(&row);

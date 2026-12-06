@@ -4,7 +4,7 @@
   "title": "Ployz",
   "tools": [
     {
-      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/overview, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
+      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/overview, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -30,7 +30,7 @@
       "title": "Search the Ployz docs"
     },
     {
-      "description": "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments.",
+      "description": "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -165,7 +165,7 @@
       "title": "Show a Service"
     },
     {
-      "description": "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.",
+      "description": "Create a Service from a container image, a GitHub repository or a database template. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -214,6 +214,16 @@
               "acme/api"
             ],
             "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
+            "type": "string"
+          },
+          "template": {
+            "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
+            "enum": [
+              "postgres",
+              "redis",
+              "mongodb",
+              "mysql"
+            ],
             "type": "string"
           }
         },
@@ -1965,6 +1975,34 @@
       "title": "Cancel a Deployment"
     },
     {
+      "description": "List or deploy pull request previews. May need a person.",
+      "destructive": false,
+      "gate": "store",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "deploy": {
+            "description": "Pull request to deploy, in every Project previewing it.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "repository": {
+            "description": "Omit if only one.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "preview",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": false,
+      "title": "List or deploy pull request previews"
+    },
+    {
       "description": "Create an Environment in a Project, empty or as a copy of another. A copy stages the other's Services, Volumes, Configs and plain variables, to run on their own with empty Volumes; its secrets arrive Not set, listed in not_set, until someone sets them. Nothing deploys until you deploy.",
       "destructive": false,
       "gate": "never",
@@ -2050,13 +2088,25 @@
       "title": "Set up an Environment"
     },
     {
-      "description": "Show whether GitHub is connected and the repositories Ployz can read. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
+      "description": "Show the GitHub connection, the repositories Ployz can read, the Build Order and each built repository's workflow. Name a repository to list the files and directories at a path in it, or read one text file up to 64 KB. A larger or binary file returns a note instead, and a long listing is cut short and says so. A Dockerfile also returns its exposed ports and its ENV and ARG names.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "build_order": {
+            "description": "Set the Build Order.",
+            "enum": [
+              "auto",
+              "servers-only",
+              "github-then-servers",
+              "servers-then-github",
+              "github-only",
+              null
+            ],
+            "type": "string"
+          },
           "commits": {
             "description": "List ref's newest 20 commits instead.",
             "type": "boolean"
@@ -2074,7 +2124,7 @@
             "type": "string"
           },
           "repository": {
-            "description": "GitHub repository, e.g. `acme/api`. Leave out to show the connection: whether GitHub is connected, the repositories Ployz can read, and where a member connects more.",
+            "description": "GitHub repository, e.g. `acme/api`. Omit for the connection.",
             "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$",
             "type": "string"
           }
@@ -2086,7 +2136,7 @@
       "output_schema": {
         "type": "object"
       },
-      "read_only": true,
+      "read_only": false,
       "title": "Show GitHub and read repositories"
     },
     {
@@ -2946,7 +2996,7 @@
       "title": "Restore a Volume from a Server's copy"
     },
     {
-      "description": "Remove an Environment right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with its Volumes and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove an Environment: its Services come off the Servers, then it waits in Trash until deleted with its Volumes' data. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,
@@ -2954,7 +3004,7 @@
         "additionalProperties": false,
         "properties": {
           "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, named as the refusal listed them.",
+            "description": "Volumes whose data the member agreed to lose, as the refusal listed them.",
             "items": {
               "type": "string"
             },
@@ -2966,7 +3016,7 @@
             "type": "string"
           },
           "every_copy": {
-            "description": "Volumes the member agreed to delete every copy of, Mirrors included, exactly as a refusal offered them.",
+            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as a refusal offered them.",
             "items": {
               "type": "string"
             },
@@ -2979,6 +3029,10 @@
           },
           "shutdown": {
             "description": "Only take it off the Servers, deleting Volume data but keeping its configuration; deploying turns it back on.",
+            "type": "boolean"
+          },
+          "undo": {
+            "description": "Restore it from Trash.",
             "type": "boolean"
           },
           "version": {
@@ -3006,7 +3060,7 @@
       "title": "Remove an Environment"
     },
     {
-      "description": "Remove a Project right away. Its Services come off the Servers, then waits in Trash (a person can restore it) until deleted with every Environment, Volume and their data. A Server that doesn't answer holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. May need a person.",
+      "description": "Remove a Project: its Services come off the Servers, then it waits in Trash until deleted with every Environment and Volume. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",
       "destructive": true,
       "gate": "store",
       "idempotent": true,
@@ -3014,14 +3068,14 @@
         "additionalProperties": false,
         "properties": {
           "accept_volume_loss": {
-            "description": "Volumes whose data the member agreed to lose, as `environment/volume`, as a refusal listed them.",
+            "description": "Volumes whose data the member agreed to lose, as `environment/volume`.",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "every_copy": {
-            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`, as a refusal offered them.",
+            "description": "Volumes the member agreed to delete every copy of, Mirrors included, as `environment/volume`.",
             "items": {
               "type": "string"
             },
@@ -3031,6 +3085,10 @@
             "description": "The Project to remove, e.g. `trial`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
+          },
+          "undo": {
+            "description": "Restore it from Trash.",
+            "type": "boolean"
           },
           "version": {
             "description": "The version the refusal gave. Fails if what it covers changed since.",

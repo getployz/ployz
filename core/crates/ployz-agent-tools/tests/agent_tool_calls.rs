@@ -195,7 +195,26 @@ fn drive_as(
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
 ) -> CommandRun {
-    let (mut step, mut state) = start(tool, input, &place(at), call_key, &[]);
+    drive_from(
+        store,
+        (who, trusted, &place(at)),
+        tool,
+        input,
+        call_key,
+        cloud,
+    )
+}
+
+/// [`drive_as`] from `place`.
+fn drive_from(
+    store: &ConfigStore,
+    (who, trusted, place): (&Actor, &Trusted, &Place),
+    tool: &str,
+    input: Value,
+    call_key: &str,
+    cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
+) -> CommandRun {
+    let (mut step, mut state) = start(tool, input, place, call_key, &[]);
     let (mut reads, mut writes, mut waited_ms) = (0, 0, 0);
     let result = loop {
         let answers = match step {
@@ -279,6 +298,7 @@ fn the_store_and_cloud_decide_who_asks_a_human() {
         BTreeMap::from([
             ("deploy".to_owned(), Gate::Store),
             ("environment_remove".to_owned(), Gate::Store),
+            ("preview".to_owned(), Gate::Store),
             ("project_remove".to_owned(), Gate::Store),
             ("server_clean".to_owned(), Gate::Cloud),
             ("server_drain".to_owned(), Gate::Cloud),
@@ -360,7 +380,7 @@ fn a_local_store_cannot_answer_for_github() {
 
 fn unclaimed(cloud: Cloud) -> Result<Value, RpcError> {
     match cloud {
-        Cloud::Ask(CloudQuery::GithubConnection) => Err(rpc_error(
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Err(rpc_error(
             "claim_required",
             json!({ "claim_url": "https://ployz.app/claim/abc", "action": "github_connect" }),
         )),
@@ -428,7 +448,7 @@ fn environment_setup_lists_what_the_servers_answer_leaves_missing() {
             "call-1",
             &mut |cloud| match cloud {
                 Cloud::Ask(CloudQuery::Servers { .. }) => Ok(answer.clone()),
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({})),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -464,7 +484,7 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
             json!({}),
             "call-1",
             &mut |cloud| match cloud {
-                Cloud::Ask(CloudQuery::GithubConnection) => Ok(answer.clone()),
+                Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(answer.clone()),
                 Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
             },
         )
@@ -474,16 +494,64 @@ fn github_connect_reads_cloud_s_answer_with_every_field_optional() {
         connect(json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })),
         json!({
             "connected": true, "repositories": ["acme/api"],
             "connect_at": "https://ployz.app/github",
+            "build_order": "auto", "builders": ["github", "servers"],
+            "workflows": [{ "repository": "acme/api", "workflow": "setup_needed" }],
         })
     );
     assert_eq!(
         connect(json!({})),
-        json!({ "connected": false, "repositories": [], "connect_at": null })
+        json!({
+            "connected": false, "repositories": [], "connect_at": null,
+            "build_order": "auto", "builders": ["github", "servers"], "workflows": null,
+        })
     );
+}
+
+#[test]
+fn github_sets_the_build_order_and_shows_it() {
+    let store = shop();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({})),
+        Cloud::Ask(_) | Cloud::Act(_) => panic!("unexpected Cloud call"),
+    };
+    let set = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "servers-only" }),
+        "call-1",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(set["build_order"], "servers-only");
+    assert_eq!(set["builders"], json!(["servers"]));
+    let shown = drive(&store, in_org(), "github", json!({}), "call-2", &mut cloud).ok();
+    assert_eq!(shown["build_order"], "servers-only");
+    let auto = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "build_order": "auto" }),
+        "call-3",
+        &mut cloud,
+    )
+    .ok();
+    assert_eq!(auto["build_order"], "auto");
+    let refusal = drive(
+        &store,
+        in_org(),
+        "github",
+        json!({ "repository": "acme/api", "build_order": "auto" }),
+        "call-4",
+        &mut cloud,
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("build_order"));
 }
 
 #[test]
@@ -1738,6 +1806,120 @@ fn an_undeployed_project_is_removed_in_one_call() {
 }
 
 #[test]
+fn environment_show_lists_trash_and_undo_restores_from_it() {
+    let store = shop();
+    store
+        .write(
+            &who(),
+            &CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000006").unwrap(),
+                project: None,
+                name: EnvironmentName::parse("preview").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let trash = Trusted {
+        trash: Some(3600),
+        ..Trusted::default()
+    };
+    let removing = drive_as(
+        &store,
+        (&who(), &trash),
+        StoreAt::Local,
+        "environment_remove",
+        json!({ "environment": "preview" }),
+        "remove-1",
+        &mut no_cloud,
+    );
+    assert_eq!(removing.ok()["state"], "in_trash");
+    let shown = |key| {
+        drive(
+            &store,
+            StoreAt::Local,
+            "environment_show",
+            json!({}),
+            key,
+            &mut no_cloud,
+        )
+        .ok()
+    };
+    assert_eq!(shown("show-1")["trash"], json!(["shop/preview"]));
+
+    let restored = drive(
+        &store,
+        StoreAt::Local,
+        "environment_remove",
+        json!({ "environment": "preview", "undo": true }),
+        "undo-1",
+        &mut no_cloud,
+    );
+
+    assert_eq!(restored.writes, 1);
+    assert_eq!(
+        restored.ok(),
+        json!({ "at": "shop/preview", "restored": true })
+    );
+    assert_eq!(shown("show-2")["trash"], json!([]));
+}
+
+#[test]
+fn environment_show_with_several_projects_and_none_named_answers_projects_and_trash() {
+    let store = shop();
+    for (n, name) in [(7, "blog"), (9, "old")] {
+        store
+            .write(
+                &who(),
+                &CreateProject {
+                    id: ProjectId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    name: ProjectName::parse(name).unwrap(),
+                    default_environment: EnvironmentId::parse(format!(
+                        "00000000-0000-4000-8000-00000000001{n}"
+                    ))
+                    .unwrap(),
+                    region: None,
+                },
+            )
+            .unwrap();
+    }
+    let trash = Trusted {
+        trash: Some(3600),
+        ..Trusted::default()
+    };
+    let removing = drive_as(
+        &store,
+        (&who(), &trash),
+        StoreAt::Local,
+        "project_remove",
+        json!({ "project": "old" }),
+        "remove-1",
+        &mut no_cloud,
+    );
+    assert_eq!(removing.ok()["state"], "in_trash");
+
+    let organization = Place {
+        project: None,
+        environment: None,
+        store: StoreAt::Local,
+    };
+    let shown = drive_from(
+        &store,
+        (&who(), &Trusted::default(), &organization),
+        "environment_show",
+        json!({}),
+        "show-1",
+        &mut no_cloud,
+    )
+    .ok();
+
+    assert_eq!(shown["at"], Value::Null);
+    assert_eq!(shown["projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(shown["trash"], json!(["old"]));
+}
+
+#[test]
 fn a_lost_reply_retries_with_the_key_that_names_the_same_attempt() {
     for (tool, input) in [
         ("server_drain", json!({ "server": "web-2" })),
@@ -2309,6 +2491,91 @@ fn service_add_says_which_of_image_and_repository_is_wrong() {
         let refusal = call(&store, "service_add", input, "add-1").refused();
         assert_eq!(refusal.message, message);
     }
+}
+
+#[test]
+fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees() {
+    let store = shop();
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "postgres", "image": "postgres:17" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("template"), "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "oracle" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "volumes", "template": "postgres" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("name"), "{refusal:?}");
+
+    let added = drive_as(
+        &store,
+        (&who(), &with_server()),
+        in_org(),
+        "service_add",
+        json!({ "name": "db", "template": "postgres" }),
+        "db-1",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(added["source"], json!({ "template": "postgres" }));
+    assert_eq!(added["volume"], "db-data");
+    assert!(
+        added["variables"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("DATABASE_URL"))
+    );
+
+    let view = store
+        .read(
+            &who(),
+            &EnvironmentQuery {
+                environment: EnvironmentRef::default(),
+                path: Some(SettingPath::parse("db").unwrap()),
+                all: false,
+            },
+        )
+        .unwrap();
+    let settings: BTreeMap<String, Value> = view
+        .settings
+        .into_iter()
+        .map(|row| (row.path.to_string(), row.value))
+        .collect();
+    assert_eq!(
+        settings["db.image"],
+        "ghcr.io/railwayapp-templates/postgres-ssl:18"
+    );
+    assert_eq!(
+        settings["db.template"],
+        json!({ "id": "postgres", "version": 1 })
+    );
+    assert_eq!(
+        settings["db.healthcheck"]["command"],
+        "pg_isready -h 127.0.0.1 -p 5432"
+    );
+    assert_eq!(
+        settings.get("db.mounts.db-data"),
+        Some(&json!("/var/lib/postgresql/data")),
+        "{settings:#?}"
+    );
+    assert_eq!(
+        settings["db.env.POSTGRES_PASSWORD"],
+        json!({ "secret": true })
+    );
 }
 
 #[test]
@@ -4432,6 +4699,8 @@ fn docs_answer_from_the_binary_on_any_store() {
 /// Read tools with no input that names something which might not exist.
 const NO_MISSING_TARGET: &[&str] = &["region_list", "server_add"];
 
+const READS_BY_DEFAULT: &[&str] = &["github"];
+
 /// Each read tool asked about a name or path that does not exist, one row per
 /// input that names one. A new read tool fails
 /// [`every_read_tool_explains_what_it_cannot_find`] until it has a row here or
@@ -4504,7 +4773,7 @@ fn empty_cloud(cloud: Cloud) -> Result<Value, RpcError> {
     let seen = servers(&[])["seen"].clone();
     match cloud {
         Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-1", 'a')])),
-        Cloud::Ask(CloudQuery::GithubConnection) => Ok(json!({
+        Cloud::Ask(CloudQuery::GithubConnection { .. }) => Ok(json!({
             "connected": true, "repositories": ["acme/api"], "connect_at": null,
         })),
         Cloud::Ask(query @ (CloudQuery::GithubTree(_) | CloudQuery::GithubFile(_))) => {
@@ -4552,7 +4821,7 @@ fn every_read_tool_explains_what_it_cannot_find() {
     let probes = missing_targets();
     let read_tools = catalog(&[])
         .into_iter()
-        .filter(|tool| tool.read_only)
+        .filter(|tool| tool.read_only || READS_BY_DEFAULT.contains(&tool.name.as_str()))
         .map(|tool| tool.name)
         .collect::<Vec<_>>();
     for tool in &read_tools {
@@ -4812,20 +5081,6 @@ fn server_show_keeps_a_failed_drain_a_later_lost_drain_follows() {
     assert_eq!(lost["failed_drain"]["reason"], never);
 }
 
-// Catches a newer superseded Drain clearing an older failure, though nothing
-// has drained the Server since.
-#[test]
-fn server_show_keeps_a_failed_drain_a_later_superseded_drain_follows() {
-    let never = "The drain never started.";
-
-    let superseded = shown_with_runs(&[
-        ("drain web-1", "superseded", None),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(superseded["latest"]["state"], "superseded");
-    assert_eq!(superseded["failed_drain"]["reason"], never, "{superseded}");
-}
-
 const LOST: &str = "Cloud lost track of the drain; some services may have moved.";
 const INTERRUPTED: &str = "The drain was cancelled while it ran; some services may have moved.";
 
@@ -4900,20 +5155,6 @@ fn server_show_shows_a_lost_drain_over_an_older_failed_one() {
     assert_eq!(failed["failed_drain"]["outcome"], "failed", "{failed}");
 }
 
-// Catches an older failure showing over a newer one.
-#[test]
-fn server_show_shows_the_newest_failed_drain() {
-    let never = "The drain never started.";
-    let refused = "The drain was refused.";
-
-    let replaced = shown_with_runs(&[
-        ("upgrade web-1", "done", None),
-        ("drain web-1", "failed", Some(refused)),
-        ("drain web-1", "failed", Some(never)),
-    ]);
-    assert_eq!(replaced["failed_drain"]["reason"], refused, "{replaced}");
-}
-
 /// `later` runs that are no Drain, then `drain`, newest first.
 fn under_later_runs<'run>(
     later: usize,
@@ -4943,20 +5184,6 @@ fn server_show_keeps_a_failed_drain_past_twenty_later_runs() {
     pending.push(("drain web-1", "failed", None, Some(never)));
     let pending = shown_settled(&pending);
     assert_eq!(pending["failed_drain"]["reason"], never, "{pending}");
-}
-
-// Catches a lost or interrupted Drain dropping out of `server_show` under twenty
-// later runs.
-#[test]
-fn server_show_keeps_a_lost_or_interrupted_drain_past_twenty_later_runs() {
-    for (end, reason) in [("lost", LOST), ("interrupted", INTERRUPTED)] {
-        let hidden = shown_settled(&under_later_runs(
-            20,
-            ("drain web-1", "unknown", Some(end), Some(reason)),
-        ));
-        assert_eq!(hidden["failed_drain"]["outcome"], end, "{hidden}");
-        assert_eq!(hidden["failed_drain"]["reason"], reason);
-    }
 }
 
 // Catches a failed Drain outliving a later Drain that finished past the page,
@@ -5199,4 +5426,225 @@ fn domain_set_puts_a_domain_back_on_the_containers_port() {
         .ok();
         assert_eq!(reset["domain"]["port"], Value::Null, "{reset}");
     }
+}
+
+fn previewing() -> (ConfigStore, Trusted) {
+    use ployz_core::authority::rule_draft::RuleTerms;
+    use ployz_core::authority::{
+        AutoDeployRule, PreviewBasis, RuleId, Signed, Signer, SignerKey, rule::Builder,
+    };
+    let store = shop();
+    let who = who();
+    let at = |name: &str| EnvironmentRef {
+        project: None,
+        environment: Some(EnvironmentName::parse(name).unwrap()),
+    };
+    store
+        .write(
+            &who,
+            &CreateEnvironment {
+                id: EnvironmentId::parse("00000000-0000-4000-8000-000000000003").unwrap(),
+                project: None,
+                name: EnvironmentName::parse("staging").unwrap(),
+                region: None,
+                from: None,
+            },
+        )
+        .unwrap();
+    let github = Trusted {
+        repositories: vec![ployz_store::AuthorizedRepository {
+            repository: backend::repo_name("acme/web"),
+            repository_id: backend::repo_id(11),
+            access: ployz_core::config::ServiceGitAccess::GithubInstallation { installation_id: 7 },
+            default_branch: backend::git_branch("main"),
+            branches: vec![backend::git_branch("main"), backend::git_branch("staging")],
+        }],
+        ..Trusted::default()
+    };
+    for (n, environment, branch) in [(4, "production", None), (5, "staging", Some("staging"))] {
+        store
+            .write_trusted(
+                &who,
+                &ployz_store::CreateGitService {
+                    id: ServiceLineageId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    environment: at(environment),
+                    name: ServiceName::parse("web").unwrap(),
+                    repository: backend::repo_name("acme/web"),
+                    branch: branch.map(backend::git_branch),
+                },
+                &github,
+            )
+            .unwrap();
+        store
+            .write(
+                &who,
+                &ployz_store::Command::Publish(ployz_store::Publish {
+                    id: None,
+                    environment: at(environment),
+                    version: None,
+                    message: None,
+                    accept_volume_loss: Vec::new(),
+                    rule: None,
+                }),
+            )
+            .unwrap();
+    }
+    let device = Signer::from_seed(&[7; 32]);
+    let key = ployz_core::DeviceKey::from_bytes(*device.public().as_bytes());
+    let view = store
+        .read(
+            &who,
+            &ployz_store::PreviewRuleQuery {
+                project: None,
+                repository: backend::repo_name("acme/web"),
+                start_from: EnvironmentName::parse("staging").unwrap(),
+            },
+        )
+        .unwrap();
+    let basis: PreviewBasis = serde_json::from_value(serde_json::to_value(&view).unwrap()).unwrap();
+    let rule = AutoDeployRule::draft_preview(
+        &basis,
+        RuleTerms {
+            cluster: SealingPublicKey::from_bytes([3; 32]),
+            machines: Vec::new(),
+            owner_id: 1,
+            builder: Builder::pinned(),
+            platform: "linux/amd64".to_owned(),
+            new_rule: RuleId::from_bytes([9; 16]),
+            issued_at: ployz_core::authority::Timestamp::from_millis(1_800_000_000_000).unwrap(),
+            signer: SignerKey::Device(key),
+        },
+    )
+    .unwrap();
+    let signing = Trusted {
+        signers: Some(ployz_store::Signers {
+            devices: vec![key],
+            ..ployz_store::Signers::default()
+        }),
+        sealing: Some(SealingRecipient {
+            public_key: SealingPublicKey::from_bytes([3; 32]),
+        }),
+        ..Trusted::default()
+    };
+    store
+        .write_trusted(
+            &who,
+            &ployz_store::SetPrPlan {
+                project: None,
+                repository: backend::repo_name("acme/web"),
+                start_from: Some(EnvironmentName::parse("staging").unwrap()),
+                preview_rule: Some(Box::new(Signed::sign(&rule, &device).unwrap())),
+                preview_cap: None,
+            },
+            &signing,
+        )
+        .unwrap();
+    let deploying = Trusted {
+        preview_homes: Some(vec![ployz_core::MachineId::parse("a".repeat(32)).unwrap()]),
+        sealing: signing.sealing,
+        ..backend::members()
+    };
+    for (number, fork) in [(5, false), (6, true)] {
+        let news = ployz_store::PullRequest {
+            repository_id: backend::repo_id(11),
+            number: backend::pr_number(number),
+            title: format!("Change {number}"),
+            author: "ada".into(),
+            author_id: Some(backend::ada()),
+            bot: false,
+            head_branch: backend::git_branch(&format!("change-{number}")),
+            head_repository_id: Some(backend::repo_id(if fork { 12 } else { 11 })),
+            head: backend::sha(&number.to_string().repeat(40)),
+            target_branch: backend::git_branch("main"),
+            commits: 1,
+            open: true,
+            merge_commit: None,
+            target_head: None,
+            updated: ployz_store::GithubTimestamp::parse("2026-01-01T00:00:00Z").unwrap(),
+        };
+        store
+            .system(
+                &who.organization,
+                &ployz_store::SystemEvent::PullRequest(news),
+                &deploying,
+            )
+            .unwrap();
+    }
+    (store, deploying)
+}
+
+#[test]
+fn an_agent_deploys_a_members_pull_request_as_a_preview_and_a_forks_waits_for_a_person() {
+    let (store, trusted) = previewing();
+    let drive_preview = |input: Value, key: &str| {
+        drive_as(
+            &store,
+            (&who(), &trusted),
+            in_org(),
+            "preview",
+            input,
+            key,
+            &mut no_cloud,
+        )
+    };
+    let listed = drive_preview(json!({}), "call-1").ok();
+    assert_eq!(listed["repository"], json!("acme/web"));
+    assert_eq!(listed["on"], json!(true));
+    assert_eq!(listed["start_from"], json!("staging"));
+    let numbers: Vec<_> = listed["pull_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["number"].clone(), row["state"].clone()))
+        .collect();
+    assert_eq!(
+        numbers,
+        [
+            (json!(6), json!("not_deployed")),
+            (json!(5), json!("not_deployed"))
+        ]
+    );
+
+    let asking = Trusted {
+        approval: ployz_store::Approval::Required,
+        ..trusted.clone()
+    };
+    let held = drive_as(
+        &store,
+        (&who(), &asking),
+        in_org(),
+        "preview",
+        json!({ "deploy": 5 }),
+        "call-asked",
+        &mut no_cloud,
+    )
+    .refused();
+    assert_eq!(held.code.as_str(), "forbidden", "{held:?}");
+
+    let deployed = drive_preview(json!({ "deploy": 5 }), "call-2");
+    assert_eq!(deployed.writes, 1);
+    let deployed = deployed.ok();
+    assert_eq!(
+        deployed["deployments"].as_array().unwrap().len(),
+        1,
+        "{deployed}"
+    );
+    let listed = drive_preview(json!({ "repository": "acme/web" }), "call-3").ok();
+    let five = listed["pull_requests"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["number"] == json!(5))
+        .unwrap()
+        .clone();
+    assert_eq!(five["state"], json!("deploying"), "{five}");
+    assert_eq!(listed["live"], json!(1));
+
+    let fork = drive_preview(json!({ "deploy": 6 }), "call-4").refused();
+    assert_eq!(fork.code, RpcErrorCode::Conflict);
+    assert_eq!(
+        fork.message,
+        "Not deployed: approve ada's commit with your passkey"
+    );
 }

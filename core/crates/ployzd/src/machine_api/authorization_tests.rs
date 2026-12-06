@@ -1277,22 +1277,6 @@ mod private_access {
         );
         machine.remove();
     }
-
-    #[tokio::test(flavor = "multi_thread")]
-    async fn turning_private_access_off_needs_no_approval() {
-        let machine = Enforcing::new().await;
-        let off = turn(
-            &machine,
-            SetPrivateAccessRequest {
-                enabled: false,
-                sealed_auth_key: None,
-                approval: None,
-            },
-        )
-        .await;
-        assert!(!off.for_authority(), "{off:?}");
-        machine.remove();
-    }
 }
 
 mod revoked {

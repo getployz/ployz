@@ -18,9 +18,9 @@ Previews work for services that [deploy from GitHub](../deploy/github.md) throug
 GitHub App, and they need a [passkey](../servers/manage-servers.md#add-a-passkey) your servers
 trust.
 
-1. Open any environment of the project, open the environment switcher at the top, click
-   **All pull requests**, then **Preview settings**. The switcher also lists each open pull
-   request with its preview.
+1. Open **Settings** from any environment of the project, and click **Pull requests** under
+   **Environments**. Preview settings open beside the page. If the project's services deploy from
+   more than one repository, pick the repository at the top.
 2. Under **Each preview is a copy of**, pick the environment previews copy, like `staging`.
    Production is never offered: a pull request's code that nobody has reviewed yet runs with
    this environment's secrets. A copy of production is offered: its secrets start **Not set**,
@@ -133,6 +133,32 @@ To close one sooner, open it from **Pull requests** and click **Close preview**.
 databases are deleted. The pull request stays open, so you can deploy it again later, and it
 starts with empty databases.
 
+## From the CLI
+
+Everything above works from `ployz` too. Turning previews on or off signs with this computer's
+device key instead of a passkey, so [approve the device](../servers/manage-servers.md#approve-a-device)
+first.
+
+```sh
+ployz preview on --repo acme/web --from staging --servers web-1,web-2 --limit 5
+ployz preview ls --repo acme/web
+ployz preview deploy 42 --repo acme/web
+ployz preview close 42 --repo acme/web
+ployz preview off --repo acme/web
+```
+
+`--repo` can be left out when one repository's services deploy through the GitHub App.
+`ployz preview on` lists what you're approving, like the sheet, and asks before it signs.
+`ployz preview close` and `ployz preview off` ask before they delete anything; `--yes` skips the
+question.
+
+To change one setting later, use `ployz env pr`: `--limit 8` saves at once, while `--from` or
+`--servers` signs the settings again.
+
+The [agent](../account/agent-sidebar.md) can list pull requests and deploy one as a preview. It
+can't turn previews on or off or close a preview, and a pull request from a fork still waits for
+your approval.
+
 ## What previews don't cover
 
 When you turn previews on, you approve your services as they're set up in the environment
@@ -141,7 +167,7 @@ preview itself don't deploy.
 
 If you later change the copied environment, like a variable, a secret, an image or a new
 service, new deploys read **Not deployed: changes web's settings, which the policy doesn't
-cover**. Live previews keep running. Open **Preview settings**, click **Edit**, and save with
+cover**. Live previews keep running. Open **Settings**, click **Pull requests**, click **Edit**, and save with
 your passkey to cover the new settings.
 
 **Next:** [get ready for production](../production-checklist.md).
