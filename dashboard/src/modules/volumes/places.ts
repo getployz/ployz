@@ -19,15 +19,17 @@ export function usedText({ usage }: Places) {
 
 export type PlaceLook = { readonly dot: "success" | "info" | "warning" | "destructive"; readonly busy: boolean };
 
-export function placeLook({ state, tone }: Placed): PlaceLook {
-  if (state.startsWith("Lagging")) return { dot: "warning", busy: false };
-  if (tone === "good") return { dot: "success", busy: false };
-  if (tone === "bad") return { dot: "destructive", busy: false };
-  const busy = state.startsWith("Copying");
-  return { dot: busy ? "info" : "warning", busy };
-}
+const LOOKS = {
+  live: { dot: "success", busy: false },
+  copying: { dot: "info", busy: true },
+  lagging: { dot: "warning", busy: false },
+  unprotected: { dot: "warning", busy: false },
+  not_answering: { dot: "destructive", busy: false },
+} as const satisfies Record<Placed["kind"], PlaceLook>;
 
-export const unprotected = ({ mirrors }: Places) => mirrors.every((mirror) => mirror.state.startsWith("Not protected"));
+export const placeLook = ({ kind }: Placed): PlaceLook => LOOKS[kind];
+
+export const unprotected = ({ mirrors }: Places) => mirrors.every((mirror) => mirror.kind === "unprotected");
 
 export function recoveryService(volume: VolumeListing, volumes: readonly VolumeListing[]) {
   const mounted = volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null;

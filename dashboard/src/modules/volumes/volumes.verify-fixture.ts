@@ -10,12 +10,12 @@ const GB = 1e9;
 const id = (hex: string) => Schema.decodeUnknownSync(rustMachineIdSchema)(hex);
 const MACHINES = { "fra-1": id(NORMAL), "fra-2": id(ONES), "syd-1": id(TWOS), "ams-1": id(FOURS) };
 
-const mirror = (server: keyof typeof MACHINES, state: string, tone: Placed["tone"], size: number | null): Placed => ({
+const mirror = (server: keyof typeof MACHINES, kind: Placed["kind"], state: string, tone: Placed["tone"], size: number | null): Placed => ({
   mirror: `pg-data-${server}`, server, machine: MACHINES[server], slot: String(8_000_000_000 + Object.keys(MACHINES).indexOf(server)),
-  newest_unix_seconds: Math.floor(Date.now() / 1000) - 360, state, tone, size_bytes: size,
+  newest_unix_seconds: Math.floor(Date.now() / 1000) - 360, state, tone, kind, size_bytes: size,
 });
 
-const LIVE = mirror("syd-1", "Live · 6 min old", "good", 4.4 * GB);
+const LIVE = mirror("syd-1", "live", "Live · 6 min old", "good", 4.4 * GB);
 
 const USAGE = { used_bytes: 4.4 * GB, snapshot_bytes: 0.042 * GB, limit_bytes: 8 * GB, running: "postgres", written_bytes: 0.31 * GB };
 
@@ -34,11 +34,11 @@ const base: Places = {
 export function verifyPlaces(scenario: string): Places {
   switch (scenario) {
     case "copying":
-      return { ...base, mirrors: [LIVE, mirror("ams-1", "Copying 1.8 GB of 4.4 GB", "change", 1.8 * GB)] };
+      return { ...base, mirrors: [LIVE, mirror("ams-1", "copying", "Copying 1.8 GB of 4.4 GB", "change", 1.8 * GB)] };
     case "lagging":
-      return { ...base, mirrors: [mirror("syd-1", "Lagging · 52 min old", "bad", 4.1 * GB), mirror("ams-1", "Lagging: no room on ams-1", "bad", 2.2 * GB)] };
+      return { ...base, mirrors: [mirror("syd-1", "lagging", "Lagging · 52 min old", "bad", 4.1 * GB), mirror("ams-1", "lagging", "Lagging: no room on ams-1", "bad", 2.2 * GB)] };
     case "silent":
-      return { ...base, mirrors: [LIVE, mirror("fra-2", "Not answering", "bad", null)], silent: [{ server: "fra-2", why: "is down or hasn't joined yet" }] };
+      return { ...base, mirrors: [LIVE, mirror("fra-2", "not_answering", "Not answering", "bad", null)], silent: [{ server: "fra-2", why: "is down or hasn't joined yet" }] };
     case "unprotected":
       return { ...base, mirrors: [] };
     case "full":
@@ -63,7 +63,7 @@ export function verifyFailoverChoices(scenario: string, dockerVolume: string): F
   const skipped = scenario === "home-down" ? "fra-1" : "syd-1";
   const namespace = dockerVolume.split("_vol-")[0] ?? dockerVolume;
   return [{
-    server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "", "good", null).slot, point: "7",
+    server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "live", "", "good", null).slot, point: "7",
     taken_at: (Math.floor(Date.now() / 60_000) - 6) * 60_000,
     birth: { namespace, ...FIXTURE_BIRTH },
     skipped: { machine: MACHINES[skipped], number: 7 },
