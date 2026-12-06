@@ -58,6 +58,11 @@ pub(crate) fn command(command: Command) -> Command {
             .conflicts_with_all(["destination", "wait", "standalone"]),
     )
     .arg(
+        value("code", None)
+            .help("Add this Server with the code from an install command in Ployz Cloud")
+            .conflicts_with_all(["destination", "token-stdin", "token-file", "command", "key", "wait", "standalone"]),
+    )
+    .arg(
         value("key", None)
             .help("Trust this key, from the line --command printed, when this Server joins")
             .conflicts_with_all(["destination", "command", "wait", "standalone"]),
@@ -95,7 +100,7 @@ pub(crate) fn command(command: Command) -> Command {
     .arg(
         repeated(passkey::TRUST_FLAG)
             .value_name("CODE")
-            .help("Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Account in Ployz Cloud")
+            .help("Trust this passkey of yours on the Cluster this Server founds; repeat for more. Its code is on Security in Ployz Cloud")
             .conflicts_with_all([passkey::SKIP_FLAG, "command", "wait", "token-stdin", "token-file", "standalone"]),
     )
     .arg(
@@ -123,6 +128,9 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         destination.parse::<crate::context::Connection>()?;
     }
     let cloud = crate::cli::cloud_url_of(matches)?.unwrap_or(DEFAULT_CLOUD);
+    if let Some(code) = matches.get_one::<String>("code") {
+        return with_code(root, out, code, cloud);
+    }
     if let Some(token) = enroll_token(matches)? {
         return enroll(root, out, token, cloud, None, &[]);
     }
@@ -200,6 +208,31 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         Some(&acting.organization.id),
         &passkeys,
     )
+}
+
+fn with_code(
+    root: &ArgMatches,
+    out: crate::ui::Follow,
+    code: &str,
+    cloud: &str,
+) -> Result<crate::ui::Done, Error> {
+    let code = ployz_core::InstallCode::parse(code).map_err(|_| {
+        Error::usage(
+            "An install code is 24 letters and digits 2 to 7. Copy the install command from Ployz Cloud again.",
+        )
+    })?;
+    let origin = CloudOrigin::new(cloud);
+    let layout = ployz_core::MachineLayout::production();
+    let data_dir = layout.data_dir();
+    let token = runtime()?.block_on(async {
+        if let Some(token) = cloud::install_code::kept(&code, data_dir)? {
+            return Ok(token);
+        }
+        let key = cloud::install_code::key(&origin, &code).await?;
+        crate::first_key_line::arm(data_dir, &key)?;
+        cloud::install_code::token(&origin, &code, data_dir).await
+    })?;
+    enroll(root, out, token, cloud, None, &[])
 }
 
 /// Enroll with `token`, minted in `organization` when this computer minted it: over SSH

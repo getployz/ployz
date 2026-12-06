@@ -7,7 +7,7 @@ import type { ReactNode } from "react";
 import * as approvedKey from "#/modules/private-access/approved-key";
 import * as functions from "#/modules/private-access/private-access.functions";
 import { machineId } from "#/test/ids";
-import { Integrations } from "./integrations";
+import { TailscaleSection } from "./integrations";
 
 type Changed = Awaited<ReturnType<typeof functions.setPrivateAccessServerFn>>;
 type Observed = NonNullable<Awaited<ReturnType<typeof functions.observePrivateAccessServerFn>>>;
@@ -42,11 +42,12 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function show(page: () => ReactNode = () => <Integrations organizationSlug="acme" editable />) {
+async function show(page: () => ReactNode = () => <TailscaleSection organizationSlug="acme" editable />) {
   const router = createRouter({ routeTree: createRootRoute({ component: page }), history: createMemoryHistory() });
   await router.load();
-  render(<QueryClientProvider client={new QueryClient()}><RouterProvider router={router} /></QueryClientProvider>);
-  await waitFor(() => expect(screen.queryByText("Checking your servers…")).toBeNull());
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  await waitFor(() => expect(client.isFetching()).toBe(0));
 }
 
 const rowOf = (name: string) => within(screen.getByRole("list", { name: "Routers" })).getByText(name).closest("li") as HTMLElement;

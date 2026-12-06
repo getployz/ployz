@@ -8,6 +8,7 @@ import { cn } from "#/lib/utils";
 import { logTimestamp, useTimeZone } from "#/utils/time-zone";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import { Input } from "#/components/ui/input";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "#/components/ui/select";
 import { ToggleGroup, ToggleGroupItem } from "#/components/ui/toggle-group";
@@ -213,7 +214,9 @@ function Redeploy({ selection }: { selection: ContainerLogSelection }) {
     if (started) void navigate(deploymentDestination({ organizationSlug: selection.organizationSlug, projectSlug, environmentSlug }, id));
   }
   return <>
-    <Button variant="outline" size="sm" disabled={starting} onClick={() => void start()}>Redeploy</Button>
+    <Button variant="outline" size="sm" disabled={starting} onClick={() => void start()}>
+      {tap.preparing ? <><Spinner data-icon="inline-start" />Preparing…</> : "Redeploy"}
+    </Button>
     {tap.sheet}
   </>;
 }

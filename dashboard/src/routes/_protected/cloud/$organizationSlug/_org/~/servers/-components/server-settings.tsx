@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { refusalFor } from "#/modules/organization/permissions";
+import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
 import { regionLabels } from "#/modules/machines/server-region-rules";
 import { useRegions } from "#/modules/machines/server-regions.hooks";
 import { needsAttention } from "#/modules/machines/server-status";
@@ -41,6 +43,7 @@ export function ServerSettings({ organizationSlug, server, servers, stale }: {
   // A Drain cordons this Server and copies images from it: it needs the Server online, and the page to see it.
   const unavailable = needsServerOnline("Drain", server, stale);
   const webUnavailable = needsServerOnline("Web traffic", server, stale);
+  const throughTunnel = useQuery(clusterIngressQueryOptions(organizationSlug)).data?.setup?.state === "active";
   return (
     <>
       <ServerServicesSection
@@ -53,7 +56,7 @@ export function ServerSettings({ organizationSlug, server, servers, stale }: {
         unavailable={unavailable}
         gate={operate}
       />
-      <ServerWebTrafficSection view={webTraffic.view} onTurnOn={webTraffic.turnOn} onAskOff={webTraffic.ask} unavailable={webUnavailable} gate={operate} />
+      <ServerWebTrafficSection view={webTraffic.view} throughTunnel={throughTunnel} onTurnOn={webTraffic.turnOn} onAskOff={webTraffic.ask} unavailable={webUnavailable} gate={operate} />
       <ServerBuildsSection machine={machine} organizationSlug={organizationSlug} gate={operate} />
       <ServerRegionSection machine={machine} machines={machines} services={server.services} regions={regions} organizationSlug={organizationSlug} gate={operate} />
       <RemoveServerSection

@@ -67,8 +67,8 @@ function PrEnvironmentMenu({ organizationSlug, store, environment }: {
   return (
     <>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More sync actions" />}>
-          <ChevronDownIcon />
+        <DropdownMenuTrigger render={<Button variant="outline" size="icon" aria-label="More sync actions" disabled={tap.preparing} />}>
+          {tap.preparing ? <Spinner /> : <ChevronDownIcon />}
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="w-auto min-w-56">
           {off ? (

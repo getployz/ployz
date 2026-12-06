@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 import * as OtelTracer from "@effect/opentelemetry/OtelTracer";
 import * as Resource from "@effect/opentelemetry/Resource";
+import type { ConfigStore } from "@ployz/sdk";
 import { Layer, ManagedRuntime } from "effect";
 import { OrganizationRuntimeLive } from "#/modules/machines/runtime-records.server";
 import { PloyzLive } from "#/modules/runtime/ployz.server";
@@ -20,8 +21,13 @@ import { AuthLive } from "#/modules/identity/auth.server";
 import { AppConfig } from "#/server/config.server";
 import { DatabaseLive } from "#/server/database.server";
 import { SecretEncryptionLive } from "#/server/secret-encryption.server";
-import { CloudStoreLive } from "#/modules/config-store/store-sdk.server";
+import { CloudStoreLive, cloudStoreLayer } from "#/modules/config-store/store-sdk.server";
 import { RedactedLogsLive, redactSpanExits } from "#/server/log-redaction";
+
+declare global {
+  var ployzDevAppRuntime: ManagedRuntime.ManagedRuntime<AppServices, unknown> | undefined;
+  var ployzDevConfigStores: Map<string, ConfigStore> | undefined;
+}
 
 const InfrastructureLive = Layer.mergeAll(
   SecretEncryptionLive,
@@ -33,7 +39,7 @@ const InfrastructureLive = Layer.mergeAll(
   InngestLive,
   GithubRepositoriesLive,
   GithubOidcKeysLive,
-  CloudStoreLive,
+  import.meta.env.DEV ? cloudStoreLayer(globalThis.ployzDevConfigStores ??= new Map()) : CloudStoreLive,
   GithubSourcesLive,
 ).pipe(
   Layer.provideMerge(GithubApiLive),
@@ -68,3 +74,12 @@ const AppLive = AuthLive.pipe(
 export type AppServices = Layer.Success<typeof AppLive>;
 
 export const AppRuntime = ManagedRuntime.make(AppLive);
+
+// Vite's full reload re-evaluates every server module without running dispose hooks,
+// so each edit would build a new runtime, and a new Postgres pool, beside the old one.
+if (import.meta.env.DEV) {
+  globalThis.ployzDevAppRuntime?.dispose().catch((cause: unknown) => {
+    console.error("The previous runtime failed to shut down.", cause);
+  });
+  globalThis.ployzDevAppRuntime = AppRuntime;
+}

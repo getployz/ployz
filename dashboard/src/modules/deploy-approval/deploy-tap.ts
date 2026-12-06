@@ -11,6 +11,7 @@ import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
 import { draftSource, type OwnerOf, priorFor, withdrawalsOf } from "./source-step";
@@ -176,7 +177,7 @@ export type Held = { readonly reason: string; readonly unchecked: boolean };
 export type Prepared =
   | { readonly kind: "admit"; readonly command: AdmitDeploy; readonly held: Held | null }
   | { readonly kind: "stale" }
-  | { readonly kind: "refused"; readonly message: string }
+  | ({ readonly kind: "refused" } & Problem)
   | { readonly kind: "ask"; readonly ask: Ask };
 
 /**
@@ -298,7 +299,7 @@ export type DeploySteps = {
   /** Tells the person their changes moved; the Deploy then throws. */
   readonly stale: (command: AdmitDeploy) => Promise<Error>;
   /** Tells the person why nothing deployed; the Deploy then throws. */
-  readonly refused: (message: string) => Error;
+  readonly refused: (problem: Problem) => Error;
   /** Tells the person the Deploy went without the rule, and why. */
   readonly held: (held: Held | null) => void;
 };
@@ -329,7 +330,7 @@ export async function deployWith(steps: DeploySteps, command: AdmitDeploy, handl
   }
   const prepared = await steps.prepare(command);
   if (prepared.kind === "stale") throw await steps.stale(command);
-  if (prepared.kind === "refused") throw steps.refused(prepared.message);
+  if (prepared.kind === "refused") throw steps.refused(prepared);
   if (prepared.kind === "ask") return steps.ask(prepared.ask, handles);
   await steps.commit(prepared.command, handles);
   steps.held(prepared.held);

@@ -6,7 +6,9 @@ import { ProposalCard } from "#/components/agent-sidebar/proposal-card";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Skeleton } from "#/components/ui/skeleton";
+import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { fillDeployServerFn } from "#/modules/proposals/proposals.functions";
 import { DEPLOY_MOVED, isDeploy } from "#/modules/proposals/proposal";
 import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
@@ -27,7 +29,7 @@ type Page =
   | { readonly kind: "reading" }
   | { readonly kind: "ready"; readonly prepared: Extract<Prepared, { kind: "admit" | "ask" }>; readonly picks: readonly PlannedPick[] }
   /** `deniable`: the proposal still waits, and the person may deny it. */
-  | { readonly kind: "stopped"; readonly message: string; readonly deniable: boolean };
+  | ({ readonly kind: "stopped"; readonly deniable: boolean } & Problem);
 
 /**
  * The page a link opens: one proposal's Deploy, planned again as it is now with this person's own passkeys. A copied
@@ -43,7 +45,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const { data: proposal, isPending } = useQuery(proposalOptions(organizationSlug, id));
   const sealer = useRef(useSealing(organizationSlug).sealer);
   const [page, setPage] = useState<Page>({ kind: "reading" });
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const [busy, setBusy] = useState<"passkey" | "sending" | null>(null);
   const [round, setRound] = useState(0);
   const step = proposal?.steps[0];
@@ -55,7 +57,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   useEffect(() => {
     if (command === null || steps === null) return;
     let live = true;
-    const stop = (message: string, deniable = true) => live && setPage({ kind: "stopped", message, deniable });
+    const stop = (problem: Problem, deniable = true) => live && setPage({ ...problem, kind: "stopped", deniable });
     const plan = async () => {
       const planned = await prepareDeployTapServerFn({
         data: { organizationSlug, environment: command.environment, services: [...command.services ?? []], rule: true, ...pickedAt(command) },
@@ -76,12 +78,12 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       if (!live) return;
       if (prepared.kind === "stale") {
         await decideProposal(organizationSlug, id, { reject: { reason: DEPLOY_MOVED } });
-        return stop(DEPLOY_MOVED, false);
+        return stop({ message: DEPLOY_MOVED }, false);
       }
-      if (prepared.kind === "refused") return stop(prepared.message);
+      if (prepared.kind === "refused") return stop(prepared);
       setPage({ kind: "ready", prepared, picks: planned.kind === "plan" ? planned.plan.picks ?? [] : [] });
     };
-    plan().catch((error) => stop(error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again."));
+    plan().catch((error) => stop({ message: error instanceof Error && error.message ? error.message : "Couldn't plan this deploy. Try again." }));
     return () => { live = false; };
   }, [organizationSlug, id, command, steps, queryClient, round]);
 
@@ -89,7 +91,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
     setBusy("sending");
     const answer = await decideProposal(organizationSlug, id, { reject: {} }).finally(() => setBusy(null));
     if (answer.ok) return await landProposal(queryClient, organizationSlug, id, answer.decided);
-    setProblem(answer.message);
+    setProblem(answer);
   };
 
   if (isPending) return <Skeleton className="h-40 w-full" />;
@@ -100,9 +102,10 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   if (page.kind === "stopped") {
     return (
       <Note title="Not approved" body={page.message}>
+        {page.passkey === undefined ? null : <CardContent><SecurityHint passkey={page.passkey} organizationSlug={organizationSlug} from="approval" /></CardContent>}
         {page.deniable && (
           <CardFooter className="flex-col items-start gap-2">
-            {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+            {problem !== null && <ProblemAlert problem={problem} organizationSlug={organizationSlug} from="approval" />}
             <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
           </CardFooter>
         )}
@@ -130,11 +133,11 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
         warnHeld(prepared.kind === "admit" ? prepared.held : prepared.ask.held);
         return await landProposal(queryClient, organizationSlug, id, decided.decided);
       }
-      setProblem(decided.message);
+      setProblem(decided);
       setPage({ kind: "reading" });
       setRound((current) => current + 1);
     } catch {
-      setProblem("Couldn't reach Ployz Cloud. Try again.");
+      setProblem({ message: "Couldn't reach Ployz Cloud. Try again." });
     } finally {
       setBusy(null);
     }
@@ -156,7 +159,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
           <ChangeList draft={prepared.kind === "ask" ? prepared.ask.draft : null} names={prepared.kind === "ask" ? prepared.ask.names : new Map()} picks={picks}
             rule={summary === undefined ? undefined : { label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
         )}
-        {problem !== null && <p role="alert" className="text-sm text-destructive">{problem}</p>}
+        {problem !== null && <ProblemAlert problem={problem} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>

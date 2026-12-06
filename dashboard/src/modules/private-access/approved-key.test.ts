@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import * as passkey from "#/modules/passkeys/passkey-statement";
-import { approvedKey, KeyNotApproved } from "./approved-key";
+import { approvedKey } from "./approved-key";
 
 const CLUSTER = "NdiV1QY9P3ZyoC82YA/FaBs0zlWTG/CXU1tLfcS0CDg=";
 const KEYS = { publicKey: CLUSTER };
@@ -29,5 +29,5 @@ it("asks the passkey to approve exactly the sealed key, which never holds the ke
 it("sends nothing when the passkey doesn't answer", async () => {
   vi.spyOn(passkey, "passkeyAnswer").mockRejectedValue(Object.assign(new Error("denied"), { name: "NotAllowedError" }));
 
-  await expect(approvedKey(KEYS, KEY)).rejects.toEqual(new KeyNotApproved("Your passkey didn't answer. Try again."));
+  await expect(approvedKey(KEYS, KEY)).rejects.toEqual(new passkey.PasskeyDeclined({ message: "Your passkey didn't answer. Try again.", passkey: "unanswered" }));
 });

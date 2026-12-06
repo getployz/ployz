@@ -62,7 +62,7 @@ export const clusterShow = defineCommand({
     const held = seen === null ? (foundedClosed ? "closed" : "public")
       : holdingCount(seen, "public") > 0 ? "public" : holdingCount(seen, "tunnel") > 0 ? "cloudflare" : "closed";
     const output: typeof Shown.Type = {
-      name: clusterNameView(row, caller.organization.slug, hasFirstServer).name,
+      name: clusterNameView(row, caller.organization.slug, hasFirstServer ? "online" : "unfounded").name,
       domain,
       web_traffic: setup?.state === "active" ? "cloudflare" : held,
       cloudflare: setup === null ? null : { state: setup.state, zone: setup.zone, tunnel: setup.tunnelName },

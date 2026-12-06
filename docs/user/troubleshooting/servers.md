@@ -984,7 +984,7 @@ while `ployz service ls` shows the target running.
 Your organization has no server, so nothing can deploy.
 
 [Add a server](../servers/add-a-server.md): run `ployz server add --command`, or click **Add
-server** and **Get install command**. Your projects and settings are kept. Once it joins,
+server** and run its line. Your projects and settings are kept. Once it joins,
 **Deploy** is back and Ployz deploys your environments to it. Staged changes stay in the bottom
 bar.
 

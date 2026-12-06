@@ -62,5 +62,5 @@ it("says why the name is locked once the members no longer list you", async () =
   await router.load();
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   expect(await screen.findByRole("textbox", { name: "Display name" })).toHaveProperty("disabled", true);
-  expect(screen.getByText(`The URL stays the same. ${NO_LONGER_MEMBER}`)).toBeTruthy();
+  expect(screen.getByText(`Shown in the account menu, invites and alert emails. ${NO_LONGER_MEMBER}`)).toBeTruthy();
 });

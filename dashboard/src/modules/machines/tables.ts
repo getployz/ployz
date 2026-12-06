@@ -17,7 +17,7 @@ import { type DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 
 import { sql } from "drizzle-orm";
 
-import { boolean, check, foreignKey, index, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 
 
 
@@ -396,11 +396,13 @@ export const machineEnrollmentToken = pgTable(
     claimedAt: timestamp("claimed_at", { mode: "date", withTimezone: true }),
     /** Minted with Cloudflare Tunnel chosen: a Server that founds with it starts the Cluster with ports 80 and 443 closed. */
     ingressClosed: boolean("ingress_closed").default(false).notNull(),
+    installCodeId: uuid("install_code_id").references(() => machineInstallCode.id, { onDelete: "cascade" }),
     createdAt,
     updatedAt,
   },
   (table) => [
     uniqueIndex("machine_enrollment_token_hash_idx").on(table.tokenHash),
+    index("machine_enrollment_token_install_code_idx").on(table.installCodeId),
     check("machine_enrollment_token_claim_check", sql`(${table.claimedMachineId} is null) = (${table.claimedPublicKey} is null)
       and (${table.claimedMachineId} is null) = (${table.claimedAt} is null)`),
     index("machine_enrollment_token_organization_idx").on(
@@ -410,6 +412,39 @@ export const machineEnrollmentToken = pgTable(
       "machine_enrollment_token_hash_check",
       sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`,
     ),
+  ],
+);
+
+/**
+ * The code an Install Line's `join` carries: a short token, then the fingerprint of the `pk1_` key the Server trusts. A
+ * Server trades it for its own enrollment token, up to `servers` times until it expires. Only its hash is stored.
+ */
+export const machineInstallCode = pgTable(
+  "machine_install_code",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+    createdByUserId: uuid("created_by_user_id").notNull().references(() => user.id, { onDelete: "restrict" }),
+    codeHash: text("code_hash").notNull(),
+    /** The code's second half: the first 80 bits of the SHA-256 of `lineKey`, as 16 base32 digits. */
+    keyFingerprint: text("key_fingerprint").notNull(),
+    lineKey: text("line_key").notNull(),
+    servers: integer("servers").notNull(),
+    claimed: integer("claimed").default(0).notNull(),
+    ingressClosed: boolean("ingress_closed").default(false).notNull(),
+    /** Copied from the dashboard: a later card leaves it alone, since a script may still run it. */
+    copiedAt: timestamp("copied_at", { mode: "date", withTimezone: true }),
+    revokedAt: timestamp("revoked_at", { mode: "date", withTimezone: true }),
+    expiresAt: timestamp("expires_at", { mode: "date", withTimezone: true }).notNull(),
+    createdAt,
+    updatedAt,
+  },
+  (table) => [
+    uniqueIndex("machine_install_code_hash_idx").on(table.codeHash),
+    index("machine_install_code_fingerprint_idx").on(table.keyFingerprint),
+    index("machine_install_code_organization_idx").on(table.organizationId),
+    check("machine_install_code_hash_check", sql`${table.codeHash} ~ '^[0-9a-f]{64}$'`),
+    check("machine_install_code_servers_check", sql`${table.servers} between 1 and 100 and ${table.claimed} between 0 and ${table.servers}`),
   ],
 );
 

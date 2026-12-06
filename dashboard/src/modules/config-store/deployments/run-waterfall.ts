@@ -194,7 +194,7 @@ export function makeRunWaterfall(deployment: DeploymentView, graph: RunGraph, no
 
 /**
  * What a Deployment that ended without doing all it planned tells the user, and what they do next: null while it
- * runs and once it applied. Each next step is what Ployz really does: nothing retries a Deployment that ended.
+ * runs and once it applied. A plain failure has no next step: the Redeploy button is the one thing to do.
  */
 export function terminalMessage(deployment: DeploymentView, graph: RunGraph): { title: string; next: string | null } | null {
   const { status, outcome } = deployment;
@@ -205,8 +205,8 @@ export function terminalMessage(deployment: DeploymentView, graph: RunGraph): { 
     .find((row) => row.state === "failed" && row.unanswered === true && !row.cancelled && !row.interrupted);
   const next = outcome?.type === "not_executed" && outcome.same_again ? "Deploying again fails the same way until you change it."
     : outcome?.type === "not_executed" && outcome.needs_upload.length ? null
-    : silent ? `Nothing retries it. Redeploy once ${silent.server} answers.`
-    : "Nothing retries it. Redeploy to try again.";
+    : silent ? `Redeploy once ${silent.server} is back.`
+    : null;
   return { title: outcomeReason(outcome) ?? "It stopped before it finished", next };
 }
 

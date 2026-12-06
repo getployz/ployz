@@ -129,7 +129,7 @@ servers, or fix the reason after the colon:
 - `GitHub builds need the Ployz GitHub App on acme/web`:
   [connect GitHub](../deploy/github.md#add-a-service-from-a-repository) and give the app the repository.
 - `acme/web has no .github/workflows/ployz-build.yml on its default branch`: add it from
-  **Organization → Builds** or `ployz github workflow acme/web`, and check it's enabled in the
+  **Servers → Builds** or `ployz github workflow acme/web`, and check it's enabled in the
   repository's **Actions** tab.
 - `the Ployz GitHub App can't run Actions in acme/web`: approve **Actions: Read and write**
   for the Ployz GitHub App in GitHub.

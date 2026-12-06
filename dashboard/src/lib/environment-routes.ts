@@ -26,7 +26,7 @@ export const PREVIEWS_ROUTE_TO =
   "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId";
 
 export const PREVIEW_SETTINGS_ROUTE_TO =
-  "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/settings";
+  "/cloud/$organizationSlug/$projectSlug/$environmentSlug/settings";
 
 export const PREVIEW_CLOSE_ROUTE_TO =
   "/cloud/$organizationSlug/$projectSlug/$environmentSlug/previews/$repositoryId/close";

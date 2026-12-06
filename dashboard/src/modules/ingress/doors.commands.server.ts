@@ -48,7 +48,7 @@ export const webTrafficUse = defineCommand({
       Effect.map(({ change, joined }) => ({
         ok: true,
         output: { to: input.to, state: change.state },
-        message: `${joined ? "Already switching" : "Switching"} to ${wantWords(change.want)}. Follow it in Ployz Cloud, under Organization, Network.`,
+        message: `${joined ? "Already switching" : "Switching"} to ${wantWords(change.want)}. Follow it in Ployz Cloud, under Servers, Public networking.`,
       }) as const),
       Effect.catchTag("Conflict", (conflict) => Effect.succeed(refused("conflict", conflict.message))),
     ),

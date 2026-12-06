@@ -6,7 +6,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import type { KeyApproval, PrivateAccessOn } from "@ployz/sdk";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
-import { PasskeyDeclined, passkeyAnswer, statementChallenge } from "#/modules/passkeys/passkey-statement";
+import { passkeyDeclined, passkeyAnswer, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { SealError } from "#/modules/sealing/seal-error";
 
 const UNSEALED = "Couldn't seal the key, so nothing was sent. Try again.";
@@ -45,8 +45,6 @@ export async function approvedKey(
   try {
     return { sealed_auth_key: sealed, approval: { passkey: { body, assertion: await passkeyAnswer(await statementChallenge(body, "workflow")) } } };
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new KeyNotApproved(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new KeyNotApproved("Your passkey didn't answer. Try again.");
-    throw new KeyNotApproved("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }

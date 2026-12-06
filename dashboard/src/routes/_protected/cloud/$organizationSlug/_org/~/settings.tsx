@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { createFileRoute, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Effect, Option, Schema } from "effect";
 import { prefetchRemote } from "#/collections/route-data";
@@ -7,13 +7,9 @@ import { prefetchRemoteWithStoreViews } from "#/modules/config-store/store.route
 import { DashboardPage } from "#/components/dashboard-page";
 import { ORGANIZATION_SETTINGS_SECTIONS, type OrganizationSettingsSection } from "#/components/shell/dashboard-navigation-model";
 import { CONNECT_NOTICES, OFFER_MAX_LENGTH } from "#/modules/github/github-connect";
-import { clusterIngressQueryOptions } from "#/modules/ingress/doors.queries";
-import { githubWebQueryOptions } from "#/modules/github/github.queries";
 import { githubOfferQueryOptions, organizationGithubQueryOptions } from "#/modules/github/github-connect.queries";
 import { GithubSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/github-settings";
-import { BuildsSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/builds-settings";
-import { NetworkSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/NetworkSection";
-import { buildOrderQuery, projectsQuery, trashQuery } from "#/modules/config-store/store-view.queries";
+import { projectsQuery, trashQuery } from "#/modules/config-store/store-view.queries";
 import { organizationMembersQueryOptions } from "#/modules/organization/members.queries";
 import { organizationTokensQueryOptions } from "#/modules/identity/organization-token.queries";
 import { organizationAsksQueryOptions } from "#/modules/policy/asks.queries";
@@ -29,9 +25,14 @@ import { TrashSettings } from "#/routes/_protected/cloud/$organizationSlug/_org/
 
 const settingsSectionSchema = Schema.Literals(ORGANIZATION_SETTINGS_SECTIONS.map(({ id }) => id));
 
+const MOVED_SECTIONS = {
+  network: "/cloud/$organizationSlug/~/servers/public-networking",
+  builds: "/cloud/$organizationSlug/~/servers/builds",
+} as const;
+
 // Not `tab`: search keys share one type across routes, and the service panel's `tab` means something else.
 const settingsSearchSchema = Schema.Struct({
-  section: Schema.optional(settingsSectionSchema.pipe(
+  section: Schema.optional(Schema.Union([settingsSectionSchema, Schema.Literals(["network", "builds"])]).pipe(
     Schema.catchDecoding(() => Effect.succeed(Option.some("general" as const))),
   )),
   connect: Schema.optional(Schema.Literals(CONNECT_NOTICES).pipe(Schema.catchDecoding(() => Effect.succeedNone))),
@@ -48,10 +49,6 @@ interface SectionProps {
 /** What each section prefetches before it opens, and what it shows. */
 const SECTION_PAGES = {
   general: { prefetch: () => Promise.resolve(), component: GeneralSection },
-  network: {
-    prefetch: (context, organizationSlug) => prefetchRemote(context, clusterIngressQueryOptions(organizationSlug)),
-    component: ({ organizationSlug }) => <NetworkSection organizationSlug={organizationSlug} />,
-  },
   members: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <MembersSettings organizationSlug={organizationSlug} /> },
   tokens: {
     prefetch: (context, organizationSlug) => prefetchRemote(context, organizationTokensQueryOptions(organizationSlug)),
@@ -68,10 +65,6 @@ const SECTION_PAGES = {
       <GithubSettings organizationSlug={organizationSlug} notice={connect} offer={offer} clearConnectSearch={clearConnectSearch} />
     ),
   },
-  builds: {
-    prefetch: (context) => prefetchRemote(context, githubWebQueryOptions()),
-    component: ({ organizationSlug }) => <BuildsSettings organizationSlug={organizationSlug} />,
-  },
   trash: { prefetch: () => Promise.resolve(), component: ({ organizationSlug }) => <TrashSettings organizationSlug={organizationSlug} /> },
 } satisfies Record<OrganizationSettingsSection, {
   prefetch: (context: Parameters<typeof prefetchRemote>[0], organizationSlug: string, offer: string | undefined) => Promise<void>;
@@ -83,10 +76,15 @@ export const Route = createFileRoute(
 )({
   staticData: { section: "organization-settings" },
   validateSearch: Schema.toStandardSchemaV1(settingsSearchSchema),
-  loaderDeps: ({ search }) => ({ section: search.section, offer: search.offer }),
+  beforeLoad: ({ params, search }) => {
+    if (search.section === "network" || search.section === "builds") {
+      throw redirect({ to: MOVED_SECTIONS[search.section], params: { organizationSlug: params.organizationSlug }, replace: true });
+    }
+  },
+  loaderDeps: ({ search }) => ({ section: settingsSection(search.section), offer: search.offer }),
   loader: ({ params, context, deps }) => {
-    const section = SECTION_PAGES[deps.section ?? "general"].prefetch(context, params.organizationSlug, deps.offer);
-    return prefetchRemoteWithStoreViews(context, params.organizationSlug, [projectsQuery(), buildOrderQuery(), ...deps.section === "trash" ? [trashQuery()] : []],
+    const section = SECTION_PAGES[deps.section].prefetch(context, params.organizationSlug, deps.offer);
+    return prefetchRemoteWithStoreViews(context, params.organizationSlug, [projectsQuery(), ...deps.section === "trash" ? [trashQuery()] : []],
       organizationMembersQueryOptions(params.organizationSlug)).then(() => section);
   },
   component: RouteComponent,
@@ -94,7 +92,9 @@ export const Route = createFileRoute(
 
 function RouteComponent() {
   const { organizationSlug } = Route.useParams();
-  const { section = "general", connect, offer } = Route.useSearch();
+  const search = Route.useSearch();
+  const { connect, offer } = search;
+  const section = settingsSection(search.section);
   const navigate = useNavigate({ from: Route.fullPath });
   const Section = SECTION_PAGES[section].component;
 
@@ -110,6 +110,9 @@ function RouteComponent() {
     </DashboardPage>
   );
 }
+
+const settingsSection = (section: typeof settingsSearchSchema.Type["section"]): OrganizationSettingsSection =>
+  section === undefined || section === "network" || section === "builds" ? "general" : section;
 
 function GeneralSection({ organizationSlug }: SectionProps) {
   const supportAvailable = useQuery(organizationStateQueryOptions(organizationSlug)).data?.supportAvailable === true;

@@ -15,6 +15,9 @@ import { listNames } from "#/lib/plural";
 import { ruleBody } from "#/modules/previews/previews.contract";
 import { usePreviews } from "#/modules/previews/previews.queries";
 import { usePreviewWrites, writeFailure } from "#/modules/previews/preview-writes";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { problemOf } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { PreviewSignRefused, signCommitApproval } from "#/modules/previews/preview-signing";
 import {
   addressHref, authorLine, CloseOneList, deployable, isUp, needsApproval, outcomeLine, PreviewsRefused, PreviewStatus, RaiseLimit,
@@ -79,7 +82,7 @@ function Off({ params, repository }: { params: PreviewRouteParams; repository: s
         <EmptyDescription>Set them up to deploy pull requests as a copy of an environment.</EmptyDescription>
       </EmptyHeader>
       <EmptyContent>
-        <Button render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ edit: true }} />}>Set up previews</Button>
+        <Button render={<Link to={PREVIEW_SETTINGS_ROUTE_TO} params={params} search={{ previews: Number(params.repositoryId), edit: true }} />}>Set up previews</Button>
       </EmptyContent>
     </Empty>
   );
@@ -100,7 +103,7 @@ function servicesOf(settings: PreviewSettings) {
 function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSettings, params: PreviewRouteParams) {
   const writes = usePreviewWrites(params.organizationSlug);
   const [deploying, setDeploying] = useState(false);
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Problem | null>(null);
   const deploy = async () => {
     const head = row.head;
     if (head === null) return;
@@ -113,7 +116,7 @@ function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSet
       await writes.deploy({ repository_id: view.repository_id, number: row.number, head, approval });
       toast.success(`Deploying #${row.number}`);
     } catch (error) {
-      setRefused(error instanceof PreviewSignRefused ? error.message : writeFailure(error));
+      setRefused(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
     } finally {
       setDeploying(false);
     }
@@ -124,7 +127,8 @@ function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSet
       Deploy
     </Button>
   );
-  return { button, refused };
+  const shown = refused === null ? null : <ProblemAlert problem={refused} organizationSlug={params.organizationSlug} from="preview" />;
+  return { button, refused: shown };
 }
 
 /** What one Deploy runs, and the Deploy. */

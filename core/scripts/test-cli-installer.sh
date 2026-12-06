@@ -29,7 +29,7 @@ sign_release() {
 pack_release() {
     local version=$1
     # shellcheck disable=SC2016
-    printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo %s; else echo installed; fi\n' "$version" > "$TMP/ployz"
+    printf '#!/bin/sh\nif [ "${1:-}" = --version ]; then echo %s; elif [ "$#" -gt 0 ]; then echo "ran $*"; else echo installed; fi\n' "$version" > "$TMP/ployz"
     chmod 0755 "$TMP/ployz"
     for archive in $(release_archives ployz); do
         tar -czf "$TMP/release/$archive" -C "$TMP" ployz
@@ -103,6 +103,18 @@ for reach in github fallback; do
         exit 1
     fi
 done
+
+printf '#!/bin/sh\nexec "$@"\n' > "$TMP/bin/sudo"
+chmod 0755 "$TMP/bin/sudo"
+joined=$(PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" INSTALL_BIN_DIR="$TMP/install" \
+    PLOYZ_GITHUB_URL=https://example.invalid sh "$ROOT/install.sh" 1.2.3 join abcd-efgh --cloud-url 'https://a b' | tail -n 1)
+[ "$joined" = "ran server add --code abcd-efgh --cloud-url https://a b" ] || { echo "$joined" >&2; exit 1; }
+if PATH="$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEASE="$TMP/release" INSTALL_BIN_DIR="$TMP/install" \
+    PLOYZ_GITHUB_URL=https://example.invalid sh "$ROOT/install.sh" 1.2.3 join > "$TMP/error" 2>&1; then
+    echo "join without a code ran" >&2
+    exit 1
+fi
+grep -Fq "join needs the code" "$TMP/error"
 
 pack_release 9.9.9
 printf 'v9.9.9\n' > "$TMP/release/stable"

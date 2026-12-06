@@ -22,7 +22,7 @@ import { useCanvasPositionMutation, useKeepPlacements } from "./useCanvasPositio
 import { fitViewport, useCanvasNavigation } from "./useCanvasNavigation";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { useBlankServiceCreator, useOpenCreatedService } from "../../../../-components/service-create/useServiceCreator";
-import { canvasNodeOf } from "./nodes";
+import { canvasNodeOf, SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR } from "./nodes";
 import { ServiceEdge } from "./ServiceEdge";
 import { CanvasKeepOut, RoutedStepEdge, useKeepOut, useRoutedEdges } from "#/modules/canvas/routed-edges";
 import { LitVolumeProvider } from "./VolumeTray";
@@ -54,10 +54,9 @@ import type { CanvasPlacement } from "#/modules/canvas/canvas-positions";
 
 const ServiceCreatorDialog = lazy(() => import("./ServiceCreatorDialog").then(({ ServiceCreatorDialog }) => ({ default: ServiceCreatorDialog })));
 
-// A Service's link, solid by `buildServiceEdges`, is routed around the cards and the floating bars, ending in an arrow.
-const DEFAULT_EDGE_OPTIONS = {
-  markerEnd: { type: MarkerType.ArrowClosed, color: "var(--primary)" },
-} as const;
+const arrowIn = (color: string) => ({ type: MarkerType.ArrowClosed, color, width: 32, height: 32, strokeWidth: 0 });
+const DEFAULT_EDGE_OPTIONS = { markerEnd: arrowIn(SERVICE_EDGE_COLOR) };
+const SHOWN_ARROW = arrowIn(SERVICE_EDGE_SHOWN_COLOR);
 
 const canvasEdgeTypes = { service: ServiceEdge, routed: RoutedStepEdge };
 
@@ -83,7 +82,7 @@ export function CanvasFlow({
   const [pickedEdge, setPickedEdge] = useState<string | null>(null);
   const { keepOut, keepOutRef } = useKeepOut();
   const edges = useRoutedEdges(canvasEdges, keepOut).map((edge) => edge.type === "service" && (edge.id === hoveredEdge || edge.id === pickedEdge)
-    ? { ...edge, data: { ...edge.data, shown: true } } : edge);
+    ? { ...edge, markerEnd: SHOWN_ARROW, data: { ...edge.data, shown: true } } : edge);
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const { onNodeDrag } = useCanvasPositionMutation({
     ...params,
@@ -300,6 +299,7 @@ function StoreBottomBar({ store }: { store: StoreCanvas }) {
         after={diff.broken?.length ? <BrokenReferences broken={diff.broken} /> : undefined}
         noServers={noServers}
         busy={busy}
+        preparingDeploy={actions.preparingDeploy}
         discarding={discarding}
       />
       {actions.dialog}

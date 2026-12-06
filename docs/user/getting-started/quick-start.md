@@ -77,12 +77,11 @@ this first server from your terminal, so it joins and can take the deploy.
 The command installs Ployz and adds the server to your organization. If your provider puts a
 firewall in front of it, open [these ports](../servers/add-a-server.md#open-the-firewall).
 
-**Add server** in the bottom bar gives you the same install line from the dashboard instead:
-click **Get install command**, run the line on the server and paste the token when it asks. Under
-it, **Cluster name and web traffic** names the Cluster and can start your first server behind a
+**Add server** in the bottom bar gives you an install line from the dashboard instead: copy it and
+run it on the server. **Options** names the Cluster and can start your first server behind a
 Cloudflare Tunnel with ports 80 and 443 closed; see
 [Add a server from the dashboard](../servers/add-a-server.md#add-a-server-from-the-dashboard).
-Starting the server from cloud-init user data? Take the line from the **cloud-init** tab.
+Starting the server from cloud-init user data? Choose **Use cloud-init**.
 
 ## Deploy
 

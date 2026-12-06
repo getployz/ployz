@@ -1,5 +1,5 @@
 import { refusalFor } from "#/modules/organization/permissions";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, Navigate, useNavigate } from "@tanstack/react-router";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -22,7 +22,7 @@ import { ENVIRONMENT_INDEX_ROUTE_TO } from "#/lib/environment-routes";
 
 type Place = { organizationSlug: string; projectSlug: string; environmentSlug: string };
 
-export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug }: Place) {
+export function StoreEnvironmentSettings({ organizationSlug, projectSlug, environmentSlug, onDeleted }: Place & { onDeleted?: () => void }) {
   const navigate = useNavigate();
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
   // A Project deleted here or elsewhere opens Projects; any other refusal leaves the page empty.
@@ -61,7 +61,7 @@ export function StoreEnvironmentSettings({ organizationSlug, projectSlug, enviro
       disabledReason={disabledReason}
       headingId="environment-teardown-heading"
       // The project's Default Environment, which this isn't.
-      onCompleted={() => void navigate(defaultEnvironment === undefined
+      onCompleted={() => onDeleted ? onDeleted() : void navigate(defaultEnvironment === undefined
         ? { to: "/cloud/$organizationSlug/~", params: { organizationSlug }, replace: true }
         : { to: ENVIRONMENT_INDEX_ROUTE_TO, params: { organizationSlug, projectSlug, environmentSlug: defaultEnvironment }, replace: true })}
     />
@@ -118,8 +118,8 @@ export function ProjectNameRow({ project, onRename }: { project: string; onRenam
   );
 }
 
-/** A Project's settings over the Config Store: its name, its Default Environment, and deleting it. */
-export function StoreProjectSettings({ organizationSlug, projectSlug }: Place) {
+/** A Project's settings over the Config Store: its name and Default Environment, then `children`, then deleting it. */
+export function StoreProjectSettings({ organizationSlug, projectSlug, children }: Place & { children?: ReactNode }) {
   const navigate = useNavigate();
   const writer = useStoreWriter(organizationSlug);
   const listing = useStoreView(organizationSlug, environmentsQuery(projectSlug));
@@ -131,7 +131,7 @@ export function StoreProjectSettings({ organizationSlug, projectSlug }: Place) {
   const { environments } = listing.value;
   return (
     <div className="flex flex-col gap-6">
-      <SettingsSection id="project" title="Project">
+      <SettingsSection id="general" title="General">
         <ProjectNameRow project={projectSlug} onRename={(name) => {
           // Awaited: the page opens the renamed Project once the Store has it; a refusal toasts and stays here.
           // Replaced, not pushed: this entry's old name opens nothing. Earlier entries follow the rename through the Project route,
@@ -167,6 +167,7 @@ export function StoreProjectSettings({ organizationSlug, projectSlug }: Place) {
           )}
         />
       </SettingsSection>
+      {children}
       <StoreTeardownSection
         organizationSlug={organizationSlug}
         target={{ project: projectSlug, environment: null }}

@@ -9,7 +9,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ownerLookup } from "#/modules/deploy-approval/source-step";
-import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { preparePreviewSigningServerFn } from "./preview-sign.functions";
 import { ruleBody } from "./previews.contract";
 
@@ -24,7 +24,7 @@ const hex = (bytes: Uint8Array) => [...bytes].map((byte) => byte.toString(16).pa
 
 async function signing(organizationSlug: string, namespace: string, ruleQuery?: PreviewRuleQuery) {
   const ready = await preparePreviewSigningServerFn({ data: { organizationSlug, namespace, ruleQuery } });
-  if (ready.kind === "refused") throw new PreviewSignRefused(ready.message);
+  if (ready.kind === "refused") throw ready.passkey === undefined ? new PreviewSignRefused(ready.message) : new PasskeyDeclined(ready);
   return ready;
 }
 
@@ -32,9 +32,7 @@ async function answer(body: string, passkeys: Awaited<ReturnType<typeof signing>
   try {
     return await signWithPasskey(body, purpose, passkeys ?? undefined);
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new PreviewSignRefused(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new PreviewSignRefused("Your passkey didn't answer. Try again.");
-    throw new PreviewSignRefused("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }
 
