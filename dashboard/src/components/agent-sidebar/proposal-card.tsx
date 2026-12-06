@@ -12,10 +12,12 @@ import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
-import { isCall, isDeploy, removedServer, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import type { OperationId } from "@ployz/sdk";
+import { isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { proposedRestore } from "#/modules/volumes/restore";
 import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
-import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals } from "#/modules/proposals/proposals.queries";
+import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals, rollbackTerms } from "#/modules/proposals/proposals.queries";
 
 const stepsWord = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
 
@@ -132,7 +134,17 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const approve = async () => {
     if (!begin("approve")) return;
     const removes = removedServer(proposal.steps);
+    const restore = rolledBack(proposal.steps) === null ? null : await rollbackTerms(organizationSlug, proposal.id);
+    if (restore !== null && !restore.ok) {
+      setSending(false);
+      return setRefused({ message: restore.message });
+    }
     const signed = await askPasskey(async () => {
+      if (restore !== null) {
+        // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
+        const operation = await statementOperation(await proposalStatement(proposal)) as OperationId;
+        return { copy: await proposedRestore(queryClient, organizationSlug, restore.terms, operation) };
+      }
       const removal = removes === null ? null
         : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal)));
       return removal === null ? signProposal(proposal) : { removal };

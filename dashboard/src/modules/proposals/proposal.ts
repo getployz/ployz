@@ -68,6 +68,16 @@ export const removedServer = (steps: readonly ProposalStep[]) => {
   return null;
 };
 
+/** The Volume a proposal rolls back and the snapshot it rolls it back to, which its approver's passkey signs for its Server. */
+export const rolledBack = (steps: readonly ProposalStep[]) => {
+  for (const step of steps) {
+    if (!isCall(step) || !("act" in step.call)) continue;
+    const { action } = step.call.act;
+    if (action.action === "volume" && action.run.run === "rollback") return { volume: action.volume, snapshot: action.run.snapshot };
+  }
+  return null;
+};
+
 /** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */
 export const DEPLOY_MOVED = "This deploy changed since it was asked for. Ask again.";
 

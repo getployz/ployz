@@ -1,6 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { CopyTerms, MachineId, Signed, VolumeBirth } from "@ployz/sdk";
+import type { CopyTerms, MachineId, OperationId, Signed, VolumeBirth } from "@ployz/sdk";
 import { copyStep } from "@ployz/sdk/authority";
+import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { approvalTerms, signStep } from "#/modules/volumes/approval";
 
 export type RestoreTerms = {
@@ -13,7 +14,7 @@ export type RestoreTerms = {
   readonly point: { readonly guid: string; readonly takenAtSeconds: number };
 };
 
-export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Signed> {
+async function copyTerms(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms) {
   const copy: CopyTerms = {
     ...await approvalTerms(queryClient, organizationSlug),
     namespace: terms.namespace,
@@ -25,5 +26,15 @@ export async function approvedRestore(queryClient: QueryClient, organizationSlug
     birth: terms.birth,
   };
   if (terms.sourceBirth !== null) copy.source_birth = terms.sourceBirth;
-  return signStep(copyStep(copy));
+  return copy;
+}
+
+export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Signed> {
+  return signStep(copyStep(await copyTerms(queryClient, organizationSlug, terms)));
+}
+
+/** The restore's Copy step under `operation`, a proposal's statement, so the one tap that signs it approves that proposal too. */
+export async function proposedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
+  const draft = copyStep({ ...await copyTerms(queryClient, organizationSlug, terms), operation });
+  return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
 }

@@ -19,8 +19,16 @@ const Reject = Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(S
 const isRemoval = Schema.is(Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.optional(Schema.Array(Assertion).check(Schema.isMaxLength(1))) }));
 export const Removal = Schema.declare<Signed>((value): value is Signed => isRemoval(value));
 
+const isCopy = Schema.is(Schema.Struct({
+  body: Schema.String.check(Schema.isMaxLength(4096)),
+  signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)),
+  proposal: Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.Array(Assertion).check(Schema.isMaxLength(1)) }),
+}));
+/** A rollback's Copy step with the bundle the approver's passkey answered for it. */
+export const Copy = Schema.declare<Signed>((value): value is Signed => isCopy(value));
+
 export const Decision = Schema.Union([
-  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal) }) }),
+  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal), copy: Schema.optional(Copy) }) }),
   Reject,
 ]);
 

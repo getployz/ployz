@@ -5,16 +5,17 @@ use serde_json::{Map, Value, json};
 
 use super::ToolId;
 use super::act::{Run, latest, operate, operations, resolve, roster, servers};
-use super::cloud::{CopiesAnswer, OperationsAnswer, VolumeCopies};
+use super::cloud::{CopiesAnswer, OperationsAnswer, SnapshotsAnswer, VolumeCopies};
 use super::input::tool_input;
-use super::machine::{Cx, Effect, Reach, Stop, Tool, WAIT_CAP_SECONDS, store};
+use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
 use super::step::{
-    AcceptedLoss, Action, Ask, CloudQuery, Gate, RequestKey, ServerName, Subject, VolumeRun,
+    AcceptedLoss, Action, Ask, CloudQuery, Gate, RequestKey, ServerName, ServerRef, Subject,
+    VolumeRun,
 };
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
-    EnvironmentRef, NamespaceQuery, VolumeName, VolumeQuery, VolumeView, VolumesQuery,
+    EnvironmentRef, NamespaceQuery, StageMove, VolumeName, VolumeQuery, VolumeView, VolumesQuery,
 };
 
 /// `volume_show` for `volume` where the call is.
@@ -73,7 +74,7 @@ impl Tool for VolumeShow {
     const NAME: &'static str = "volume_show";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Show where a Volume's data is";
-    const DESCRIPTION: &'static str = "Show where each Volume's data lives: which Server has the writable copy, which has a read-only one (a Mirror or a move's old copy), and whether it is deployed. When exactly one Volume is shown, it lists recent runs and how each ended.";
+    const DESCRIPTION: &'static str = "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, recent runs and how each ended.";
     const EFFECT: Effect = Effect::Read;
     const REACH: Reach = Reach::CloudOnly {
         local_next: Some(ToolId::EnvironmentShow),
@@ -112,7 +113,7 @@ impl Tool for VolumeShow {
             return Ok(json!({ "at": place.to_string(), "volumes": [], "seen": null }));
         }
         let mut asks = vec![Ask::Cloud(CloudQuery::Copies {
-            namespace: namespace.namespace,
+            namespace: namespace.namespace.clone(),
             volume: self.volume,
         })];
         if let [one] = volumes.as_slice() {
@@ -122,6 +123,12 @@ impl Tool for VolumeShow {
                 },
                 5,
             ));
+            if one.recorded_storage.is_some() {
+                asks.push(Ask::Cloud(CloudQuery::Snapshots {
+                    namespace: namespace.namespace,
+                    volume: one.volume.name.clone(),
+                }));
+            }
         }
         let mut answers = cx.read(asks)?.into_iter();
         let copies = cx.cloud::<CopiesAnswer>(answers.next())?;
@@ -129,6 +136,9 @@ impl Tool for VolumeShow {
             .next()
             .map(|answer| cx.cloud::<OperationsAnswer>(Some(answer)))
             .transpose()?;
+        let snapshots = answers
+            .next()
+            .and_then(|answer| cx.cloud::<SnapshotsAnswer>(Some(answer)).ok());
         let shown = volumes
             .iter()
             .map(|listing| {
@@ -138,10 +148,16 @@ impl Tool for VolumeShow {
                     "volume": name,
                     "deployed": listing.deployed,
                     "writable_on": found.and_then(|copy| copy.writer.as_ref()).map(|server| server.name.as_str()),
-                    "mirror": found.and_then(|copy| copy.mirror.as_ref()).map(|mirror| json!({
+                    "mirrors": found.map(|copy| copy.mirrors.iter().map(|mirror| json!({
                         "server": mirror.server.name.as_str(),
-                        "synced_at": mirror.synced_at,
-                    })),
+                        "state": mirror.state,
+                        "newest_at": mirror.newest_at,
+                    })).collect::<Vec<_>>()),
+                    "snapshots": snapshots.as_ref().map(|answer| answer.snapshots.iter().map(|snapshot| json!({
+                        "snapshot": snapshot.snapshot,
+                        "kind": snapshot.kind,
+                        "taken_at": snapshot.taken_at,
+                    })).collect::<Vec<_>>()),
                     "runs": runs
                         .as_ref()
                         .map(|page| page.operations.iter().map(latest).collect::<Vec<_>>()),
@@ -175,7 +191,7 @@ tool_input! {
         /// The Volume's name, e.g. `pgdata`.
         #[schemars(with = "String", pattern(NODE_NAME))]
         volume: VolumeName,
-        /// Server to hold the Mirror, e.g. `db-2`, not the one with the writable copy. Omit to sync the existing Mirror.
+        /// Server to hold a Mirror, e.g. `db-2`, not the one with the writable copy. Omit to sync the existing Mirror.
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         server: Option<ServerName>,
@@ -197,7 +213,7 @@ impl Tool for VolumeMirror {
     const NAME: &'static str = "volume_mirror";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Mirror, sync or unmirror a Volume";
-    const DESCRIPTION: &'static str = "Give a Volume its one Mirror on another Server, bring that Mirror up to date, or with remove delete its read-only copies. A new Mirror is copied as a run. An existing one is sent what changed since its last sync, and the call returns before the download ends. Check the run with `volume_show`.";
+    const DESCRIPTION: &'static str = "Mirror a Volume onto another Server, bring a Mirror up to date, or with remove delete its read-only copies. A new Mirror copies in the background, and an existing one is sent what changed since its last sync; the call returns before either ends. Check it with `volume_show`.";
     const GATE: Gate = Gate::Cloud;
     const EFFECT: Effect = Effect::Remove { idempotent: false };
     const REACH: Reach = Reach::CloudOnly {
@@ -264,39 +280,31 @@ impl Tool for VolumeMirror {
         let answer = cx.cloud::<CopiesAnswer>(answers.next())?;
         let copies = copies_of(cx, &answer, &view)?;
         let writer = copies.writer.as_ref().map(|server| server.machine);
-        let mirror = copies.mirror.as_ref().map(|mirror| &mirror.server);
-        let run = match (target, mirror) {
-            (None, Some(_)) => VolumeRun::Sync { full: self.full },
-            (None, None) => {
+        let mut mirrored = copies
+            .mirrors
+            .iter()
+            .map(|mirror| mirror.server.machine)
+            .chain(copies.mirror.as_ref().map(|mirror| mirror.server.machine));
+        let run = match target {
+            None if mirrored.next().is_some() => VolumeRun::Sync { full: self.full },
+            None => {
                 return Err(Refusal::invalid(
                     "It has no mirror yet; name the server to copy it to",
                     "server",
                 )
                 .into());
             }
-            (Some(to), _) if Some(to.machine) == writer => {
+            Some(to) if Some(to.machine) == writer => {
                 return Err(Refusal::invalid(
                     "That server has its writable copy; name another",
                     "server",
                 )
                 .into());
             }
-            (Some(to), Some(mirror)) if mirror.machine == to.machine => {
+            Some(to) if mirrored.any(|machine| machine == to.machine) => {
                 VolumeRun::Sync { full: self.full }
             }
-            (Some(_), Some(mirror)) => {
-                // One mirror: another server's would replace it, deleting it.
-                let mut input = cx.place_args();
-                input.insert("volume".into(), self.volume.as_str().into());
-                input.insert("remove".into(), true.into());
-                return Err(Refusal::conflict(format!(
-                    "It already has a mirror on {}; remove it first",
-                    mirror.name.as_str()
-                ))
-                .with_next(Call::to(ToolId::VolumeMirror, Value::Object(input)))
-                .into());
-            }
-            (Some(to), None) => VolumeRun::Mirror { to },
+            Some(to) => VolumeRun::Mirror { to },
         };
         on_volume(
             cx,
@@ -327,7 +335,7 @@ impl Tool for VolumeMove {
     const NAME: &'static str = "volume_move";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Move a Volume to another Server";
-    const DESCRIPTION: &'static str = "Move a Volume and the Service using it to another Server, right away. The Service is down only for the final copy. The old Server keeps a read-only old copy that never refreshes, which `volume_mirror` with remove deletes. Make the same call again to continue a move that stopped. Returns the run.";
+    const DESCRIPTION: &'static str = "Move a Volume and the Service using it to another Server. For a Volume one Service writes, the move is staged into a new Volume and the next deploy runs it, stopping the Service only for the final copy; the Server needs a Mirror of it first, from `volume_mirror`. Any other Volume moves right away, as a run.";
     const GATE: Gate = Gate::Cloud;
     // The same call continues a move that stopped, and is refused once the
     // writable copy is on that Server.
@@ -337,14 +345,40 @@ impl Tool for VolumeMove {
     };
 
     fn example() -> Value {
-        json!({ "volume": "pgdata", "to": "db-2", "wait_seconds": WAIT_CAP_SECONDS })
+        json!({ "volume": "pgdata", "to": "db-2" })
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
-        let (view, answer) = volume(cx, scope, self.volume, Some(servers()))?;
-        let answer = roster(cx, answer)?;
+        let mut answers = cx
+            .read(vec![
+                store(&VolumeQuery {
+                    environment: scope.clone(),
+                    volume: self.volume.clone(),
+                })?,
+                servers(),
+                store(&NamespaceQuery {
+                    environment: scope.clone(),
+                })?,
+            ])?
+            .into_iter();
+        let view = cx.view::<VolumeQuery>(answers.next())?;
+        let answer = roster(cx, answers.next())?;
+        let namespace = cx.view::<NamespaceQuery>(answers.next())?;
         let to = resolve(&answer, &self.to, "to", true)?.reference();
+        if let ([mount], false) = (
+            view.volume.mounts.as_slice(),
+            view.volume.volume.shared_writes,
+        ) {
+            return stage_move(
+                cx,
+                scope,
+                &view,
+                mount.service.clone(),
+                to,
+                namespace.namespace,
+            );
+        }
         on_volume(
             cx,
             &view,
@@ -353,6 +387,63 @@ impl Tool for VolumeMove {
             self.wait_seconds,
         )
     }
+}
+
+/// Stage `service`'s move to `to` with the Volume `view` shows, once `to` holds a Mirror of it.
+fn stage_move(
+    cx: &mut Cx<'_>,
+    scope: EnvironmentRef,
+    view: &VolumeView,
+    service: ployz_core::ServiceName,
+    to: ServerRef,
+    namespace: ployz_core::Namespace,
+) -> Result<Value, Stop> {
+    let name = &view.volume.volume.name;
+    let mut answers = cx
+        .read(vec![Ask::Cloud(CloudQuery::Copies {
+            namespace,
+            volume: Some(name.clone()),
+        })])?
+        .into_iter();
+    let answer = cx.cloud::<CopiesAnswer>(answers.next())?;
+    let copies = copies_of(cx, &answer, view)?;
+    if copies.writer.as_ref().map(|server| server.machine) == Some(to.machine) {
+        return Err(Refusal::invalid("It already runs on that server; name another", "to").into());
+    }
+    if !copies
+        .mirrors
+        .iter()
+        .any(|mirror| mirror.server.machine == to.machine)
+    {
+        let mut mirror = cx.place_args();
+        mirror.insert("volume".into(), name.as_str().into());
+        mirror.insert("server".into(), to.name.as_str().into());
+        return Err(Refusal::conflict(format!(
+            "{} holds no Mirror of {name} yet; mirror it there first",
+            to.name.as_str()
+        ))
+        .with_next(Call::to(ToolId::VolumeMirror, Value::Object(mirror)))
+        .into());
+    }
+    let staged = cx.write(&StageMove {
+        id: cx.mint(None)?,
+        environment: scope,
+        service: service.clone(),
+        volume: Some(name.clone()),
+        to: to.machine,
+        name: None,
+        max_downtime_secs: None,
+        keep_mirror: true,
+    })?;
+    Ok(json!({
+        "at": staged.environment.to_string(),
+        "service": service,
+        "to": to.name.as_str(),
+        "volume": staged.volume.name,
+        "left": name,
+        "staged": true,
+        "next": Call::to(ToolId::DeployInput, Value::Object(cx.place_args())),
+    }))
 }
 
 tool_input! {
@@ -406,9 +497,13 @@ tool_input! {
         /// The Volume's name, e.g. `pgdata`.
         #[schemars(with = "String", pattern(NODE_NAME))]
         volume: VolumeName,
-        /// Server whose copy becomes the writable copy, e.g. `db-2`.
-        #[schemars(with = "String", pattern(NODE_NAME))]
-        from: ServerName,
+        /// Server whose copy becomes the writable copy, e.g. `db-2`. Not with snapshot.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        from: Option<ServerName>,
+        /// Roll back instead, to one of the Volume's snapshots by name: it is restored into a new Volume mounted in this one's place, and a person approves it.
+        #[serde(default)]
+        snapshot: Option<String>,
         @wait,
         @key,
         @approve,
@@ -419,8 +514,8 @@ tool_input! {
 impl Tool for VolumeRestore {
     const NAME: &'static str = "volume_restore";
     const STATUS: ToolId = ToolId::VolumeShow;
-    const TITLE: &'static str = "Restore a Volume from a Server's copy";
-    const DESCRIPTION: &'static str = "Make one Server's copy the Volume's writable copy when no Server has one, right away. It must be the only copy left, and a Mirror's copy lacks anything written after its last sync. The Service stays down until the next deploy. Returns the run.";
+    const TITLE: &'static str = "Restore a Volume from a copy or snapshot";
+    const DESCRIPTION: &'static str = "Make one Server's copy the Volume's writable copy when no Server has one, right away, or roll the Volume back to a snapshot. The copy must be the only one left, and a Mirror's lacks anything written after its last sync. Either way the Service runs on the restored data only after the next deploy.";
     const GATE: Gate = Gate::Cloud;
     // Once restored, that Server has the writable copy and the same call is
     // refused.
@@ -435,9 +530,25 @@ impl Tool for VolumeRestore {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        let from = match (self.from, self.snapshot) {
+            (Some(from), None) => from,
+            (None, Some(snapshot)) => {
+                let (view, _) = volume(cx, scope, self.volume, None)?;
+                return on_volume(
+                    cx,
+                    &view,
+                    VolumeRun::Rollback { snapshot },
+                    (self.request_key, self.approve),
+                    self.wait_seconds,
+                );
+            }
+            (Some(_) | None, Some(_) | None) => {
+                return Err(Refusal::invalid("Give from or snapshot, not both", "from").into());
+            }
+        };
         let (view, answer) = volume(cx, scope, self.volume, Some(servers()))?;
         let answer = roster(cx, answer)?;
-        let from = resolve(&answer, &self.from, "from", true)?.reference();
+        let from = resolve(&answer, &from, "from", true)?.reference();
         on_volume(
             cx,
             &view,

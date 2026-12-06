@@ -39,6 +39,7 @@ import {
   type ProposalHalt,
   type ProposalStep,
   removedServer,
+  rolledBack,
   type ServiceStep,
   type StepProgress,
   stepService,
@@ -56,7 +57,7 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Forbidden, NotFound } from "#/server/public-error";
-import { type DeviceAnswer, Removal } from "#/modules/proposals/proposal-decision";
+import { Copy, type DeviceAnswer, Removal } from "#/modules/proposals/proposal-decision";
 import { checkedNow } from "#/db/tables";
 
 type ProposalRow = typeof operationProposals.$inferSelect;
@@ -532,7 +533,7 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
   const key = stepKey(row, index);
-  const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest, removalOf(row))
+  const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest, { removal: removalOf(row), copy: copyOf(row) })
     : "command" in call ? yield* runCommand(now.caller, call.command, call.input, { approved: digest, key })
     : yield* writeCall(row, asker, now.gate, call.write, digest);
   if (!sent.ok) return { refusal: sent.refusal.code === "approval_required" ? OPERATION_MOVED : sent.refusal.message };
@@ -546,6 +547,11 @@ const CarriedRemoval = Schema.decodeUnknownOption(Schema.Struct({ removal: Remov
 
 const removalOf = (row: ProposalRow): Signed | undefined =>
   removedServer(row.steps) === null ? undefined : Option.getOrUndefined(CarriedRemoval(row.bundle))?.removal;
+
+const CarriedCopy = Schema.decodeUnknownOption(Schema.Struct({ copy: Copy }));
+
+const copyOf = (row: ProposalRow): Signed | undefined =>
+  rolledBack(row.steps) === null ? undefined : Option.getOrUndefined(CarriedCopy(row.bundle))?.copy;
 
 const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
   return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: "every_deploy" });
@@ -653,12 +659,13 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  */
 type Carried = { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] };
 export type ProposalDecision =
-  | { readonly approve: Carried & { readonly removal?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
+  | { readonly approve: Carried & { readonly removal?: Signed; readonly copy?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
 export const MISMATCHED_DEVICE = "This device didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
+export const ROLLBACK_UNSIGNED = "A rollback is approved in Ployz Cloud, where your passkey signs it for the server. Nothing was approved.";
 
 const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, machine: Schema.optional(Schema.String) })));
 
@@ -682,8 +689,14 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
     const signedFor = Option.getOrUndefined(BundleOperation(removal.body));
     if (signedFor?.operation !== operation || signedFor.machine !== removes) return { ok: false as const, refusal: { message: approve.device === undefined ? MISMATCHED_APPROVAL : MISMATCHED_DEVICE } };
   }
+  const { copy } = approve;
+  const rolls = rolledBack(row.steps);
+  if (rolls !== null && copy === undefined) return { ok: false as const, refusal: { message: ROLLBACK_UNSIGNED } };
+  if (copy !== undefined && (rolls === null || Option.getOrUndefined(BundleOperation(copy.proposal?.body ?? ""))?.operation !== operation)) {
+    return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
+  }
   if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried, removal);
-  const bundle = removal ?? carried[0]?.proposal;
+  const bundle = removal ?? copy?.proposal ?? carried[0]?.proposal;
   if (carried.length > 0) {
     if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
     if (Option.getOrUndefined(BundleOperation(bundle.body))?.operation !== operation) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
@@ -695,7 +708,7 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (assertion === undefined) return { ok: false as const, refusal: { message: UNSIGNED_APPROVAL } };
   const challenge = yield* Effect.promise(() => statementChallenge(signed.body, signed.purpose));
   const refusal = yield* passkeyRefusal(row.organizationId, decider.userId, assertion, challenge, MISMATCHED_APPROVAL);
-  return refusal === null ? { ok: true as const, bundle: { statement, ...signed, removal } } : { ok: false as const, refusal };
+  return refusal === null ? { ok: true as const, bundle: { statement, ...signed, removal, copy } } : { ok: false as const, refusal };
 });
 
 const deviceSigned = Effect.fn("Proposals.deviceSigned")(function* (

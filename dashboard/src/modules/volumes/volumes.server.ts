@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, RestoreStaged, Signed } from "@ployz/sdk";
+import type { ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, PlacedMirror, RestoreStaged, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
 import { Effect, Option, Schedule } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { callStore, readStore } from "#/modules/config-store/config-store.server";
@@ -13,6 +13,7 @@ import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { AppConfig } from "#/server/config.server";
 import { NotFound, Validation } from "#/server/public-error";
+import type { RestoreTerms } from "./restore";
 import type { EnvironmentPlaces, FailoverChoices, VolumeSnapshots } from "./volumes";
 import { handoffName } from "./places";
 
@@ -249,6 +250,107 @@ export const recordRestore = Effect.fn("Volumes.recordRestore")(function* (organ
   const command: ConfigCommand = { command: "record_restore", environment: restore.environment, step: restore.step };
   const written = yield* callStore(organizationId, null, { operation: "write", command });
   if (!written.ok) return yield* refuse(written.refusal.message);
+});
+
+type ManagedVolume = Effect.Success<ReturnType<typeof volumeNamed>>;
+
+const placesQuery = (volume: ManagedVolume) => volume.movedFrom === null
+  ? { name: volume.name, docker_volume: volume.dockerVolume }
+  : { name: volume.name, docker_volume: volume.dockerVolume, moved_from: volume.movedFrom };
+
+/** The Mirrors each deployed Managed Volume of `environment` has, by Volume ID, as the Server that writes it reports them. */
+export const mirrorsOf = Effect.fn("Volumes.mirrorsOf")(function* (organizationId: string, environment: EnvironmentRef) {
+  const { volumes } = yield* managedVolumes(organizationId, environment);
+  if (volumes.length === 0) return new Map<string, PlacedMirror[]>();
+  const places = yield* withSession(organizationId, (session) => session.volumePlaces(volumes.map(placesQuery)));
+  return new Map(volumes.map((volume, index) => [volume.id, (places[index]?.mirrors ?? []).map((mirror): PlacedMirror => ({
+    server: { machine: mirror.machine, name: mirror.server }, state: mirror.state, newest_at: mirror.newest_unix_seconds,
+  }))]));
+});
+
+/** Start a Mirror of Volume `volumeId` on Server `to`, as the dashboard's Add mirror does. */
+export const mirrorOnto = Effect.fn("Volumes.mirrorOnto")(function* (organizationId: string, environment: EnvironmentRef, volumeId: string, to: ServerRef) {
+  const volume = yield* volumeNamed(organizationId, environment, volumeId);
+  return yield* withSession(organizationId, (session) => session.addMirror({ name: volume.name, docker_volume: volume.dockerVolume }, to.name));
+});
+
+const writerSnapshots = Effect.fn("Volumes.writerSnapshots")(function* (organizationId: string, volume: ManagedVolume) {
+  return yield* withSession(organizationId, (session) => Effect.gen(function* () {
+    const [place] = yield* session.volumePlaces([placesQuery(volume)]);
+    if (place === undefined || place.server === null || place.machine === null) return null;
+    const { snapshots } = yield* session.listSnapshots(place.server, volume.dockerVolume);
+    return { server: { machine: place.machine, name: place.server }, snapshots };
+  }));
+});
+
+const NO_WRITER = (name: string) => `No server holds ${name}'s writable copy right now, so its snapshots can't be read.`;
+
+/** The snapshots of the deployed Managed Volume named `name`, on the Server that writes it. */
+export const snapshotsOf = Effect.fn("Volumes.snapshotsOf")(function* (organizationId: string, environment: EnvironmentRef, name: string) {
+  const volume = (yield* managedVolumes(organizationId, environment)).volumes.find((candidate) => candidate.name === name);
+  if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
+  const read = yield* writerSnapshots(organizationId, volume);
+  if (read === null) return yield* refuse(NO_WRITER(name));
+  return {
+    server: read.server.name,
+    snapshots: read.snapshots.map(({ snapshot, kind, created_unix_seconds, used_bytes }) => ({ snapshot, kind, taken_at: created_unix_seconds, used_bytes })),
+  } satisfies SnapshotsAnswer;
+});
+
+/** Where a rollback of Volume `volumeId` to `snapshot` lands: the Server that writes it and the point the name stands for there. */
+export const planRollback = Effect.fn("Volumes.planRollback")(function* (organizationId: string, environment: EnvironmentRef, volumeId: string, snapshot: string) {
+  const volume = yield* volumeNamed(organizationId, environment, volumeId);
+  const read = yield* writerSnapshots(organizationId, volume);
+  if (read === null) return yield* refuse(NO_WRITER(volume.name));
+  const point = read.snapshots.find((listed) => listed.snapshot === snapshot);
+  if (point === undefined) return yield* refuse(`${volume.name} has no snapshot ${snapshot} on ${read.server.name}.`);
+  return { volume, server: read.server, point: { guid: point.guid, takenAtSeconds: point.created_unix_seconds } };
+});
+
+type RollbackPlan = Effect.Success<ReturnType<typeof planRollback>>;
+
+const rollbackOf = Effect.fn("Volumes.rollbackOf")(function* (organizationId: string, environment: EnvironmentRef, plan: RollbackPlan) {
+  const { namespace, volumes } = yield* storeVolumes(organizationId, environment);
+  const restored = volumes.find(({ restore }) => restore !== undefined && !restore.moved && restore.from === plan.volume.name && restore.at === plan.point.takenAtSeconds);
+  return { namespace, restored };
+});
+
+/**
+ * What an approver's passkey signs to roll back as `plan` says, staging the restore as `userId` first unless one for
+ * the same point already waits: the Copy step names the new Volume the Store minted for it.
+ */
+export const rollbackTerms = Effect.fn("Volumes.rollbackTerms")(function* (organizationId: string, userId: string, environment: EnvironmentRef, plan: RollbackPlan) {
+  const waiting = yield* rollbackOf(organizationId, environment, plan);
+  if (waiting.restored === undefined) {
+    const command: ConfigCommand = { command: "restore_volume", id: crypto.randomUUID(), environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
+    const staged = yield* callStore(organizationId, userId, { operation: "write", command });
+    if (!staged.ok) return yield* refuse(staged.refusal.message);
+  }
+  const { namespace, restored } = waiting.restored === undefined ? yield* rollbackOf(organizationId, environment, plan) : waiting;
+  const restore = restored?.restore;
+  if (namespace === null || restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
+    return yield* refuse(`${plan.volume.name} was already rolled back to this snapshot. Deploy to start on it.`);
+  }
+  return {
+    namespace, machine: plan.server.machine, source: restore.source, sourceBirth: restore.source_birth ?? null, into: restore.into, birth: restore.birth, point: plan.point,
+  } satisfies RestoreTerms;
+});
+
+/** Land the rollback `copy` signs on its Server and record it; answers the new Volume's name. Run again once landed, it only answers. */
+export const landRollback = Effect.fn("Volumes.landRollback")(function* (organizationId: string, environment: EnvironmentRef, plan: RollbackPlan, copy: Signed) {
+  const { restored } = yield* rollbackOf(organizationId, environment, plan);
+  const restore = restored?.restore;
+  if (restored === undefined || restore === undefined) return yield* refuse("That rollback's restore was discarded. Ask again.");
+  if (restore.state === "ready") return restored.name;
+  if (restore.source === undefined || restore.into === undefined) return yield* refuse("That rollback's restore can't be read. Discard the restored volume, then ask again.");
+  const signed: SignedRestore = { environment, server: plan.server.machine, seed: { name: restore.source, into: restore.into, guid: plan.point.guid }, step: copy };
+  const landed = yield* sendRestoreStep(organizationId, signed).pipe(
+    Effect.repeat({ schedule: Schedule.spaced("1 second"), while: (state) => state === "copying" }),
+    Effect.timeoutOption(RESTORE_LANDS_WITHIN),
+  );
+  if (Option.isNone(landed)) return yield* refuse(`${plan.server.name} is still restoring ${plan.volume.name}. Approve it again in a moment.`);
+  yield* recordRestore(organizationId, signed);
+  return restored.name;
 });
 
 export const runRestore = Effect.fn("Volumes.runRestore")(function* (

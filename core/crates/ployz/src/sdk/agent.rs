@@ -88,7 +88,7 @@ pub async fn ask(
         CloudQuery::Metrics(_) => Err(RpcError::unsupported(
             "Metric history lives in Ployz Cloud; the Servers do not keep it",
         )),
-        CloudQuery::Copies { .. } => Err(RpcError::unsupported(
+        CloudQuery::Copies { .. } | CloudQuery::Snapshots { .. } => Err(RpcError::unsupported(
             "Copies join the Config Store; Ployz Cloud answers them",
         )),
         CloudQuery::Events(_) => Err(RpcError::unsupported(

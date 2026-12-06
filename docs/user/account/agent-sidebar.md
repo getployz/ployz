@@ -58,6 +58,14 @@ replied. It can:
   mirror, or restore a volume from a server's copy (**volume mirror**, **volume move**,
   **volume release**, **volume mirror remove**, **volume restore**). To refresh a mirror, ask for a
   **volume mirror** to the same server again.
+- Move a service together with its volume. The server it moves to needs a mirror of the volume
+  first. The agent stages the move, and its next deploy runs it; that deploy waits for you like any
+  other that needs your approval.
+- Grow a deployed volume (**volume update**). It grows right away. Shrinking one stays in your
+  terminal.
+- Roll a volume back to one of its snapshots (**volume restore**). This always waits for you: the
+  agent gives you a link, and you approve it in the dashboard. The service runs on the rolled-back
+  data after the next deploy.
 - Rename the cluster (**cluster name**).
 - Read a connected GitHub repository, or tell you how to connect one (**github ls**,
   **github connect**).

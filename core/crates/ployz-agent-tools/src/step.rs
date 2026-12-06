@@ -131,6 +131,11 @@ pub enum CloudQuery {
         namespace: Namespace,
         volume: Option<VolumeName>,
     },
+    /// One deployed Volume's snapshots on the Server that writes it, newest first.
+    Snapshots {
+        namespace: Namespace,
+        volume: VolumeName,
+    },
     Operations(OperationsQuery),
     Events(EventsQuery),
     /// What the Organization's rules decide for this agent's deploy to `environment`, one
@@ -368,12 +373,33 @@ pub enum ServiceVerb {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "run", rename_all = "snake_case", deny_unknown_fields)]
 pub enum VolumeRun {
-    Mirror { to: ServerRef },
-    Sync { full: bool },
-    Move { to: ServerRef },
-    Release { loss: Option<AcceptedLoss> },
-    RemoveMirror { loss: Option<AcceptedLoss> },
-    Restore { from: ServerRef },
+    Mirror {
+        to: ServerRef,
+    },
+    Sync {
+        full: bool,
+    },
+    Move {
+        to: ServerRef,
+    },
+    Release {
+        loss: Option<AcceptedLoss>,
+    },
+    RemoveMirror {
+        loss: Option<AcceptedLoss>,
+    },
+    Restore {
+        from: ServerRef,
+    },
+    /// Set a deployed Volume's size limit on every Server that holds a copy.
+    Resize {
+        maximum_bytes: ployz_core::ProvisionedVolumeMaximumBytes,
+    },
+    /// Restore the snapshot named `snapshot` into a new Volume mounted in its place. A
+    /// person signs it, so it runs only from their approval.
+    Rollback {
+        snapshot: String,
+    },
 }
 
 /// Volumes whose data a caller accepted losing, bound to the version it read.
