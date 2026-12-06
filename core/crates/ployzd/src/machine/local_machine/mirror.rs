@@ -282,7 +282,11 @@ impl LocalMachine {
             .into_iter()
             .filter_map(|hold| parse_tag(&hold.tag))
             .map(|(slot, to)| self.mirror_seen(name, slot, to));
-        Ok(futures_util::future::join_all(asks).await)
+        Ok(futures_util::future::join_all(asks)
+            .await
+            .into_iter()
+            .flatten()
+            .collect())
     }
 
     async fn mirror_seen(
@@ -290,12 +294,10 @@ impl LocalMachine {
         name: &DockerVolumeName,
         slot: SlotId,
         to: MachineId,
-    ) -> VolumeMirror {
-        match self.ask_mirror(&to, name, slot, None).await {
+    ) -> Option<VolumeMirror> {
+        Some(match self.ask_mirror(&to, name, slot, None).await {
             Answer::Silent(why) => silent(&to, slot, why),
-            Answer::Seen(MirrorSeen::Gone) => {
-                silent(&to, slot, "has no such Mirror anymore".to_owned())
-            }
+            Answer::Seen(MirrorSeen::Gone) => return None,
             Answer::Seen(MirrorSeen::Here {
                 newest,
                 pulling,
@@ -313,7 +315,7 @@ impl LocalMachine {
                 silent: None,
                 size_bytes,
             },
-        }
+        })
     }
 
     async fn copying(&self, name: &DockerVolumeName, to: &MachineId) -> Option<MirrorCopying> {
