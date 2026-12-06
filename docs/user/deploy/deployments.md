@@ -286,9 +286,10 @@ images a rollback or redeploy of it runs depends on how it was deployed:
   your settings named then: an image written by digest runs that digest, and a tag runs the
   image it points to now.
 
-Either way, Ployz Cloud sends a signature for a service only when a device has since signed
-that exact version: the same image and settings, in the same environment. A server refuses the
-rest of its services that reach data. Run `ployz deploy` on an approved device to sign them.
+Either way, Ployz Cloud sends a signature for a service only when an approved device or your
+passkey has since signed that exact version: the same image and settings, in the same
+environment. A server refuses the rest of its services that reach data. Deploy them from the
+dashboard or run `ployz deploy` on an approved device to sign them.
 
 A `ployz` from before signed versions sends a kind of signature Ployz Cloud no longer keeps.
 Ployz Cloud refuses its deploy before anything is queued and names the update to run:
