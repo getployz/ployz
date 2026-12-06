@@ -433,13 +433,7 @@ fn start(
                 .await
                 .map(Ok),
                 Removal::Forget => {
-                    match cloud::account::start_forget(
-                        credential,
-                        selected,
-                        signed,
-                        carried,
-                    )
-                    .await
+                    match cloud::account::start_forget(credential, selected, signed, carried).await
                     {
                         Err(StoreCallError::Refused(refused)) if no_cloud_row(&refused) => {
                             Ok(Err(refused))
