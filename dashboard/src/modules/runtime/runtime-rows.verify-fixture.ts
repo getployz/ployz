@@ -5,7 +5,6 @@ import { applyBrowserOps, rowOpsForBrowser } from "#/modules/runtime/runtime-row
 import type { RuntimeRow } from "#/modules/runtime/runtime.collection";
 import { containerFixture, machineFixture, machineRowFixture, resolvedServiceSpecFixture } from "#/modules/runtime/runtime-rows.test-fixture";
 
-/** A Machine Pool with room, so Volume screens can offer the Server for a Mirror or a move. */
 const POOL = { storage: { state: "pool", size_bytes: 200e9, used_bytes: 20e9, free_bytes: 180e9 }, observed_at_unix_seconds: 0 } as const;
 
 const machine = (id: string, name: string, membership: string, daemonVersion: string, capabilities: string[], region?: string, labels: Record<string, string> = {}) =>

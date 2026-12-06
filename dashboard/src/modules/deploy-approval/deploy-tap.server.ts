@@ -51,7 +51,6 @@ function lacksKey(servers: readonly { readonly name: string; readonly runtime: {
   return { kind: "refused", message: "Couldn't read the cluster's key from your servers. Try again." };
 }
 
-/** How long a gate's reads of the Servers may take together, so a Server that's down never holds up the answer. */
 const GATE_CLUSTER_MS = 25_000;
 
 /**
@@ -71,7 +70,6 @@ export type DeployTap =
     readonly against: Against;
     /** Every Server of the Cluster, by ID, which a rule names. */
     readonly members: readonly string[];
-    /** The Servers that didn't answer, by name: each checks the passkey itself once it's back. */
     readonly away: readonly string[];
   };
 
@@ -293,7 +291,6 @@ export const gate = Effect.fn("DeployTap.gate")(function* <E, R>(userId: string 
   if (older !== null) return refused(`Upgrade ${older} first. Its ployz can't check your passkey.`);
   const [found, listed] = yield* Fiber.join(reads);
   const answers = found ?? [];
-  // Each Server checks the signature against its own keys, so one that's down only can't be asked early.
   const lists: NonNullable<(typeof answers)[number]["passkeys"]>[] = [];
   const away: string[] = [];
   const answering = new Set<string>();

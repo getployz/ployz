@@ -1,12 +1,12 @@
 import { readFileSync } from "node:fs";
 import { FOURS, NORMAL, ONES, TWOS } from "#/modules/metrics/metrics.verify-fixture";
-import type { ConfirmationTerms, FailoverChoice, FailoverTermsQuery, ListedSnapshot, MachineId, OperationId, Placed, Places } from "@ployz/sdk";
+import type { ConfirmationTerms, FailoverChoice, FailoverTermsQuery, ListedSnapshot, MachineId, Placed, Places } from "@ployz/sdk";
 import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
+import { freshOperationId } from "#/modules/volumes/operation-id";
 
 const GB = 1e9;
 
-/** The FAKE_SERVERS lab's machine ids, by name. */
 const id = (hex: string) => Schema.decodeUnknownSync(rustMachineIdSchema)(hex);
 const MACHINES = { "fra-1": id(NORMAL), "fra-2": id(ONES), "syd-1": id(TWOS), "ams-1": id(FOURS) };
 
@@ -31,7 +31,6 @@ const base: Places = {
   handed_to: null,
 };
 
-/** The places the verify lab's Servers answer, in the CLI's words, for the scenario its cookie names. */
 export function verifyPlaces(scenario: string): Places {
   switch (scenario) {
     case "copying":
@@ -58,10 +57,6 @@ export function verifyPlaces(scenario: string): Places {
   }
 }
 
-/**
- * The Servers whose Mirror could take over: syd-1's while fra-1 is down, and fra-1's, the copy a move left there, while
- * syd-1, which the move handed it to, is down.
- */
 export function verifyFailoverChoices(scenario: string, dockerVolume: string): FailoverChoice[] {
   const from = scenario === "home-down" ? "syd-1" : scenario === "handed-down" ? "fra-1" : null;
   if (from === null) return [];
@@ -77,14 +72,11 @@ export function verifyFailoverChoices(scenario: string, dockerVolume: string): F
 
 const FIXTURE_BIRTH = { made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" };
 
-/** Terms as the Engine fills them, for a person to sign: a fresh operation and a ten-minute window from now. */
 const window = () => {
   const now = Date.now();
-  // SAFETY: an OperationId is 32 lowercase hex digits, which a UUID without its dashes is.
-  return { operation: crypto.randomUUID().replaceAll("-", "") as OperationId, issued_at: now, expires_at: now + 10 * 60_000 };
+  return { operation: freshOperationId(), issued_at: now, expires_at: now + 10 * 60_000 };
 };
 
-/** The terms the Engine would give the fixture's failover: the chosen Mirror lands in the Volume the restore staged. */
 export function verifyFailoverTerms({ choice, service, staged }: FailoverTermsQuery, cluster: string): ConfirmationTerms {
   return {
     cluster, namespace: staged.namespace, service, birth: choice.birth, skipped: choice.skipped, target: choice.server,
@@ -94,7 +86,6 @@ export function verifyFailoverTerms({ choice, service, staged }: FailoverTermsQu
   };
 }
 
-/** The terms fra-1's own record would give for starting postgres again there, on the Volumes it gave syd-1. */
 export function verifyStartAnywayTerms(server: MachineId, volumes: readonly string[], cluster: string): ConfirmationTerms {
   const namespace = volumes[0]?.split("_vol-")[0] ?? "";
   return {
@@ -106,7 +97,6 @@ export function verifyStartAnywayTerms(server: MachineId, volumes: readonly stri
 }
 
 export function verifySnapshots(now: number): ListedSnapshot[] {
-  // Whole minutes, so a snapshot keeps its time across reads, as a real one does.
   const at = (minutesAgo: number) => Math.floor(now / 60_000) * 60 - minutesAgo * 60;
   return [
     { snapshot: "hourly-11", guid: "1", kind: "hourly", created_unix_seconds: at(14), used_bytes: 84e6 },
@@ -118,7 +108,6 @@ export function verifySnapshots(now: number): ListedSnapshot[] {
   ];
 }
 
-/** The scenario `.verify/run/volumes-scenario` names, healthy without one. */
 export function verifyScenario() {
   try {
     return readFileSync(".verify/run/volumes-scenario", "utf8").trim();

@@ -50,7 +50,6 @@ export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name
 
 type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
 
-/** A node grows by its trays; placing one keeps clear of each node's whole height. */
 function nodeSizes(store: CanvasStore) {
   const trayCount = new Map(store.services.map(({ service, trays, configTrays }) => [service.id, trays.length + configTrays.length]));
   return {

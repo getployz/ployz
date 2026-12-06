@@ -63,7 +63,6 @@ export function VolumeTray({ tray: { volume, sharedWith, mountChanged, writers }
   );
 }
 
-/** One dot per place its data lives: its own Server, hollow until a Mirror holds a point, then each Mirror by its state. */
 function PlaceDots({ places }: { places: Places }) {
   if (places.server === null) return null;
   const label = [places.server, ...places.mirrors.map((mirror) => `${mirror.server}: ${mirror.state}`)].join(" · ");

@@ -169,7 +169,6 @@ export type Ask = {
   readonly held: Held | null;
   readonly names: ReadonlyMap<string, string>;
   readonly picks: readonly PlannedPick[];
-  /** The Servers that didn't answer, by name. */
   readonly away: readonly string[];
 };
 
