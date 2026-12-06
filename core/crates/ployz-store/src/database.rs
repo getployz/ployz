@@ -220,8 +220,6 @@ impl FromStr for DatabaseTemplate {
 }
 
 impl DatabasePreset {
-    /// # Errors
-    /// `invalid_argument` for a Service name the Store reserves, such as `volumes`.
     pub fn commands(&self, new: NewDatabase) -> Result<Vec<BatchCommand>, RpcError> {
         let NewDatabase {
             service,
@@ -313,8 +311,6 @@ pub fn data_volume_name<'a>(
     }
 }
 
-/// The Service a template's Batch created, at the revision and with every path the
-/// whole Batch staged.
 #[must_use]
 pub fn created(results: Vec<Written>) -> Option<ServiceStaged> {
     let mut created: Option<ServiceStaged> = None;
