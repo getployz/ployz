@@ -635,7 +635,9 @@ pub(crate) fn old_copies_in(
                 else {
                     break;
                 };
-                if there.record.branch() == Some(branch) {
+                if there.record.branch() == Some(branch)
+                    || ployz_core::baton::past_closed(Some(&there.record), &at, number)
+                {
                     break;
                 }
                 match &there.record {

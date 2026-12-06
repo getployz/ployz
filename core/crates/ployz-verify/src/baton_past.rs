@@ -68,7 +68,8 @@ struct Host {
     away: bool,
     restart_pending: bool,
     asked: bool,
-    hold: Option<Number>,
+    hold: Option<(Option<u8>, Number)>,
+    stamp: Number,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -127,7 +128,7 @@ impl State {
             self.record(server).is_some_and(|record| {
                 record.branch().copied() > container.branch
                     && skipped(record).iter().any(|holder| {
-                        holder.machine == container.server && holder.number == container.number
+                        holder.machine == container.server && holder.number <= container.number
                     })
             })
         })
@@ -140,10 +141,10 @@ impl State {
                     .record(server)
                     .and_then(Record::held)
                     .is_some_and(|held| {
-                        held.branch.is_some()
+                        held.branch > container.branch
                             && held.skipped.iter().any(|holder| {
                                 holder.machine == container.server
-                                    && holder.number == container.number
+                                    && holder.number <= container.number
                             })
                     })
         })
@@ -164,6 +165,7 @@ enum Change {
     IgnoreListings,
     ListingIgnoresOwnRecord,
     HoldForBirth,
+    HoldIgnoresBranch,
     RefuseAnyListedTarget,
 }
 
@@ -175,7 +177,9 @@ enum Action {
     Crash(Server),
     Restart(Server),
     Failover(Server),
+    StaleFailover(Server),
     StartAnyway(Server),
+    Deploy(Server),
     Retire(Server),
     HandOver(Server),
 }
@@ -215,7 +219,10 @@ impl BatonPast {
     fn held_back(self, host: &Host) -> bool {
         match (host.hold, &host.record) {
             (Some(_), _) if self.has(Change::HoldForBirth) => true,
-            (Some(hold), Some(record)) => hold == record.number(),
+            (Some((_, number)), Some(record)) if self.has(Change::HoldIgnoresBranch) => {
+                number == record.number()
+            }
+            (Some(hold), Some(record)) => hold == (record.branch().copied(), record.number()),
             _ => false,
         }
     }
@@ -290,6 +297,7 @@ fn first_start(state: &mut State, server: Server, record: Record<Past>, by: Star
     host.running = Some(container);
     host.kept = Some(container);
     host.restart_pending = false;
+    host.stamp = container.number;
 }
 
 impl BatonPast {
@@ -305,7 +313,10 @@ impl BatonPast {
             let host = state.host_mut(server);
             host.asked = true;
             if listed {
-                host.hold = host.record.as_ref().map(Record::number);
+                host.hold = host
+                    .record
+                    .as_ref()
+                    .map(|record| (record.branch().copied(), record.number()));
                 return Some(());
             }
         }
@@ -397,6 +408,7 @@ impl Model for BatonPast {
             restart_pending: false,
             asked: false,
             hold: None,
+            stamp: Number::FIRST,
         };
         let x = Host {
             record: Some(Record::Held(Held {
@@ -459,6 +471,10 @@ impl Model for BatonPast {
             {
                 actions.push(Action::Failover(server));
                 actions.push(Action::StartAnyway(server));
+                if state.host(past).stamp < state.record(past).map_or(Number::FIRST, Record::number)
+                {
+                    actions.push(Action::StaleFailover(server));
+                }
             }
             if state.passes < MAX_PASSES {
                 if let Some(Record::Held(held)) = state.record(server)
@@ -472,6 +488,9 @@ impl Model for BatonPast {
                 }
                 if holder.is_some_and(|(from, _)| from != server && !state.host(from).away) {
                     actions.push(Action::HandOver(server));
+                }
+                if holder.is_some_and(|(from, _)| from == server) {
+                    actions.push(Action::Deploy(server));
                 }
             }
         }
@@ -502,8 +521,13 @@ impl Model for BatonPast {
                 host.restart_pending = true;
             }
             Action::Restart(server) => self.restart(&mut state, server)?,
-            Action::Failover(target) => {
+            Action::Failover(target) | Action::StaleFailover(target) => {
                 let (past, number) = state.newest_holder()?;
+                let number = if action == Action::StaleFailover(target) {
+                    state.host(past).stamp
+                } else {
+                    number
+                };
                 let before = skipped(state.record(past)?).to_vec();
                 let confirmation = Confirmation {
                     branch: state.confirmations + 1,
@@ -538,6 +562,21 @@ impl Model for BatonPast {
                     volumes: Vec::new(),
                 };
                 self.confirm(&mut state, confirmation, true)?;
+            }
+            Action::Deploy(server) => {
+                let run = Run::Deploy(state.passes);
+                let Record::Held(held) = BatonPast::pass(&state, server, To::Itself, run)? else {
+                    return None;
+                };
+                state.passes += 1;
+                let (number, stamp) = (held.number, state.host(server).stamp);
+                first_start(
+                    &mut state,
+                    server,
+                    Record::Held(held),
+                    Starter::Run { number, run },
+                );
+                state.host_mut(server).stamp = stamp;
             }
             Action::Retire(server) => {
                 let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire)?;
@@ -594,6 +633,20 @@ impl Model for BatonPast {
                 })
             }),
             Property::always(LISTED_STAYS_DOWN, |_, state: &State| !state.ran_listed),
+            Property::always(HOLDS_ONLY_GONE_PAST, |model: &Self, state: &State| {
+                SERVERS.into_iter().all(|server| {
+                    let host = state.host(server);
+                    let Some(Record::Held(held)) = &host.record else {
+                        return true;
+                    };
+                    !model.held_back(host)
+                        || state.gone_past(Container {
+                            server,
+                            number: held.number,
+                            branch: held.branch,
+                        })
+                })
+            }),
         ];
         properties.extend(crate::harness::sometimes(COVERAGE, self));
         properties
@@ -611,7 +664,8 @@ fn one_live(state: &State) -> bool {
 
 const ONE_LIVE: &str = "two copies run only where a newer branch went past one of them";
 const RETIRED_STAYS_DOWN: &str = "a copy Retire stopped never runs again";
-const LISTED_STAYS_DOWN: &str = "after a daemon start, the supervisor never restarts a copy an answering branch holder lists at its number";
+const HOLDS_ONLY_GONE_PAST: &str = "the supervisor holds back only a copy a newer branch went past";
+const LISTED_STAYS_DOWN: &str = "after a daemon start, the supervisor never restarts a copy an answering holder on a newer branch lists at its number or an older one";
 
 fn shipped_or(model: &BatonPast) -> bool {
     model.variant.is_shipped()
@@ -700,7 +754,10 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                     ""
                 },
                 host.hold
-                    .map_or_else(String::new, |hold| format!(" held back at {}", hold.0)),
+                    .map_or_else(String::new, |(branch, number)| format!(
+                        " held back at {} {branch:?}",
+                        number.0
+                    )),
             );
         }
     }
@@ -747,5 +804,10 @@ mod tests {
     #[test]
     fn a_listed_copy_stays_down_while_its_record_leaves_the_listing_open() {
         breaks(changed(Change::IgnoreListings), LISTED_STAYS_DOWN);
+    }
+
+    #[test]
+    fn a_hold_ends_once_a_newer_branch_reaches_the_same_number() {
+        breaks(changed(Change::HoldIgnoresBranch), HOLDS_ONLY_GONE_PAST);
     }
 }

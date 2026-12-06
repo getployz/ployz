@@ -142,6 +142,8 @@ fn a_hold_ends_once_this_server_takes_the_line_again() {
         }],
     );
     assert!(!LocalMachine::held_back(&birth, &retaken));
+    let same_number = held(7, Some(StepDigest::of("failed back")), Vec::new());
+    assert!(!LocalMachine::held_back(&birth, &same_number));
 }
 
 #[tokio::test(start_paused = true)]

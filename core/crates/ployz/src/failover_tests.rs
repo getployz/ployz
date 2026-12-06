@@ -106,6 +106,17 @@ fn a_plan_follows_the_old_line_to_the_server_that_holds_it_now() {
 }
 
 #[test]
+fn a_plan_offers_only_the_server_left_behind_after_a_retired_server_took_the_line_back() {
+    let first = Some(StepDigest::of("past a"));
+    let back = Some(StepDigest::of("back to a"));
+    let copies = found(vec![
+        ('a', kept(held(3, back, &[('a', 1), ('b', 2)]))),
+        ('b', kept(held(2, first, &[('a', 1)]))),
+    ]);
+    assert_eq!(copies, vec![(machine('b'), 2, false)]);
+}
+
+#[test]
 fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
     let branch = Some(StepDigest::of("confirmation"));
     assert_eq!(

@@ -3,6 +3,7 @@ use std::{collections::HashSet, future::Future, time::Duration};
 use futures_util::{StreamExt as _, stream::FuturesUnordered};
 use ployz_core::{
     MachineId,
+    authority::StepDigest,
     baton::{BatonStatus, MachineIds, Number, Record, ServiceBirth, past_closed},
 };
 use tokio::time::Instant;
@@ -11,7 +12,9 @@ use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
 
 const PEER_ASK: Duration = Duration::from_secs(3);
 
-static HELD_BACK: std::sync::Mutex<Vec<(ServiceBirth, Number)>> = std::sync::Mutex::new(Vec::new());
+type Hold = (ServiceBirth, Option<StepDigest>, Number);
+
+static HELD_BACK: std::sync::Mutex<Vec<Hold>> = std::sync::Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum PeersSay {
@@ -96,7 +99,7 @@ impl LocalMachine {
         let mut held = HELD_BACK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let entry = (birth.clone(), own.number());
+        let entry = hold(birth, own);
         if !held.contains(&entry) {
             held.push(entry);
         }
@@ -106,7 +109,7 @@ impl LocalMachine {
         HELD_BACK
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(&(birth.clone(), own.number()))
+            .contains(&hold(birth, own))
     }
 
     pub(crate) fn every_held_back() -> Vec<ServiceBirth> {
@@ -114,9 +117,13 @@ impl LocalMachine {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .map(|(birth, _)| birth.clone())
+            .map(|(birth, _, _)| birth.clone())
             .collect()
     }
+}
+
+fn hold(birth: &ServiceBirth, own: &Record<MachineIds>) -> Hold {
+    (birth.clone(), own.branch().cloned(), own.number())
 }
 
 pub(super) async fn first_skip<F: Future<Output = Option<BatonStatus>>>(
