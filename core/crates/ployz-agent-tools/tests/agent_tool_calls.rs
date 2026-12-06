@@ -2361,6 +2361,91 @@ fn service_add_says_which_of_image_and_repository_is_wrong() {
 }
 
 #[test]
+fn service_add_creates_a_database_from_its_template_with_a_password_nobody_sees() {
+    let store = shop();
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "postgres", "image": "postgres:17" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("template"), "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "db", "template": "oracle" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.code, RpcErrorCode::InvalidArgument, "{refusal:?}");
+    let refusal = call(
+        &store,
+        "service_add",
+        json!({ "name": "volumes", "template": "postgres" }),
+        "db-0",
+    )
+    .refused();
+    assert_eq!(refusal.field.as_deref(), Some("name"), "{refusal:?}");
+
+    let added = drive_as(
+        &store,
+        (&who(), &with_server()),
+        in_org(),
+        "service_add",
+        json!({ "name": "db", "template": "postgres" }),
+        "db-1",
+        &mut no_cloud,
+    )
+    .ok();
+    assert_eq!(added["source"], json!({ "template": "postgres" }));
+    assert_eq!(added["volume"], "db-data");
+    assert!(
+        added["variables"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("DATABASE_URL"))
+    );
+
+    let view = store
+        .read(
+            &who(),
+            &EnvironmentQuery {
+                environment: EnvironmentRef::default(),
+                path: Some(SettingPath::parse("db").unwrap()),
+                all: false,
+            },
+        )
+        .unwrap();
+    let settings: BTreeMap<String, Value> = view
+        .settings
+        .into_iter()
+        .map(|row| (row.path.to_string(), row.value))
+        .collect();
+    assert_eq!(
+        settings["db.image"],
+        "ghcr.io/railwayapp-templates/postgres-ssl:18"
+    );
+    assert_eq!(
+        settings["db.template"],
+        json!({ "id": "postgres", "version": 1 })
+    );
+    assert_eq!(
+        settings["db.healthcheck"]["command"],
+        "pg_isready -h 127.0.0.1 -p 5432"
+    );
+    assert_eq!(
+        settings.get("db.mounts.db-data"),
+        Some(&json!("/var/lib/postgresql/data")),
+        "{settings:#?}"
+    );
+    assert_eq!(
+        settings["db.env.POSTGRES_PASSWORD"],
+        json!({ "secret": true })
+    );
+}
+
+#[test]
 fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
     let store = shop();
     let mut cloud = |_: Cloud| -> Result<Value, RpcError> { panic!("refused before Cloud") };

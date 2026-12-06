@@ -161,6 +161,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_store::LegacyCount>();
     declarations.add::<ployz_store::SealedVariable>();
     declarations.add::<ployz_store::Resealed>();
+    declarations.add::<ployz_store::DatabasePreset>();
     declarations.add::<ployz_store::GitSource>();
     declarations.add::<ployz_store::SystemEvent>();
     declarations.add::<ployz_store::GithubBuild>();
@@ -240,11 +241,12 @@ fn typescript_declarations() -> String {
 /// modules listing every capability the daemon serves, the settings catalog, and
 /// `@ployz/sdk/cloud-contract` as the constants Cloud chooses and the CLI matches.
 #[must_use]
-pub fn generated_files() -> [(&'static str, String); 8] {
+pub fn generated_files() -> [(&'static str, String); 11] {
     let catalog = ployz_store::catalog::schema(None).expect("the whole catalog always renders");
     let catalog = serde_json::to_string_pretty(&catalog).expect("a JSON value serializes");
     let [declarations, esm, cjs] = capabilities_files();
     let [contract_declarations, contract_esm, contract_cjs] = cloud_contract_files();
+    let [presets_declarations, presets_esm, presets_cjs] = database_preset_files();
     [
         ("payloads.d.ts", typescript_declarations()),
         declarations,
@@ -254,6 +256,35 @@ pub fn generated_files() -> [(&'static str, String); 8] {
         contract_declarations,
         contract_esm,
         contract_cjs,
+        presets_declarations,
+        presets_esm,
+        presets_cjs,
+    ]
+}
+
+fn database_preset_files() -> [(&'static str, String); 3] {
+    let presets = ployz_store::DatabaseTemplate::ALL.map(ployz_store::DatabaseTemplate::preset);
+    let presets = serde_json::to_string_pretty(&presets).expect("a preset serializes");
+    let password = ployz_store::DATABASE_PASSWORD;
+    [
+        (
+            "database-presets.d.ts",
+            format!(
+                "{HEADER}import type {{ DatabasePreset }} from \"./payloads\";\n\nexport declare const DATABASE_PASSWORD: {password:?};\nexport declare const DATABASE_PRESETS: readonly DatabasePreset[];\n"
+            ),
+        ),
+        (
+            "database-presets.mjs",
+            format!(
+                "{HEADER}export const DATABASE_PASSWORD = {password:?};\nexport const DATABASE_PRESETS = Object.freeze({presets});\n"
+            ),
+        ),
+        (
+            "database-presets.js",
+            format!(
+                "{HEADER}\"use strict\";\n\nexports.DATABASE_PASSWORD = {password:?};\nexports.DATABASE_PRESETS = Object.freeze({presets});\n"
+            ),
+        ),
     ]
 }
 

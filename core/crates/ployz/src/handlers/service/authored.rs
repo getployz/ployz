@@ -4,9 +4,10 @@
 use clap::{ArgMatches, Command};
 use ployz_core::config::ReviewLifecycleKind;
 use ployz_store::{
-    CreateGitService, CreateService, DomainRow, DomainsQuery, DomainsView, EnvironmentQuery,
-    EnvironmentView, RemoveService, RenameService, ServiceLineageId, ServiceQuery, ServiceStaged,
-    ServiceView, ServicesQuery, SettingPath, SettingRow,
+    Batch, CreateGitService, CreateService, DatabaseTemplate, DomainRow, DomainsQuery, DomainsView,
+    EnvironmentQuery, EnvironmentView, NewDatabase, RemoveService, RenameService, ServiceLineageId,
+    ServiceQuery, ServiceStaged, ServiceView, ServicesQuery, SettingPath, SettingRow, VolumeId,
+    VolumesQuery, created, data_volume_name,
 };
 use serde::Serialize;
 
@@ -30,6 +31,13 @@ pub(crate) fn add_command(command: Command) -> Command {
                 .value_name("OWNER/REPO[@BRANCH]")
                 .conflicts_with("image")
                 .help("GitHub repository to build; Ployz checks it and the branch (default: its default branch)"),
+        )
+        .arg(
+            value("template", None)
+                .value_name("DATABASE")
+                .value_parser(DatabaseTemplate::ALL.map(DatabaseTemplate::as_str))
+                .conflicts_with_all(["image", "repo"])
+                .help("Database to create, with its data Volume, healthcheck, connection variables and a sealed generated password"),
         )
 }
 
@@ -62,7 +70,37 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
     let environment = store::environment(matches)?;
     let name = service_name(matches, "name")?;
     let store = store::store(root)?;
-    let created = if let Some(repo) = matches.get_one::<String>("repo") {
+    let created = if let Some(template) = matches.get_one::<String>("template") {
+        let template = template.parse::<DatabaseTemplate>()?;
+        let volumes = store.read(&VolumesQuery {
+            environment: environment.clone(),
+        })?;
+        let volume_name = data_volume_name(
+            &name,
+            volumes
+                .volumes
+                .iter()
+                .map(|listing| listing.volume.name.as_str()),
+        );
+        let commands = template.preset().commands(NewDatabase {
+            service: id,
+            volume: VolumeId::parse(store::mint())?,
+            environment: environment.clone(),
+            name,
+            volume_name,
+        })?;
+        let batched = store.write(&Batch {
+            environment,
+            commands,
+            expect: None,
+        })?;
+        created(batched.results).ok_or_else(|| {
+            Error::coded(
+                ployz_core::RpcErrorCode::Internal,
+                "The Config Store answered in an unknown shape",
+            )
+        })?
+    } else if let Some(repo) = matches.get_one::<String>("repo") {
         let (repository, branch) = match repo.split_once('@') {
             Some((repository, branch)) => {
                 (repository, Some(ployz_store::BranchName::parse(branch)?))

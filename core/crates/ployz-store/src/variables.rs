@@ -198,17 +198,18 @@ pub(crate) fn set(
             kept(current)
         }
         (Some(Input::Generate), _) => {
+            let letters = crate::password_generator();
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,
                 key.as_str(),
-                &generated_secret()?,
+                &generate(&letters)?,
             )?;
             (
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
                     fingerprint: made_fingerprint(sealed.fingerprint),
-                    generator: None,
+                    generator: Some(letters),
                 },
                 None,
             )
@@ -895,13 +896,6 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
             Err(invalid(key, "expected text or {\"secret\": true}"))
         }
     }
-}
-
-/// 32 random letters, the shape of the dashboard's database passwords.
-fn generated_secret() -> Result<String, RpcError> {
-    let letters = Generator::new(32, "a-zA-Z")
-        .map_err(|_| error::internal("the letters generator is valid"))?;
-    generate(&letters)
 }
 
 /// A new value `generator` makes, with its fingerprint.
