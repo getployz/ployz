@@ -662,14 +662,14 @@ pub(crate) const LOGIN: Verb = Verb::local(
     login::login_command,
     Run::Events(login::login),
 )
-.docs("account/account.md");
+.docs("account/security.md");
 pub(crate) const LOGOUT: Verb = Verb::local(
     "logout",
     Never,
     login::logout_command,
     Run::Result(login::logout),
 )
-.docs("account/account.md");
+.docs("account/security.md");
 pub(crate) const LOGS: Verb = Verb::cloud(
     "logs",
     Never,
