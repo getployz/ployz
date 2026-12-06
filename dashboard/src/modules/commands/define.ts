@@ -47,9 +47,16 @@ type Kind<F extends Fields, E, R> =
   | { readonly kind: "read"; readonly gate?: never; readonly removes?: never; readonly idempotent?: never }
   /**
    * `removes`: it removes or revokes something, so agent hosts mark it destructive. `idempotent`: the same call made
-   * again, with the same input, changes nothing more; a read always is.
+   * again, with the same input, changes nothing more; a read always is. `reads`: this input only reads, so the call
+   * runs as a read would: no gate, and nothing written when it refuses.
    */
-  | { readonly kind: "write"; readonly gate: Gate<F, E, R>; readonly removes: boolean; readonly idempotent: boolean };
+  | {
+    readonly kind: "write";
+    readonly gate: Gate<F, E, R>;
+    readonly removes: boolean;
+    readonly idempotent: boolean;
+    readonly reads?: (input: InputOf<F>) => boolean;
+  };
 
 type Shown = {
   readonly path: readonly string[];
@@ -144,6 +151,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
   const decode = Schema.decodeUnknownEffect(input);
   const invoke = (caller: Caller, raw: JsonValue, call: CommandCall): Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database> => {
     let started = false;
+    let reads = kind === "read";
     // SAFETY: the catchIfs below remove every NotFound and StoreRefused; TypeScript cannot subtract them from a generic `E`.
     return Effect.gen(function* () {
       if (def.personOnly && !personSignedIn(caller)) return refused("forbidden", PERSON_ONLY_REFUSAL);
@@ -152,14 +160,15 @@ export function defineCommand<const N extends string, F extends Fields, O extend
       if (Object.keys(fields).some((key) => !Object.hasOwn(input.fields, key))) return invalidInput(inputSchema(input), [{ message: takesOnly(input.fields) }]);
       const decoded = yield* decode(fields).pipe(Effect.result);
       if (decoded._tag === "Failure") return invalidInput(inputSchema(input), issues(decoded.failure.issue).issues);
+      reads = def.kind === "read" || def.reads?.(decoded.success) === true;
       // Every published write lands in the Organization (none names an Environment), so a token limited to Environments can't make one.
-      const place = { lands: kind === "read" ? "reads" as const : "organization" as const };
+      const place = { lands: reads ? "reads" as const : "organization" as const };
       const decision = decide(caller, def.requires, place);
       const lacking = denied(decision);
       const personOnly = gate !== "never" && gate.agentsPropose === true && decision.rule.id === "person:only" && kindOf(caller) === "agent"
         && denied(decide({ role: caller.role, support: caller.support }, def.requires, place)) === null;
       if (lacking !== null && !personOnly) return refused("forbidden", lacking);
-      if (gate !== "never") {
+      if (gate !== "never" && !reads) {
         const asked = yield* gate.asked(caller, decoded.success);
         const propose = () => proposeCall(caller, null, {
           verb: "call",
@@ -179,7 +188,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     }).pipe(
       Effect.catchIf((failure) => failure instanceof NotFound, (missing) => Effect.succeed(refused("not_found", missing.message))),
       Effect.catchIf((failure) => failure instanceof StoreRefused, (store) => Effect.succeed({ ok: false, refusal: store.refusal } as const)),
-      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { ...ran.refusal, writes: started && kind === "write" ? "unknown" : "none" } }),
+      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { ...ran.refusal, writes: started && !reads ? "unknown" : "none" } }),
       Effect.withSpan("Commands.invoke", { attributes: { command: def.name } }),
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };

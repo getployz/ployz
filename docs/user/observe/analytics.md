@@ -91,8 +91,8 @@ the command refuses with the same words.
 
 `ployz analytics on` turns analytics on, counting days in UTC unless you pass `--timezone`, such
 as `--timezone Europe/Berlin`. `ployz analytics goal add NAME PATH` adds a goal, and
-`ployz analytics goal rm NAME` deletes one by its name or path. Agents don't get these three as
-tools.
+`ployz analytics goal rm NAME` deletes one by its name or path. An agent does all three through
+the `analytics` tool's `on`, `goal_add` and `goal_rm` modes.
 
 ## Good to know
 

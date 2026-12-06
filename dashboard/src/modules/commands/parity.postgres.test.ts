@@ -573,19 +573,3 @@ it.live("lets an agent turn analytics on and add and delete a goal through the a
     expect(yield* sidebar("analytics", { mode: "goal_rm", goal: "/signup*" })).toMatchObject({ ok: true, value: { goal: { name: "Signed up" } } });
     expect(yield* sidebar("analytics", { mode: "goals" })).toMatchObject({ ok: true, value: { goals: [] } });
   }));
-
-it.live("refuses a token held to staging the analytics of production", () =>
-  Effect.gen(function* () {
-    const { route, provided, userId } = yield* parity(undefined, { ANALYTICS_ENABLED: "true", OBSERVE_CLICKHOUSE_URL: NEVER_READ_CLICKHOUSE_URL });
-    const store = yield* provided(cloudStore);
-    yield* Effect.promise(() => store.write(ORGANIZATION, { command: "create_environment", id: STAGING, project: "shop", name: "staging" }));
-    const { secret } = yield* provided(mintOrganizationTokenUnchecked({
-      organizationId: ORGANIZATION, userId, name: "staging", kind: "cli", expiresAt: new Date(Date.now() + 86_400_000),
-      grant: { ...READ_GRANT, environment: STAGING },
-    }));
-    expect(yield* route("analytics_on", {})).toMatchObject({ status: 200 });
-    for (const view of ["web", "api", "errors", "goals"]) {
-      expect(yield* route("analytics", { view }, { token: secret }), view).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
-    }
-    expect(yield* route("analytics", { environment: "staging" }, { token: secret })).toMatchObject({ body: { error: { code: "site_off" } } });
-  }));

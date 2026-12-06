@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "b218409c1d9c",
+  "revision": "3f777d15dacb",
   "permissions": [
     "org:read",
     "org:settings",
@@ -1178,8 +1178,8 @@
         "analytics",
         "show"
       ],
-      "about": "Show an Environment's web analytics in one of four views. web: visitors, pageviews and the top pages and referrers. api: the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests. errors: 4xx and 5xx counts, failures by route and status, and the newest failing requests. goals: each goal's visitors, views and conversion rate. Rates are percentages",
-      "title": "Show web analytics",
+      "about": "Read or change an Environment's web analytics, by mode. Reads: web shows visitors, pageviews and the top pages and referrers; api the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests; errors the 4xx and 5xx counts, failures by route and status, and the newest failing requests; goals each goal's visitors, views and conversion rate. Rates are percentages. Changes: on turns analytics on (owner or admin); goal_add adds a goal counting visitors who reach path, where * matches any run of characters; goal_rm deletes a goal by its name or path",
+      "title": "Show or change web analytics",
       "examples": [
         "ployz analytics show",
         "ployz analytics show api --window 1h --service web",
@@ -1187,27 +1187,30 @@
         "ployz analytics show goals --range 7d"
       ],
       "requires": "metrics:read",
-      "kind": "read",
+      "kind": "write",
       "gate": "never",
-      "removes": false,
-      "idempotent": true,
+      "removes": true,
+      "idempotent": false,
       "open_world": false,
       "agents": true,
       "positional": [
-        "view"
+        "mode"
       ],
       "input": {
         "type": "object",
         "properties": {
-          "view": {
+          "mode": {
             "type": "string",
             "enum": [
               "web",
               "api",
               "errors",
-              "goals"
+              "goals",
+              "on",
+              "goal_add",
+              "goal_rm"
             ],
-            "description": "What to show: web, api, errors or goals (default web)"
+            "description": "web, api, errors or goals to read (default web); on, goal_add or goal_rm to change"
           },
           "project": {
             "type": "string",
@@ -1238,6 +1241,26 @@
             "type": "string",
             "minLength": 1,
             "description": "For api and errors: only this Service's requests, by name, e.g. web"
+          },
+          "timezone": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For on: the time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "description": "What the goal is called, e.g. Signed up",
+            "maxLength": 80
+          },
+          "path": {
+            "type": "string",
+            "description": "The path it counts, e.g. /signup/done or /docs/*"
+          },
+          "goal": {
+            "type": "string",
+            "minLength": 1,
+            "description": "For goal_rm: the goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done"
           }
         },
         "additionalProperties": false,
@@ -1246,13 +1269,16 @@
       "output": {
         "type": "object",
         "properties": {
-          "view": {
+          "mode": {
             "type": "string",
             "enum": [
               "web",
               "api",
               "errors",
-              "goals"
+              "goals",
+              "on",
+              "goal_add",
+              "goal_rm"
             ]
           },
           "project": {
@@ -1838,10 +1864,26 @@
               ],
               "additionalProperties": false
             }
+          },
+          "goal": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "name",
+              "path"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
-          "view",
+          "mode",
           "project",
           "environment",
           "from",

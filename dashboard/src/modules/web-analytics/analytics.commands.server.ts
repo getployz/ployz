@@ -33,7 +33,12 @@ const EnvironmentScope = {
 };
 type EnvironmentScope = { readonly project?: string; readonly environment?: string };
 
-const View = Schema.Literals([...ANALYTICS_VIEWS, "goals"]);
+const READS = [...ANALYTICS_VIEWS, "goals"] as const;
+const WRITES = { on: "ployz analytics on", goal_add: "ployz analytics goal add", goal_rm: "ployz analytics goal rm" } as const;
+const Mode = Schema.Literals([...READS, "on", "goal_add", "goal_rm"]);
+type Mode = typeof Mode.Type;
+type ReadMode = (typeof READS)[number];
+const isRead = (mode: Mode): mode is ReadMode => READS.some((read) => read === mode);
 
 const Sample = Schema.Struct({
   at: Schema.String,
@@ -51,7 +56,7 @@ const Referrer = Schema.Struct({ source: Schema.String, visitors: Schema.Number,
 const Goal = Schema.Struct({ name: Schema.String, path: Schema.String, visitors: Schema.Number, views: Schema.Number, rate: Schema.NullOr(Schema.Number) });
 
 const Shown = Schema.Struct({
-  view: View,
+  mode: Mode,
   project: Schema.String,
   environment: Schema.String,
   from: Schema.NullOr(Schema.String),
@@ -80,6 +85,7 @@ const Shown = Schema.Struct({
   failing_routes: Schema.optionalKey(Schema.Array(Schema.Struct({ route: Schema.String, status: Schema.Number, requests: Schema.Number }))),
   newest_failures: Schema.optionalKey(Schema.Array(Sample)),
   goals: Schema.optionalKey(Schema.Array(Goal)),
+  goal: Schema.optionalKey(Schema.Struct({ name: Schema.String, path: Schema.String })),
 });
 type Shown = typeof Shown.Type;
 
@@ -151,27 +157,34 @@ const NO_VISITS_YET = "No visits yet. Analytics is on. Numbers appear after the 
 
 const answered = (output: Shown, clamped: boolean) => ({ ok: true, output: { ...output, ...(clamped && { note: STARTS_AT_OLDEST }) } }) as const;
 
-type ShowInput = EnvironmentScope & { readonly view?: Shown["view"]; readonly range?: string; readonly window?: string; readonly service?: string };
+const TAKES = {
+  web: ["range"],
+  goals: ["range"],
+  api: ["window", "service"],
+  errors: ["window", "service"],
+  on: ["timezone"],
+  goal_add: ["name", "path"],
+  goal_rm: ["goal"],
+} as const satisfies Record<Mode, ReadonlyArray<string>>;
+const SCOPE: ReadonlyArray<string> = ["mode", "project", "environment"];
 
-const misplacedFlags = (view: Shown["view"], input: ShowInput) => {
-  const requests = view === "api" || view === "errors";
-  return requests
-    ? (input.range === undefined ? [] : ["range"])
-    : [...(input.window === undefined ? [] : ["window"]), ...(input.service === undefined ? [] : ["service"])];
+const misplacedFlags = (mode: Mode, given: ReadonlyArray<string>) => {
+  const takes: ReadonlyArray<string> = TAKES[mode];
+  return given.filter((key) => !SCOPE.includes(key) && !takes.includes(key));
 };
 
-const readWeb = Effect.fn("AnalyticsCommands.web")(function* (caller: Caller, place: Place, view: "web" | "goals", range: string) {
+const readWeb = Effect.fn("AnalyticsCommands.web")(function* (caller: Caller, place: Place, mode: "web" | "goals", range: string) {
   const read = yield* readAnalyticsView(caller, { ...scopeOf(caller, place), range });
   if (read.gate !== "on") return closed(read.gate);
-  const where = { view, project: place.project, environment: place.environment };
+  const where = { mode, project: place.project, environment: place.environment };
   if (read.empty) {
-    const output: Shown = view === "goals"
+    const output: Shown = mode === "goals"
       ? { ...where, from: null, to: null, note: NO_VISITS_YET, visitors: 0, goals: goals(read.goals, 0) }
       : { ...where, from: null, to: null, note: NO_VISITS_YET, visitors: 0, pageviews: 0, views_per_visit: 0, bounce_rate: 0, visit_seconds: 0, pages: [], referrers: [] };
     return { ok: true, output } as const;
   }
   const { overview } = read;
-  if (view === "goals") return answered({ ...where, ...span(read.range), visitors: overview.visitors, goals: goals(read.goals, overview.visitors) }, read.clamped);
+  if (mode === "goals") return answered({ ...where, ...span(read.range), visitors: overview.visitors, goals: goals(read.goals, overview.visitors) }, read.clamped);
   return answered({
     ...where,
     ...span(read.range),
@@ -185,10 +198,10 @@ const readWeb = Effect.fn("AnalyticsCommands.web")(function* (caller: Caller, pl
   }, read.clamped);
 });
 
-const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: Caller, place: Place, view: "api" | "errors", window: string, service: string | undefined) {
+const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: Caller, place: Place, mode: "api" | "errors", window: string, service: string | undefined) {
   const input = { ...scopeOf(caller, place), window, ...(service !== undefined && { service }) };
-  const where = { view, project: place.project, environment: place.environment };
-  if (view === "api") {
+  const where = { mode, project: place.project, environment: place.environment };
+  if (mode === "api") {
     const read = yield* readApiView(caller, input);
     if (read.gate !== "on") return closed(read.gate);
     return answered({
@@ -212,19 +225,65 @@ const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: 
   }, read.clamped);
 });
 
+const GoalName = Name("What the goal is called, e.g. Signed up")
+  .check(Schema.isMaxLength(80), Schema.makeFilter((name: string) => name.trim() !== "", { message: "Name the goal" }));
+const GoalPath = Schema.String.annotate({ description: "The path it counts, e.g. /signup/done or /docs/*" })
+  .check(Schema.makeFilter(isPathPattern, { message: "A goal's path starts with / and has no spaces." }));
+const GoalSelector = Name("The goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done");
+const TIMEZONE = "the time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on";
+
+type Changed = { readonly project: string; readonly environment: string };
+type GoalChanged = Changed & { readonly goal: { readonly name: string; readonly path: string } };
+
+const turnOn = Effect.fn("AnalyticsCommands.turnOn")(function* (caller: Caller, place: Place, timezone: string) {
+  yield* turnOnAnalytics(caller, { ...scopeOf(caller, place), timezone });
+  const output: Changed = { project: place.project, environment: place.environment };
+  return { ok: true, output, message: `Analytics is on for ${place.project}/${place.environment}. Counting starts within five minutes.` } as const;
+});
+
+const addGoal = Effect.fn("AnalyticsCommands.addGoal")(function* (caller: Caller, place: Place, name: string, path: string) {
+  yield* createGoal(caller, { ...scopeOf(caller, place), name, pathPattern: path });
+  const output: GoalChanged = { project: place.project, environment: place.environment, goal: { name: name.trim(), path } };
+  return { ok: true, output, message: `Goal ${name.trim()} counts visitors who reach ${path}.` } as const;
+});
+
+const removeGoal = Effect.fn("AnalyticsCommands.removeGoal")(function* (caller: Caller, place: Place, selector: string) {
+  const scope = scopeOf(caller, place);
+  const read = yield* readAnalyticsView(caller, { ...scope, range: "today" });
+  if (read.gate !== "on") return closed(read.gate);
+  const wanted = selector.trim();
+  const named = read.goals.filter((goal) => wanted.startsWith("/") ? goal.pathPattern === wanted : goal.name.toLowerCase() === wanted.toLowerCase());
+  const [only, ...rest] = named;
+  if (only === undefined) return refused("not_found", `No goal in ${place.project}/${place.environment} is ${selector}.`);
+  if (rest.length > 0) {
+    const paths = named.map((goal) => goal.pathPattern);
+    return refused("ambiguous", `${named.length} goals are named ${selector}: ${paths.join(", ")}. Pick one by its path.`, { candidates: paths });
+  }
+  yield* deleteGoal(caller, { ...scope, id: only.id });
+  const output: GoalChanged = { project: place.project, environment: place.environment, goal: { name: only.name, path: only.pathPattern } };
+  return { ok: true, output, message: `Deleted goal ${only.name} (${only.pathPattern}).` } as const;
+});
+
+const written = (mode: Exclude<Mode, ReadMode>, ran: { readonly ok: true; readonly output: Changed | GoalChanged; readonly message: string }) =>
+  ({ ok: true, output: { mode, ...ran.output, from: null, to: null, note: ran.message } }) as const;
+
 export const analyticsShow = defineCommand({
   name: "analytics",
   requires: "metrics:read",
   path: ["analytics", "show"],
-  about: "Show an Environment's web analytics in one of four views. web: visitors, pageviews and the top pages and referrers. api: the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests. errors: 4xx and 5xx counts, failures by route and status, and the newest failing requests. goals: each goal's visitors, views and conversion rate. Rates are percentages",
-  title: "Show web analytics",
+  about: "Read or change an Environment's web analytics, by mode. Reads: web shows visitors, pageviews and the top pages and referrers; api the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests; errors the 4xx and 5xx counts, failures by route and status, and the newest failing requests; goals each goal's visitors, views and conversion rate. Rates are percentages. Changes: on turns analytics on (owner or admin); goal_add adds a goal counting visitors who reach path, where * matches any run of characters; goal_rm deletes a goal by its name or path",
+  title: "Show or change web analytics",
   examples: ["ployz analytics show", "ployz analytics show api --window 1h --service web", "ployz analytics show errors --project shop --env production", "ployz analytics show goals --range 7d"],
-  kind: "read",
+  kind: "write",
+  reads: (input) => isRead(input.mode ?? "web"),
+  removes: true,
+  idempotent: false,
+  gate: "never",
   agents: true,
   openWorld: false,
-  positional: ["view"],
+  positional: ["mode"],
   input: Schema.Struct({
-    view: Schema.optionalKey(View.annotate({ description: "What to show: web, api, errors or goals (default web)" })),
+    mode: Schema.optionalKey(Mode.annotate({ description: "web, api, errors or goals to read (default web); on, goal_add or goal_rm to change" })),
     ...EnvironmentScope,
     range: Schema.optionalKey(Schema.String.annotate({
       description: "For web and goals: today, 7d, 30d, or days in the site's time zone as YYYY-MM-DD..YYYY-MM-DD, both included (default 30d)",
@@ -233,20 +292,35 @@ export const analyticsShow = defineCommand({
       description: "For api and errors: how far back to read, 1h, 6h, 24h, 7d or 30d (default 24h)",
     })),
     service: Schema.optionalKey(Name("For api and errors: only this Service's requests, by name, e.g. web")),
+    timezone: Schema.optionalKey(Name(`For on: ${TIMEZONE}`)),
+    name: Schema.optionalKey(GoalName.annotate({ description: "For goal_add: what the goal is called, e.g. Signed up" })),
+    path: Schema.optionalKey(GoalPath.annotate({ description: "For goal_add: the path it counts, e.g. /signup/done or /docs/*" })),
+    goal: Schema.optionalKey(GoalSelector.annotate({ description: "For goal_rm: the goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done" })),
   }),
   output: Shown,
   render: "record",
   run: (caller, input) => Effect.gen(function* () {
-    const view = input.view ?? "web";
-    const misplaced = misplacedFlags(view, input);
-    if (misplaced.length > 0) return refused("invalid_argument", `The ${view} view doesn't take ${misplaced.join(" or ")}.`);
+    const mode = input.mode ?? "web";
+    const misplaced = misplacedFlags(mode, Object.keys(input));
+    if (misplaced.length > 0) return refused("invalid_argument", `The ${mode} mode doesn't take ${misplaced.join(" or ")}.`);
+    if (!isRead(mode) && caller.via === "cli") return refused("invalid_argument", `Run ${WRITES[mode]} to change analytics from the CLI.`);
     const place = yield* placeOf(caller, input);
+    if (mode === "on") return written(mode, yield* turnOn(caller, place, input.timezone ?? "UTC"));
+    if (mode === "goal_add") {
+      if (input.name === undefined || input.path === undefined) return refused("invalid_argument", "goal_add takes name and path.");
+      return written(mode, yield* addGoal(caller, place, input.name, input.path));
+    }
+    if (mode === "goal_rm") {
+      if (input.goal === undefined) return refused("invalid_argument", "goal_rm takes goal, its name or path.");
+      const removed = yield* removeGoal(caller, place, input.goal);
+      return removed.ok ? written(mode, removed) : removed;
+    }
     const held = refusedFor(caller, "metrics:read", landsIn(place.id));
     if (held !== null) return held;
-    return view === "web" || view === "goals"
-      ? yield* readWeb(caller, place, view, input.range ?? DEFAULT_RANGE)
-      : yield* readRequests(caller, place, view, input.window ?? DEFAULT_WINDOW, input.service);
-  }).pipe(Effect.catchTag("Forbidden", forbidden)),
+    return mode === "web" || mode === "goals"
+      ? yield* readWeb(caller, place, mode, input.range ?? DEFAULT_RANGE)
+      : yield* readRequests(caller, place, mode, input.window ?? DEFAULT_WINDOW, input.service);
+  }).pipe(Effect.catchTag("Forbidden", forbidden), Effect.catchTag("Conflict", conflict), Effect.catchTag("Validation", invalid)),
 });
 
 export const analyticsOn = defineCommand({
@@ -263,17 +337,12 @@ export const analyticsOn = defineCommand({
   agents: false,
   openWorld: false,
   positional: [],
-  input: Schema.Struct({
-    ...EnvironmentScope,
-    timezone: Schema.optionalKey(Name("The time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on")),
-  }),
+  input: Schema.Struct({ ...EnvironmentScope, timezone: Schema.optionalKey(Name(`The time zone its days are counted in, e.g. Europe/Berlin (default UTC). Ignored once analytics has been on`)) }),
   output: Place,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
     const place = yield* placeOf(caller, input);
-    yield* turnOnAnalytics(caller, { ...scopeOf(caller, place), timezone: input.timezone ?? "UTC" });
-    const output = { project: place.project, environment: place.environment };
-    return { ok: true, output, message: `Analytics is on for ${place.project}/${place.environment}. Counting starts within five minutes.` } as const;
+    return yield* turnOn(caller, place, input.timezone ?? "UTC");
   }).pipe(Effect.catchTag("Forbidden", forbidden), Effect.catchTag("Validation", invalid)),
 });
 
@@ -291,20 +360,13 @@ export const analyticsGoalAdd = defineCommand({
   agents: false,
   openWorld: false,
   positional: ["name", "path"],
-  input: Schema.Struct({
-    name: Name("What the goal is called, e.g. Signed up")
-      .check(Schema.isMaxLength(80), Schema.makeFilter((name: string) => name.trim() !== "", { message: "Name the goal" })),
-    path: Schema.String.annotate({ description: "The path it counts, e.g. /signup/done or /docs/*" })
-      .check(Schema.makeFilter(isPathPattern, { message: "A goal's path starts with / and has no spaces." })),
-    ...EnvironmentScope,
-  }),
+  input: Schema.Struct({ name: GoalName, path: GoalPath, ...EnvironmentScope }),
   output: GoalOf,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
     const place = yield* placeOf(caller, input);
-    yield* createGoal(caller, { ...scopeOf(caller, place), name: input.name, pathPattern: input.path });
-    const output = { project: place.project, environment: place.environment, name: input.name.trim(), path: input.path };
-    return { ok: true, output, message: `Goal ${output.name} counts visitors who reach ${input.path}.` } as const;
+    const { output, message } = yield* addGoal(caller, place, input.name, input.path);
+    return { ok: true, output: { project: output.project, environment: output.environment, ...output.goal }, message } as const;
   }).pipe(Effect.catchTag("Forbidden", forbidden), Effect.catchTag("Conflict", conflict), Effect.catchTag("Validation", invalid)),
 });
 
@@ -322,27 +384,14 @@ export const analyticsGoalRm = defineCommand({
   agents: false,
   openWorld: false,
   positional: ["goal"],
-  input: Schema.Struct({
-    goal: Name("The goal's name, e.g. Signed up, or the path it counts, e.g. /signup/done"),
-    ...EnvironmentScope,
-  }),
+  input: Schema.Struct({ goal: GoalSelector, ...EnvironmentScope }),
   output: GoalOf,
   render: "message",
   run: (caller, input) => Effect.gen(function* () {
     const place = yield* placeOf(caller, input);
-    const scope = scopeOf(caller, place);
-    const read = yield* readAnalyticsView(caller, { ...scope, range: "today" });
-    if (read.gate !== "on") return closed(read.gate);
-    const wanted = input.goal.trim();
-    const named = read.goals.filter((goal) => wanted.startsWith("/") ? goal.pathPattern === wanted : goal.name.toLowerCase() === wanted.toLowerCase());
-    const [only, ...rest] = named;
-    if (only === undefined) return refused("not_found", `No goal in ${place.project}/${place.environment} is ${input.goal}.`);
-    if (rest.length > 0) {
-      const paths = named.map((goal) => goal.pathPattern);
-      return refused("ambiguous", `${named.length} goals are named ${input.goal}: ${paths.join(", ")}. Pick one by its path.`, { candidates: paths });
-    }
-    yield* deleteGoal(caller, { ...scope, id: only.id });
-    const output = { project: place.project, environment: place.environment, name: only.name, path: only.pathPattern };
-    return { ok: true, output, message: `Deleted goal ${only.name} (${only.pathPattern}).` } as const;
+    const removed = yield* removeGoal(caller, place, input.goal);
+    if (!removed.ok) return removed;
+    const { output, message } = removed;
+    return { ok: true, output: { project: output.project, environment: output.environment, ...output.goal }, message } as const;
   }).pipe(Effect.catchTag("Forbidden", forbidden)),
 });
