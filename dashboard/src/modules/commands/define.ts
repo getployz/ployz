@@ -8,8 +8,8 @@ import { gateOperation, operationDigest } from "#/modules/operations/gate.server
 import { proposeCall } from "#/modules/proposals/proposal-link.server";
 import { type CommandRefusal } from "#/modules/config-store/store.contract";
 import { refused, type StoreRefusal, StoreRefused } from "#/lib/refusal";
-import type { Caller } from "#/modules/identity/actor";
-import { decide, denied, kindOf } from "#/modules/policy/decide";
+import { type Caller, personSignedIn } from "#/modules/identity/actor";
+import { decide, denied, kindOf, PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
@@ -66,6 +66,7 @@ type Shown = {
 
 export type CommandDef<N extends string, F extends Fields, O extends Schema.Top, E, R> = Kind<F, E, R> & Shown & {
   readonly name: N;
+  readonly personOnly?: true;
   readonly positional: ReadonlyArray<keyof F & string>;
   readonly input: Schema.Struct<F>;
   readonly output: O;
@@ -145,6 +146,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     let started = false;
     // SAFETY: the catchIfs below remove every NotFound and StoreRefused; TypeScript cannot subtract them from a generic `E`.
     return Effect.gen(function* () {
+      if (def.personOnly && !personSignedIn(caller)) return refused("forbidden", PERSON_ONLY_REFUSAL);
       const fields = asRecord(raw);
       if (fields === null) return invalidInput(inputSchema(input), [{ message: "Expected the input as an object" }]);
       if (Object.keys(fields).some((key) => !Object.hasOwn(input.fields, key))) return invalidInput(inputSchema(input), [{ message: takesOnly(input.fields) }]);

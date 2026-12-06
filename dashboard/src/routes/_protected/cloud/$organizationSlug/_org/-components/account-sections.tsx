@@ -13,6 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "#/components/ui/avatar";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { distinctNames } from "#/lib/distinct-names";
+import { deviceLabel } from "#/modules/account/device-label";
 import {
   accountSessionsRead,
   connectedAgentsRead,
@@ -185,14 +186,4 @@ function AccountNotificationsSection() {
   const { data: settings } = useSuspenseQuery(notificationSettingsQueryOptions());
   const setChannel = useSetNotificationChannel();
   return <NotificationsSection settings={settings} onChange={(change) => setChannel.mutate(change)} />;
-}
-
-/** "Chrome on macOS", or "Ployz CLI 0.2.4". */
-function deviceLabel(row: AccountSessionRow) {
-  const agent = row.userAgent ?? "";
-  if (row.cli) return `Ployz CLI ${agent.split(/[/\s]/)[1] ?? ""}`.trim();
-  const browser = /Edg(iOS)?\//.test(agent) ? "Edge" : /F(irefox|xiOS)\//.test(agent) ? "Firefox" : /C(hrome|riOS)\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : null;
-  const os = /iPhone|iPad/.test(agent) ? "iOS" : /Android/.test(agent) ? "Android" : /Mac OS X/.test(agent) ? "macOS" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : null;
-  if (browser && os) return `${browser} on ${os}`;
-  return browser ?? os ?? "Unknown device";
 }

@@ -31,6 +31,7 @@ mod project;
 mod pull_request;
 mod query;
 mod region;
+mod region_move;
 mod registry;
 mod removal;
 mod replay;
@@ -116,6 +117,7 @@ pub use region::{
     NameRegion, NewRegionQuery, NewRegionView, Region, RegionName, RegionsQuery, RegionsView,
     deserialize_key, deserialize_optional_key, region_key, region_servers,
 };
+pub use region_move::{Leaving, NextDeploy, RegionMove, Seat};
 pub use removal::{
     CancelRemoval, ConsentedQuery, ConsentedView, DeleteNow, Due, DueQuery, Fix, Left, LeftStatus,
     Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,

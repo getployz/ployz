@@ -362,7 +362,7 @@ fn unknown_command_evicts_the_entry_and_names_the_loss() {
 }
 
 #[test]
-fn a_table_render_prints_one_row_per_item() {
+fn a_table_render_prints_one_row_per_item_with_control_characters_escaped() {
     let cloud = Fixture::new("one");
     let entry = entry_rendering("table");
     let columns: Vec<String> = entry["output"]["items"]["properties"]
@@ -373,7 +373,12 @@ fn a_table_render_prints_one_row_per_item() {
         .collect();
     let row: serde_json::Map<String, Value> = columns
         .iter()
-        .map(|column| (column.clone(), Value::from(format!("{column}-cell"))))
+        .map(|column| {
+            (
+                column.clone(),
+                Value::from(format!("{column}-cell\u{1b}[2J")),
+            )
+        })
         .collect();
     cloud.answer_runs_with(200, json!({ "output": [row] }));
     let args = argv(&entry);
@@ -384,8 +389,12 @@ fn a_table_render_prints_one_row_per_item() {
     assert!(output.status.success(), "{}", text(&output.stderr));
     let stdout = text(&output.stdout);
     for column in &columns {
-        assert!(stdout.contains(&format!("{column}-cell")), "{stdout}");
+        assert!(
+            stdout.contains(&format!("{column}-cell\\u{{1b}}[2J")),
+            "{stdout}"
+        );
     }
+    assert!(!stdout.contains('\u{1b}'), "{stdout}");
 }
 
 #[test]

@@ -174,13 +174,13 @@ fn print(
     out: ui::Answer,
 ) -> Result<ui::Done, Failure> {
     match command.render {
-        Render::Message => out.done(&output, message.unwrap_or_default()),
+        Render::Message => out.done(&output, ui::escaped_lines(&message.unwrap_or_default())),
         Render::Record => {
             let fields = record(&command.output, &output);
             out.reply(&output, || {
                 ui::record(&fields);
                 if let Some(message) = message {
-                    ui::stream(message);
+                    ui::stream(ui::escaped_lines(&message));
                 }
             })
         }
@@ -290,7 +290,7 @@ fn inline(value: &Value, schema: &Value) -> String {
         Value::Bool(true) => "yes".to_owned(),
         Value::Bool(false) => "no".to_owned(),
         Value::Number(number) => number.to_string(),
-        Value::String(text) => text.clone(),
+        Value::String(text) => ui::escaped(text),
         Value::Array(items) => {
             let between = if items.iter().any(Value::is_object) {
                 "; "
