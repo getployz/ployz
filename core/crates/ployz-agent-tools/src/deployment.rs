@@ -14,8 +14,8 @@ use super::step::{Gate, version_for_loss};
 use ployz_store::{
     Admit, Cancel, CiVerdict, CommitSha, DeployedNode, DeploymentId, DeploymentQuery,
     DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, DeploymentsView,
-    EnvironmentRef, EnvironmentSummary, NodeOutcome, NumberedDeploymentQuery, Outcome, Retry,
-    RowState, Start, VolumeName,
+    EnvironmentRef, EnvironmentSummary, HistoryQuery, NodeOutcome, NumberedDeploymentQuery,
+    Outcome, Retry, RowState, Start, VolumeName,
 };
 
 /// The Deployment `number` names, or the latest numbered one when it names none,
@@ -228,6 +228,9 @@ tool_input! {
         /// The `next_cursor` from the previous page, to read the next one.
         #[serde(default)]
         cursor: Option<String>,
+        /// List Saved revisions instead, with each change's path.
+        #[serde(default)]
+        versions: bool,
         @place(here),
     }
 }
@@ -244,6 +247,14 @@ impl Tool for DeploymentList {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let scope = cx.scope(&self);
+        if self.versions {
+            if self.cursor.is_some() {
+                return Err(
+                    Refusal::invalid("Versions page by limit; omit cursor", "cursor").into(),
+                );
+            }
+            return versions(cx, scope, self.limit);
+        }
         let page = cx.one(&DeploymentsQuery {
             environment: scope,
             limit: self.limit,
@@ -267,6 +278,37 @@ impl Tool for DeploymentList {
         }
         Ok(listed)
     }
+}
+
+fn versions(
+    cx: &mut Cx<'_>,
+    environment: EnvironmentRef,
+    limit: Option<usize>,
+) -> Result<Value, Stop> {
+    let view = cx.one(&HistoryQuery {
+        environment,
+        limit: limit.and_then(|limit| u32::try_from(limit).ok()),
+    })?;
+    let revisions = view
+        .revisions
+        .iter()
+        .map(|revision| {
+            json!({
+                "revision": revision.revision.0,
+                "live": view.live == Some(revision.revision),
+                "failed": view.failed == Some(revision.revision),
+                "saved_by": revision.saved_by.as_ref().map(ployz_store::Principal::as_str),
+                "saved_at": revision.saved_at,
+                "message": revision.message,
+                "changes": super::history::changes(revision),
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "at": view.environment.to_string(),
+        "revisions": revisions,
+        "more": view.more,
+    }))
 }
 
 tool_input! {

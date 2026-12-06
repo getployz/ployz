@@ -34,6 +34,9 @@ pub(crate) struct GithubLs {
     /// Glob, e.g. `*.rs` or `src/**`. Lists every matching file under path and reads none.
     #[serde(default, rename = "match")]
     glob: Option<String>,
+    /// List ref's newest 20 commits instead.
+    #[serde(default)]
+    commits: bool,
 }
 
 impl Tool for GithubLs {
@@ -51,6 +54,9 @@ impl Tool for GithubLs {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.commits {
+            return commits(cx, &self.repository, self.git_ref);
+        }
         let tree = GithubTreeQuery {
             repository: self.repository.clone(),
             path: self.path.clone(),
@@ -170,6 +176,51 @@ fn listing(tree: &GithubTreeView, path: Option<&str>, globbed: bool) -> Value {
         "untrusted": { "entries": entries },
         "note": note,
     })
+}
+
+#[derive(Deserialize)]
+struct Commit {
+    sha: String,
+    message: String,
+    author: Option<String>,
+    committed_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Commits {
+    commits: Vec<Commit>,
+}
+
+fn commits(
+    cx: &mut Cx<'_>,
+    repository: &RepositoryName,
+    branch: Option<String>,
+) -> Result<Value, Stop> {
+    let query = CloudQuery::GithubCommits {
+        repository: repository.to_string(),
+        branch: branch.clone(),
+    };
+    let mut answers = cx.read(vec![Ask::Cloud(query)])?.into_iter();
+    let listed = cx.cloud::<Commits>(answers.next())?;
+    let note = (listed.commits.is_empty()).then_some("GitHub lists no commits on this branch");
+    let commits = listed
+        .commits
+        .into_iter()
+        .map(|commit| {
+            json!({
+                "sha": commit.sha,
+                "committed_at": commit.committed_at,
+                "author": commit.author,
+                "message": commit.message,
+            })
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "repository": repository,
+        "ref": branch,
+        "untrusted": { "commits": commits },
+        "note": note,
+    }))
 }
 
 #[derive(Deserialize, JsonSchema)]

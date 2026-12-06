@@ -11,15 +11,16 @@ use super::act::new_environment_region;
 use super::cloud::{GithubAnswer, ServersAnswer};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, store};
-use super::refusal::{Call, Writes, from_store};
+use super::refusal::{Call, Refusal, Writes, from_store};
 use super::service::source;
 use super::step::{Ask, CloudQuery, DashboardPage};
 use ployz_core::{Region, RpcErrorCode};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Change, ConfigsQuery, CreateEnvironment, DeploymentsQuery, DiffQuery, DomainName, DomainRow,
-    DomainsQuery, Edit, EnvironmentId, EnvironmentName, ProjectsQuery, ProjectsView, ServicesQuery,
-    SettingPath, SourceKind, TrashQuery, TrashView, VolumesQuery,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectsQuery,
+    ProjectsView, ServicesQuery, SettingPath, SourceKind, SyncChanges, SyncQuery, SyncRow,
+    TrashQuery, TrashView, VolumesQuery,
 };
 
 tool_input! {
@@ -182,6 +183,9 @@ tool_input! {
         #[serde(default)]
         #[schemars(with = "Option<String>", pattern(NODE_NAME))]
         project: Option<ployz_store::ProjectName>,
+        /// Stage from's changes into this existing Environment instead. Secrets stay out, listed in left_out.
+        #[serde(default)]
+        sync: bool,
         @key["A key you choose. Send it again and you get back the Environment it created, not a failure for a taken name."],
     }
 }
@@ -198,6 +202,17 @@ impl Tool for EnvironmentCreate {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.sync {
+            let Some(from) = self.from else {
+                return Err(Refusal::invalid(
+                    "sync brings changes from another Environment; name it in from",
+                    "from",
+                )
+                .into());
+            };
+            let into = cx.scope_in(self.project.as_ref(), Some(&self.name));
+            return sync(cx, from, into);
+        }
         let key = cx.request_key(self.request_key);
         let id: EnvironmentId = cx.mint_as(Self::NAME, &key)?;
         let region = match self.from {
@@ -362,4 +377,54 @@ impl Tool for EnvironmentSetup {
             "needs": needs,
         }))
     }
+}
+
+fn sync(cx: &mut Cx<'_>, from: EnvironmentName, into: EnvironmentRef) -> Result<Value, Stop> {
+    let from = EnvironmentRef {
+        project: into.project.clone(),
+        environment: Some(from),
+    };
+    let view = cx.one(&SyncQuery {
+        from: from.clone(),
+        into: into.clone(),
+    })?;
+    let (secrets, rows): (Vec<&SyncRow>, Vec<&SyncRow>) =
+        view.rows.iter().partition(|row| row.secret);
+    let left_out = secrets
+        .iter()
+        .map(|row| row.at.to_string())
+        .collect::<Vec<_>>();
+    if rows.is_empty() {
+        return Ok(json!({
+            "at": view.into.to_string(),
+            "from": view.from.name,
+            "landed": [],
+            "left_out": left_out,
+            "staged": false,
+        }));
+    }
+    let synced = cx.write(&SyncChanges {
+        from,
+        into,
+        rows: rows.iter().map(|row| row.pick()).collect(),
+        values: Default::default(),
+    })?;
+    let clashed = synced
+        .clashed
+        .iter()
+        .map(|clash| {
+            clash
+                .now
+                .as_ref()
+                .map_or_else(|| clash.row.to_string(), |now| now.text.clone())
+        })
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "at": synced.into.to_string(),
+        "from": synced.from.name,
+        "landed": synced.landed.iter().map(|row| row.text.clone()).collect::<Vec<_>>(),
+        "clashed": clashed,
+        "left_out": left_out,
+        "staged": !synced.landed.is_empty(),
+    }))
 }

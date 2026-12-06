@@ -259,8 +259,8 @@ who runs it gets "You can't deploy here." and exit code 5. See
 ## Commands from Ployz Cloud
 
 Some commands come from Ployz Cloud instead of the CLI itself, so a new one reaches you without
-an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime show`
-and `check`, and the team commands below.
+an upgrade. Today they include `ployz server upgrade-policy show` and `set`, `ployz uptime`, and
+the team commands below.
 
 When you're signed in, `ployz --help` lists them with the others, and they take `--json` like any
 command. `ployz schema --json` marks each one `"origin": "cloud"`. The first one you run fetches
@@ -414,7 +414,8 @@ and every push deploys: see [Deploy from GitHub](../deploy/github.md). To deploy
 image instead, set it on the service and run `ployz deploy`.
 
 `ployz github ls` lists the GitHub accounts your organization is connected to, and the link to
-connect another. `ployz github disconnect <login>` disconnects one from this organization only.
+connect another. `ployz github ls acme/web --branch main` lists that branch's newest commits; deploy an
+older one with `ployz deploy web --at 3f2a91c`. Services that run web's image deploy with it. `ployz github disconnect <login>` disconnects one from this organization only.
 
 ## Deploy from CI
 
@@ -880,12 +881,15 @@ Before a rollback, `ployz deployment redeploy 4` asks in a terminal; outside one
 and asks `Delete the data of postgres-data? [y/N]`; `--yes` answers that too.
 
 `ployz history` lists the environment's saved versions with when and by whom each was saved, the
-settings it changed and its message; the live one says `(live)`.
-`ployz history restore 2 --preview` reviews a rollback without writing. `ployz history undo 2` stages an Undo. One that
+settings it changed and its message; the live one says `(live)`. It shows the newest 50; `--limit 100`
+shows more.
+`ployz history restore 2 --preview` reviews a rollback without writing. `ployz history undo 2` stages an Undo, and
+`ployz history undo 2 --change web.env.LOG_LEVEL` undoes only that one change, with any change the same save tied to it. One that
 would overwrite draft changes refuses, names those fields and gives the same command with
 `--accept-overwrite`; run it only after reviewing them. Both list each variable that came back Not
-set, and `--json` carries them as `not_set`. The agent's `history` tool does the same by revision
-number; one that would overwrite draft changes refuses and names them first.
+set, and `--json` carries them as `not_set`. The agent's `deployment_list` tool, with `versions`, lists them with
+each change's path, and its `history` tool restores or undoes one by revision number, or one change by
+its path; one that would overwrite draft changes refuses and names them first.
 
 When a deploy would delete a volume's data, `ployz deploy` and `ployz deploy --skip-deploy` show
 what goes and ask once, like `Delete the data of postgres-data? [y/N]`. Your yes holds for the
