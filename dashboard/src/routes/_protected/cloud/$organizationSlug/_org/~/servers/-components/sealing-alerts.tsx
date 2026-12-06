@@ -29,10 +29,6 @@ import { recoveryBackupQueryOptions } from "#/modules/sealing/start-fresh.querie
 
 type SealedValue = { readonly project: string; readonly environment: string; readonly service: string; readonly key: string };
 
-/**
- * For owners and admins: the Cluster waits for a Sealing Key, so they recover it or start fresh; or a Server holds the
- * key but no recovery code backs it up yet.
- */
 export function SealingAlerts({ organizationSlug, servers }: { organizationSlug: string; servers: readonly Server[] }) {
   const { allowed } = useRoleGate(organizationSlug, "servers:remove");
   if (!allowed) return null;
@@ -82,7 +78,6 @@ type Check =
   | { status: "ready"; name: string; awaits: boolean; values: readonly SealedValue[] }
   | { status: "done"; values: readonly SealedValue[] };
 
-/** Types the Organization's name to forget its Sealing Key; the Sealed values to re-enter stay listed afterwards. */
 function StartFreshDialog({ organizationSlug, onClose }: { organizationSlug: string; onClose: () => void }) {
   const inputId = useId();
   const queryClient = useQueryClient();

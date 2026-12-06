@@ -73,9 +73,6 @@ pub(super) fn forget_unanswered(
     forget_through_cloud(runtime, root, credential, &organization, out)
 }
 
-/// Cloud's forget, which tries every Server again before it forgets them. This computer
-/// keeps its pin of the Cluster's key: the next Server recovers that key, and a pin that
-/// no longer matches asks to pin again before anything is sealed.
 fn forget_through_cloud(
     runtime: &tokio::runtime::Runtime,
     root: &ArgMatches,

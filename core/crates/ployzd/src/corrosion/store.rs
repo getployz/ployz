@@ -434,6 +434,16 @@ impl ClusterSealing {
             Self::Unsealed | Self::AwaitsRecovery(_) | Self::Published { .. } => None,
         }
     }
+
+    pub(crate) fn blocking_recovery(
+        self,
+        replaces: Option<SealingPublicKey>,
+    ) -> Option<SealingPublicKey> {
+        match self {
+            Self::AwaitsRecovery(awaited) if replaces != Some(awaited) => Some(awaited),
+            Self::Unsealed | Self::AwaitsRecovery(_) | Self::Published { .. } => None,
+        }
+    }
 }
 
 fn sealing_key_value(
@@ -561,7 +571,6 @@ impl ReplicatedStore {
         Ok(())
     }
 
-    /// Drop the published Sealing public key, as a Cluster that lost its key reads it.
     #[cfg(test)]
     pub(crate) async fn unpublish_sealing_public_key(&self) -> Result<(), Error> {
         self.api

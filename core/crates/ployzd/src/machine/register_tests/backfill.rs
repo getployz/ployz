@@ -241,8 +241,6 @@ async fn generate_replacing_the_awaited_key_publishes_a_new_one() {
     );
 }
 
-/// The new key's publication may not have reached the recipient yet: its replica still
-/// reads the Cluster awaiting the replaced key.
 #[tokio::test]
 async fn install_replacing_the_awaited_key_lands_before_the_new_one_replicates() {
     let (here, there) = (FakeCluster::start(), FakeCluster::start());

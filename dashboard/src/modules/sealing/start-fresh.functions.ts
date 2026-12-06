@@ -6,7 +6,6 @@ import { readRecoveryBackupState, readStartFresh, startFresh } from "./start-fre
 
 const StartFreshInput = Schema.Struct({ organizationSlug: Schema.NonEmptyString, confirmation: Schema.String });
 
-/** Whether a recovery backup holds the Organization's Sealing Key. */
 export const readRecoveryBackupFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(OrganizationSlugInput))
@@ -15,7 +14,6 @@ export const readRecoveryBackupFn = createServerFn({ method: "GET" })
     return runActor(context, readRecoveryBackupState(context.actor, data.organizationSlug));
   });
 
-/** Start fresh's dialog: the key the Cluster waits for, and the Sealed values to re-enter. */
 export const readStartFreshFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(OrganizationSlugInput))

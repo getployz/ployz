@@ -461,25 +461,26 @@ export const reserveEnrollmentAssignment = Effect.fn(
   }));
 });
 
-/**
- * Only a backup gives a new Cluster a key no Server holds; without one, the founder makes the next key. A backup whose
- * key seals nothing is forgotten, so the founder makes a new key rather than wait for a code. The key stays locked
- * from its read to its deletion, so a backup rotated meanwhile is seen.
- */
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
-  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
-  if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
-  const seed = { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
+const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupThatSealsNothing")(function* (
+  organizationId: string, publicKey: string,
+) {
   const sealed = yield* readSealedValues(organizationId).pipe(
     Effect.tapError((cause) => Effect.logWarning("Cloud couldn't list the Organization's Sealed values, so it keeps its Sealing Key.")
       .pipe(Effect.annotateLogs({ organizationId, cause }))),
     Effect.orElseSucceed(() => null),
   );
-  if (sealed === null || sealed.length > 0) return seed;
-  yield* forgetOrganizationSealingKey(organizationId, null);
+  if (sealed === null || sealed.length > 0) return false;
+  yield* forgetOrganizationSealingKey(organizationId);
   yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
-    .pipe(Effect.annotateLogs({ organizationId, forgotten: organizationKey.publicKey }));
-  return { kind: "back_up" as const };
+    .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
+  return true;
+});
+
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
+  const organizationKey = yield* lockOrganizationSealingKey(organizationId);
+  if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
+  if (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey)) return { kind: "back_up" as const };
+  return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });
 
 const enrolledInPairing = Effect.fn("MachineEnrollment.enrolledInPairing")(function* (

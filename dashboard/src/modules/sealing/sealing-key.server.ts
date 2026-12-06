@@ -136,7 +136,6 @@ export const readOrganizationSealingKey = Effect.fn("SealingKey.readOrganization
   return row;
 });
 
-/** {@link readOrganizationSealingKey}, locked until the caller's transaction ends. */
 export const lockOrganizationSealingKey = Effect.fn("SealingKey.lockOrganizationKey")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ publicKey: organizationSealingKey.publicKey, recoveryBlob: organizationSealingKey.recoveryBlob })
@@ -144,16 +143,15 @@ export const lockOrganizationSealingKey = Effect.fn("SealingKey.lockOrganization
   return row;
 });
 
-/**
- * Forgets the Organization's Sealing Key and its recovery backup, with the key and generator recorded for `clusterKey`,
- * so the next key a Server makes becomes the Organization's. Key owners stay: a new key is a new owner row.
- */
-export const forgetOrganizationSealingKey = Effect.fn("SealingKey.forgetOrganizationKey")(function* (
-  organizationId: string, clusterKey: string | null,
-) {
+export const forgetOrganizationSealingKey = Effect.fn("SealingKey.forgetOrganizationKey")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   yield* drizzle.delete(organizationSealingKey).where(organizationKeyOf(organizationId));
-  if (clusterKey === null) return;
+});
+
+export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(function* (
+  organizationId: string, clusterKey: string,
+) {
+  const { drizzle } = yield* Database;
   yield* drizzle.delete(clusterSealingKey)
     .where(and(eq(clusterSealingKey.organizationId, organizationId), eq(clusterSealingKey.clusterKey, clusterKey)));
   yield* drizzle.delete(clusterSealingKeyGenerator).where(generatorOf(organizationId, clusterKey));

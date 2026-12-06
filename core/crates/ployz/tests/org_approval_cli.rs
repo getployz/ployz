@@ -338,7 +338,6 @@ fn forgetting_every_server_with_yes_runs_without_a_terminal() {
     assert_eq!(seen.lock().unwrap().drain(..).count(), 2);
 }
 
-/// The next Server recovers the Cluster's key, so the pin that checks it stays.
 #[test]
 fn forgetting_every_server_keeps_this_computers_pin() {
     let cloud = fake_cloud(Arc::default(), true);

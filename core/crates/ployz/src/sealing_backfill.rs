@@ -205,15 +205,12 @@ pub(crate) fn plan(
     }
 }
 
-/// The first Machine awaiting recovery of a key other than `replaces` stops the pass.
 fn awaiting_recovery(
     sights: &BTreeMap<MachineId, Sight>,
     replaces: Option<SealingPublicKey>,
 ) -> Option<Plan> {
     seen(sights)
-        .find(|(_, seen)| {
-            matches!(seen.sealing, Sealing::AwaitsRecovery { public_key } if Some(public_key) != replaces)
-        })
+        .find(|(_, seen)| seen.sealing.blocking_recovery(replaces).is_some())
         .map(|(machine, _)| Plan::Stop(BackfillSealingKeyReport::AwaitsRecovery { machine }))
 }
 

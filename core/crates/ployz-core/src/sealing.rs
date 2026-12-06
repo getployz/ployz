@@ -233,6 +233,14 @@ impl Sealing {
             Self::NeedsAccess => None,
         }
     }
+
+    #[must_use]
+    pub fn blocking_recovery(self, replaces: Option<SealingPublicKey>) -> Option<SealingPublicKey> {
+        match self {
+            Self::AwaitsRecovery { public_key } if replaces != Some(public_key) => Some(public_key),
+            Self::Held { .. } | Self::NeedsAccess | Self::AwaitsRecovery { .. } => None,
+        }
+    }
 }
 
 #[cfg(test)]

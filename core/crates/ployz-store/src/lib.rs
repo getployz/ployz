@@ -39,6 +39,7 @@ mod review;
 mod rules;
 mod scope;
 mod seal_scrub;
+mod sealed_values;
 mod sealing;
 mod sealing_targets;
 mod service;
@@ -121,7 +122,7 @@ pub use removal::{
     Removal, RemovalCancelled, Remove, RemovedQuery, RemovedView, Residual, TrashQuery, TrashView,
     Trashed, Waiting,
 };
-pub use reseal::{LegacyCount, Resealed, SealedVariable};
+pub use reseal::{LegacyCount, Resealed};
 pub use review::history::{HistoryAction, SavedRevision};
 pub use review::{
     ApprovalOperation, ApprovalRequired, ApprovalSubject, DataEffect, DestructiveEffect,
@@ -129,6 +130,7 @@ pub use review::{
 };
 pub use rules::{BrokenReference, Missing, ReferenceAt};
 pub use scope::{EnvironmentRef, EnvironmentSummary, lists_projects};
+pub use sealed_values::SealedVariable;
 pub use sealing::SealingKey;
 pub use settings::{
     Apply, NodeName, PlainValue, SecretCell, SecretInput, SettingPath, refuse_unknown_region,
@@ -338,7 +340,7 @@ impl ConfigStore {
         organization: &OrganizationId,
     ) -> Result<Vec<SealedVariable>, RpcError> {
         self.storage
-            .read(|tx| reseal::sealed_values(tx, organization))
+            .read(|tx| sealed_values::sealed_values(tx, organization))
     }
 
     /// The Environments of `organization` whose Working State or Saved head holds a

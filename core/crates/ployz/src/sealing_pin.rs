@@ -4,8 +4,7 @@
 //! Cloud doesn't carry, the local socket or SSH, the entry Server reports its own key.
 //! Through Cloud, a relayed key is compared with the one `ployz device pin`, or `ployz
 //! server add` founding a Cluster, read from a Server that way, and a seal goes ahead only
-//! when they match. Forgetting every Server keeps the pin: a recovered key still matches it,
-//! and a new key asks to pin again.
+//! when they match.
 
 use std::{
     collections::BTreeMap,
