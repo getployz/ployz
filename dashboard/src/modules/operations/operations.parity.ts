@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { ClusterName, RenameClusterInput } from "#/modules/cluster-name/cluster-name";
-import { SwitchDoorsInput } from "#/modules/ingress/doors";
+import { SetUpCloudflareInput, SwitchDoorsInput } from "#/modules/ingress/doors";
 import { DOORS_WANTS } from "#/modules/ingress/doors.states";
 import { PRIVATE_ACCESS_WANTS, SetPrivateAccessInput } from "#/modules/private-access/private-access";
 import { EnqueueMachineRemoveInput, ForgetServerInput, ForgetServersInput } from "#/modules/machines/machine-removal";
@@ -8,7 +8,7 @@ import { RemoveNamespaceInput } from "#/modules/machines/namespace-cleanup";
 import { RequestServerDrainInput } from "#/modules/machines/server-drain";
 import { RegionSchema } from "#/modules/machines/server-region-rules";
 import { BuildConcurrencyChangeSchema, RequestServerPolicyChangeInput } from "#/modules/machines/server-policy";
-import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
+import { CleanNamespace, DrainServer, ForgetServer, ForgetServers, RemoveServer, SetUpCloudflare, UpgradeServer, VOLUME_RUN_BODIES } from "#/modules/operations/cli-wire";
 import { RequestServerUpgradeInput } from "#/modules/server-upgrade/server-upgrade";
 import { DeleteCopyInput, StageRestoreInput } from "#/modules/volume-placement/volume-placement";
 import { ResizeVolumeInput } from "#/modules/volume-run/resize";
@@ -393,8 +393,8 @@ export const OPERATION_PARITY = {
   "ingress.use": operation({
     options: Schema.Struct({ to: Schema.Literals(DOORS_WANTS) }),
     surfaces: {
-      cli: { absent: "`ployz cluster web-traffic` runs the web_traffic_use command, which asks through its own gate." },
-      agent: { absent: "Agents call the published web_traffic_use command." },
+      cli: { absent: "`ployz cluster web-traffic` runs the web_traffic_use command, which asks through its own gate; `ployz ingress use` reaches the Servers through Server Access." },
+      agent: { absent: "Agents call the published web_traffic_use command, and read where web traffic goes with cluster_show." },
       ui: {
         fn: "switchDoorsServerFn",
         input: SwitchDoorsInput,
@@ -406,13 +406,26 @@ export const OPERATION_PARITY = {
   "private_access.use": operation({
     options: Schema.Struct({ to: Schema.Literals(PRIVATE_ACCESS_WANTS), authKey: Name }),
     surfaces: {
-      cli: { absent: "`ployz cluster private-access` runs the private_access_use command, which asks through its own gate and carries no auth key." },
-      agent: { absent: "Agents call the published private_access_use command, which carries no auth key: no agent may hold a secret's value." },
+      cli: { absent: "`ployz private-access on|off` reaches the Servers through Server Access and seals the auth key to the Cluster. `ployz cluster private-access off` runs the private_access_use command, which asks through its own gate." },
+      agent: { absent: "Agents call the published private_access_use command, which turns it off after a person's yes and refuses on: no agent may hold a secret's value." },
       ui: {
         fn: "setPrivateAccessServerFn",
         input: SetPrivateAccessInput,
         ungated: "The human pasted the auth key, which the browser sealed, pressed Connect and approved it with their passkey; or pressed Turn off.",
         options: { to: { via: "to" }, authKey: { via: "on" } },
+      },
+    },
+  }),
+  "cloudflare.setup": operation({
+    options: Schema.Struct({ token: Name, zone: Name }),
+    surfaces: {
+      cli: { route: "POST cloudflare-setup", body: SetUpCloudflare, options: { token: { via: "token" }, zone: { via: "zone" } } },
+      agent: { absent: "The API token is a secret, and no agent may hold a secret's value." },
+      ui: {
+        fn: "setUpCloudflareServerFn",
+        input: SetUpCloudflareInput,
+        ungated: "The human pasted the token, picked the zone and pressed Set up.",
+        options: { token: { via: "token" }, zone: { via: "zone" } },
       },
     },
   }),

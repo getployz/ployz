@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { SetUpCloudflareInput } from "#/modules/ingress/doors";
 import { dataLossIdentitySchema } from "#/modules/runtime/data-loss-identity";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import type { VolumeRunRequestKind } from "#/modules/volume-run/volume-run-states";
@@ -21,6 +22,12 @@ export const UpgradeServer = Schema.Struct({ channel: Schema.optional(Schema.Str
 
 /** `server forget` with no Server: the Organization's slug, as the user typed it. */
 export const ForgetServers = Schema.Struct({ organization: Schema.String });
+/** `ingress use tunnel --cloudflare-token-stdin` without `--zone`: the zones the API token sees. */
+export const ListCloudflareZones = Schema.Struct({ token: SetUpCloudflareInput.fields.token });
+
+/** `ingress use tunnel --cloudflare-token-stdin --zone`: Cloud sets the tunnel up with the API token, then drops it. */
+export const SetUpCloudflare = Schema.Struct({ token: SetUpCloudflareInput.fields.token, zone: SetUpCloudflareInput.fields.zone });
+
 /** No body, as the CLI sends before a dial fails; `check_holders` once a Server says a key it was handed was cleared. */
 /** `entry` asks for one Server to enter the Cluster by, rather than every Server. */
 export const ServerAccessAsk = Schema.NullOr(Schema.Struct({ check_holders: Schema.optional(Schema.Boolean), entry: Schema.optional(Schema.Boolean) }));

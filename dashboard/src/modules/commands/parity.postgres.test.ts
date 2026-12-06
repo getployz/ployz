@@ -209,12 +209,12 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["server_upgrade_policy_set", { channel: "beta" }],
       ["org_member_ls", {}],
       ["uptime_show", { service: "web" }],
+      ["cluster_show", {}],
     ];
     const personOnly = ["org_invite_ls"];
     const raced = ["uptime_check"];
-    const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use"];
-    const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...personOnly, ...raced, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use", "private_access_use"];
+    expect([...fixtures.map(([name]) => name), ...personOnly, ...raced, ...asked].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);

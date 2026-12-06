@@ -1,5 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Effect } from "effect";
+import { cloudflareCliRoutes } from "#/modules/ingress/cloudflare.cli.server";
 import { deviceRequestCliRoutes } from "#/modules/devices/device-request.cli.server";
 import { resolveCaller } from "#/modules/identity/caller.server";
 import { tokensCliRoutes } from "#/modules/identity/tokens.cli.server";
@@ -26,13 +27,14 @@ const CLI_ROUTES = {
   ...mirrorSyncCliRoutes,
   ...githubCliRoutes,
   ...permissionsCliRoutes,
+  ...cloudflareCliRoutes,
 } satisfies CliRoutes;
 
 const isCliRoute = (route: string): route is keyof typeof CLI_ROUTES => Object.hasOwn(CLI_ROUTES, route);
 
 /**
  * `/api/cli/*`: the `ployz` CLI's account surface (Organizations, making and removing them, Organization Tokens, signed-in devices,
- * GitHub connections, the permissions a caller gets), and removing, draining, upgrading or cleaning up after a Server Cloud manages through durable runs, or forgetting deleted ones (Forget Servers), reading or deciding an approval a destructive write waits on, and following a Deploy's proposal. Every call acts as one Caller, bound to one Organization. Replies are snake_case JSON for the CLI.
+ * GitHub connections, the permissions a caller gets), and removing, draining, upgrading or cleaning up after a Server Cloud manages through durable runs, or forgetting deleted ones (Forget Servers), reading or deciding an approval a destructive write waits on, following a Deploy's proposal, and setting up Cloudflare Tunnel from an API token. Every call acts as one Caller, bound to one Organization. Replies are snake_case JSON for the CLI.
  */
 export const cliReply = Effect.fn("Cli.handle")(function* (request: Request) {
   const caller = yield* resolveCaller(request.headers);

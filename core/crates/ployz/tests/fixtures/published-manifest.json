@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6bd2fc7591a2",
+  "revision": "76a3b7432951",
   "permissions": [
     "org:read",
     "org:settings",
@@ -150,6 +150,197 @@
       "render": "record"
     },
     {
+      "name": "cluster_show",
+      "path": [
+        "cluster",
+        "show"
+      ],
+      "about": "Show the Cluster's name, where web traffic goes and any switch under way, which Doors each Server opens, and Private Access.",
+      "title": "Show the Cluster",
+      "examples": [
+        "ployz cluster show"
+      ],
+      "requires": "servers:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": true,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "web_traffic": {
+            "type": "string",
+            "enum": [
+              "public",
+              "cloudflare",
+              "closed"
+            ]
+          },
+          "cloudflare": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "setting_up",
+                      "set_up",
+                      "active",
+                      "left"
+                    ]
+                  },
+                  "zone": {
+                    "type": "string"
+                  },
+                  "tunnel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "zone",
+                  "tunnel"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "switch": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "cloudflare"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "running",
+                      "finished",
+                      "failed"
+                    ]
+                  },
+                  "stage": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "opening",
+                          "moving",
+                          "closing"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "failure": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "to",
+                  "state",
+                  "stage",
+                  "failure"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "private_access": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ]
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "doors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "tunnel"
+                    ]
+                  }
+                },
+                "router": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "stopped",
+                    "none"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "doors",
+                "router"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Some Servers didn't answer, so servers, doors and private_access may be incomplete"
+          }
+        },
+        "required": [
+          "name",
+          "web_traffic",
+          "cloudflare",
+          "switch",
+          "private_access",
+          "servers",
+          "partial"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
       "name": "cluster_rename",
       "path": [
         "cluster",
@@ -267,15 +458,15 @@
         "cluster",
         "private-access"
       ],
-      "about": "Turn Private Access on or off in Ployz Cloud, under Integrations.",
-      "title": "Turn Private Access on or off",
+      "about": "Turn Private Access off: every Server stops its router, so your tailnet no longer reaches private addresses. Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Integrations.",
+      "title": "Turn Private Access off",
       "examples": [
         "ployz cluster private-access off"
       ],
       "requires": "servers:operate",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
+      "kind": "write",
+      "gate": "ask",
+      "removes": true,
       "idempotent": true,
       "open_world": false,
       "agents": true,
@@ -291,7 +482,7 @@
               "on",
               "off"
             ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            "description": "off. Turning it on is refused here; it takes an auth key"
           }
         },
         "required": [
@@ -305,30 +496,37 @@
           "to": {
             "type": "string",
             "enum": [
-              "on",
               "off"
-            ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            ]
           },
           "routers": {
-            "anyOf": [
-              {
-                "type": "number"
+            "type": "integer",
+            "description": "Servers that answered and still run a router"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
               },
-              {
-                "type": "string",
-                "enum": [
-                  "Infinity",
-                  "-Infinity",
-                  "NaN"
-                ]
-              }
-            ]
+              "required": [
+                "server",
+                "message"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
           "to",
-          "routers"
+          "routers",
+          "failures"
         ],
         "additionalProperties": false
       },
