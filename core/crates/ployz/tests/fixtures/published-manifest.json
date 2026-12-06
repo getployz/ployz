@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "72c171053c15",
+  "revision": "1530211adcaf",
   "permissions": [
     "org:read",
     "org:settings",
@@ -349,7 +349,7 @@
         "cluster",
         "private-access"
       ],
-      "about": "Turn Private Access on or off in Ployz Cloud, under Integrations.",
+      "about": "Turn Private Access on or off in Ployz Cloud, under Servers, Private networking.",
       "title": "Turn Private Access on or off",
       "examples": [
         "ployz cluster private-access off"
@@ -373,7 +373,7 @@
               "on",
               "off"
             ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            "description": "Turn Private Access on or off in Ployz Cloud, under Servers, Private networking."
           }
         },
         "required": [
@@ -390,7 +390,7 @@
               "on",
               "off"
             ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            "description": "Turn Private Access on or off in Ployz Cloud, under Servers, Private networking."
           },
           "routers": {
             "anyOf": [
