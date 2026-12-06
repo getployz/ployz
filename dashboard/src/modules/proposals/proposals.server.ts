@@ -547,7 +547,6 @@ const CarriedRemoval = Schema.decodeUnknownOption(Schema.Struct({ removal: Remov
 /** The Server's removal the decider signed to approve `row`, as the Servers take it, when it removes one. */
 const removalOf = (row: ProposalRow): Signed | undefined =>
   removedServer(row.steps) === null ? undefined : Option.getOrUndefined(CarriedRemoval(row.bundle))?.removal;
-};
 
 const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
   return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: "every_deploy" });

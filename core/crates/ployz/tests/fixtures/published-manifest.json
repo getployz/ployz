@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "a2064a6e4b57",
+  "revision": "f4b2353d724b",
   "permissions": [
     "org:read",
     "org:settings",
@@ -2129,6 +2129,29 @@
           },
           "statement": {
             "type": "string"
+          },
+          "removes": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "machine": {
+                    "type": "string"
+                  },
+                  "operation": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "machine",
+                  "operation"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -2140,7 +2163,8 @@
           "steps",
           "reason",
           "deploy",
-          "statement"
+          "statement",
+          "removes"
         ],
         "additionalProperties": false
       },

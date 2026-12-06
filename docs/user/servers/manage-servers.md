@@ -440,7 +440,7 @@ the move leaves it. See [Move a volume](../services/move-a-volume.md).
 `ployz server rm` and `ployz server forget <server>` work only from an approved device or over
 SSH on a server. Elsewhere they stop before changing anything and name the server that needs an
 approved device. An agent's goes through Ployz Cloud, signed by the device it runs on or by the
-passkey of whoever approves it. Ployz Cloud drops a server you removed from the CLI as soon as another server
+passkey or device of whoever approves it. Ployz Cloud drops a server you removed from the CLI as soon as another server
 confirms the Cluster no longer lists it, so removing the last server next lets go of the Cluster. Ingress doors still change from the dashboard, and a server runs only
 Ployz's own images for them. Private Access turns on from the dashboard once a passkey your
 servers trust approves the key, or with `ployz private-access on` from an approved device. Over
@@ -1242,7 +1242,7 @@ ones that are gone, then remove the server again.
 
 Removing your last server goes through Ployz Cloud, which asks yes or no first (see
 [Destructive actions ask first](../account/organizations.md#destructive-actions-ask-first)). An
-agent's removal or forget waits for a person, whose passkey approves it, unless the organization's
+agent's removal or forget waits for a person, whose passkey or approved device signs it, unless the organization's
 [**Server removals**](../account/permissions.md#choose-what-asks-first) is **Allow** and the
 agent's `ployz` runs on an approved device, which signs it. An agent with no such device waits
 for a person even then. An

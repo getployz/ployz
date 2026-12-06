@@ -35,7 +35,9 @@ import { Database } from "#/server/database.server";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
-import { approveSigned } from "#/test/passkey-approval";
+import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
+import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
+import { decideProposal } from "#/modules/proposals/proposals.server";
 import { withRows } from "#/test/organization-runtime";
 
 /**
@@ -968,7 +970,16 @@ describe("callCloud", () => {
       ]));
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
 
-      const approved = yield* approveSigned({ userId, organization: agent.organization }, forgetting).pipe(cluster, Effect.provide(services));
+      const person = { userId, organization: agent.organization };
+      const passkey = yield* passkeyOf(userId).pipe(Effect.provide(services));
+      const decide = (decision: Parameters<typeof decideProposal>[2]) =>
+        decideProposal(person, forgetting, decision).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)), cluster, Effect.provide(services));
+      // The Servers take a removal only signed for them: a yes to the proposal alone, or to another proposal's removal, approves nothing.
+      expect(yield* decide({ approve: { passkey: answer(passkey, new Uint8Array(32), { id: "localhost", origin: "http://localhost:3000" }) } })).toMatchObject({ ok: false });
+      expect(yield* decide(yield* signedApproval(person, proposalOf(removal)).pipe(Effect.provide(services)))).toMatchObject({ ok: false });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
+
+      const approved = yield* approveSigned(person, forgetting).pipe(cluster, Effect.provide(services));
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
     }));

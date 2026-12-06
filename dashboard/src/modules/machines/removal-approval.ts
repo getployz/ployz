@@ -8,11 +8,8 @@ import type { MachineId, Signed } from "@ployz/sdk";
 import { Schema } from "effect";
 import { removalApprovalBody } from "@ployz/sdk/authority";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
-
-/** Why the approval couldn't be made, in words the page shows as they are. */
-export class RemovalNotApproved extends PasskeyDeclined {}
 
 const UNREAD = "Couldn't read your cluster. Try again.";
 
@@ -25,15 +22,13 @@ export async function approveRemoval(cluster: { readonly publicKey: string }, ma
   try {
     return await signWithPasskey(body, "workflow");
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new RemovalNotApproved(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new RemovalNotApproved("Your passkey didn't answer. Try again.");
-    throw new RemovalNotApproved("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }
 
 /** [`approveRemoval`] for the Organization's Cluster, read afresh. */
 export async function approvedRemoval(queryClient: QueryClient, organizationSlug: string, machine: string, operation = removalOperation()) {
-  const fresh = await freshSealing(queryClient, organizationSlug, () => new RemovalNotApproved(UNREAD));
-  if (fresh.sealing.state !== "ready") throw new RemovalNotApproved(UNREAD);
+  const fresh = await freshSealing(queryClient, organizationSlug, () => new PasskeyDeclined({ message: UNREAD }));
+  if (fresh.sealing.state !== "ready") throw new PasskeyDeclined({ message: UNREAD });
   return approveRemoval(fresh.sealing, Schema.decodeUnknownSync(rustMachineIdSchema)(machine), operation);
 }
