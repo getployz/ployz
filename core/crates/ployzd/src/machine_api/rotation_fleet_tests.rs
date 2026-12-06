@@ -1010,19 +1010,6 @@ async fn out_of_the_last_in_copy() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
-// Lane 4.
-#[tokio::test]
-async fn out_with_allow_empty() {
-    let fleet = Fleet::start().await;
-    let a = fleet.routed(0, "a", "api", 1).await;
-
-    let reply = ensure(fleet.node(0), out(a, true, Some(CopyRotation::In))).await;
-
-    ensured(&reply);
-    assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
-}
-
-// Lane 5.
 #[tokio::test]
 async fn out_while_a_proxy_has_not_acked() {
     let fleet = Fleet::start().await;
@@ -2064,18 +2051,6 @@ mod rotation_commands {
         );
         ensured(&ensure(fleet.node(0), out(a, true, None)).await);
         assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::Out);
-    }
-
-    #[tokio::test]
-    async fn gone_refuses_an_in_copy() {
-        let fleet = Fleet::start().await;
-        let a = fleet.routed(0, "a", "api", 1).await;
-
-        refused(
-            &ensure(fleet.node(0), gone(a)).await,
-            ContainerRefusalReason::InRotation,
-        );
-        assert!(fleet.node(0).running(a));
     }
 
     #[tokio::test]

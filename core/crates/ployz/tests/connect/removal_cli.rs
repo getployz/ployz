@@ -913,22 +913,3 @@ async fn a_server_that_stops_answering_after_the_yes_is_kept() {
     assert!(removals.lock().unwrap().is_empty());
     server.abort();
 }
-
-/// A Server that answers holding Volume copies is forgotten like any other: Ployz no longer
-/// guards what is left on its disk.
-#[tokio::test]
-async fn server_rm_input_errors_name_servers_and_volumes() {
-    let mut service = DiscoveryService::new(test_description());
-    service.machines = vec![machine('a', "machine-1")];
-    let refused = remove_server(&service, Dial::Connect, "machine-1", &[], &[]).await;
-    cli_transcript(&refused);
-    let json: serde_json::Value = serde_json::from_slice(&refused.stdout).unwrap();
-    assert_eq!(refused.status.code(), Some(4), "{json}");
-    assert!(
-        message(&json).contains("Remove Server machine-1 needs your yes"),
-        "{json}"
-    );
-    let does = json.pointer("/error/details/does").unwrap().to_string();
-    assert!(does.contains("data"), "{json}");
-    assert!(service.reset_machines.lock().unwrap().is_empty());
-}

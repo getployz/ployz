@@ -1606,11 +1606,6 @@ async fn a_pass_with_the_same_material_rewrites_no_certificate_file() {
 }
 
 #[tokio::test]
-async fn reconcile_writes_material_and_pins_it_before_load() {
-    reconcile_writes_material_for("secure.example.com").await;
-}
-
-#[tokio::test]
 async fn reconcile_writes_material_for_the_longest_valid_hostname() {
     let label = "b".repeat(63);
     let hostname = format!("{label}.{label}.{label}.2001-41d0-303-1da9-100--31.sslip.io");

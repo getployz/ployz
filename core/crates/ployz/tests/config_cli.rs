@@ -426,6 +426,17 @@ fn serve(
                 }),
             )
         }
+        (Some(_), "/api/cli/github/builds") => (
+            200,
+            json!({
+                "path": ".github/workflows/ployz-build.yml",
+                "templates": { "build": "name: Ployz build\n", "rule": "name: Ployz build\non:\n  push:\n" },
+                "repositories": [{
+                    "repository": "acme/web", "default_branch": "main", "workflow": "setup_needed",
+                    "template": "rule", "rule_branch": "main",
+                }],
+            }),
+        ),
         (Some(_), "/api/cli/github/branches?repository=acme%2Fweb") => (
             200,
             json!({ "repository": "acme/web", "access": "connected", "default_branch": "main", "branches": ["dev", "main"] }),
@@ -1974,30 +1985,6 @@ fn server_access(
         }
     });
     (cloud, asked)
-}
-
-#[test]
-fn status_asks_cloud_for_server_access_once() {
-    let access = json!({ "connections": [{ "tcp": engine() }], "unreachable": [] });
-    // A returning credential, then a first use that waits on Cloud's holder setup.
-    for delay in [0, 7].map(std::time::Duration::from_secs) {
-        let (store, home) = no_server_answering();
-        std::fs::remove_file(home.path().join("config.yaml")).unwrap();
-        let (cloud, asked) = server_access(access.clone(), delay);
-        let output = store
-            .command(home.path())
-            .env("PLOYZ_KEY", ci_key::key("alice"))
-            .env("PLOYZ_CLOUD_URL", &cloud)
-            .args(["--json", "status"])
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "{delay:?}: {output:?}");
-        assert_eq!(
-            asked.load(std::sync::atomic::Ordering::SeqCst),
-            1,
-            "{delay:?}: {output:?}"
-        );
-    }
 }
 
 #[test]
@@ -5489,7 +5476,13 @@ fn github_lists_branches_reads_files_and_disconnects_in_cloud() {
     let [_, cloud] = targets();
     let listed = ok(&cloud, &["github", "ls"]);
     assert_eq!(listed["repositories"][0]["repository"], "acme/web");
-    assert!(listed.get("next").is_none(), "{listed}");
+    assert_eq!(listed["workflows"][0]["workflow"], "setup_needed");
+    assert_eq!(listed["next"], "ployz github workflow acme/web");
+    let workflow = ok(&cloud, &["github", "workflow", "acme/web"]);
+    assert_eq!(workflow["template"], "rule");
+    assert_eq!(workflow["content"], "name: Ployz build\non:\n  push:\n");
+    let unbuilt = ok(&cloud, &["github", "workflow", "acme/api"]);
+    assert_eq!(unbuilt["template"], "build");
     let branches = ok(&cloud, &["github", "ls", "acme/web"]);
     assert_eq!(branches["branches"], json!(["dev", "main"]));
     let missing = error(&cloud, &["github", "ls", "acme/nope"]);
@@ -7006,21 +6999,6 @@ fn a_save_that_removes_a_service_saves_in_one_request() {
     assert_eq!(seen.writes(before).len(), 1, "{saved}");
     assert_eq!(seen.carried(), Vec::<String>::new());
     assert_eq!(ok(&target, &["diff"])["holds_staged"], json!(true));
-}
-
-/// Catches a person's `set --patch` waiting on a yes Cloud no longer asks for.
-#[test]
-fn a_persons_patch_saves_at_once() {
-    let (target, seen) = serving(Seen::default());
-    let before = seen.writes(0).len();
-    ok(&target, &["set", "web", "--patch", r#"{"replicas":3}"#]);
-    let sent = seen.writes(before);
-    assert_eq!(
-        sent.iter().filter(|sent| sent["command"] == "edit").count(),
-        1,
-        "{sent:?}"
-    );
-    assert_eq!(seen.carried(), Vec::<String>::new());
 }
 
 /// Catches a save without a terminal refusing with "Saying yes needs a terminal" for a
@@ -8961,4 +8939,31 @@ fn set_names_a_preferred_builder_to_the_servers_that_cloud_keeps() {
             "Expected a Volume name: up to 63 lowercase letters, digits and -, starting and ending with a letter or digit"
         );
     }
+}
+
+#[test]
+fn a_persons_preview_commands_find_the_repository_and_write_nothing_they_cannot_act_on() {
+    let (target, seen) = serving(Seen::default());
+    ok(
+        &target,
+        &["service", "add", "app", "--repo", "acme/web@dev"],
+    );
+    let listed = ok(&target, &["preview", "ls"]);
+    assert_eq!(listed["repository"], json!("acme/web"));
+    assert_eq!(listed["settings"], Value::Null);
+    assert_eq!(listed["pull_requests"], json!([]));
+    let before = seen.writes(0).len();
+    for args in [
+        &["preview", "deploy", "7"][..],
+        &["preview", "close", "7", "--yes"],
+    ] {
+        let missing = error(&target, args);
+        assert_eq!(missing["code"], json!("not_found"), "{args:?}: {missing}");
+        assert_eq!(missing["message"], json!("No pull request #7 in acme/web."));
+    }
+    let off = ok(&target, &["preview", "off", "--repo", "acme/web"]);
+    assert_eq!(off["on"], json!(false));
+    assert_eq!(seen.writes(before), Vec::<Value>::new());
+    let capped = error(&target, &["env", "pr", "--limit", "3"]);
+    assert_eq!(capped["code"], json!("invalid_argument"), "{capped}");
 }

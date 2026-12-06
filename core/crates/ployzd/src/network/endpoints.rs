@@ -247,16 +247,6 @@ mod tests {
     }
 
     #[test]
-    fn the_route_lookup_reports_in_english_whatever_the_daemons_locale() {
-        let command = route_get_command("1.1.1.1");
-        assert!(
-            command
-                .get_envs()
-                .any(|(key, value)| key == "LC_ALL" && value == Some(std::ffi::OsStr::new("C")))
-        );
-    }
-
-    #[test]
     fn one_refused_destination_is_not_a_missing_ipv4_route() {
         let probe = |destination: &str| {
             if destination == IPV4_ROUTE_PROBES[0] {

@@ -8,10 +8,10 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, build, catalog, cloud, cluster, completion, config, config_item, context,
-    deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
-    metrics, operator, permissions, private_access, project, recovery, region, review, server,
-    service, trash, up, volume,
+    Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
+    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
+    login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
+    review, server, service, trash, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -176,6 +176,14 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
+pub(crate) const APPROVAL_APPROVE: Verb = Verb::cloud(
+    "approval approve",
+    Depends,
+    approval::approve_command,
+    Run::Result(approval::approve),
+)
+.docs("account/organizations.md")
+.needs(Permission::ApprovalsAnswer);
 pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
     "approval wait",
     Never,
@@ -480,7 +488,8 @@ pub(crate) const ENV_NEW: Verb =
         .docs("environments/environments.md");
 pub(crate) const ENV_PR: Verb =
     Verb::cloud("env pr", Depends, env::pr_command, Run::Result(env::pr::pr))
-        .needs(Permission::ProjectEdit);
+        .needs(Permission::ProjectEdit)
+        .docs(PREVIEWS_DOCS);
 pub(crate) const ENV_REGION: Verb = Verb::cloud(
     "env region",
     Never,
@@ -561,6 +570,13 @@ pub(crate) const GITHUB_LS: Verb = Verb::cloud(
     Run::Result(github::list),
 )
 .docs("deploy/github.md");
+pub(crate) const GITHUB_WORKFLOW: Verb = Verb::cloud(
+    "github workflow",
+    Never,
+    github::workflow_command,
+    Run::Result(github::workflow),
+)
+.docs("builds/where-builds-run.md");
 pub(crate) const GITHUB_RULE_APPROVE: Verb = Verb::internal(
     "github rule approve",
     Never,
@@ -628,6 +644,46 @@ pub(crate) const PERMISSIONS_CHECK: Verb = Verb::cloud(
     Run::Result(permissions::check),
 )
 .docs("account/permissions.md");
+const PREVIEWS_DOCS: &str = "environments/preview-environments.md";
+pub(crate) const PREVIEW_CLOSE: Verb = Verb::cloud(
+    "preview close",
+    Always,
+    preview::close_command,
+    Run::Result(preview::close),
+)
+.needs(Permission::ChangesDeploy)
+.docs(PREVIEWS_DOCS);
+pub(crate) const PREVIEW_DEPLOY: Verb = Verb::cloud(
+    "preview deploy",
+    Never,
+    preview::deploy_command,
+    Run::Result(preview::deploy),
+)
+.needs(Permission::ChangesDeploy)
+.docs(PREVIEWS_DOCS);
+pub(crate) const PREVIEW_LS: Verb = Verb::cloud(
+    "preview ls",
+    Never,
+    preview::ls_command,
+    Run::Result(preview::ls),
+)
+.docs(PREVIEWS_DOCS);
+pub(crate) const PREVIEW_OFF: Verb = Verb::cloud(
+    "preview off",
+    Always,
+    preview::off_command,
+    Run::Result(preview::off),
+)
+.needs(Permission::ProjectEdit)
+.docs(PREVIEWS_DOCS);
+pub(crate) const PREVIEW_ON: Verb = Verb::cloud(
+    "preview on",
+    Always,
+    preview::on_command,
+    Run::Result(preview::on),
+)
+.needs(Permission::ProjectEdit)
+.docs(PREVIEWS_DOCS);
 pub(crate) const PRIVATE_ACCESS: Verb = Verb::cloud(
     "private-access",
     Never,
@@ -711,7 +767,8 @@ pub(crate) const ORG_BUILD_ORDER: Verb = Verb::cloud(
     account::org_build_order_command,
     Run::Result(account::org_build_order),
 )
-.needs(Permission::OrgSettings);
+.needs(Permission::OrgSettings)
+.docs("builds/where-builds-run.md");
 pub(crate) const ORG_LEAVE: Verb = Verb::cloud(
     "org leave",
     Always,
@@ -865,6 +922,14 @@ pub(crate) const SERVER_FORGET: Verb = Verb::cloud(
     Run::Result(server::forget::forget),
 )
 .docs("servers/manage-servers.md");
+pub(crate) const SERVER_JOINS: Verb = Verb::cloud(
+    "server joins",
+    Never,
+    server::joins::command,
+    Run::Result(server::joins::joins),
+)
+.docs("servers/add-a-server.md")
+.needs(Permission::ServersAdd);
 pub(crate) const SERVER_LOGS: Verb = Verb::cloud(
     "server logs",
     Never,
@@ -1156,6 +1221,7 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPROVAL_APPROVE,
     APPROVAL_WAIT,
     BUILD,
     CLOUD_RESET,
@@ -1221,6 +1287,7 @@ pub(crate) const VERBS: &[Verb] = &[
     GITHUB_RULE_END,
     GITHUB_RULE_LS,
     GITHUB_TREE,
+    GITHUB_WORKFLOW,
     HISTORY,
     HISTORY_RESTORE,
     INGRESS,
@@ -1245,6 +1312,11 @@ pub(crate) const VERBS: &[Verb] = &[
     ORG_USE,
     PERMISSIONS,
     PERMISSIONS_CHECK,
+    PREVIEW_CLOSE,
+    PREVIEW_DEPLOY,
+    PREVIEW_LS,
+    PREVIEW_OFF,
+    PREVIEW_ON,
     PRIVATE_ACCESS,
     PRIVATE_ACCESS_OFF,
     PRIVATE_ACCESS_ON,
@@ -1264,6 +1336,7 @@ pub(crate) const VERBS: &[Verb] = &[
     SERVER_CLEAN,
     SERVER_DRAIN,
     SERVER_FORGET,
+    SERVER_JOINS,
     SERVER_LOGS,
     SERVER_LS,
     SERVER_RM,
@@ -1360,6 +1433,10 @@ const GROUPS: &[Group] = &[
     Group {
         path: "org",
         command: account::org_group,
+    },
+    Group {
+        path: "preview",
+        command: preview::group,
     },
     Group {
         path: "project",

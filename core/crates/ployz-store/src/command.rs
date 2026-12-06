@@ -524,7 +524,7 @@ commands! {
     /// Change a Project's PR plan for one repository.
     SetPrPlan(crate::SetPrPlan) -> PrPlans(crate::PrPlansView)
         needs ProjectEdit
-        agent none "Previews are turned on and deployed from Ployz Cloud."
+        agent none "Only a person signs the preview rule, or ends it and closes every preview."
         => crate::pull_request::set_plan(tx, who, c, trusted);
     /// Keep the automatic deploy rule a Device signed for an Environment.
     ApproveRule(crate::ApproveRule) -> Rule(crate::RuleView) as *
@@ -534,12 +534,12 @@ commands! {
     /// Deploy a member's pull request as a preview now.
     DeployPreview(crate::DeployPullRequestPreview) -> Automated(crate::Automated)
         needs ChangesDeploy
-        agent none "No tool deploys previews yet."
+        agent [preview]
         => crate::pull_request::deploy_preview(tx, who, c, trusted);
     /// Close one live preview, freeing its place under the cap.
     ClosePreview(crate::ClosePreview) -> Automated(crate::Automated)
         needs ChangesDeploy
-        agent none "No tool closes previews yet."
+        agent none "Only a person closes a preview: it deletes its data."
         => crate::pull_request::close_preview(tx, who, c);
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)

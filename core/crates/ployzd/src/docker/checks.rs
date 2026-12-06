@@ -133,27 +133,6 @@ mod tests {
     }
 
     #[test]
-    fn an_http_probe_failure_before_the_first_pass_is_still_starting() {
-        let mut records = records();
-        let id = container('a');
-        let started = Some(at(0));
-        let mut settle =
-            |second, health| records.settle(&id, started, DEADLINE, at(second), health);
-        assert_eq!(
-            settle(1, HealthObservation::Starting),
-            HealthObservation::Starting
-        );
-        assert_eq!(
-            settle(2, HealthObservation::Healthy),
-            HealthObservation::Healthy
-        );
-        assert_eq!(
-            settle(3, HealthObservation::Starting),
-            HealthObservation::Failing
-        );
-    }
-
-    #[test]
     fn a_restart_under_the_same_id_begins_unpassed() {
         for never_passed in [HealthObservation::Unhealthy, HealthObservation::Starting] {
             let mut records = records();

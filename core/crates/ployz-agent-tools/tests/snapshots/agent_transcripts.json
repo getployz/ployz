@@ -4885,6 +4885,137 @@
     ]
   },
   {
+    "tool": "preview",
+    "input": {
+      "deploy": 42,
+      "repository": "acme/web"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "cloud",
+        "organization": "org"
+      }
+    },
+    "call_key": "call-preview",
+    "turns": [
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "previews",
+                "project": "shop",
+                "repository": "acme/web",
+                "number": 42
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "error": {
+              "code": "not_found",
+              "message": "No Service of Project shop deploys from acme/web through the GitHub App",
+              "details": {
+                "valid_children": []
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "not_found",
+              "message": "No Service of Project shop deploys from acme/web through the GitHub App",
+              "retry": {
+                "tool": "preview",
+                "input": {
+                  "deploy": 42,
+                  "repository": "acme/web"
+                }
+              },
+              "writes": "none",
+              "next": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
+    "tool": "preview",
+    "input": {
+      "deploy": 42,
+      "repository": "acme/web"
+    },
+    "place": {
+      "project": "shop",
+      "environment": null,
+      "store": {
+        "at": "local"
+      }
+    },
+    "call_key": "call-preview",
+    "turns": [
+      {
+        "step": {
+          "step": "read",
+          "asks": [
+            {
+              "at": "store",
+              "ask": {
+                "query": "previews",
+                "project": "shop",
+                "repository": "acme/web",
+                "number": 42
+              }
+            }
+          ]
+        },
+        "answers": [
+          {
+            "error": {
+              "code": "not_found",
+              "message": "No Service of Project shop deploys from acme/web through the GitHub App",
+              "details": {
+                "valid_children": []
+              }
+            }
+          }
+        ]
+      },
+      {
+        "step": {
+          "step": "done",
+          "result": {
+            "ok": false,
+            "refusal": {
+              "code": "not_found",
+              "message": "No Service of Project shop deploys from acme/web through the GitHub App",
+              "retry": {
+                "tool": "preview",
+                "input": {
+                  "deploy": 42,
+                  "repository": "acme/web"
+                }
+              },
+              "writes": "none",
+              "next": []
+            }
+          }
+        }
+      }
+    ]
+  },
+  {
     "tool": "environment_create",
     "input": {
       "from": "production",

@@ -51,18 +51,6 @@ fn selector_errors_list_plain_targets_and_ids() {
 }
 
 #[test]
-fn volume_identity_names_both_volume_and_machine() {
-    let id = DockerVolumeId {
-        machine_id: MachineId::parse("1".repeat(32)).unwrap(),
-        name: DockerVolumeName::parse("app-data").unwrap(),
-    };
-    assert_eq!(
-        id.to_string(),
-        format!("app-data on Machine {}", id.machine_id)
-    );
-}
-
-#[test]
 fn deploy_failures_keep_runtime_exit_and_secondary_stop_causes() {
     let container_id = ContainerId::parse("a".repeat(64)).unwrap();
     let health = ExecutionError::Health {

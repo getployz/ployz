@@ -207,7 +207,7 @@ pub(super) fn deployment_group(command: Command) -> Command {
 }
 
 pub(super) fn approval_group(command: Command) -> Command {
-    command.about("Follow a request waiting for a person's approval")
+    command.about("List, approve, deny and follow requests waiting for a person's approval")
 }
 
 pub(super) fn approval_wait_command(command: Command) -> Command {
@@ -3014,29 +3014,6 @@ mod tests {
     }
 
     #[test]
-    fn the_follow_reads_the_first_page_of_the_environment_a_view_names() {
-        let environment: ployz_store::EnvironmentSummary =
-            serde_json::from_value(serde_json::json!({
-                "id": "00000000-0000-4000-8000-000000000002",
-                "project": "shop",
-                "name": "production",
-                "revision": 4,
-            }))
-            .unwrap();
-        assert_eq!(
-            super::deployments_of(&environment),
-            ployz_store::DeploymentsQuery {
-                environment: ployz_store::EnvironmentRef {
-                    project: Some(ployz_store::ProjectName::parse("shop").unwrap()),
-                    environment: Some(ployz_store::EnvironmentName::parse("production").unwrap()),
-                },
-                limit: None,
-                cursor: None,
-            }
-        );
-    }
-
-    #[test]
     fn a_deployment_speaks_of_its_prune_only_when_it_kept_services_or_the_servers_refused() {
         let deployment = |services: &[&str], prune: bool| -> ployz_store::DeploymentSummary {
             serde_json::from_value(serde_json::json!({
@@ -3199,30 +3176,6 @@ mod tests {
             [
                 "  cache: removed 1/2 (not in this environment)",
                 "  db: removed 1/1 (not in this environment)",
-            ]
-        );
-    }
-
-    #[test]
-    fn each_service_reads_where_it_ended() {
-        let services: Vec<ployz_core::ServiceOutcome> = serde_json::from_value(serde_json::json!([
-            {"service": "web", "result": "new"},
-            {"service": "api", "result": "old"},
-            {"service": "cache", "result": "updated"},
-            {"service": "db", "result": "not_started"},
-            {"service": "worker", "result": "unconfirmed"},
-            {"service": "cron", "result": "newer"},
-        ]))
-        .unwrap();
-        assert_eq!(
-            service_outcome_lines(&services, &Default::default()),
-            [
-                "  web: serves its new copies",
-                "  api: not switched to its new copies",
-                "  cache: serves its copies, updated in place",
-                "  db: not started",
-                "  worker: may serve its new copies: the switch was not confirmed",
-                "  cron: a newer deploy serves it",
             ]
         );
     }

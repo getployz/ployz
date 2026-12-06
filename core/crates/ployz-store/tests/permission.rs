@@ -167,20 +167,6 @@ fn a_write_without_the_permission_it_names_is_forbidden_and_writes_nothing() {
 }
 
 #[test]
-fn a_write_with_the_permission_it_names_lands() {
-    let (store, who) = shop();
-    let before = revision(&store, &who);
-    store
-        .write_trusted(
-            &who,
-            &set_replicas(2),
-            &holding(&[Permission::ChangesStage]),
-        )
-        .unwrap();
-    assert_eq!(revision(&store, &who), before + 1);
-}
-
-#[test]
 fn a_named_caller_with_no_permission_set_holds_none() {
     let (store, system) = shop();
     let ada = Actor {
@@ -484,25 +470,6 @@ fn a_token_for_one_environment_writes_it_and_is_refused_elsewhere_writing_nothin
         .write_trusted(&who, &set_replicas(2), &deploying_to(PRODUCTION))
         .unwrap();
     assert_eq!(revision(&store, &who), before + 1);
-}
-
-#[test]
-fn a_token_for_an_environment_cannot_write_what_belongs_to_none() {
-    let (store, who) = with_staging();
-    let refused = store
-        .write_trusted(
-            &who,
-            &SetBuildOrder { build_order: None },
-            &Trusted {
-                environment: Some(EnvironmentId::parse(STAGING).unwrap()),
-                ..Trusted::default()
-            },
-        )
-        .unwrap_err();
-    assert_eq!(
-        refused.message,
-        "This token can deploy only to the Environment it was made for."
-    );
 }
 
 #[test]

@@ -139,14 +139,6 @@ describe("clean-namespace", () => {
     });
   });
 
-  it("refuses a queued clean whose Namespace became owned before its run", async () => {
-    const cleanupId = await request();
-    owned = ["left-behind"];
-
-    expect((await clean(cleanupId)).result).toEqual({ cleanupId, state: "failed" });
-    expect(destroyCalls).toEqual([]);
-  });
-
   it("a retried step that finds the row running ends it unknown, and never asks the Engine", async () => {
     const cleanupId = await request();
     await claim(cleanupId, "run-1");

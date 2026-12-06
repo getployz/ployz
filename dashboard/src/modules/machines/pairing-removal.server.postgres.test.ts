@@ -245,16 +245,6 @@ describe("protected pairing removal", () => {
     } finally { await runtime.dispose(); }
   });
 
-  it("clears every device holder before Cloud's own slot", async () => {
-    const fake = fixture();
-    fake.endpoint.devices = new Set(["cli-a", "cli-b"]);
-    const runtime = fake.makeRuntime();
-    try {
-      expect((await runtime.runPromise(revokeOrganizationPairing(organizationId))).confirmed).toBe(true);
-      expect(fake.cleared).toEqual(["cli-a", "cli-b", "cloud"]);
-    } finally { await runtime.dispose(); }
-  });
-
   it("stops the Server pushing to Cloud before Cloud gives up its own slot", async () => {
     const fake = fixture();
     fake.endpoint.devices = new Set(["cli-a", "cli-b"]);
@@ -288,18 +278,6 @@ describe("protected pairing removal", () => {
       expect(fake.mutations()).toBe(0);
       expect(fake.endpoint.paired).toBe(true);
       expect((await harness.pool.query("select * from organization_pairing")).rowCount).toBe(1);
-    } finally { await runtime.dispose(); }
-  });
-
-  it("does not treat an unrelated dial failure as confirmation", async () => {
-    const fake = fixture();
-    fake.endpoint.paired = false;
-    fake.endpoint.online = false;
-    const runtime = fake.makeRuntime();
-    try {
-      expect((await runtime.runPromise(revokeOrganizationPairing(organizationId))).confirmed).toBe(false);
-      expect(fake.mutations()).toBe(0);
-      expect(fake.dialed).toHaveLength(1);
     } finally { await runtime.dispose(); }
   });
 

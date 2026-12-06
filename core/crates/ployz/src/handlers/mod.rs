@@ -8,6 +8,7 @@ use clap_complete::env::Shells;
 use crate::failure::Failure;
 
 pub(crate) mod account;
+mod approval;
 pub(crate) mod build;
 pub(crate) mod catalog;
 mod cloud;
@@ -36,6 +37,7 @@ pub(crate) mod mcp;
 pub(crate) mod metrics;
 pub(crate) mod operator;
 mod permissions;
+mod preview;
 pub(crate) mod private_access;
 pub(crate) mod project;
 pub(crate) mod recovery;

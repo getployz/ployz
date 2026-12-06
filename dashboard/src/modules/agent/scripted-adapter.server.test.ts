@@ -109,8 +109,8 @@ describe("the scripted model proposing", () => {
   });
 
   it("reads where a proposal stands and says where each step got", () => {
-    expect(asking(`follow ${id}`, [])).toEqual({ calls: [{ tool: "proposal_status", input: { proposal: id } }] });
-    const stood = exchange("proposal_status", { proposal: id }, {
+    expect(asking(`follow ${id}`, [])).toEqual({ calls: [{ tool: "approvals", input: { proposal: id } }] });
+    const stood = exchange("approvals", { proposal: id }, {
       ok: true,
       value: {
         status: "approved",

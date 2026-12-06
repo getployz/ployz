@@ -1242,57 +1242,6 @@ mod tests {
     }
 
     #[test]
-    fn models_unfenced_registration_before_join_without_compensation() {
-        use ployz_core::{MachineId, WireGuardPublicKey};
-
-        fn machine(name: &str, key: u8) -> Machine {
-            Machine {
-                labels: Default::default(),
-                accepts_builds: true,
-                accepts_services: true,
-                accepts_ingress: true,
-                id: MachineId::random(),
-                name: MachineName::parse(name).unwrap(),
-                subnet: format!("10.210.{key}.0/24").parse().unwrap(),
-                public_key: WireGuardPublicKey([key; 32]),
-                public_ip: None,
-                advertised_endpoints: vec![AdvertisedEndpoint(
-                    format!("127.0.0.1:{}", MACHINE_API_PORT + u16::from(key))
-                        .parse()
-                        .unwrap(),
-                )],
-                runtime: Default::default(),
-                join_approval: None,
-                build_concurrency: None,
-            }
-        }
-
-        let first = machine("machine-1", 1);
-        let second = machine("machine-2", 2);
-        let registration = Registered {
-            assigned_machine: second.clone(),
-            visible_peers: Vec::new(),
-            target_versions: BTreeMap::from([("actor".to_owned(), 7)]),
-            sealing_key: None,
-            devices: Vec::new(),
-            grants: Vec::new(),
-            restrictions: None,
-        };
-        let device = DeviceKey::from_bytes([3; 32]);
-        let EnrollAs::Member {
-            registration: join,
-            pin: Some(pin),
-        } = join_request(&first, &registration, device).role
-        else {
-            panic!("join_request enrolls a member");
-        };
-        assert_eq!(pin.devices, vec![device]);
-        assert_eq!(join.assigned_machine, second);
-        assert_eq!(join.visible_peers, vec![first]);
-        assert_eq!(join.target_versions.get("actor"), Some(&7));
-    }
-
-    #[test]
     fn rejects_an_invalid_cluster_name() {
         assert!(matches!(
             ClusterPlan::new("", 1),

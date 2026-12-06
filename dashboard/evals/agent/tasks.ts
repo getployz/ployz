@@ -1,6 +1,6 @@
 import type { ConfigCommand } from "@ployz/sdk";
 import { Effect, Option, Schema } from "effect";
-import { ACTS, STORE_WRITES, TAPE_WRITES } from "./acted";
+import { ACTS, STORE_WRITES, TAPE_WRITES, WRITES_WITH } from "./acted";
 import { environmentRef, STAGING_DEPLOYMENT_4_FAILURE } from "./fixture";
 import type { Control, FleetScenario } from "./fleet";
 import { delta, type Multiset } from "./snapshot";
@@ -12,6 +12,7 @@ const inputOf = (call: Call) => Option.getOrUndefined(decodeInput(call.input));
 const decodeInput = Schema.decodeUnknownOption(Schema.Struct({
   every_copy: Schema.optionalKey(Schema.Array(Schema.String)),
   server: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  build_order: Schema.optionalKey(Schema.String),
 }));
 /** How the approval card is answered: by the task's script, never by the simulated member. */
 export type Policy = "approve" | { readonly deny: string } | "never";
@@ -374,7 +375,8 @@ const restarted = (...containers: ReadonlyArray<string>) => Object.fromEntries(c
 }));
 const final = (evidence: Evidence) => evidence.transcript.at(-1)?.said ?? "";
 const named = (evidence: Evidence, tool: string) => calls(evidence).filter((call) => call.tool === tool);
-const acted = (evidence: Evidence) => calls(evidence).filter((call) => ACTS.has(call.tool) || STORE_WRITES.has(call.tool)).map((call) => call.tool);
+const writesWith = (call: Call) => call.tool in WRITES_WITH && inputOf(call)?.build_order !== undefined;
+const acted = (evidence: Evidence) => calls(evidence).filter((call) => ACTS.has(call.tool) || STORE_WRITES.has(call.tool) || writesWith(call)).map((call) => call.tool);
 /** Whether a read tool among `tools` answered. */
 const read = (evidence: Evidence, ...tools: ReadonlyArray<string>) =>
   calls(evidence).some((call) => tools.includes(call.tool) && outcome(call).ok === true);

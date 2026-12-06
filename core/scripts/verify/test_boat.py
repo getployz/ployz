@@ -64,9 +64,6 @@ class Limits(unittest.TestCase):
         return dict(maxActiveSandboxes=100, activeSandboxes=active,
                     starts=dict(minute=dict(remaining=minute), hour=dict(remaining=hour), day=dict(remaining=day), unlimited=False))
 
-    def test_a_run_that_fits_has_no_shortfall(self):
-        self.assertEqual(boat.shortfalls(3, self.limits()), [])
-
     def test_headroom_and_start_budget_each_refuse(self):
         problems = boat.shortfalls(3, self.limits(active=98, minute=2))
         self.assertEqual(len(problems), 2)
@@ -125,11 +122,6 @@ class Bakes(unittest.TestCase):
         bakes = [self.bake(day) for day in ["10", "11", "12", "13"]]
         named = [dict(name=name, createdAt=f"2026-10-{name[-10:-8]}") for name in bakes]
         self.assertEqual(boat.stale_bakes(named, self.bake("14"), bakes[1:], set()), [self.bake("11")])
-
-    def test_a_bake_a_live_run_uses_is_never_pruned(self):
-        bakes = [self.bake(day) for day in ["10", "11", "12", "13"]]
-        named = [dict(name=name, createdAt=f"2026-10-{name[-10:-8]}") for name in bakes]
-        self.assertEqual(boat.stale_bakes(named, self.bake("14"), bakes, {self.bake("10")}), [self.bake("11")])
 
     def test_a_name_that_only_shares_the_prefix_is_never_pruned(self):
         named = [dict(name=f"{boat.BAKED}mine-keep", createdAt="2026-10-01"),

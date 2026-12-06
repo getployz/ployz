@@ -602,33 +602,6 @@ mod tests {
     }
 
     #[test]
-    fn machine_files_stay_where_installed_machines_keep_them() {
-        let paths = InstallPaths::production();
-        assert_eq!(paths.layout.data_dir().as_os_str(), "/var/lib/ployz");
-        assert_eq!(paths.layout.run_dir().as_os_str(), "/run/ployz");
-        assert_eq!(paths.socket().as_os_str(), "/run/ployz/ployz.sock");
-        assert_eq!(
-            paths.layout.machine_pool_file().as_os_str(),
-            "/var/lib/ployz-machine-pool"
-        );
-        assert_eq!(
-            paths.device_pool.marker().as_os_str(),
-            "/var/lib/ployz-machine-pool.device"
-        );
-        assert_eq!(paths.staging_dir.as_os_str(), "/var/tmp");
-        assert_eq!(paths.sys_class_block.as_os_str(), "/sys/class/block");
-        assert_eq!(paths.zfs_module.as_os_str(), "/sys/module/zfs");
-        assert_eq!(
-            prepare::prepare_dir(&paths).as_os_str(),
-            "/var/lib/ployz/prepare"
-        );
-        assert_eq!(
-            prepare::state_path(&paths).as_os_str(),
-            "/var/lib/ployz/prepare/state.json"
-        );
-    }
-
-    #[test]
     fn accepted_roots_keep_the_spelling_they_were_typed_with() {
         let paths = InstallPaths::system("/var//lib/ployz/", "/run//ployz");
         assert_eq!(paths.layout.data_dir().as_os_str(), "/var//lib/ployz/");

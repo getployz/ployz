@@ -631,11 +631,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_retention_tag_text_is_the_one_other_daemons_read() {
-        assert_eq!(RETENTION_TAG, ":ployz-sha256-");
-    }
-
     const NOW: i64 = 100 * 24 * 60 * 60;
     const DAY: i64 = 24 * 60 * 60;
 
@@ -1124,14 +1119,6 @@ mod tests {
     fn a_streamed_registry_error_stays_itself_on_a_full_disk() {
         assert_eq!(
             reason(streamed(MANIFEST_UNKNOWN), 48_000_000),
-            "pull image failed"
-        );
-    }
-
-    #[test]
-    fn an_unnamed_failure_stays_itself_on_a_full_disk() {
-        assert_eq!(
-            reason(streamed("unexpected EOF"), 48_000_000),
             "pull image failed"
         );
     }

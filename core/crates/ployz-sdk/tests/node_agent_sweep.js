@@ -192,6 +192,7 @@ const FIXTURES = [
   ["deployment_start", {}],
   ["deployment_start", { deployment: 2 * U32_MAX }, "not_found"],
   ["deployment_cancel", {}],
+  ["preview", {}],
   ["deploy", { retry: 1, request_key: "retry-shop-0001" }],
   ["deploy", { retry: 2 * U32_MAX, request_key: "retry-shop-0002" }, "not_found"],
   ["environment_create", { name: "staging", from: "production", request_key: "env-staging-0001" }],

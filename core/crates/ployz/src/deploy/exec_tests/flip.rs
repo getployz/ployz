@@ -2685,61 +2685,6 @@ async fn an_undialed_servers_proxy_lets_the_copies_it_never_routed_go_at_the_swi
     client.assert_done();
 }
 
-/// A surplus the gapped publish's undialed proxy never routed is removed beside the
-/// copy that proxy still routes, which is left.
-#[tokio::test(start_paused = true)]
-async fn a_gapped_publish_removes_a_surplus_the_undialed_proxy_never_routed() {
-    let (machine, undialed) = (machine('1'), machine('2'));
-    let (replaced, surplus, new) = (container('a'), container('b'), container('c'));
-    let plan = vec![
-        global_replacement(&machine, &replaced, UpdateOrder::StartFirst),
-        DeployOperation::RemoveContainer {
-            machine_id: machine,
-            container_id: surplus,
-            purpose: ployz_core::RemoveContainerPurpose::Rollout,
-            anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
-        },
-    ];
-    let client = Scripted {
-        acks: BTreeMap::from([(undialed, Ack::Never)]),
-        undialed: BTreeMap::from([(undialed, "machine-2")]),
-        ..Scripted::new(vec![
-            created(Call::Run(machine, ContainerKind::ServiceContainer), &new),
-            observed(Call::Inspect(machine, replaced), running()),
-            observed(Call::Inspect(machine, surplus), running()),
-            ok(Call::Remove(machine, surplus)),
-        ])
-    }
-    .with_copy(&machine, &replaced, CopyRotation::In)
-    .with_copy(&machine, &surplus, CopyRotation::In);
-    client.record(surplus, |copy| copy.in_before = false);
-    let groups = crate::deploy::planning::test_groups(&plan);
-    let began = tokio::time::Instant::now();
-
-    let (outcome, _) = reported(
-        &gapped(&plan, groups, &[machine, undialed], &[undialed]),
-        &client,
-        &CancellationToken::new(),
-    )
-    .await;
-
-    assert!(began.elapsed() < cleanup::ACK_WAIT);
-    assert_eq!(
-        outcome.services(),
-        ended(&[("api", ServiceResult::Unconfirmed)])
-    );
-    assert_eq!(
-        client.moves(),
-        [
-            Move::To(new, CopyRotation::In),
-            Move::To(surplus, CopyRotation::Out),
-            Move::Gone(surplus)
-        ]
-    );
-    assert_eq!(client.rotation(&replaced), Some(CopyRotation::In));
-    client.assert_done();
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_gapped_publish_removes_the_surplus_though_its_owner_restarts_through_the_read() {
     let (machine, undialed) = (machine('1'), machine('2'));

@@ -4,7 +4,7 @@
 
 use std::path::Path;
 
-use ployz_core::authority::{Signed, Signer, Statement};
+use ployz_core::authority::{KeySignature, Signed, Signer, Statement};
 
 use super::key::{self, KeyError};
 use crate::failure::Failure as Error;
@@ -44,6 +44,10 @@ impl DeviceSigning {
     /// Returns a command error when the body has no canonical form.
     pub(crate) fn sign<T: Statement>(&self, body: &T) -> Result<Signed<T>, Error> {
         Signed::sign(body, &self.signer).map_err(Error::command)
+    }
+
+    pub(crate) fn sign_proposal(&self, statement: &str) -> KeySignature {
+        self.signer.sign_proposal(statement)
     }
 }
 

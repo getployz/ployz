@@ -3,7 +3,7 @@ import * as startServer from "@tanstack/react-start/server";
 import { sql } from "drizzle-orm";
 import { Cause, Effect, Exit, Random } from "effect";
 import { expect, vi } from "vitest";
-import { MANIFEST_HEADER, MANIFEST_REVISION } from "#/modules/commands/commands.server";
+import { MANIFEST_HEADER, manifestRevision } from "#/modules/commands/commands.server";
 import { FAILED_AUTHENTICATION_WINDOWS, resolveCaller } from "#/modules/identity/caller.server";
 import { ClientAddress } from "#/server/client-ip";
 import { handleAgentSignup } from "#/routes/api/agent/-signup.handler";
@@ -143,7 +143,7 @@ it.live("holds the client the proxy names, and says how long in Retry-After, ove
     const held = yield* call("ployz_one-more", "198.51.100.20");
     expect(held.status).toBe(429);
     expect(Number(held.retryAfter)).toBeGreaterThan(0);
-    expect(held.manifest).toBe(MANIFEST_REVISION);
+    expect(held.manifest).toBe(manifestRevision());
     // The proxy's own address is not the key, so another client behind it is untouched.
     expect((yield* call("ployz_neighbour", "198.51.100.21")).status).toBe(401);
   })));

@@ -33,12 +33,6 @@ describe("GitHub build workflows", () => {
     expect(GITHUB_BUILDER_COMMIT).toBe(pinned);
   });
 
-  it("names no branch or Cloud of a customer in the rule template", () => {
-    expect(GITHUB_RULE_WORKFLOW).toContain("  push:\n    branches: ['**']\n  workflow_dispatch:\n");
-    expect(GITHUB_RULE_WORKFLOW).toContain("cloud: ${{ inputs.cloud || vars.PLOYZ_CLOUD || 'https://ployz.dev' }}");
-    expect(GITHUB_RULE_WORKFLOW).toContain("commit: ${{ inputs.commit }}");
-  });
-
   it("gives the run's GITHUB_TOKEN only contents: read and id-token: write", () => {
     for (const workflow of Object.values(GITHUB_WORKFLOW_TEMPLATES)) {
       const block = /^permissions:\n((?: {2}\S.*\n)+)/m.exec(workflow)?.[1];

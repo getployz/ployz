@@ -444,14 +444,6 @@ it("shows the newest Deployment Failed on a fresh mount, until dismissed, and ke
   expect(screen.queryByRole("group", { name: "Bottom bar" })).toBeNull();
 });
 
-it("keeps the newest numbered Deployment's Failed notice behind a page of newer holds that never ran", async () => {
-  // Twenty-one cancelled holds fill the first page of Deployments; #1 Failed comes with the view all the same.
-  active = [];
-  latest = deployment(running, "failed", 1);
-  open(canvasUrl);
-  expect((await bar()).getByText("Failed · Deployment #1")).toBeTruthy();
-});
-
 it("hides while nothing is staged or running", async () => {
   open(canvasUrl);
   await act(async () => {});

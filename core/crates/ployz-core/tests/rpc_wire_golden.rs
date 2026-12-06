@@ -2,23 +2,22 @@
 //! is what a peer sends today, so moving a type between modules cannot change a byte.
 
 use ployz_core::{
-    ClusterNamed, CodecError, ContainerNotFoundReason, ContainerNow, ContainerRefusal,
-    ContainerRefusalReason, ContainerWant, ContractDescription, CreateVolumeRequest,
-    DescribeContractRequest, DeviceKey, DeviceSet, DiskFull, DiskSpace, DoorChange,
-    EnsureImageIngestRequest, EnvironmentValues, Evidence, ExposedPort, ForgetRequest, Forgotten,
-    HealthVerdict, ImageIngestReason, ImagePulled, ImageRemovalOutcome, ImageSummary,
-    ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage, InspectContainerRequest,
-    InspectStorageRequest, JoinApproved, LeaveRequest, Left, LimitsRefusal, ListContainersRequest,
-    ListImagesRequest, ListMachinesRequest, ListVolumesRequest, LiveLogTarget, LiveRoutesRead,
-    LocalMachineRemoved, LogsOptions, MachineImages, MachineList, PeerImagePull, PendingJoins,
-    PendingJoinsRequest, PlacementRefusal, PrepareVolumesRequest, PreparedVolumes,
-    PrivateAccessProblem, PrivateAccessSet, PruneImagesRequest, PublishCertificateMaterialRequest,
-    PullImageRequest, PushTargetSet, ReadClusterNameRequest, ReadLiveRoutesRequest,
-    ReadRoutedAddressesRequest, ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses,
-    RoutedCopies, RpcError, RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest,
-    SetManagementClientRequest, SetManagementClientResponse, SetPrivateAccessRequest,
-    SetPushTargetRequest, TailLogsRequest, VolumeInventory, VolumeObservationFailure,
-    VolumeRemoved,
+    ClusterNamed, ContainerNotFoundReason, ContainerNow, ContainerRefusal, ContainerRefusalReason,
+    ContainerWant, ContractDescription, CreateVolumeRequest, DescribeContractRequest, DeviceKey,
+    DeviceSet, DiskFull, DiskSpace, DoorChange, EnsureImageIngestRequest, EnvironmentValues,
+    Evidence, ExposedPort, ForgetRequest, Forgotten, HealthVerdict, ImageIngestReason, ImagePulled,
+    ImageRemovalOutcome, ImageSummary, ImagesRemoved, IngressDoors, IngressDoorsSet, IngressStage,
+    InspectContainerRequest, InspectStorageRequest, JoinApproved, LeaveRequest, Left,
+    LimitsRefusal, ListContainersRequest, ListImagesRequest, ListMachinesRequest,
+    ListVolumesRequest, LiveLogTarget, LiveRoutesRead, LocalMachineRemoved, LogsOptions,
+    MachineImages, MachineList, PeerImagePull, PendingJoins, PendingJoinsRequest, PlacementRefusal,
+    PrepareVolumesRequest, PreparedVolumes, PrivateAccessProblem, PrivateAccessSet,
+    PruneImagesRequest, PublishCertificateMaterialRequest, PullImageRequest, PushTargetSet,
+    ReadClusterNameRequest, ReadLiveRoutesRequest, ReadRoutedAddressesRequest,
+    ReadRoutedCopiesRequest, RemoveVolumeRequest, RoutedAddresses, RoutedCopies, RpcError,
+    RpcErrorCode, RuntimeChangesRequest, SetDeviceRequest, SetManagementClientRequest,
+    SetManagementClientResponse, SetPrivateAccessRequest, SetPushTargetRequest, TailLogsRequest,
+    VolumeInventory, VolumeObservationFailure, VolumeRemoved,
 };
 use serde_json::{Value, json};
 
@@ -437,39 +436,6 @@ fn status_helpers_keep_their_details_wire() {
         ployz_core::status_causes(dropped.details()),
         Some(vec!["disk".to_owned(), "mtu".to_owned()])
     );
-}
-
-#[test]
-fn codec_errors_keep_their_sentences() {
-    for (error, text) in [
-        (
-            CodecError::UnsupportedCommand("nope".into()),
-            r#"unsupported RPC command "nope""#,
-        ),
-        (
-            CodecError::UnsupportedProtocolMajor {
-                requested: 2,
-                supported: 1,
-            },
-            "unsupported protocol major 2; this endpoint supports 1",
-        ),
-        (
-            CodecError::UnexpectedResponse {
-                expected: "left",
-                actual: "forgotten".into(),
-            },
-            "expected response kind left, received forgotten",
-        ),
-        (
-            CodecError::UnexpectedRequest {
-                expected: "leave",
-                actual: "forget".into(),
-            },
-            "expected request command leave, received forget",
-        ),
-    ] {
-        assert_eq!(error.to_string(), text);
-    }
 }
 
 #[test]

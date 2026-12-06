@@ -60,7 +60,7 @@ export const PERMISSIONS: ReadonlyArray<Permission> = LEAST_ROLE.map(([permissio
 
 export const PERSON_ONLY: ReadonlyArray<Permission> = [
   "org:billing", "org:delete", "members:manage", "tokens:create", "tokens:manage", "agents:manage", "github:connect",
-  "environments:approvals", "trash:delete",
+  "environments:approvals", "trash:delete", "approvals:answer",
 ];
 
 /** Whether `permission` only reads. */

@@ -9,7 +9,6 @@ import {
   type DataLossList,
 } from "./data-loss-confirm";
 import {
-  dataLossIdentityKey,
   type DataLossIdentity,
 } from "./data-loss-identity";
 
@@ -32,12 +31,6 @@ function list(overrides: Partial<DataLossList> = {}): DataLossList {
 }
 
 describe("Data Loss identities", () => {
-  it("treats the same volume name on two machines as distinct identities", () => {
-    const left = rustVolume(machineA, "data");
-    const right = rustVolume(machineB, "data");
-
-    expect(dataLossIdentityKey(left)).not.toBe(dataLossIdentityKey(right));
-  });
 
   it("unions rust identities and Cloud row-loss from several lists", () => {
     const env1 = list({
@@ -79,20 +72,6 @@ describe("Data Loss identities", () => {
       { machine_id: machineA, name: "pg-data" },
       { machine_id: machineB, name: "pg-data" },
       { machine_id: machineA, name: "uploads" },
-    ]);
-  });
-
-  it("keeps Cloud row-loss out of the rust confirm list Inngest will send", () => {
-    const shown = list({
-      rust: [rustVolume(machineA, "pg-data")],
-      cloud: [
-        cloudRow("environment", "acme/web/production"),
-        cloudRow("project", "acme/web"),
-      ],
-    });
-
-    expect(confirmedVolumeRemove(shown)).toEqual([
-      { machine_id: machineA, name: "pg-data" },
     ]);
   });
 

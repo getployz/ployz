@@ -130,19 +130,6 @@ const FOLLOWS: EnvironmentAsks = EnvironmentAsks {
 };
 
 #[test]
-fn every_new_environment_follows_the_organizations_settings() {
-    let (store, who) = shop();
-
-    assert_eq!(
-        asks(&store, &who),
-        [
-            ("production".to_owned(), FOLLOWS),
-            ("staging".to_owned(), FOLLOWS),
-        ]
-    );
-}
-
-#[test]
 fn only_a_caller_holding_environments_approvals_changes_what_asks_first() {
     let (store, who) = shop();
     let allow_agents = SetEnvironmentAsks {

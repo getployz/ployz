@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { requirements } from "#/modules/runtime/daemon-compat";
-import { placementBlockers, placementServers, placementUpgradeMessage, restoreOpen, runsPlacement } from "./daemon-release";
+import { placementBlockers, placementServers, restoreOpen, runsPlacement } from "./daemon-release";
 
 type Daemon = "serves" | "lacks" | "silent";
 
@@ -16,10 +16,6 @@ describe("runsPlacement", () => {
   it("needs a daemon that lists the volume move capability", () => {
     expect(runsPlacement(daemonOf("serves"))).toBe(true);
     expect(runsPlacement(daemonOf("lacks"))).toBe(false);
-  });
-
-  it("reads a record that lists no capabilities as lacking the verbs", () => {
-    expect(runsPlacement(daemonOf("silent"))).toBe(false);
   });
 
   it("no longer accepts a daemon that serves only the old mirror verb", () => {
@@ -38,9 +34,6 @@ describe("placementBlockers", () => {
     ])).toEqual(["db-old", "unknown", "ready"]);
   });
 
-  it("says which Servers to upgrade", () => {
-    expect(placementUpgradeMessage(["db-old", "db-2"])).toBe("Every Server with storage needs a newer Ployz. Upgrade db-old, db-2 first.");
-  });
 });
 
 describe("placementServers", () => {

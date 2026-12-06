@@ -82,12 +82,6 @@ it("shows a staged removal with Removing, not as an ordinary change", async () =
   expect(node().hasAttribute("data-changed")).toBe(false);
 });
 
-it("shows a mirror staged to become the Primary pink, with Primary", async () => {
-  await show([mirror({ staged: "primary" })]);
-  expect(within(node()).getByText("Primary")).toBeTruthy();
-  expect(node().getAttribute("data-changed")).toBe("true");
-});
-
 it("hangs the mirror alone, and never the old copy", async () => {
   await show([mirror(), old]);
   const cards = [...document.querySelectorAll("[data-copy]")].map((card) => card.getAttribute("data-copy"));

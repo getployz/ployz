@@ -37,6 +37,9 @@ pub struct DeployPullRequestPreview {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub approval: Option<Signed<CommitApproval>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub refuse_failed: bool,
 }
 
 /// Close one live preview, freeing its place under the cap. Its pull request can deploy
@@ -475,7 +478,15 @@ pub(super) fn reconcile(
             let opened = match trusts(&event, trusted.members.as_deref()) {
                 true => {
                     let at = (&project, repository_id, &plan);
-                    open_one(tx, who, at, (&mut live, &event, None), trusted, automated)
+                    open_one(
+                        tx,
+                        who,
+                        at,
+                        (&mut live, &event, None),
+                        false,
+                        trusted,
+                        automated,
+                    )
                 }
                 false => Err(needs_approval(&event.author)),
             };
@@ -522,12 +533,17 @@ pub(super) fn deploy(
     who: &Actor,
     locked: &Locked,
     (event, approval): (&PullRequest, Option<&Signed<CommitApproval>>),
+    refuse_failed: bool,
     trusted: &Trusted,
     automated: &mut Automated,
 ) -> Result<(), RpcError> {
     let mut planned: Vec<_> = held(tx, who, locked)?
         .into_iter()
-        .filter(|(_, _, plan)| plan.preview.is_some())
+        .filter(|(_, _, plan)| {
+            (plan.preview.as_ref())
+                .and_then(|preview| preview.rule.open().ok())
+                .is_some_and(|rule| !rule.ended)
+        })
         .collect();
     if planned.is_empty() {
         return Err(error::conflict(OFF, json!({})));
@@ -555,6 +571,7 @@ pub(super) fn deploy(
             who,
             at,
             (&mut live, event, approval),
+            refuse_failed,
             trusted,
             automated,
         )?;
@@ -586,6 +603,7 @@ fn open_one(
         &PullRequest,
         Option<&Signed<CommitApproval>>,
     ),
+    refuse_failed: bool,
     trusted: &Trusted,
     automated: &mut Automated,
 ) -> Result<(), RpcError> {
@@ -618,6 +636,15 @@ fn open_one(
         let theirs = crate::pr_environment::of(tx, &open.environment)?
             .is_some_and(|pr| pr.number == event.number);
         match (theirs, shown) {
+            (true, Shown::Failed(_)) if refuse_failed => {
+                return Err(error::forbidden(
+                    format!(
+                        "#{}'s last preview failed. Deploying it again deletes that preview's data, so a person does it",
+                        event.number
+                    ),
+                    json!({}),
+                ));
+            }
             (true, Shown::Failed(_)) => {
                 let because = crate::removal::mark::Closed::Person;
                 crate::removal::close(tx, who, &open.environment, because, automated)?;
@@ -821,6 +848,13 @@ fn unfit(
     };
     if !matches!(record.phase, Phase::Open { .. }) {
         return Ok(Some(Closed::PullRequest));
+    }
+    let on = load(tx, &open.project, open.repository_id)?
+        .and_then(|plan| plan.preview)
+        .and_then(|preview| preview.rule.open().ok())
+        .is_some_and(|rule| !rule.ended);
+    if !on {
+        return Ok(Some(Closed::Person));
     }
     let parent = crate::pr_environment::start_from(tx, &open.environment)?;
     let target = &record.facts.target_branch;

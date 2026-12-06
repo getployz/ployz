@@ -16,6 +16,7 @@ mod input;
 
 mod machine;
 mod metrics;
+mod preview;
 mod project;
 mod published;
 mod refusal;
@@ -113,6 +114,7 @@ tools! {
     deployment::DeploymentShow,
     deployment::DeploymentStart,
     deployment::DeploymentCancel,
+    preview::Preview,
     environment::EnvironmentCreate,
     environment::EnvironmentSetup,
     github::Github,

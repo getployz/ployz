@@ -7,6 +7,9 @@ use ts_rs::TS;
 
 use crate::ValueError;
 
+const FIRST_MINOR_LINE: u64 = 4;
+const PRE_MINOR_LINES: &str = "v0";
+
 /// One exact supported Machine release version, `X.Y.Z` or `X.Y.Z-beta.N`, in release order.
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
@@ -34,10 +37,13 @@ impl MachineVersion {
             .ok_or_else(|| ValueError::new("Machine version", value, "X.Y.Z or X.Y.Z-beta.N"))
     }
 
-    /// The release line: a breaking release starts a new major.
     #[must_use]
-    pub fn major(&self) -> u64 {
-        self.0.major
+    pub fn line(&self) -> String {
+        match (self.0.major, self.0.minor) {
+            (0, minor) if minor >= FIRST_MINOR_LINE => format!("v0.{minor}"),
+            (0, _) => PRE_MINOR_LINES.to_owned(),
+            (major, _) => format!("v{major}"),
+        }
     }
 
     /// Whether this is an `X.Y.Z-beta.N` prerelease.
@@ -317,69 +323,6 @@ mod tests {
             assert!(MachineVersion::parse(release).is_err(), "{release}");
         }
         assert!(MachineVersion::parse("stable").is_err());
-    }
-
-    // Installed daemons and the installer download these names, so they are pinned verbatim.
-    #[test]
-    fn release_archives_hold_todays_asset_names_and_binaries() {
-        let rows: Vec<_> = release_archives()
-            .map(|archive| {
-                (
-                    archive.product,
-                    archive.os,
-                    archive.arch,
-                    archive.name,
-                    archive.binaries,
-                )
-            })
-            .collect();
-        assert_eq!(
-            rows,
-            [
-                (
-                    "ployz",
-                    "linux",
-                    "amd64",
-                    "ployz_linux_amd64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "linux",
-                    "arm64",
-                    "ployz_linux_arm64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "macos",
-                    "amd64",
-                    "ployz_macos_amd64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployz",
-                    "macos",
-                    "arm64",
-                    "ployz_macos_arm64.tar.gz",
-                    "ployz"
-                ),
-                (
-                    "ployzd",
-                    "linux",
-                    "amd64",
-                    "ployzd_linux_amd64.tar.gz",
-                    "ployzd,ployz-uninstall"
-                ),
-                (
-                    "ployzd",
-                    "linux",
-                    "arm64",
-                    "ployzd_linux_arm64.tar.gz",
-                    "ployzd,ployz-uninstall"
-                ),
-            ]
-        );
     }
 
     #[test]

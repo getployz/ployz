@@ -313,7 +313,7 @@ impl Tool for EnvironmentSetup {
         let mut answers = cx
             .read(vec![
                 Ask::Cloud(CloudQuery::Servers { only: None }),
-                Ask::Cloud(CloudQuery::GithubConnection),
+                Ask::Cloud(CloudQuery::GithubConnection { workflows: false }),
                 store(&ServicesQuery { environment })?,
             ])?
             .into_iter();
