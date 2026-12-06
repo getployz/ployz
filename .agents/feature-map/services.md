@@ -33,7 +33,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-04 Inspect one service
 - **Surface:** CLI
-- **Reach:** `ployz service inspect web`, `ployz service inspect web --json`; also MCP `service_inspect` (`{"service":"web"}`)
+- **Reach:** `ployz service inspect web`, `ployz service inspect web --json`; also MCP `service_show` (`{"service":"web"}`)
 - **Proof:** prints the source, private DNS name, settings, variables, mounts, domains with DNS records still to create, staged changes and the Environment's revision; a sealed variable shows no value in either output
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -87,7 +87,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-10 Restart a service one container at a time
 - **Surface:** CLI
-- **Reach:** `ployz service restart web` (also `--signal SIGINT -t 5`); also dashboard: inspector **⋮** → **Restart**; MCP `service_restart`
+- **Reach:** `ployz service restart web` (also `--signal SIGINT -t 5`); also dashboard: inspector **⋮** → **Restart**; MCP `service_action` (`action: restart`)
 - **Proof:** with 3 replicas on 3 Machines, `ployz ps` shows each container's start time change one after another while the others keep serving (dashboard header **Restarting 2/3**); a container that fails its healthcheck stops the restart there, the rest stay untouched, the command exits 3 and the card reads `Container N on machine-X didn't come back` with **Retry**; a staged change is not picked up
 - **Needs:** 3 Machines · Volumes: none · Cloud: no (Standalone); local Cloud for the dashboard and MCP
 - **Drive:** verify-server; verify-dashboard (SERVERS=3) for the header
@@ -96,7 +96,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-11 Stop a service until you start or deploy it
 - **Surface:** CLI
-- **Reach:** `ployz service stop web`, `ployz service stop web --signal SIGINT -t 5`; also dashboard **⋮** → **Stop** (asks first); MCP `service_stop`
+- **Reach:** `ployz service stop web`, `ployz service stop web --signal SIGINT -t 5`; also dashboard **⋮** → **Stop** (asks first); MCP `service_action` (`action: stop`)
 - **Proof:** the service's domain stops answering from every Machine; `ployz ps` shows its containers exited and the service reads **Stopped** even when the app exits non-zero; `sudo docker ps -a` still lists the containers; with Ployz stopped on one Machine, the stop waits up to 5 minutes, then stops that container anyway
 - **Needs:** 2 Machines · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -105,7 +105,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 
 ### SVC-12 Start a stopped service
 - **Surface:** CLI
-- **Reach:** `ployz service start web`; also dashboard **Start** in the inspector header; MCP `service_start`
+- **Reach:** `ployz service start web`; also dashboard **Start** in the inspector header; MCP `service_action` (`action: start`)
 - **Proof:** `ployz ps` shows the same container IDs running again, and the domain answers once each passes its healthcheck; a container a failed deploy left behind runs but gets no requests, is named, and the command exits 3; a container a deploy replaced can't come back this way
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
@@ -268,7 +268,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 ### SVC-30 Servers restart a crashed replica by its restart policy
 - **Surface:** daemon
 - **Reach:** a service whose start command exits 1 after a few seconds: `ployz set worker.restartPolicy=on-failure worker.maxRetries=2`, deploy; compare `unless-stopped` (default), `always`, `no`
-- **Proof:** `sudo docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}} {{.RestartCount}}'` prints `on-failure 2` and settles at a restart count of 2 with the container exited; MCP `service_status` shows the restarts; with `unless-stopped`, the replica comes back after `sudo systemctl restart docker` but stays down after `ployz service stop`; `maxRetries=101` is refused
+- **Proof:** `sudo docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.RestartPolicy.MaximumRetryCount}} {{.RestartCount}}'` prints `on-failure 2` and settles at a restart count of 2 with the container exited; MCP `service_show` shows the restarts; with `unless-stopped`, the replica comes back after `sudo systemctl restart docker` but stays down after `ployz service stop`; `maxRetries=101` is refused
 - **Needs:** 1 Machine · Volumes: none · Cloud: no (Standalone)
 - **Drive:** verify-server
 - **Compat:** none
@@ -340,7 +340,7 @@ Start with `verify-cluster up --daemon <release>` (Standalone) for CLI and daemo
 ### SVC-38 Sealed values open only on the servers
 - **Surface:** daemon
 - **Reach:** seal `web.env.TOKEN` (SVC-36), deploy; then Undo the version in History, or roll back to before it
-- **Proof:** `ployz get web --json` and MCP `service_inspect` carry no plaintext; MCP `service_logs` replaces the value with its name or `[redacted]`; only `ployz exec web -- printenv TOKEN` shows it; after Undo or rollback it reads **Not set** and the deploy leaves it out with a warning until **Set value**
+- **Proof:** `ployz get web --json` and MCP `service_show` carry no plaintext; MCP `service_logs` replaces the value with its name or `[redacted]`; only `ployz exec web -- printenv TOKEN` shows it; after Undo or rollback it reads **Not set** and the deploy leaves it out with a warning until **Set value**
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server; verify-dashboard (SERVERS=1)
 - **Compat:** Server↔Server: a Server below 0.3.4 joins but can't start a service with sealed values

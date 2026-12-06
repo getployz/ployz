@@ -208,15 +208,12 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
   Effect.gen(function* () {
     const { route, sidebar, rows, restore } = yield* parity();
     const fixtures: ReadonlyArray<readonly [string, JsonValue]> = [
-      ["server_upgrade_policy_show", {}],
-      ["server_upgrade_policy_set", { channel: "beta" }],
-      ["org_member_ls", {}],
+      ["org_members", {}],
       ["uptime", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
     ];
-    const personOnly = ["org_invite_ls"];
-    const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use"];
+    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use"];
     const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...personOnly, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    expect([...fixtures.map(([name]) => name), ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -227,11 +224,6 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       expect(viaRoute.status, name).toBe(200);
       expect(viaSidebar, name).toEqual({ ok: true, value: asRecord(viaRoute.body)?.["output"] });
       expect(yield* rows, name).toEqual(afterRoute);
-    }
-    expect((yield* rows).upgrades).toEqual([{ channel: "beta", automatic: false }]);
-    for (const name of personOnly) {
-      expect((yield* route(name, {})).status, name).toBe(403);
-      expect(yield* sidebar(name, {}), name).toMatchObject({ ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } });
     }
   }));
 
@@ -262,8 +254,8 @@ it.live("changes a role, removes a member or revokes an invite through ployz onc
     const before = yield* team;
     const writes: ReadonlyArray<readonly [string, JsonValue, (now: typeof before) => void]> = [
       ["org_member_role", { member: "Bob", role: "admin" }, (now) => expect(now.members).toContainEqual({ userId: bob, role: "admin" })],
-      ["org_member_rm", { member: "Bob" }, (now) => expect(now.members.map((row) => row.userId)).not.toContain(bob)],
-      ["org_invite_revoke", { invite: "cy@example.test" }, (now) => expect(now.invites).toContainEqual({ email: "cy@example.test", status: "revoked" })],
+      ["org_member_remove", { member: "Bob" }, (now) => expect(now.members.map((row) => row.userId)).not.toContain(bob)],
+      ["org_member_remove", { invite: "cy@example.test" }, (now) => expect(now.invites).toContainEqual({ email: "cy@example.test", status: "revoked" })],
     ];
     for (const [name, input] of writes) {
       const model = scriptedAgent();
@@ -290,13 +282,13 @@ it.live("refuses a bad input the same way through ployz and the sidebar, naming 
   Effect.gen(function* () {
     const { route, sidebar, rows } = yield* parity();
     const before = yield* rows;
-    const viaRoute = yield* route("server_upgrade_policy_set", { channel: "alpha" });
-    const viaSidebar = yield* sidebar("server_upgrade_policy_set", { channel: "alpha" });
+    const viaRoute = yield* route("org_member_role", { member: "Bob", role: "boss" });
+    const viaSidebar = yield* sidebar("org_member_role", { member: "Bob", role: "boss" });
     expect(viaRoute.status).toBe(422);
     const error = asRecord(asRecord(viaRoute.body)?.["error"]);
-    expect(error).toMatchObject({ code: "invalid_argument", field: "channel", expected: { enum: ["stable", "beta"] }, writes: "none" });
+    expect(error).toMatchObject({ code: "invalid_argument", field: "role", expected: { enum: ["owner", "admin", "member"] }, writes: "none" });
     const { details: _details, ...told } = error ?? {};
-    expect(viaSidebar).toEqual({ ok: false, refusal: { ...told, next: [], retry: { tool: "server_upgrade_policy_set", input: { channel: "alpha" } } } });
+    expect(viaSidebar).toEqual({ ok: false, refusal: { ...told, next: [], retry: { tool: "org_member_role", input: { member: "Bob", role: "boss" } } } });
     expect(yield* rows).toEqual(before);
   }));
 
@@ -304,13 +296,13 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
   Effect.gen(function* () {
     const { route, sidebar } = yield* parity();
     const secret = "ghp_s3cr3tTokenThatMustNotEcho";
-    const viaRoute = (yield* route("org_member_rm", { member: "Ada", [secret]: true })).body;
+    const viaRoute = (yield* route("org_member_role", { member: "Ada", role: "admin", [secret]: true })).body;
     const unknown = asRecord(asRecord(viaRoute)?.["error"]);
-    expect(unknown).toMatchObject({ code: "invalid_argument", message: "This command takes only member.", expected: { properties: { member: {} }, additionalProperties: false }, writes: "none" });
+    expect(unknown).toMatchObject({ code: "invalid_argument", message: "This command takes only member, role.", expected: { properties: { member: {}, role: {} }, additionalProperties: false }, writes: "none" });
     expect(unknown).not.toHaveProperty("field");
     expect(JSON.stringify(viaRoute)).not.toContain(secret);
-    const viaSidebar = yield* sidebar("org_member_rm", { member: "Ada", [secret]: true });
-    expect(viaSidebar).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none", retry: { tool: "org_member_rm", input: { member: "Ada" } } } });
+    const viaSidebar = yield* sidebar("org_member_role", { member: "Ada", role: "admin", [secret]: true });
+    expect(viaSidebar).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none", retry: { tool: "org_member_role", input: { member: "Ada", role: "admin" } } } });
     expect(JSON.stringify(viaSidebar)).not.toContain(secret);
     expect(yield* sidebar("uptime", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime" } } });
   }));

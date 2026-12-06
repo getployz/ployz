@@ -15,7 +15,6 @@ const SHOP: ConfigCommand = {
 
 type Step = { readonly tool: string; readonly input: JsonValue; readonly callKey?: string; readonly hears: object };
 
-/** GitHub as the Store and github_ls read it: `acme/docs` is public, with a `dev` branch and `README.md` and `src/index.md` on `main`. */
 const github = fakeGithubApi({
   "/repos/acme/docs": { id: 12, full_name: "acme/docs", private: false, default_branch: "main" },
   "/repos/acme/docs/git/ref/heads%2Fdev": { ref: "refs/heads/dev", object: { type: "commit", sha: "a".repeat(40) } },
@@ -64,15 +63,15 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
     name: "a Git Service is added from a public repository at its branch",
     steps: [
       { tool: "service_add", input: { name: "docs", repository: "acme/docs", branch: "dev" }, hears: { ok: true } },
-      { tool: "service_inspect", input: { service: "docs" }, hears: { ok: true, value: { settings: { repository: "acme/docs", branch: "dev" } } } },
+      { tool: "service_show", input: { service: "docs" }, hears: { ok: true, value: { settings: { repository: "acme/docs", branch: "dev" } } } },
     ],
   },
   {
-    name: "service_update stages a Setting that service_inspect reads back",
+    name: "service_update stages a Setting that service_show reads back",
     steps: [
       { tool: "service_add", input: { name: "cache", image: "redis:7" }, hears: { ok: true } },
       { tool: "service_update", input: { service: "cache", set: { replicas: 3 } }, hears: { ok: true } },
-      { tool: "service_inspect", input: { service: "cache" }, hears: { ok: true, value: { settings: { replicas: 3 } } } },
+      { tool: "service_show", input: { service: "cache" }, hears: { ok: true, value: { settings: { replicas: 3 } } } },
     ],
   },
   {
@@ -80,7 +79,7 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
     steps: [
       { tool: "service_add", input: { name: "cache", image: "redis:7" }, hears: { ok: true } },
       { tool: "service_update", input: { service: "cache", set: { replicas: 3 }, expect_revision: 1 }, hears: refused("conflict") },
-      { tool: "service_inspect", input: { service: "cache" }, hears: { ok: true, value: { settings: { replicas: 1 } } } },
+      { tool: "service_show", input: { service: "cache" }, hears: { ok: true, value: { settings: { replicas: 1 } } } },
     ],
   },
   {
@@ -95,7 +94,7 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
     name: "a domain is added to a Service",
     steps: [
       { tool: "service_add", input: { name: "web", image: "nginx" }, hears: { ok: true } },
-      { tool: "domain_add", input: { service: "web", hostname: "app.example.com", port: 8080 }, hears: { ok: true } },
+      { tool: "domain_set", input: { service: "web", hostname: "app.example.com", port: 8080 }, hears: { ok: true } },
       { tool: "environment_show", input: {}, hears: { ok: true, value: { services: [{ name: "web", domains: ["app.example.com"] }] } } },
     ],
   },
@@ -108,7 +107,7 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
         input: { service: "web", set: { env: { TOKEN: { secret: { sealedFor: "00000000-0000-4000-8000-00000000a704", value: { sealed: "AAAA", scope: { service: "00000000-0000-4000-8000-00000000a705" }, key: "TOKEN" } } } } } },
         hears: { ok: false, refusal: { code: "invalid_argument", message: "A secret's value never passes through an agent. The member sets it in the dashboard under Variables." } },
       },
-      { tool: "service_inspect", input: { service: "web" }, hears: { ok: true, value: { settings: expect.not.objectContaining({ env: expect.anything() }) } } },
+      { tool: "service_show", input: { service: "web" }, hears: { ok: true, value: { settings: expect.not.objectContaining({ env: expect.anything() }) } } },
     ],
   },
   {
@@ -130,30 +129,30 @@ const cases: ReadonlyArray<{ readonly name: string; readonly seed?: boolean; rea
   },
   {
     name: "a repository the Organization can't read is refused not_found",
-    steps: [{ tool: "github_ls", input: { repository: "acme/web" }, hears: refused("not_found") }],
+    steps: [{ tool: "github", input: { repository: "acme/web" }, hears: refused("not_found") }],
   },
   {
-    name: "github_ls lists a public repository at its default branch",
+    name: "github lists a public repository at its default branch",
     steps: [{
-      tool: "github_ls",
+      tool: "github",
       input: { repository: "acme/docs" },
       hears: { ok: true, value: { repository: "acme/docs", ref: "main", untrusted: { entries: [{ path: "README.md", kind: "file" }, { path: "src", kind: "directory" }] } } },
     }],
   },
   {
-    name: "github_ls reads a top-level file",
+    name: "github reads a top-level file",
     steps: [{
-      tool: "github_ls",
+      tool: "github",
       input: { repository: "acme/docs", path: "README.md" },
       hears: { ok: true, value: { repository: "acme/docs", ref: "main", path: "README.md", untrusted: { content: "# Docs\n" } } },
     }],
   },
   {
-    name: "github_ls refuses a path the repository doesn't have",
+    name: "github refuses a path the repository doesn't have",
     steps: [{
-      tool: "github_ls",
+      tool: "github",
       input: { repository: "acme/docs", path: "Dockerfile" },
-      hears: { ok: false, refusal: { code: "not_found", message: "No file or directory at that path", next: [{ tool: "github_ls", input: { repository: "acme/docs", ref: "main" } }] } },
+      hears: { ok: false, refusal: { code: "not_found", message: "No file or directory at that path", next: [{ tool: "github", input: { repository: "acme/docs", ref: "main" } }] } },
     }],
   },
   {
