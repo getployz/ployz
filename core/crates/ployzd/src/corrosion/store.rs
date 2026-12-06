@@ -561,6 +561,18 @@ impl ReplicatedStore {
         Ok(())
     }
 
+    /// Drop the published Sealing public key, as a Cluster that lost its key reads it.
+    #[cfg(test)]
+    pub(crate) async fn unpublish_sealing_public_key(&self) -> Result<(), Error> {
+        self.api
+            .execute([Statement::new(
+                "DELETE FROM cluster WHERE key = 'sealing_public_key'",
+                [],
+            )])
+            .await?;
+        Ok(())
+    }
+
     /// Name the Sealing public key a keyless founder waits to recover. The
     /// first write wins and nothing clears it; a published
     /// `sealing_public_key` supersedes it.

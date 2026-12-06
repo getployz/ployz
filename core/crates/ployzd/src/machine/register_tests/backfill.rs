@@ -96,12 +96,12 @@ async fn generate_makes_one_key_and_then_repeats_it() {
 
     let first = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await
         .unwrap();
     let again = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await
         .unwrap();
 
@@ -132,7 +132,7 @@ async fn generate_refuses_when_the_cluster_already_names_a_key() {
 
     let refused = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await
         .unwrap_err();
 
@@ -153,7 +153,7 @@ async fn generate_refuses_while_the_cluster_awaits_recovery() {
     let service = machine_service(store, replicated, None);
 
     let request = Request::new(
-        op::GenerateSealingKey::into_request(GenerateSealingKeyRequest {})
+        op::GenerateSealingKey::into_request(GenerateSealingKeyRequest::default())
             .encode()
             .unwrap(),
     );
@@ -176,6 +176,121 @@ async fn generate_refuses_while_the_cluster_awaits_recovery() {
     assert_eq!(SealingKey::load(&dir).unwrap(), None);
     drop(service);
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[tokio::test]
+async fn generate_replacing_another_key_than_the_awaited_one_refuses() {
+    let cluster = FakeCluster::start();
+    let awaited = SealingKey::generate().public_key();
+    cluster.write_sealing_awaits_recovery(&awaited.to_string());
+    let peer = Peer::needing_access("ployzd-backfill-replaces-other", &cluster.store()).await;
+    let other = SealingKey::generate().public_key();
+
+    let refused = peer
+        .local
+        .generate_sealing_key(GenerateSealingKeyRequest {
+            replaces: Some(other),
+        })
+        .await;
+
+    let Err(refused) = refused else {
+        panic!("Generate replacing {other} while {awaited} is awaited answered {refused:?}");
+    };
+    let refused = refusal(refused);
+    assert!(
+        matches!(refused, SealingError::AwaitsRecovery(key) if key == awaited),
+        "{refused:?}"
+    );
+    assert_eq!(peer.key(), None, "a refused Generate writes no key");
+    assert_eq!(cluster.store().sealing_public_key().await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn generate_replacing_the_awaited_key_publishes_a_new_one() {
+    let cluster = FakeCluster::start();
+    let replicated = cluster.store();
+    let awaited = SealingKey::generate().public_key();
+    cluster.write_sealing_awaits_recovery(&awaited.to_string());
+    let peer = Peer::needing_access("ployzd-backfill-replaces", &replicated).await;
+
+    let generated = peer
+        .local
+        .generate_sealing_key(GenerateSealingKeyRequest {
+            replaces: Some(awaited),
+        })
+        .await
+        .unwrap();
+
+    assert_ne!(generated.public_key, awaited);
+    assert_eq!(peer.held(), generated.public_key);
+    assert_eq!(
+        replicated
+            .cluster_sealing(peer.local.record().recovery_seed())
+            .await
+            .unwrap(),
+        crate::corrosion::ClusterSealing::Published {
+            key: generated.public_key,
+            superseded: Some(awaited),
+        }
+    );
+    assert_eq!(
+        sealing(&peer.local).await,
+        Some(Sealing::Held {
+            public_key: generated.public_key
+        })
+    );
+}
+
+/// The new key's publication may not have reached the recipient yet: its replica still
+/// reads the Cluster awaiting the replaced key.
+#[tokio::test]
+async fn install_replacing_the_awaited_key_lands_before_the_new_one_replicates() {
+    let (here, there) = (FakeCluster::start(), FakeCluster::start());
+    let awaited = SealingKey::generate().public_key();
+    here.write_sealing_awaits_recovery(&awaited.to_string());
+    there.write_sealing_awaits_recovery(&awaited.to_string());
+    let holder = Peer::needing_access("ployzd-backfill-replaces-holder", &here.store()).await;
+    let keyless = Peer::needing_access("ployzd-backfill-replaces-keyless", &there.store()).await;
+    here.store()
+        .publish_local_machine(&keyless.machine)
+        .await
+        .unwrap();
+    there
+        .store()
+        .publish_local_machine(&holder.machine)
+        .await
+        .unwrap();
+    let new = holder
+        .local
+        .generate_sealing_key(GenerateSealingKeyRequest {
+            replaces: Some(awaited),
+        })
+        .await
+        .unwrap()
+        .public_key;
+    let sealed = holder.share_to(&keyless).await;
+    let install = |replaces| {
+        keyless.local.install_sealing_key(InstallSealingKeyRequest {
+            from: holder.machine.id,
+            sealed: sealed.clone(),
+            public_key: new,
+            replaces,
+        })
+    };
+
+    let refused = install(None).await;
+    assert!(
+        matches!(
+            &refused,
+            Err(LocalMachineError::Sealing(SealingError::AwaitsRecovery(key))) if *key == awaited
+        ),
+        "Install without replaces answered {refused:?}"
+    );
+    let installed = install(Some(awaited)).await.unwrap();
+
+    assert_eq!(installed.public_key, new);
+    assert_eq!(keyless.held(), new);
+    assert_eq!(there.store().sealing_public_key().await.unwrap(), Some(new));
 }
 
 #[tokio::test]
@@ -218,6 +333,7 @@ async fn share_and_install_carry_the_key_to_a_machine_needing_access() {
         from: holder.machine.id,
         sealed,
         public_key: holder.held(),
+        replaces: None,
     };
     let installed = joiner
         .local
@@ -251,6 +367,7 @@ async fn install_refuses_a_key_sealed_by_someone_other_than_the_named_sender() {
             from: other.machine.id,
             sealed: sealed.clone(),
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap_err();
@@ -261,6 +378,7 @@ async fn install_refuses_a_key_sealed_by_someone_other_than_the_named_sender() {
             from: unknown,
             sealed,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap_err();
@@ -291,6 +409,7 @@ async fn install_refuses_a_key_that_is_not_the_one_named() {
             from: holder.machine.id,
             sealed,
             public_key: named,
+            replaces: None,
         })
         .await
         .unwrap_err();
@@ -318,6 +437,7 @@ async fn install_refuses_to_replace_a_key_this_machine_or_the_cluster_holds() {
             from: holder.machine.id,
             sealed: holder.share_to(&other_holder).await,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap_err();
@@ -328,6 +448,7 @@ async fn install_refuses_to_replace_a_key_this_machine_or_the_cluster_holds() {
             from: holder.machine.id,
             sealed: holder.share_to(&joiner).await,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap_err();
@@ -424,6 +545,7 @@ async fn share_without_approval_gives_a_member_back_its_lost_key() {
             from: holder.machine.id,
             sealed: shared.sealed,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap();
@@ -515,6 +637,7 @@ async fn install_replaces_an_unusable_key_file() {
             from: holder.machine.id,
             sealed: holder.share_to(&peer).await,
             public_key: holder.held(),
+            replaces: None,
         })
         .await;
 
@@ -585,7 +708,7 @@ async fn generate_replaces_an_unusable_key_file_while_the_cluster_names_no_key()
 
     let generated = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await;
 
     let Ok(generated) = generated else {
@@ -624,7 +747,7 @@ async fn generate_refuses_over_an_unusable_key_file_when_the_cluster_names_anoth
 
     let refused = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await;
 
     let Err(refused) = refused else {
@@ -671,6 +794,7 @@ async fn install_refuses_over_an_unusable_key_file_when_the_cluster_names_anothe
             from: holder.machine.id,
             sealed: holder.share_to(&peer).await,
             public_key: holder.held(),
+            replaces: None,
         })
         .await;
 
@@ -711,7 +835,7 @@ async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
     let inspected = sealing(&peer.local).await;
     let generated = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await;
     let installed = peer
         .local
@@ -719,6 +843,7 @@ async fn routes_refuse_a_key_file_they_cannot_read_and_leave_it() {
             from: holder.machine.id,
             sealed: holder.share_to(&peer).await,
             public_key: holder.held(),
+            replaces: None,
         })
         .await;
     let recovered = peer
@@ -778,7 +903,7 @@ async fn a_machine_holding_its_key_answers_inspect_and_generate_without_reading_
     );
     let generated = peer
         .local
-        .generate_sealing_key(GenerateSealingKeyRequest {})
+        .generate_sealing_key(GenerateSealingKeyRequest::default())
         .await;
     assert!(
         matches!(&generated, Ok(held) if held.public_key == peer.held()),
@@ -814,6 +939,7 @@ async fn install_refuses_to_publish_a_held_key_while_the_cluster_awaits_another(
             from: peer.machine.id,
             sealed,
             public_key: held,
+            replaces: None,
         })
         .await;
 
@@ -847,6 +973,7 @@ async fn install_publishes_a_held_key_the_cluster_awaits() {
             from: peer.machine.id,
             sealed,
             public_key: held,
+            replaces: None,
         })
         .await
         .unwrap();
@@ -874,6 +1001,7 @@ async fn install_publishes_a_held_key_over_a_malformed_marker() {
             from: peer.machine.id,
             sealed,
             public_key: held,
+            replaces: None,
         })
         .await
         .unwrap();
@@ -905,6 +1033,7 @@ async fn install_answers_a_held_key_beside_another_published_key() {
             from: peer.machine.id,
             sealed,
             public_key: held,
+            replaces: None,
         })
         .await
         .unwrap();
@@ -934,6 +1063,7 @@ async fn a_keyless_machine_beside_a_holder_of_another_key_awaits_recovery_and_re
             from: holder.machine.id,
             sealed: own,
             public_key: held,
+            replaces: None,
         })
         .await;
 
@@ -950,6 +1080,7 @@ async fn a_keyless_machine_beside_a_holder_of_another_key_awaits_recovery_and_re
             from: holder.machine.id,
             sealed,
             public_key: held,
+            replaces: None,
         })
         .await;
     assert!(
@@ -1050,6 +1181,7 @@ async fn a_member_given_the_key_takes_its_floors_and_refuses_a_version_below_the
             from: holder.machine.id,
             sealed,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap();
@@ -1150,6 +1282,7 @@ async fn a_member_given_the_key_takes_the_holders_removals() {
             from: holder.machine.id,
             sealed,
             public_key: holder.held(),
+            replaces: None,
         })
         .await
         .unwrap();
@@ -1217,6 +1350,7 @@ async fn a_sealing_key_install_that_removes_a_device_waits_out_its_volume_step()
             from: holder.machine.id,
             sealed,
             public_key: holder.held(),
+            replaces: None,
         };
         async move { local.install_sealing_key(request).await }
     });

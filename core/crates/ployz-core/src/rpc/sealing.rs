@@ -14,7 +14,13 @@ use crate::{MachineId, SealedSealingKey, SealingPublicKey, WireGuardPublicKey};
 /// Ask a Participating Machine without a Sealing Key to generate one and publish its
 /// public half. A Machine that already holds the key answers with that key.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, TS)]
-pub struct GenerateSealingKeyRequest {}
+pub struct GenerateSealingKeyRequest {
+    /// The key the Cluster awaits recovery of, given up for a new one. Set, the Machine
+    /// generates even though its Cluster awaits recovery, but only of exactly this key.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaces: Option<SealingPublicKey>,
+}
 
 /// Ask a Machine that holds the Sealing Key to seal it to another Machine.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -37,6 +43,12 @@ pub struct InstallSealingKeyRequest {
     pub sealed: SealedSealingKey,
     /// The public half the caller expects the blob to open to.
     pub public_key: SealingPublicKey,
+    /// The key the Cluster awaited recovery of before `public_key` replaced it. Set, the
+    /// Machine installs even while it still reads its Cluster awaiting exactly this key,
+    /// as it does until the new key's publication replicates to it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub replaces: Option<SealingPublicKey>,
 }
 
 /// The Sealing Key this Machine holds, answered by Generate and Install.
