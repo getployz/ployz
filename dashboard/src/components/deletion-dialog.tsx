@@ -142,7 +142,7 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
             <p className="text-sm text-warning">Your servers changed since you opened this.</p>
           ) : null}
         </AlertDialogHeader>
-        {items.length > 0 ? <DeletionList items={items} fresh={fresh} /> : null}
+        {items.length > 0 || check.status === "checking" ? <DeletionList items={items} fresh={fresh} checking={check.status === "checking"} /> : null}
         <Field>
           {/* Inline text, not a flex row: a long name wraps instead of squeezing "Type" into "Typ e". */}
           <FieldLabel htmlFor={inputId} className="block w-full font-normal leading-relaxed">
@@ -218,10 +218,10 @@ export function deletionRows(items: readonly DeletionItem[], fresh: ReadonlySet<
   ];
 }
 
-function DeletionList({ items, fresh }: { items: readonly DeletionItem[]; fresh: ReadonlySet<string> }) {
+function DeletionList({ items, fresh, checking }: { items: readonly DeletionItem[]; fresh: ReadonlySet<string>; checking: boolean }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
   return (
-    <ul className="flex max-h-72 flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
+    <ul aria-busy={checking} className="flex max-h-72 flex-col gap-2.5 overflow-y-auto rounded-lg border p-3">
       {deletionRows(items, fresh).flatMap((row) => {
         if (row.type === "item") return [<ItemRow key={deletionItemKey(row.item)} item={row.item} isNew={row.isNew} />];
         const shown = open.has(row.kind);
@@ -244,6 +244,12 @@ function DeletionList({ items, fresh }: { items: readonly DeletionItem[]; fresh:
           ...(shown ? row.members.map((item) => <ItemRow key={deletionItemKey(item)} item={item} isNew={false} />) : []),
         ];
       })}
+      {checking ? (
+        <li role="status" className="flex items-center gap-3 text-sm text-muted-foreground">
+          <Spinner aria-hidden />
+          Checking your servers…
+        </li>
+      ) : null}
     </ul>
   );
 }
