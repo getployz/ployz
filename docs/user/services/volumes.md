@@ -183,7 +183,8 @@ lost", and that the mirror can take over once web-1 is forgotten. Under **Live**
    may be lost. Start db on web-3 from its Mirror?` Your yes is signed with this computer's
    device key, so log in with `ployz login` first. It lands the mirror's point in a new volume on
    web-3, mounted in place of `data`, which stays, not in use. If no answer comes back, run the
-   same command again: it sends the failover you already signed instead of asking again. A
+   same command again: it sends the failover you already signed instead of asking again. Naming
+   another server with `--to` is refused until you finish or drop that earlier failover. A
    mirror is refused when web-1 handed `db` on after the mirror's last full pull.
 4. Deploy. The services that mount it start on web-3.
 

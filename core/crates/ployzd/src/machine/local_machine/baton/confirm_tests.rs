@@ -357,3 +357,30 @@ fn start_anyway_needs_the_point_at_the_time_the_person_saw() {
     assert!(!taken_when(&[(SnapshotGuid::new(41), 2)], volume));
     assert!(!taken_when(&[], volume));
 }
+
+#[tokio::test]
+async fn a_confirmation_past_its_window_lands_nothing_unless_it_was_taken_before() {
+    use ployz_core::authority::{ConfirmationWindow, StepDigest};
+    let dir = tempfile::tempdir().unwrap();
+    let log = crate::machine::local_machine::ConsumptionLog::spawn(dir.path()).unwrap();
+    let landed = std::sync::atomic::AtomicUsize::new(0);
+    let land = || async {
+        landed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    };
+    let late = StepDigest::of("late");
+    assert!(
+        spent_before(&log, (late, ConfirmationWindow::Closed), land)
+            .await
+            .is_err()
+    );
+    assert_eq!(landed.load(std::sync::atomic::Ordering::SeqCst), 0);
+    let taken = StepDigest::of("taken");
+    spent_before(&log, (taken, ConfirmationWindow::Open), land)
+        .await
+        .unwrap();
+    spent_before(&log, (taken, ConfirmationWindow::Closed), land)
+        .await
+        .unwrap();
+    assert_eq!(landed.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
