@@ -15,8 +15,6 @@ const ADDRESSING = {
   // `approval` is the Device's signed VolumeApproval the Machines check, like the dialog's `approvalId`, and
   // `service` the start spec a Move's approval signs.
   cli: new Set(["kind", "server_name", "approval", "service"]),
-  // `stops` is what a Drain's confirm showed as stopping: the dialog's approval, like `approvalId`. `approval` is the
-  // passkey's answer to a resize the Machines check, as the CLI's is. `verb` picks which Service operation one call is.
   ui: new Set(["organizationSlug", "requestId", "approvalId", "approval", "verb"]),
 } as const;
 

@@ -62,7 +62,6 @@ const SERVICE_ACT_SURFACES = {
   },
 } as const;
 
-/** Start a Service's containers, on one Server or all. */
 const serviceStart = operation({
   options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds }),
   surfaces: {
@@ -72,10 +71,6 @@ const serviceStart = operation({
   },
 });
 
-/**
- * Restart or stop a Service's containers, on one Server or all. `ployz service restart|stop --signal --timeout` stays the
- * CLI's: the dashboard and agents stop each container the way its Service's own settings say.
- */
 const serviceStopping = (tool: `service_${"restart" | "stop"}`) =>
   operation({
     options: Schema.Struct({ service: Name, environment: Name, only: Name, wait: Seconds, signal: Name, timeout: Seconds }),
