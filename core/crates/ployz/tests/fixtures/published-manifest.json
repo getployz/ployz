@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "f0e12732a2e0",
+  "revision": "67918e023b1f",
   "permissions": [
     "org:read",
     "org:settings",
@@ -1922,6 +1922,288 @@
         "additionalProperties": false
       },
       "render": "record"
+    },
+    {
+      "name": "approval_ls",
+      "path": [
+        "approval",
+        "ls"
+      ],
+      "about": "List the proposals waiting for a person's approval, newest first",
+      "title": "List waiting approvals",
+      "examples": [
+        "ployz approval ls"
+      ],
+      "requires": "approvals:answer",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {},
+        "required": [],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "place": {
+              "type": "string"
+            },
+            "asked_by": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "steps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "asked_at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "place",
+            "asked_by",
+            "steps",
+            "asked_at"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "render": "table"
+    },
+    {
+      "name": "approval_show",
+      "path": [
+        "approval",
+        "show"
+      ],
+      "about": "Show one proposal: who asked, where, each step and what it destroys, and whether it still waits",
+      "title": "Show a proposal",
+      "examples": [
+        "ployz approval show 0b6f…"
+      ],
+      "requires": "approvals:answer",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "proposal"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "proposal": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The proposal's ID, from ployz approval ls"
+          }
+        },
+        "required": [
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "presented",
+              "approved",
+              "denied"
+            ]
+          },
+          "place": {
+            "type": "string"
+          },
+          "asked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "asked_at": {
+            "type": "string"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "destroys": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "title",
+                "destroys"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deploy": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "project": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "environment": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "services": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "at": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "project",
+                  "environment",
+                  "services",
+                  "version",
+                  "at"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "statement": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "place",
+          "asked_by",
+          "asked_at",
+          "steps",
+          "reason",
+          "deploy",
+          "statement"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
+      "name": "approval_deny",
+      "path": [
+        "approval",
+        "deny"
+      ],
+      "about": "Deny a proposal so nothing in it runs. The agent that asked sees the reason",
+      "title": "Deny a proposal",
+      "examples": [
+        "ployz approval deny 0b6f…",
+        "ployz approval deny 0b6f… --reason \"Deploy staging first\""
+      ],
+      "requires": "approvals:answer",
+      "kind": "write",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": false,
+      "agents": false,
+      "positional": [
+        "proposal"
+      ],
+      "input": {
+        "type": "object",
+        "properties": {
+          "proposal": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The proposal's ID, from ployz approval ls"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 1024,
+            "description": "Why, for the agent that asked"
+          }
+        },
+        "required": [
+          "proposal"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "additionalProperties": false
+      },
+      "render": "message"
     },
     {
       "name": "analytics",

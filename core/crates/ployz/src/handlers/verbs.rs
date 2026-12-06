@@ -8,10 +8,10 @@ use serde::Serialize;
 #[cfg(feature = "verify-faults")]
 use super::debug;
 use super::{
-    Error, account, build, catalog, cloud, cluster, completion, config, config_item, context,
-    deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link, login, mcp,
-    metrics, operator, permissions, preview, private_access, project, recovery, region, review,
-    server, service, up, volume,
+    Error, account, approval, build, catalog, cloud, cluster, completion, config, config_item,
+    context, deploy, device, docs, domain, env, events, github, github_rule, ingress, key, link,
+    login, mcp, metrics, operator, permissions, preview, private_access, project, recovery, region,
+    review, server, service, up, volume,
 };
 use crate::ui::{self, Run};
 use Approval::{Always, Depends, Never};
@@ -176,6 +176,14 @@ struct Group {
     command: fn(Command) -> Command,
 }
 
+pub(crate) const APPROVAL_APPROVE: Verb = Verb::cloud(
+    "approval approve",
+    Depends,
+    approval::approve_command,
+    Run::Result(approval::approve),
+)
+.docs("account/organizations.md")
+.needs(Permission::ApprovalsAnswer);
 pub(crate) const APPROVAL_WAIT: Verb = Verb::cloud(
     "approval wait",
     Never,
@@ -1189,6 +1197,7 @@ pub(crate) const VOLUME_SYNC: Verb = Verb::cloud(
 .docs("services/mirror-a-volume.md");
 
 pub(crate) const VERBS: &[Verb] = &[
+    APPROVAL_APPROVE,
     APPROVAL_WAIT,
     BUILD,
     CLOUD_RESET,
