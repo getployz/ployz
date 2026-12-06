@@ -35,23 +35,23 @@ the result is in, and the status line moves with it.
 
 ## From the CLI or an agent
 
-On a Ployz Cloud backend, `ployz uptime ls` lists every checked service in an Environment with
-its status, address, the share of checks that passed and its open incident, so you can see which
+On a Ployz Cloud backend, `ployz uptime` lists every checked service in an Environment with its
+status, address, the share of checks that passed and its open incident, so you can see which
 services are down at a glance.
 
 ```sh
-ployz uptime ls
-ployz uptime ls --project shop --env staging --from 24h
+ployz uptime
+ployz uptime --project shop --env staging --from 24h
 ```
 
-`ployz uptime show` prints what the **Monitoring** tab shows for one service: the status, the
+`ployz uptime web` prints what the **Monitoring** tab shows for one service: the status, the
 share of checks that passed, what each region's latest check got back, its last error, its
 **Response time** over the range, and the incidents in the range. The response time covers
 all regions together, then each region, in at most 60 steps however long the range.
 
 ```sh
-ployz uptime show web
-ployz uptime show web --project shop --env staging --from 6h
+ployz uptime web
+ployz uptime web --project shop --env staging --from 6h
 ```
 
 `--project` and `--env` default to `PLOYZ_PROJECT` and `PLOYZ_ENV`, then to where the
@@ -61,18 +61,14 @@ out, so you get that Project's default Environment unless you name one.
 `--from` and `--to` take an offset back from now such as `15m`, `6h` or `7d`, or a UTC instant.
 The range is the last hour when you leave them out.
 
-`ployz uptime check` does what **Check now** does, waits for the check to answer, and prints
-what each region got back. It changes no setting. If the check hasn't answered within about 10 seconds, it says
-so, and `ployz uptime show` shows the result once it lands.
+`ployz uptime web --check true` does what **Check now** does, waits for the check to answer, and
+prints what each region got back. It changes no setting. If the check hasn't answered within
+about 10 seconds, it says so, and `ployz uptime web` shows the result once it lands.
 
-```sh
-ployz uptime check web
-```
-
-The sidebar and `ployz mcp` offer them as `uptime_ls`, `uptime_show` and `uptime_check`, so an
-agent can find the services that are down, see that one answers 500 and check it again after a fix. A service with no public address
-answers `not_checked`. An Organization without Production answers `needs_production` and changes
-nothing.
+The sidebar and `ployz mcp` offer all three as the `uptime` tool, so an agent can find the
+services that are down, see that one answers 500 and check it again after a fix. A service with
+no public address answers `not_checked`. An Organization without Production answers
+`needs_production` and changes nothing.
 
 ## Good to know
 

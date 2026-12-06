@@ -30,15 +30,7 @@ pub(crate) fn attach(root: Command, published: &Published) -> Command {
         .commands
         .iter()
         .fold(root, |root, command| graft(root, &command.path, command));
-    // Top-level `uptime` is the one such group the CLI can say more about.
-    groups
-        .iter()
-        .fold(root, |root, path| match path.as_slice() {
-            [name] if name == "uptime" => root.mut_subcommand(name, |group| {
-                group.about("See whether visitors reach a Service, from every region")
-            }),
-            _ => described(root, path),
-        })
+    groups.iter().fold(root, |root, path| described(root, path))
 }
 
 fn find<'a>(root: &'a Command, path: &[String]) -> Option<&'a Command> {
@@ -188,12 +180,11 @@ mod tests {
     fn a_published_environment_is_the_env_flag() {
         let root = attach(crate::cli::compiled(), &published());
         let matches = root
-            .try_get_matches_from(["ployz", "uptime", "show", "web", "--env", "staging"])
+            .try_get_matches_from(["ployz", "uptime", "web", "--env", "staging"])
             .unwrap();
         let (_, uptime) = matches.subcommand().unwrap();
-        let (_, show) = uptime.subcommand().unwrap();
         assert_eq!(
-            show.get_one::<String>("environment").map(String::as_str),
+            uptime.get_one::<String>("environment").map(String::as_str),
             Some("staging")
         );
     }

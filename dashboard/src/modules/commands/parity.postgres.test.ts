@@ -210,14 +210,12 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
       ["server_upgrade_policy_show", {}],
       ["server_upgrade_policy_set", { channel: "beta" }],
       ["org_member_ls", {}],
-      ["uptime_show", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
-      ["uptime_ls", {}],
+      ["uptime", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
     ];
     const personOnly = ["org_invite_ls"];
-    const raced = ["uptime_check"];
     const asked = ["cluster_rename", "org_member_role", "org_member_rm", "org_invite_revoke", "web_traffic_use"];
     const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...personOnly, ...raced, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    expect([...fixtures.map(([name]) => name), ...personOnly, ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -300,7 +298,7 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
     const viaSidebar = yield* sidebar("org_member_rm", { member: "Ada", [secret]: true });
     expect(viaSidebar).toMatchObject({ ok: false, refusal: { code: "invalid_argument", writes: "none", retry: { tool: "org_member_rm", input: { member: "Ada" } } } });
     expect(JSON.stringify(viaSidebar)).not.toContain(secret);
-    expect(yield* sidebar("uptime_show", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime_show" } } });
+    expect(yield* sidebar("uptime", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime" } } });
   }));
 
 it.live("an agent's role change is refused, and changes nothing", () =>
@@ -332,8 +330,8 @@ it.live("a sidebar call that names an approval in its input does not pass the ga
 
 it.live("shows a Service's 500s and open incident by name over a short range or a long one, so an agent diagnosing it hears what the check got back", () =>
   Effect.gen(function* () {
-    const { route } = yield* parity();
-    const shown = yield* route("uptime_show", { service: "web" });
+    const { route, sidebar } = yield* parity();
+    const shown = yield* route("uptime", { service: "web" });
     expect(shown).toMatchObject({
       status: 200,
       body: { output: {
@@ -345,18 +343,19 @@ it.live("shows a Service's 500s and open incident by name over a short range or 
         incidents: [{ closed_at: null, cause: "500", observations: [{ region: "eu-west", verdict: "fail", answer: "500" }] }],
       } },
     });
-    const week = yield* route("uptime_show", { service: "web", from: "7d" });
+    const week = yield* route("uptime", { service: "web", from: "7d" });
     expect(week).toMatchObject({
       status: 200,
       body: { output: { regions: [{ region: "eu-west", latest: { kind: "routine", verdict: "fail", answer: "500" } }] } },
     });
-    const missing = yield* route("uptime_show", { service: "api" });
+    const missing = yield* route("uptime", { service: "api" });
     expect(missing).toMatchObject({ body: { error: { code: "not_found" } } });
-    const listed = yield* route("uptime_ls", {});
-    expect(listed).toMatchObject({
+    const all = yield* route("uptime", {});
+    expect(all).toMatchObject({
       status: 200,
-      body: { output: [{ service: "web", status: "unreachable", url: "https://web.shop.test/", uptime: "0%", incident: { cause: "500" } }] },
+      body: { output: { service: null, services: [{ service: "web", status: "unreachable", url: "https://web.shop.test/", uptime: "0%", incident: { cause: "500" } }] } },
     });
+    expect(yield* sidebar("uptime", {})).toEqual({ ok: true, value: asRecord(all.body)?.["output"] });
   }));
 
 it.live("checks a Service now through ployz and the sidebar alike, returns the round the checker answered, and changes no setting", () =>
@@ -364,8 +363,8 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
     const { route, sidebar, rows, checker } = yield* parity();
     const before = yield* rows;
     const answering = yield* Effect.forkChild(checker);
-    const viaRoute = yield* route("uptime_check", { service: "web" });
-    const viaSidebar = yield* sidebar("uptime_check", { service: "web" });
+    const viaRoute = yield* route("uptime", { service: "web", check: true });
+    const viaSidebar = yield* sidebar("uptime", { service: "web", check: true });
     yield* Fiber.interrupt(answering);
     const round = { service: "web", url: "https://web.shop.test/", status: "unreachable", answered: true,
       results: [{ region: "eu-west", kind: "triggered", verdict: "fail", answer: "500", ms: 46 }] };
@@ -373,30 +372,30 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
     expect(asRecord(viaRoute.body)?.["message"]).toBeUndefined();
     expect(viaSidebar).toMatchObject({ ok: true, value: round });
     expect(yield* rows).toEqual(before);
+    expect(yield* route("uptime", { check: true })).toMatchObject({ body: { error: { code: "invalid_argument" } } });
   }), 15_000);
 
-it.live("refuses uptime_show, uptime_check and uptime_ls to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
+it.live("refuses every kind of uptime read and check to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>
   Effect.gen(function* () {
     const { route, sidebar, probesAsked } = yield* parity("free");
     const refusal = { code: "needs_production", message: expect.stringContaining("Production") };
-    for (const name of ["uptime_show", "uptime_check"]) {
-      expect(yield* route(name, { service: "web" }), name).toMatchObject({ body: { error: refusal } });
-      expect(yield* sidebar(name, { service: "web" }), name).toMatchObject({ ok: false, refusal });
+    const inputs: JsonValue[] = [{ service: "web" }, { service: "web", check: true }, {}];
+    for (const input of inputs) {
+      expect(yield* route("uptime", input), JSON.stringify(input)).toMatchObject({ body: { error: refusal } });
+      expect(yield* sidebar("uptime", input), JSON.stringify(input)).toMatchObject({ ok: false, refusal });
     }
-    expect(yield* route("uptime_ls", {})).toMatchObject({ body: { error: refusal } });
-    expect(yield* sidebar("uptime_ls", {})).toMatchObject({ ok: false, refusal });
     expect(yield* probesAsked).toBe(0);
   }));
 
 it.live("shows uptime to a hosted Organization with Production through ployz and the sidebar alike", () =>
   Effect.gen(function* () {
     const { route, sidebar } = yield* parity("production");
-    const shown = yield* route("uptime_show", { service: "web" });
+    const shown = yield* route("uptime", { service: "web" });
     expect(shown).toMatchObject({ status: 200, body: { output: { service: "web", status: "unreachable" } } });
-    expect(yield* sidebar("uptime_show", { service: "web" })).toMatchObject({ ok: true, value: { service: "web", status: "unreachable" } });
+    expect(yield* sidebar("uptime", { service: "web" })).toMatchObject({ ok: true, value: { service: "web", status: "unreachable" } });
   }));
 
-it.live("shows a token held to staging the uptime of staging and refuses it production's, through every uptime command", () =>
+it.live("shows a token held to staging the uptime of staging and refuses it production's, whether it lists, shows or checks", () =>
   Effect.gen(function* () {
     const { route, provided, probesAsked, userId } = yield* parity();
     const store = yield* provided(cloudStore);
@@ -414,10 +413,11 @@ it.live("shows a token held to staging the uptime of staging and refuses it prod
       grant: { ...READ_GRANT, environment: STAGING },
     }));
     const held = { token: secret };
-    expect(yield* route("uptime_ls", { environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: [{ service: "api", url: "https://api.shop.test/" }] } });
-    expect(yield* route("uptime_show", { service: "api", environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { service: "api" } } });
-    for (const [name, input] of [["uptime_ls", {}], ["uptime_show", { service: "web" }], ["uptime_check", { service: "web" }]] as const) {
-      expect(yield* route(name, input, held), name).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
+    expect(yield* route("uptime", { environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { services: [{ service: "api", url: "https://api.shop.test/" }] } } });
+    expect(yield* route("uptime", { service: "api", environment: "staging" }, held)).toMatchObject({ status: 200, body: { output: { service: "api" } } });
+    const inputs: JsonValue[] = [{}, { service: "web" }, { service: "web", check: true }];
+    for (const input of inputs) {
+      expect(yield* route("uptime", input, held), JSON.stringify(input)).toMatchObject({ status: 403, body: { error: { code: "forbidden" } } });
     }
     expect(yield* probesAsked).toBe(0);
   }));

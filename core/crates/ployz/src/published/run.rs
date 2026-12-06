@@ -197,19 +197,22 @@ fn print(
     }
 }
 
-/// One field per property, in schema order. A list of records under one property
-/// takes one field per record, the way `volume show` repeats `mounted by`.
+/// One field per property, in schema order, leaving out one with nothing under it the
+/// way `inline` does. A list of records under one property takes one field per
+/// record, the way `volume show` repeats `mounted by`.
 fn record(schema: &Value, output: &Value) -> ui::Fields {
     let mut fields = ui::Fields::new();
     for name in properties(schema) {
         let under = property(schema, &name);
         match output.get(&name) {
+            None => {}
+            Some(value) if empty(value) => {}
             Some(Value::Array(items)) if items.iter().any(Value::is_object) => {
                 for item in items {
                     fields.push(label(&name), inline(item, items_of(under)));
                 }
             }
-            value => fields.push(label(&name), cell(value, under)),
+            Some(value) => fields.push(label(&name), inline(value, under)),
         }
     }
     fields
@@ -377,7 +380,7 @@ mod tests {
         }
     }
 
-    /// The fixture manifest, with `org member invite` and `uptime show` asking yes or
+    /// The fixture manifest, with `org member invite` and `uptime` asking yes or
     /// no, so an entry that asks takes named flags too, `--env` among them.
     fn gated() -> crate::published::Published {
         let mut published = crate::published::Published::parse(include_bytes!(
@@ -385,7 +388,7 @@ mod tests {
         ))
         .unwrap();
         for command in &mut published.commands {
-            if ["org member invite", "uptime show"].contains(&command.path().as_str()) {
+            if ["org member invite", "uptime"].contains(&command.path().as_str()) {
                 command.effect = crate::published::Effect::Write {
                     ask: true,
                     removes: false,
@@ -441,12 +444,12 @@ mod tests {
                 "ployz org member rm '<MEMBER>'",
             ),
             (
-                &["ployz", "uptime", "show", "web", "--env", "staging"],
-                "ployz uptime show web --env staging",
+                &["ployz", "uptime", "web", "--env", "staging"],
+                "ployz uptime web --env staging",
             ),
             (
-                &["ployz", "uptime", "show", "--from=-no", "--", "-a7"],
-                "ployz uptime show --from '<FROM>' '<SERVICE>'",
+                &["ployz", "uptime", "--from=-no", "--", "-a7"],
+                "ployz uptime --from '<FROM>' '<SERVICE>'",
             ),
         ] {
             let root = parsed(&published, argv);
