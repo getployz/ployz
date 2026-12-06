@@ -83,8 +83,9 @@ export const changeDecision = Effect.fn("Policy.changeDecision")(function* (orga
   const change = storeChange(command);
   if (change === null) return null;
   if (kindOf(who) !== "agent" || facts.approver !== true) return decide(who, change, facts);
-  const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed([])));
   const organization = yield* organizationAsksOf(organizationId);
+  if (command.command === "deploy_preview") return decide(who, change, { ...facts, asks: resolveAsks(organization, undefined) });
+  const landed = yield* landing(organizationId, command).pipe(Effect.catchTag("StoreRefused", () => Effect.succeed([])));
   const [first, ...rest] = landed.map((environment) => decide(who, change, { ...facts, lands: { environment: environment.id }, asks: resolveAsks(organization, environment.asks) }));
   if (first === undefined) return decide(who, change, facts);
   return rest.reduce((worst, each) => weight(each) > weight(worst) ? each : worst, first);

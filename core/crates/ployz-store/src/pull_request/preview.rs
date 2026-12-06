@@ -527,7 +527,11 @@ pub(super) fn deploy(
 ) -> Result<(), RpcError> {
     let mut planned: Vec<_> = held(tx, who, locked)?
         .into_iter()
-        .filter(|(_, _, plan)| plan.preview.is_some())
+        .filter(|(_, _, plan)| {
+            (plan.preview.as_ref())
+                .and_then(|preview| preview.rule.open().ok())
+                .is_some_and(|rule| !rule.ended)
+        })
         .collect();
     if planned.is_empty() {
         return Err(error::conflict(OFF, json!({})));

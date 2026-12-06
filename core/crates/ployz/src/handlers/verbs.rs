@@ -653,7 +653,7 @@ pub(crate) const PREVIEW_OFF: Verb = Verb::cloud(
 .docs(PREVIEWS_DOCS);
 pub(crate) const PREVIEW_ON: Verb = Verb::cloud(
     "preview on",
-    Never,
+    Always,
     preview::on_command,
     Run::Result(preview::on),
 )
