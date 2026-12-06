@@ -212,7 +212,7 @@ each server's own trash for 7 days: [get it back](../services/volumes.md#get-del
 before you deploy.
 
 To delete one for good before then, click **Delete** next to it in Trash and type its name, or run
-`ployz trash rm my-app/staging`. Only a person can: an agent can't. A volume's data stays in its
+`ployz trash rm my-app/staging`. Only a person can: Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent). A volume's data stays in its
 server's trash until that runs out.
 
 Without Ployz Cloud, and for [preview environments](preview-environments.md), deleting is for good

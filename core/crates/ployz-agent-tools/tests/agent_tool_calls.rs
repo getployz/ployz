@@ -176,7 +176,26 @@ fn drive_as(
     call_key: &str,
     cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
 ) -> CommandRun {
-    let (mut step, mut state) = start(tool, input, &place(at), call_key, &[]);
+    drive_from(
+        store,
+        (who, trusted, &place(at)),
+        tool,
+        input,
+        call_key,
+        cloud,
+    )
+}
+
+/// [`drive_as`] from `place`.
+fn drive_from(
+    store: &ConfigStore,
+    (who, trusted, place): (&Actor, &Trusted, &Place),
+    tool: &str,
+    input: Value,
+    call_key: &str,
+    cloud: &mut dyn FnMut(Cloud) -> Result<Value, RpcError>,
+) -> CommandRun {
+    let (mut step, mut state) = start(tool, input, place, call_key, &[]);
     let (mut reads, mut writes, mut waited_ms) = (0, 0, 0);
     let result = loop {
         let answers = match step {
@@ -1766,6 +1785,61 @@ fn environment_show_lists_trash_and_undo_restores_from_it() {
         json!({ "at": "shop/preview", "restored": true })
     );
     assert_eq!(shown("show-2")["trash"], json!([]));
+}
+
+#[test]
+fn environment_show_with_several_projects_and_none_named_answers_projects_and_trash() {
+    let store = shop();
+    for (n, name) in [(7, "blog"), (9, "old")] {
+        store
+            .write(
+                &who(),
+                &CreateProject {
+                    id: ProjectId::parse(format!("00000000-0000-4000-8000-00000000000{n}"))
+                        .unwrap(),
+                    name: ProjectName::parse(name).unwrap(),
+                    default_environment: EnvironmentId::parse(format!(
+                        "00000000-0000-4000-8000-00000000001{n}"
+                    ))
+                    .unwrap(),
+                    region: None,
+                },
+            )
+            .unwrap();
+    }
+    let trash = Trusted {
+        trash: Some(3600),
+        ..Trusted::default()
+    };
+    let removing = drive_as(
+        &store,
+        (&who(), &trash),
+        StoreAt::Local,
+        "project_remove",
+        json!({ "project": "old" }),
+        "remove-1",
+        &mut no_cloud,
+    );
+    assert_eq!(removing.ok()["state"], "in_trash");
+
+    let organization = Place {
+        project: None,
+        environment: None,
+        store: StoreAt::Local,
+    };
+    let shown = drive_from(
+        &store,
+        (&who(), &Trusted::default(), &organization),
+        "environment_show",
+        json!({}),
+        "show-1",
+        &mut no_cloud,
+    )
+    .ok();
+
+    assert_eq!(shown["at"], Value::Null);
+    assert_eq!(shown["projects"].as_array().map(Vec::len), Some(2));
+    assert_eq!(shown["trash"], json!(["old"]));
 }
 
 #[test]

@@ -514,7 +514,7 @@ commands! {
     /// Stop removing an Environment or a Project, or restore one from Trash.
     CancelRemoval(crate::CancelRemoval) -> RemovalCancelled(crate::RemovalCancelled)
         needs ChangesDeploy
-        agent none "Stopping a removal is cancelling its Deployment, which deployment_cancel does."
+        agent [environment_remove, project_remove]
         => crate::removal::cancel_removal(tx, who, c);
     /// Delete an Environment or a Project in Trash for good, without waiting.
     DeleteNow(crate::DeleteNow) -> Removal(crate::Removal)
