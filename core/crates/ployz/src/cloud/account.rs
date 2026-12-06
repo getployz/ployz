@@ -25,7 +25,7 @@ mod transcript_tests;
 pub use calls::CloudCall;
 pub(crate) use calls::{
     Settled, agent_call, call, cli_answer, follow_operation, follow_operation_for, follow_run,
-    keyed_answer, read_answer, refusable, refusable_operation, start_run,
+    keyed_answer, read_answer, refusable, refusable_operation, refusable_within, start_run,
 };
 pub(crate) use credential::{
     Credential, TokenFrom, acting_in, acts_with_token, agent, credential, env_token, from_env,
