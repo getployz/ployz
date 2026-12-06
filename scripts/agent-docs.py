@@ -81,9 +81,14 @@ def symbols_in_code(root: Path, names: set[str]) -> set[str]:
 def frontmatter(text: str) -> dict[str, str]:
     m = re.match(r"---\n(.*?)\n---\n", text, re.S)
     fields = {}
+    key = None
     for line in (m.group(1).splitlines() if m else []):
-        k, _, v = line.partition(":")
-        fields[k.strip()] = v.strip().strip("'\"")
+        if key and line[:1].isspace():
+            fields[key] = f"{fields[key]} {line.strip()}".strip().strip("'\"")
+            continue
+        key, _, v = line.partition(":")
+        key = key.strip()
+        fields[key] = re.sub(r"^[>|][-+]?$", "", v.strip()).strip("'\"")
     return fields
 
 
@@ -129,8 +134,6 @@ def check(root: Path) -> list[str]:
             meta = frontmatter(skill.read_text())
             if meta.get("name") != entry.name:
                 problems.append(f"{skill.relative_to(root)}: name {meta.get('name')!r} differs from its folder")
-            if meta.get("description", "")[:1] in {">", "|"}:
-                problems.append(f"{skill.relative_to(root)}: description must be one line, so its length can be checked")
             budget = GRANDFATHERED_DESCRIPTION_CEILINGS.get(entry.name, DESCRIPTION_BUDGET)
             if len(meta.get("description", "")) > budget:
                 problems.append(f"{skill.relative_to(root)}: description is {len(meta['description'])} chars, over "
