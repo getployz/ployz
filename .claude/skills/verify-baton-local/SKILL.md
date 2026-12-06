@@ -1,0 +1,43 @@
+---
+name: verify-baton-local
+description: Model-check one Server's Baton for a stateful Service (the start gate, a pass to itself or to another Server, the bounded stop, the point a pass fixes, the supervisor, the daemon-start reconcile, Docker's restart policy for governed Containers) against Docker's own starts, a crash or reboot between any two steps, and a stale run, with the Stateright model in core/crates/ployz-verify/src/baton_local.rs. Use when a change touches core/crates/ployz-decide/src/baton.rs (admit_start, begin_pass, end_pass, leaving, fixes_point, strays, docker_restarts), the Baton record in core/crates/ployz-core/src/domain/baton.rs, or the daemon code that starts, stops or restarts a Container mounting a governed Volume.
+---
+
+# Verify one Server's Baton
+
+The model in `core/crates/ployz-verify/src/baton_local.rs` explores one Server, one stateful Service and one governed Volume. Two runs, one of them stale, send any start or pass under any number. The gate and the pass call the real `ployz_decide::baton` decisions. Around them are Docker, which may stop, kill and (only with its restart policy on) restart a Container, the supervisor's restarts, writes to the Volume, and one crash or reboot that daemon start reconciles. The module doc lists every step and the order it copies.
+
+The properties, in one sentence each:
+
+- L1: at most one Container of the Service runs on the Volume.
+- L2: Docker starts no Container that a Held record doesn't name first.
+- L3: every write before a pass's stop is in the point the pass fixes.
+- L4: Passing always ends, even when a Container won't stop.
+- L5: a stale run starts no copy another run owns.
+
+Each `sometimes` is reached. A pass to itself ends Held with its point, a pass to B ends Passed with a receipt, and a resent pass is answered from disk. A stale run's start is refused, and so is a pass to B after a start under its number. The supervisor's restart of an unnamed Container is refused, while it does restart the named one. Daemon start finishes a Passing.
+
+## Run it
+
+```
+cd core && cargo test -p ployz-verify baton_local -- --nocapture
+```
+
+Green means the shipped model keeps L1 to L5 twice, once with C1 stopping (about 113,000 states) and once with C1 stuck (about 63,000), reaches every `sometimes`, and each mutation test breaks its property:
+
+- `the_supervisor_restarts_only_the_named_container` (L2): the supervisor restarts whatever died, so the old copy starts after a pass to itself.
+- `the_gate_names_the_container_before_docker_starts_it` (L2): the record names the Container after Docker starts it.
+- `the_pass_fixes_its_point_after_the_list` (L3): the point is fixed before the list shows nothing running, so it misses a stopping Container's last writes.
+- `a_pass_to_another_server_reuses_a_point_only_if_nothing_started` (L3): a pass to B reuses the last point after a start.
+- `the_pass_bounds_its_stops` (L4, C1 stuck): the pass waits on a stop forever.
+- `docker_starts_no_governed_container` (L2): Docker's restart policy stays on for a governed Container.
+- `the_gate_starts_nothing_beside_a_running_container` (L1): the gate skips the check for a Container running beside.
+- `the_gate_checks_the_run_that_owns_the_number` (L5): the gate admits any run's start under the held number.
+
+## Real bug or model error
+
+A counterexample is a lead. Check each step of the printed story against `ployz_decide::baton` and the order in the module doc. A step the daemon can't take is a model error: fix the model and say so. If every step matches, it is a finding. Keep the property.
+
+## Bounds and blind spots
+
+`MAX_NUMBER` 3, `MAX_PASSES` 2, `MAX_STARTS` 2, `MAX_WRITES` 2, one crash or reboot. Out of scope: other Servers (`verify-baton-mesh` covers them), Shared Writes, a second Volume, Docker's real timing, and ZFS (a point is the count of writes it holds).
