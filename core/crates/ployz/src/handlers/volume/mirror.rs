@@ -633,7 +633,7 @@ async fn handed_to<'a>(
     client: &crate::connect::Client,
     roots: impl Iterator<Item = (&'a Seen, &'a DockerVolumeName)>,
 ) -> Option<MachineId> {
-    use ployz_core::baton::{BatonStatusRequest, Record, To};
+    use ployz_core::baton::BatonStatusRequest;
     for (seen, name) in roots {
         let Ok(Some(VolumeCopy::Root {
             readonly: true,
@@ -654,25 +654,41 @@ async fn handed_to<'a>(
         else {
             continue;
         };
-        for kept in status.batons {
-            let (to, volumes) = match &kept.record {
-                Record::Passed(passed) => (passed.successor, &passed.volumes),
-                Record::Passing(passing) => match passing.pass.to {
-                    To::Machine(to) => (Some(to), &passing.pass.volumes),
-                    To::Itself | To::Nobody => (None, &passing.pass.volumes),
-                },
-                Record::Held(_) => (None, &Vec::new()),
-            };
-            let Some(to) = to.filter(|to| *to != seen.id) else {
-                continue;
-            };
-            let origin = origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
-            if volumes.iter().any(|mount| mount.volume == origin) {
-                return Some(to);
-            }
+        let origin = origin.unwrap_or_else(|| ployz_core::VolumeOrigin::legacy(name));
+        if let Some(to) = status
+            .batons
+            .iter()
+            .find_map(|kept| hands_to(&kept.record, origin, seen.id))
+        {
+            return Some(to);
         }
     }
     None
+}
+
+fn hands_to(
+    record: &ployz_core::baton::Record<ployz_core::baton::MachineIds>,
+    origin: ployz_core::VolumeOrigin,
+    me: MachineId,
+) -> Option<MachineId> {
+    use ployz_core::baton::{Record, To};
+    let (to, gave): (Option<MachineId>, Vec<ployz_core::VolumeOrigin>) = match record {
+        Record::Passed(passed) => (passed.successor, passed.gave.clone()),
+        Record::Passing(passing) => match passing.pass.to {
+            To::Machine(to) => (
+                Some(to),
+                passing
+                    .held
+                    .volumes
+                    .iter()
+                    .map(|mount| mount.volume)
+                    .collect(),
+            ),
+            To::Itself | To::Nobody => (None, Vec::new()),
+        },
+        Record::Held(_) => (None, Vec::new()),
+    };
+    to.filter(|to| *to != me && gave.contains(&origin))
 }
 
 pub(super) fn remove(

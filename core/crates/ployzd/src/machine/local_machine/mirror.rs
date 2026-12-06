@@ -184,12 +184,27 @@ impl LocalMachine {
             MirrorAsk::List => {
                 let mirrors = self.mirrors(&name).await?;
                 let running = match self.docker() {
-                    Ok(containers) => containers
-                        .lifecycle()
-                        .active_on(std::slice::from_ref(&name), None)
-                        .await?
-                        .first()
-                        .map(|(_, running)| running.to_string()),
+                    Ok(containers) => {
+                        let lifecycle = containers.lifecycle();
+                        let active = lifecycle
+                            .active_on(std::slice::from_ref(&name), None)
+                            .await?
+                            .into_iter()
+                            .next();
+                        match active {
+                            Some((id, container)) => Some(
+                                lifecycle
+                                    .governed(&id)
+                                    .await
+                                    .ok()
+                                    .flatten()
+                                    .map_or(container, |governed| {
+                                        governed.service.name.to_string()
+                                    }),
+                            ),
+                            None => None,
+                        }
+                    }
                     Err(_) => None,
                 };
                 let usage: Option<VolumeUsage> = self
