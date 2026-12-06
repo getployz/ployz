@@ -207,8 +207,8 @@ export const removeServer = (
       const asked = { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` };
       const gated = yield* gate(caller, { ...call, act }, asked);
       if (!gated.ok) return refused(gated.refusal);
-      const unsignedAgentRemoval = act !== undefined && call.removal === undefined;
-      if (unsignedAgentRemoval && (yield* hasApprover(organizationId))) return refused(yield* proposed(caller, null, act, asked));
+      const unsignedAgentForget = !plan.last && act !== undefined && call.removal === undefined;
+      if (unsignedAgentForget && (yield* hasApprover(organizationId))) return refused(yield* proposed(caller, null, act, asked));
       return (id: string) => startMachineRemove({
         approval: call.removal ?? null,
         id,

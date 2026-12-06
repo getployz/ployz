@@ -983,7 +983,10 @@ describe("callCloud", () => {
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
     }));
 
-  it.live("asks a person to sign an agent's forget where Server removals allows it, since the Servers take it only signed", () =>
+  for (const [title, others] of [
+    ["lets an agent forget the last Server where Server removals allows it, once it confirms what goes", [] as MachineId[]],
+    ["asks a person to sign an agent's forget where Server removals allows it and another Server must forget it", [OTHER_MACHINE]],
+  ] as const) it.live(title, () =>
     Effect.gen(function* () {
       const inngest = new Inngest({ id: "call-cloud-test" });
       const send = vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
@@ -999,7 +1002,7 @@ describe("callCloud", () => {
         connected: asTestDouble<PloyzSession>()({
           runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
             incomplete: [],
-            machines: [{ membership: "up", heard: "answered", machine: { id: MACHINE, name: "fra-1", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } }],
+            machines: [MACHINE, ...others].map((id) => ({ membership: "up", heard: "answered", machine: { id, name: id === MACHINE ? "fra-1" : "fra-2", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } })),
             services: [],
             volumes: [],
           })),
@@ -1019,6 +1022,12 @@ describe("callCloud", () => {
         .toEqual({ ok: false, refusal: expect.objectContaining({ code: "approval_required" }) });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
       const waiting = yield* callCloud(agent, { act: forget("3", confirmed) }).pipe(cluster, Effect.provide(services));
+      if (others.length === 0) {
+        expect(waiting).toMatchObject({ ok: true });
+        expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
+        expect(send).toHaveBeenCalledTimes(1);
+        return;
+      }
       expect(waiting).toMatchObject({ ok: false, refusal: { code: "conflict", message: expect.stringMatching(/^Waiting for approval at .+\. Nothing ran yet\.$/) } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
       const [proposal] = yield* drizzle.select({ id: operationProposals.id }).from(operationProposals);
