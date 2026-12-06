@@ -78,8 +78,8 @@ it("gives a denial's reason, and a refusal's message", async () => {
 });
 
 it("draws a Cloud run the agent started by its state and name", async () => {
-  const run = { at: "shop/production", run: "restart web", state: "done", reason: null, servers: [], kept: [], unanswered: [], next: { tool: "service_status", input: { service: "web" } } };
-  const outcome = toolOutcome(call("service_restart", { ok: true, value: run }), undefined);
+  const run = { at: "shop/production", run: "restart web", state: "done", reason: null, servers: [], kept: [], unanswered: [], next: { tool: "service_show", input: { service: "web" } } };
+  const outcome = toolOutcome(call("service_action", { ok: true, value: run }), undefined);
   await show(() => <ToolCard organizationSlug="acme" scope={scope} outcome={outcome} />);
   expect(screen.getByText("Done")).toBeTruthy();
   expect(screen.getByText("restart web")).toBeTruthy();

@@ -14,7 +14,7 @@ import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
 import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
-import { OPERATIONS, type OperationTool, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
+import { OPERATIONS, type RequestScope, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
@@ -177,7 +177,7 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
   });
 
-const removalActOf = (tool: OperationTool, forget: boolean, server: ServerRef, plan: Pick<OperationAsked, "effects">): NonNullable<OperationCall["act"]> => ({
+const removalActOf = (tool: RequestScope, forget: boolean, server: ServerRef, plan: Pick<OperationAsked, "effects">): NonNullable<OperationCall["act"]> => ({
   digest: bodyDigest(tool, { server }),
   action: forget ? { action: "forget_server", server } : { action: "remove_server", server, loss: coveringLoss(plan) },
 });
