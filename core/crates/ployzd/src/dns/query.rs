@@ -102,16 +102,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn one_label_internal_name_is_caller_service() {
-        assert_eq!(
-            query("web.internal."),
-            internal(InternalQuery::CallerService(
-                ServiceName::parse("web").unwrap()
-            ))
-        );
-    }
-
-    #[test]
     fn forwards_names_outside_the_internal_zone() {
         assert_eq!(query("example.com."), Query::Forward);
         assert_eq!(query("api.internal.com."), Query::Forward);

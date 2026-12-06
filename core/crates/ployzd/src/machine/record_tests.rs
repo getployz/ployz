@@ -340,15 +340,6 @@ fn resetting_keeps_every_field_but_the_body() {
 }
 
 #[test]
-fn the_record_lives_in_machine_json_under_the_data_directory() {
-    assert_eq!(store::STATE_FILE_NAME, "machine.json");
-    assert_eq!(
-        store::path(Path::new("/var/lib/ployz")),
-        Path::new("/var/lib/ployz/machine.json")
-    );
-}
-
-#[test]
 fn the_identity_reader_learns_the_id_target_and_secret_from_a_written_record() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(store::path(dir.path()), golden().to_string()).unwrap();

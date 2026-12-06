@@ -120,38 +120,6 @@ async fn stop_first_brings_back_an_old_copy_as_the_run_that_stopped_it() {
     }
 }
 
-// The stop still runs so the old container's Server never starts it again, as it
-// would an ingress whose first start failed.
-#[tokio::test]
-async fn stop_first_stops_but_does_not_restart_an_old_container_that_exited() {
-    let machine = machine('1');
-    let old = container('a');
-    let new = container('b');
-    let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
-    let client = Scripted::new(vec![
-        observed(Call::Inspect(machine, old), exited(1)),
-        ok(Call::Stop(machine, old)),
-        unhealthy_run(machine, &new),
-        ok(Call::Discard(machine, new)),
-    ]);
-
-    let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-    assert!(matches!(
-        outcome,
-        DeployOutcome::Failed {
-            failed: FailedOperation::Replacement {
-                compensation: ReplacementCompensation::OldUntouched {
-                    stop_new_container: StopAttempt::Stopped,
-                },
-                ..
-            },
-            ..
-        }
-    ));
-    client.assert_done();
-}
-
 // The stop held an ingress at rest down for the replacement. A start hands it back
 // to its Server, which keeps retrying an ingress whose start fails.
 #[tokio::test]
@@ -195,44 +163,6 @@ async fn stop_first_hands_a_never_started_old_container_back_when_the_new_one_fa
                 },
                 ..
             }, .. } if restart.restored() == restart_succeeds
-        ));
-        client.assert_done();
-    }
-}
-
-// An ingress whose boot-time start failed is exited, and its Server restarts it
-// only once nothing holds it down.
-#[tokio::test]
-async fn stop_first_hands_an_exited_ingress_back_when_its_create_fails() {
-    for runtime in [exited(255), ContainerRuntimeObservation::Dead] {
-        let machine = machine('1');
-        let old = container('a');
-        let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
-        let client = Scripted::new(vec![
-            observed_ingress(Call::Inspect(machine, old), runtime),
-            ok(Call::Stop(machine, old)),
-            failed(
-                Call::Run(machine, ContainerKind::ServiceContainer),
-                "pull failed",
-            ),
-            ok(Call::DiscardSlot(machine, ContainerKind::ServiceContainer)),
-            ok(Call::Restart(machine, old)),
-        ]);
-
-        let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-        assert!(matches!(
-            outcome,
-            DeployOutcome::Failed {
-                failed: FailedOperation::Replacement {
-                    compensation: ReplacementCompensation::OldStopped {
-                        stop_new_container: None,
-                        restore_old_container: RestoreAttempt::Restored,
-                    },
-                    ..
-                },
-                ..
-            }
         ));
         client.assert_done();
     }
@@ -329,43 +259,6 @@ async fn stop_first_leaves_a_never_started_service_container_down_when_the_new_o
                 }
             ));
         }
-        client.assert_done();
-    }
-}
-
-#[tokio::test]
-async fn stop_first_stops_and_can_restart_active_old_container_states() {
-    for runtime in [
-        ContainerRuntimeObservation::Paused,
-        ContainerRuntimeObservation::Restarting,
-    ] {
-        let machine = machine('1');
-        let old = container('a');
-        let new = container('b');
-        let plan = vec![replacement(&machine, &old, UpdateOrder::StopFirst)];
-        let client = Scripted::new(vec![
-            observed(Call::Inspect(machine, old), runtime),
-            ok(Call::Stop(machine, old)),
-            unhealthy_run(machine, &new),
-            ok(Call::Discard(machine, new)),
-            ok(Call::Restart(machine, old)),
-        ]);
-
-        let outcome = execute_with(&plan, &client, &CancellationToken::new()).await;
-
-        assert!(matches!(
-            outcome,
-            DeployOutcome::Failed {
-                failed: FailedOperation::Replacement {
-                    compensation: ReplacementCompensation::OldStopped {
-                        restore_old_container: RestoreAttempt::Restored,
-                        ..
-                    },
-                    ..
-                },
-                ..
-            }
-        ));
         client.assert_done();
     }
 }

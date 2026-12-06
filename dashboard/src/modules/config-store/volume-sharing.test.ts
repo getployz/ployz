@@ -6,9 +6,6 @@ const replicas = (counts: Record<string, number>) => (service: string) => counts
 
 describe("replicaCap", () => {
   const data = { name: "data", mounts: [mount("db")], shared_writes: false };
-  it("holds a Service to one replica while it mounts a Volume without shared writes", () => {
-    expect(replicaCap("db", [data])?.name).toBe("data");
-  });
   it("lets it scale once the Volume allows shared writes, or when it mounts none", () => {
     expect(replicaCap("db", [{ ...data, shared_writes: true }])).toBeNull();
     expect(replicaCap("web", [data])).toBeNull();

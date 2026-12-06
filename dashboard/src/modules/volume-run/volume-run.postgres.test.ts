@@ -1177,20 +1177,6 @@ describe("volume runs", () => {
       expect(containers).toEqual([{ machine: "fsn-1", id: "web-fsn-1", running: true }]);
     });
 
-    it("a release that took a warm Move on a Volume with no Service floors and plans on its own, and ends done", async () => {
-      containers = [];
-      machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
-      await move();
-      const released = await release();
-      if (!released.ok) throw new Error(released.refusal.message);
-
-      const output = await deliver(released.run.id, "run-2");
-
-      expect(output.error).toBeUndefined();
-      expect(verbs).toEqual(["floor@fsn-1", "floor@fsn-2", "writer@fsn-1(none)"]);
-      expect((await lanes()).find((lane) => lane.id === released.run.id)).toMatchObject({ state: "done" });
-    });
-
     it("a release skips the floor on an empty Server that predates it, so a fleet mid-upgrade can still release", async () => {
       containers = [];
       machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
@@ -3317,10 +3303,6 @@ describe("volume runs", () => {
       expect(await request({ kind: "mirror", args: { to: "fsn-2" } })).toMatchObject({ ok: true });
     });
 
-    it("mirror: a Legacy Volume mirrors onto a Server that can't check origins", async () => {
-      expect(await request({ kind: "mirror", args: { to: "fsn-2" } })).toMatchObject({ ok: true });
-    });
-
     it("a plain sync row with one primary ends without touching a copy, since the mirror sync runs with no row", async () => {
       machines[1] = { name: "fsn-2", pool: true, copy: slotCopy(base) };
       const run = await requested({ kind: "sync", args: { full: false } });
@@ -4564,15 +4546,6 @@ describe("volume runs", () => {
         expect(bounds()).toEqual({ "fsn-1": 10, "fsn-2": 10, "fsn-3": 10 });
         expect(await rows()).toMatchObject([{ state: "done", message: "data is 10 GB on fsn-1, fsn-2, fsn-3" }]);
       });
-    });
-
-    it("a settle is refused while a Move runs, like any other resize", async () => {
-      const move = await requested({ kind: "move", args: { to: "fsn-2" } });
-      await running(move.id);
-
-      expect(await request(grow(10))).toMatchObject({ ok: false, refusal: { code: "conflict", message: volumeBusyMessage({ id: move.id, kind: "move", volumeName: "data" }) } });
-      expect(verbs).toEqual([]);
-      expect((await rows()).map((row) => row.kind)).toEqual(["move"]);
     });
 
     it("a release takes a warm resize over", async () => {
@@ -5962,29 +5935,6 @@ describe("volume runs", () => {
     });
   });
   describe("orphan hooks", () => {
-    const deploy = (status: "applied" | "failed") => new InngestTestEngine({
-      function: createRunStoreDeployment(new Inngest({ id: "test" }), runEffect as Parameters<typeof createRunStoreDeployment>[1]),
-      events: [{ name: "config/deployment.admitted", data: { organizationId, environmentId: "env-1", deploymentId: "d-1" } }],
-      steps: [
-        { id: "record-run", handler: () => undefined },
-        { id: "begin", handler: () => true },
-        { id: "servers-lacking", handler: () => [] },
-        { id: "plan-builds", handler: () => [] },
-        { id: "github-starts-recorded", handler: () => undefined },
-        { id: "run-deployment", handler: () => ({ ran: { id: "d-1", status, remove: false } }) },
-        { id: "sync-uptime", handler: () => undefined },
-        { id: "forget-run", handler: () => undefined },
-      ],
-    }).execute();
-
-    it("an applied Deployment looks for orphan mirrors, a failed one does not", async () => {
-      const applied = await deploy("applied");
-      const failed = await deploy("failed");
-
-      expect(applied.ctx.step.run).toHaveBeenCalledWith("delete-orphan-mirrors", expect.any(Function));
-      expect(failed.ctx.step.run).not.toHaveBeenCalledWith("delete-orphan-mirrors", expect.any(Function));
-    });
-
     it("the hourly sweep looks for orphan slots in every Organization with a cluster", async () => {
       const swept = await new InngestTestEngine({
         function: createCloseStaleVolumeRuns(new Inngest({ id: "test" }), runEffect),

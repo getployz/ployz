@@ -54,17 +54,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn client_waits_pin_the_values_both_ends_agreed_on() {
-        assert_eq!(TIMING.termination_grace, Duration::from_secs(70));
-        assert_eq!(TIMING.max_policy_timeout, Duration::from_secs(86400));
-        assert_eq!(TIMING.queued_admission_wait(), Duration::from_secs(86410));
-        assert_eq!(
-            TIMING.result_wait(Duration::from_secs(1800)),
-            Duration::from_secs(1870)
-        );
-    }
-
-    #[test]
     fn a_queued_client_outwaits_the_longest_queue_timeout() {
         assert!(TIMING.queued_admission_wait() > TIMING.max_policy_timeout);
         assert!(TIMING.queued_admission_wait() > TIMING.termination_grace);

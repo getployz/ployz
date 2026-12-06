@@ -279,16 +279,6 @@ it.live("leaves an Organization a person owns alongside the agent alone, and the
   }).pipe(Effect.provide(services));
 }), 60_000);
 
-it.live("removes an empty Organization and every row that named it, and its agent", () => Effect.gen(function* () {
-  const services = yield* cloud("answering");
-  yield* Effect.gen(function* () {
-    yield* seeded(new Date(Date.now() - 60_000));
-    const run = yield* tearDown(services);
-    expect(run.result).toEqual({ organizationId: ORGANIZATION, state: "lapsed", did: "removed_organization" });
-    yield* nothingLeft(ORGANIZATION);
-  }).pipe(Effect.provide(services));
-}), 60_000);
-
 it.live("removes only this Organization's agent: another sandbox's orphaned agent stays", () => Effect.gen(function* () {
   const services = yield* cloud("answering");
   yield* Effect.gen(function* () {

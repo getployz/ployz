@@ -841,11 +841,17 @@ current and waits until Stable catches up.
 From the CLI, `ployz server upgrade-policy show` reads the same two settings, and
 `ployz server upgrade-policy set --channel beta` or `--automatic true` changes them.
 
-### New major lines
+### New release lines
 
-Upgrades stay on your servers' release line (`0.x`). When a new line like 1.0 is published, the top
-of the **Servers** page links **Ployz 1.0 is out** to its release notes. Nothing installs the new
-line for you: your servers stay on 0.x and keep getting its upgrades.
+Upgrades stay on your servers' release line: `0.4.x` while Ployz is below 1.0, since each 0.x minor
+can break, then `1.x`. When a new line like 0.5 or 1.0 is published, the top of the **Servers** page
+links **Ployz 0.5 is out** to its release notes. Nothing installs the new line for you: your servers
+stay on their line and keep getting its upgrades.
+
+Servers on 0.4.0-beta.6 or older look for upgrades on the 0.3 line, so they never find a newer
+0.4 beta. Upgrade each one once by exact version, such as
+`ployz server upgrade 0.4.0-beta.7 web-1 --connect ssh://root@203.0.113.10`. From then on they follow
+the 0.4 line.
 
 ### Upgrade from the CLI
 
@@ -899,7 +905,7 @@ To test a release before it's published, point the downloads at another copy of 
 `https://github.com/<owner>/<repo>`; Ployz downloads `<base>/releases/download/v<version>/...`.
 `PLOYZ_FALLBACK_URL` replaces `https://ployz.sh`, which Ployz uses only when the first can't be
 reached. `PLOYZ_CHANNEL_URL` replaces `https://ployz.sh` where `stable` and `beta` resolve, so
-`ployz server upgrade stable` can follow a test channel's `v0/stable` pointer. All three must be
+`ployz server upgrade stable` can follow a test channel's `v0.4/stable` pointer. All three must be
 `https://` URLs, and must hold no credentials: the server passes them to its upgrade process on
 the command line. Set them in `/etc/default/ployz` on the server and run
 `sudo systemctl restart ployz` for `ployz server upgrade`, and in your shell for

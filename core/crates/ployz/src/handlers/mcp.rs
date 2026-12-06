@@ -487,7 +487,7 @@ impl Server {
 
     fn knows(&self, tool: &str) -> bool {
         tools::facts(tool).is_some()
-            || (tool == proposal::PROPOSAL_STATUS && self.local.is_none())
+            || (tool == proposal::APPROVALS && self.local.is_none())
             || self.commands().iter().any(|command| command.name == tool)
     }
 
@@ -818,7 +818,7 @@ impl Server {
             Ok(backend) => backend,
             Err(text) => return Ok(refused(text).into()),
         };
-        if tool == proposal::PROPOSAL_STATUS {
+        if tool == proposal::APPROVALS {
             let Backend::Cloud(cloud) = &backend else {
                 return Ok(refused(cloud_only().message).into());
             };

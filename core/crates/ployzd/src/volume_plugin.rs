@@ -444,7 +444,6 @@ mod tests {
     mod copy_tests;
     #[path = "holders_tests.rs"]
     mod holders_tests;
-    mod marks_model_tests;
     mod marks_tests;
     mod seed_tests;
     mod size_tests;

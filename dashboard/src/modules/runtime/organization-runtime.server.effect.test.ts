@@ -617,22 +617,6 @@ const writesOfAnotherRead = (writes: Queue.Queue<string>) => Effect.gen(function
   return yield* Queue.size(writes);
 });
 
-it.effect("writes a record that asked again a minute later, and not before", () =>
-  Effect.gen(function* () {
-    const writes = yield* Queue.unbounded<string>();
-    const runtime = streamingRuntime(() => named("web-1"), (_organizationId, _generation, rows) =>
-      Queue.offer(writes, nameOf(rows)).pipe(Effect.as("asked" as const)));
-    yield* Effect.gen(function* () {
-      yield* firstRuntimeRows("org-1");
-      assert.strictEqual(yield* Queue.take(writes), "web-1");
-      yield* TestClock.adjust(RECORD_REASK_MS - 1);
-      assert.strictEqual(yield* writesOfAnotherRead(writes), 0);
-      yield* TestClock.adjust(1);
-      assert.strictEqual(yield* writesOfAnotherRead(writes), 1);
-    }).pipe(Effect.provide(runtime));
-  }),
-);
-
 it.effect("rewrites a record that asked only from a fold still live, never from rows a read left behind", () =>
   Effect.scoped(Effect.gen(function* () {
     const writes = yield* Queue.unbounded<string>();

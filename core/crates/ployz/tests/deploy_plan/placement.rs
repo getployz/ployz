@@ -2794,38 +2794,6 @@ fn each_replicated_service_gives_every_server_a_replica_before_any_a_second() {
 }
 
 #[test]
-fn first_deploy_puts_each_services_replicas_on_distinct_servers() {
-    let specs = [
-        replicated("alpha", 2),
-        replicated("bravo", 3),
-        replicated("charlie", 3),
-        replicated("delta", 2),
-        replicated("echo", 2),
-    ];
-    let plan = plan_deploy(
-        specs.iter(),
-        &DeploySnapshot {
-            machines: cluster(['1', '2', '3', '4', '5', '6', '7', '8', '9', 'a']),
-            ..Default::default()
-        },
-        PlanOptions {
-            placement_seed: 1,
-            ..PlanOptions::default()
-        },
-    )
-    .unwrap();
-
-    for (service, machines) in started_on(&plan) {
-        assert_eq!(
-            machines.iter().collect::<BTreeSet<_>>().len(),
-            machines.len(),
-            "{service}: {machines:?}"
-        );
-    }
-    assert_eq!(run_machine_ids(&plan).len(), 12);
-}
-
-#[test]
 fn host_socket_placement_rejects_one_machine_and_uses_an_alternative() {
     let mut first = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),

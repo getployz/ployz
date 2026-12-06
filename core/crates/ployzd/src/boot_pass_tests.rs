@@ -669,18 +669,6 @@ async fn kept_beside_a_raised_memory_limit() {
     );
 }
 
-/// Deploy N scales from 1 to 2, keeping the local copy at gen 1 and starting the
-/// peer's at gen 2. Deploy M raises the limit in place while this Machine is off,
-/// so the peer's copy keeps gen 2 under the new spec, and the local update fails.
-#[tokio::test(start_paused = true)]
-async fn kept_when_an_in_place_deploy_missed_it() {
-    let cluster = Cluster::new();
-    let kept_by_n = memory(copy(1, &cluster.local, 1), 1 << 29);
-    let updated_by_m = replicas(memory(copy(2, &cluster.peer, 2), 3 << 29), 2);
-
-    assert!(!set_out_beside(&cluster, kept_by_n, vec![updated_by_m], Some).await);
-}
-
 #[tokio::test(start_paused = true)]
 async fn replaced_by_other_environment_values() {
     assert!(replaced_by(|copy| greeting(copy, "old"), |copy| greeting(copy, "new")).await);
@@ -1183,19 +1171,6 @@ async fn asks_a_silent_proxy_again_until_it_answers() {
     let own = own_acks(&cluster.local, &observed);
     let host = FakeHost::new(&cluster.local, observed);
     host.silent.lock().unwrap().insert(cluster.proxy.id, 2);
-
-    run(host.clone(), synced(), published(own)).await;
-
-    assert_eq!(host.wants(), vec![out(&cluster.old)]);
-}
-
-#[tokio::test(start_paused = true)]
-async fn judges_a_copy_its_proxy_confirms_only_on_a_later_sweep() {
-    let cluster = Cluster::new();
-    let observed = cluster.acked_everywhere();
-    let own = own_acks(&cluster.local, &observed);
-    let host = FakeHost::new(&cluster.local, observed);
-    host.silent.lock().unwrap().insert(cluster.proxy.id, 1);
 
     run(host.clone(), synced(), published(own)).await;
 

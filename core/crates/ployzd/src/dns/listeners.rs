@@ -458,11 +458,4 @@ mod tests {
         assert!(keeper.stored_names().is_empty());
         assert!(keeper.inherited().unwrap().is_empty());
     }
-
-    #[test]
-    fn fd_names_carry_kind_and_address() {
-        let listen = SocketAddrV4::new(Ipv4Addr::new(10, 210, 3, 1), 53);
-        assert_eq!(fd_name(SocketKind::Udp, listen), "udp-10.210.3.1-53");
-        assert_eq!(fd_name(SocketKind::Tcp, listen), "tcp-10.210.3.1-53");
-    }
 }

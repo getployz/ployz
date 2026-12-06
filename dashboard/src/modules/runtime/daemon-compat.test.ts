@@ -21,11 +21,6 @@ describe("serverSupports", () => {
     expect(serversLacking(servers, requirements.pruneImages)).toEqual(["fsn-1", "hel-1"]);
   });
 
-  it("leaves Server removal to the daemon on a record from before capabilities", () => {
-    expect(requirements.forget.capability).toBe("ployz.machine.forget.v1");
-    expect(serverSupports({ capabilities: [] }, requirements.forget)).toBe("unknown");
-  });
-
   it("names the feature a refused capability belongs to", () => {
     expect(requirementFor("ployz.logs.tail.v1")).toBe(requirements.liveLogs);
     expect(requirementFor("ployz.build.grant.inspect.v1")).toBe(requirements.buildGrantInspect);

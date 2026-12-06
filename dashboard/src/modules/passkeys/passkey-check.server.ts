@@ -8,6 +8,7 @@ import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { entryTrust, relyingPartyOf, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { passkey } from "#/modules/passkeys/tables";
 import { AppConfig } from "#/server/config.server";
+import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
 import { Database } from "#/server/database.server";
 
 export const PasskeyTrust = Context.Reference<{ readonly entry: typeof entryTrust; readonly trusted: typeof trustedPasskeys }>("ployz/PasskeyTrust", {
@@ -95,4 +96,25 @@ export const passkeyRefusal = Effect.fn("Passkeys.refusal")(function* (
   const answered = servers.flatMap(({ passkeys }) => passkeys ?? []);
   if (servers.every(({ passkeys }) => passkeys === null)) return UNREACHED;
   return answered.some((passkey) => passkey.code === row.code) ? null : UNTRUSTED(UNTRUSTED_PASSKEY);
+});
+
+export function deviceAnswers(answer: DeviceAnswer, input: Uint8Array) {
+  try {
+    const key = createPublicKey({ key: { kty: "OKP", crv: "Ed25519", x: Buffer.from(answer.key, "hex").toString("base64url") }, format: "jwk" });
+    return verify(null, input, key, Buffer.from(answer.signature, "hex"));
+  } catch {
+    return false;
+  }
+}
+
+export const UNTRUSTED_DEVICE = "Your servers don't trust this device. Run ployz login and approve it with your passkey.";
+export const UNREACHED_DEVICE = "Couldn't reach your servers to check this device. Try again.";
+
+export const deviceRefusal = Effect.fn("Passkeys.deviceRefusal")(function* (organizationId: string, key: string) {
+  const trust = yield* PasskeyTrust;
+  const entry = yield* trust.entry(organizationId);
+  if (entry?.deviceKeys.includes(key) === true) return null;
+  const servers = yield* trust.trusted(organizationId);
+  if (servers === null || (servers.length > 0 && servers.every(({ keys }) => keys === null))) return UNREACHED_DEVICE;
+  return servers.some(({ keys }) => keys?.devices.includes(key) === true) ? null : UNTRUSTED_DEVICE;
 });

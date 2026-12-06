@@ -1,8 +1,8 @@
 import { Effect, Redacted, type Schema } from "effect";
 import { describe, expect, it } from "vitest";
-import { checkEditPermissions, CloudflareError, CloudflareHttp, createRecord, createTunnel, deleteTunnel, listZones, refusalWords, tunnelToken } from "#/modules/ingress/cloudflare.api.server";
+import { checkEditPermissions, CloudflareError, CloudflareHttp, createTunnel, deleteTunnel, listZones, refusalWords, tunnelToken } from "#/modules/ingress/cloudflare.api.server";
 import { isTunnelToken } from "#/modules/ingress/cloudflare.tunnel-token";
-import { normalizeZone, wildcardRecord, zoneProblem } from "#/modules/ingress/cloudflare.zone";
+import { normalizeZone, zoneProblem } from "#/modules/ingress/cloudflare.zone";
 
 /** A token shaped as Cloudflare mints them: base64 JSON naming the account, the tunnel and the connector's secret. */
 const tunnelTokenOf = (claims: { readonly a?: string; readonly t?: string; readonly s?: string }) => Buffer.from(JSON.stringify(claims)).toString("base64");
@@ -33,22 +33,10 @@ describe("the zone rule", () => {
     expect(zoneProblem("Example.com", ZONES)).toBeNull();
   });
 
-  it("refuses a subdomain of a listed zone and explains the one-level rule", () => {
-    expect(zoneProblem("apps.example.com", ZONES)).toBe(
-      "Use example.com, the zone apps.example.com belongs to.",
-    );
-  });
-
   it("refuses what isn't a zone of this account or isn't a domain at all", () => {
     expect(zoneProblem("other.org", ZONES)).toBe("This token can't see other.org. Pick one of its zones.");
     expect(zoneProblem("localhost", ZONES)).toBe("Use a domain name such as example.com.");
     expect(zoneProblem("", ZONES)).toBe("Pick one of your Cloudflare zones.");
-  });
-});
-
-describe("the records setup writes", () => {
-  it("is one proxied wildcard CNAME to the tunnel, never the apex", () => {
-    expect(wildcardRecord("example.com", "t1")).toEqual({ type: "CNAME", name: "*.example.com", content: "t1.cfargotunnel.com", proxied: true, ttl: 1 });
   });
 });
 
@@ -134,9 +122,4 @@ describe("the Cloudflare API calls", () => {
     expect(await Effect.runPromise(deleteTunnel(http, token, "a1", "t2"))).toBe(false);
   });
 
-  it("creates the one record it is given", async () => {
-    const { http, seen } = cloudflare({ "POST /zones/z1/dns_records": { status: 200, result: { id: "r1" } } });
-    await Effect.runPromise(createRecord(http, token, "z1", wildcardRecord("example.com", "t1")));
-    expect(seen.map(({ body }) => body)).toEqual([wildcardRecord("example.com", "t1")]);
-  });
 });

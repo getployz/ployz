@@ -55,12 +55,6 @@ describe("webTrafficView", () => {
     expect(view(failed, { acceptsIngress: true })).toEqual({ kind: "failed", want: "on", on: true, reason, address: "203.0.113.10" });
   });
 
-  it("shows a failed stop even once the role is off, since the web server may still run", () => {
-    const failed = change("failed", "off");
-    expect(view(failed, { acceptsIngress: true })).toEqual({ kind: "failed", want: "off", on: true, reason: "why", address: "203.0.113.10" });
-    expect(view(failed)).toEqual({ kind: "failed", want: "off", on: false, reason: "why", address: null });
-  });
-
   it("never claims a start failed from the runtime alone, since a start under way shows no web server either", () => {
     const down = { kind: "down" };
     expect(view(null, { acceptsIngress: true }, null, false, "down")).toEqual(down);

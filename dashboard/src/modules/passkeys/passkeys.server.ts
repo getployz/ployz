@@ -294,6 +294,7 @@ export const entryTrust = Effect.fn("Passkeys.entryTrust")(function* (organizati
     return {
       passkeys: (details.passkeys ?? []).map((trusted) => passkeyCode(trusted.passkey.public_key)),
       devices: details.devices.map(deviceCode),
+      deviceKeys: details.devices,
     };
   })).pipe(clusterRead, Effect.orElseSucceed(() => null));
 });

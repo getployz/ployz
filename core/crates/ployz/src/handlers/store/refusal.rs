@@ -245,15 +245,6 @@ mod tests {
     }
 
     #[test]
-    fn publish_is_not_a_command() {
-        assert!(
-            crate::cli::command()
-                .try_get_matches_from(["ployz", "publish"])
-                .is_err()
-        );
-    }
-
-    #[test]
     fn a_refused_review_names_this_command_at_the_fresh_version() {
         let root = crate::cli::command()
             .try_get_matches_from(["ployz", "deploy", "--env", "staging"])

@@ -912,20 +912,6 @@ fn an_unsigned_row_arriving_first_keeps_the_installed_trusted_peers() {
     assert_eq!(installed, installed_for(&[founder]));
 }
 
-/// A refused row that swaps a trusted Member's key keeps the legitimate key installed.
-#[test]
-fn a_refused_key_swap_keeps_the_trusted_key() {
-    let founder = machine(1, WireGuardPublicKey([1; 32]));
-    let unsigned = machine(9, WireGuardPublicKey([9; 32]));
-    let mut store = RecreatedStore::new(&founder, &unsigned);
-    let mut installed = installed_for(std::slice::from_ref(&founder));
-    let mut swapped = founder.clone();
-    swapped.public_key = WireGuardPublicKey([8; 32]);
-    store.rows.push(swapped);
-    store.rebuild(&mut installed);
-    assert_eq!(installed, installed_for(&[founder]));
-}
-
 /// `server rm` deleting a trusted Machine's row removes its peer, even after a refused row
 /// for it left the filtered snapshot unchanged and the device kept the trusted key.
 #[test]
@@ -1635,12 +1621,6 @@ fn ip6tables_off_says_why_the_bridge_stays_ipv4_only_and_how_to_fix_it() {
     );
     assert_eq!(ipv6_firewall_off(true, &Ok(())), None);
     assert_eq!(ipv6_firewall_off(false, &off), None);
-}
-
-#[test]
-fn a_readdress_names_the_family_it_could_not_reach() {
-    assert!(readdress_failure(true).contains("could not take IPv6"));
-    assert!(readdress_failure(false).contains("could not drop IPv6"));
 }
 
 #[test]

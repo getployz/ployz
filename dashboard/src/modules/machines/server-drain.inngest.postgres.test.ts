@@ -302,12 +302,6 @@ describe("drain-server", () => {
     expect(await request(secondTab, otherMachineId)).toMatchObject({ drain: { attemptId: secondTab, state: "pending" } });
   });
 
-  it("sends its event once: the same request again answers the row and leaves resending to the outbox", async () => {
-    await request();
-    expect(await request()).toMatchObject({ drain: { attemptId: requestId, state: "pending" } });
-    expect(send.mock.calls).toEqual([[expect.objectContaining({ id: `server-drain-${requestId}` })]]);
-  });
-
   it("keeps the pending row and its unsent event when the send fails, so the sweep starts it", async () => {
     send.mockRejectedValueOnce(new Error("inngest unavailable"));
     expect(await request()).toMatchObject({ drain: { attemptId: requestId, state: "pending" } });

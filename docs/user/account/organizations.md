@@ -151,6 +151,19 @@ How you say yes depends on where the change starts:
   `ployz project rm`, prints the link and exits 4 with `approval_required`. `ployz approval wait
   <id>` waits for the decision.
 
+To answer from a terminal instead of the card, list what waits and approve or deny it by ID:
+
+```sh
+ployz approval ls
+ployz approval show 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
+ployz approval approve 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a
+ployz approval deny 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a --reason "Deploy staging first"
+```
+
+`approval approve` shows each step and what it destroys, asks yes or no, and approves with this
+computer's device key; a deploy in it is signed here, as `ployz deploy` signs one. Only a person
+answers: an agent can list what waits with its `approvals` tool, but never approves or denies.
+
 Which commands ask:
 
 - `ployz deploy`, `ployz deploy --skip-deploy` and `ployz deployment redeploy` ask

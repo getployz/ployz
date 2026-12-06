@@ -1,3 +1,4 @@
+import { generateKeyPairSync, sign as cryptoSign } from "node:crypto";
 import { it } from "@effect/vitest";
 import type { RuntimeView, TrustedPasskey } from "@ployz/sdk";
 import { eq, sql } from "drizzle-orm";
@@ -18,7 +19,9 @@ import {
   fillDeploy,
   createProposal,
   decideProposal,
+  getProposal,
   MISMATCHED_APPROVAL,
+  MISMATCHED_DEVICE,
   UNSIGNED_APPROVAL,
   pendingProposals,
   presentProposal,
@@ -29,6 +32,7 @@ import {
 import { DEPLOY_MOVED, type ProposalStep } from "#/modules/proposals/proposal";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
+import { approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { proposeServiceAct, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
 import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId } from "@ployz/sdk";
@@ -46,7 +50,9 @@ import { AuthLive } from "#/modules/identity/auth.server";
 import { Database } from "#/server/database.server";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
-import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
+import { signingInput } from "#/modules/passkeys/passkey-statement";
+import { proposalStatement } from "#/modules/proposals/proposal-statement";
 import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
@@ -150,7 +156,7 @@ it.live("an agent stages steps without running any, presents them, and the perso
     expect(yield* call("service_action", { service: "api", action: "stop", proposal: id })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* call("service_action", { service: "web", action: "stop", proposal: "00000000-0000-4000-8000-00000000b3ff" })).toMatchObject({ ok: false, refusal: { code: "not_found" } });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { status: "draft", steps: [{ index: 1, verb: "stop", state: "not_run" }, { index: 2, verb: "start", state: "not_run" }] } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: true, value: { steps: 2 } });
     expect(yield* call("service_action", { service: "web", action: "restart", proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
     expect(yield* call("proposal_present", { proposal: id })).toMatchObject({ ok: false, refusal: { code: "conflict" } });
@@ -233,6 +239,27 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
   }));
 
+it.live("an agent lists what waits, and a Device a Server trusts approves with its signature of the proposal as it stands", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    expect(yield* call("approvals", {})).toMatchObject({ ok: true, value: [{ id, at: "shop/production", yours: true }] });
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const key = Buffer.from(publicKey.export({ format: "jwk" }).x ?? expect.fail("no key"), "base64url").toString("hex");
+    const proposal = yield* provided(getProposal(ORGANIZATION, id));
+    const statement = yield* Effect.promise(() => proposalStatement(proposal));
+    const sign = (body: string) => cryptoSign(null, signingInput(body, "proposal"), privateKey).toString("hex");
+    const servers = (devices: string[]) => ({ entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: { devices, grants: [], passkeys: [] } }]) });
+    const decide = (signature: string, trust: ReturnType<typeof servers>) =>
+      cluster(decideProposal(owner, id, { approve: { device: { key, signature } } })).pipe(Effect.provideService(PasskeyTrust, trust));
+    expect(yield* decide(sign(`${statement}\n`), servers([key]))).toEqual({ ok: false, message: MISMATCHED_DEVICE });
+    expect(yield* decide(sign(statement), servers(["0".repeat(64)]))).toEqual({ ok: false, message: UNTRUSTED_DEVICE });
+    expect(yield* acts).toEqual([]);
+    expect(yield* decide(sign(statement), servers([key]))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
 it.live("the entry trusting the passkey approves without asking every Server, and the rest are asked only when it doesn't", () =>
   Effect.gen(function* () {
     const { call, staged, acts, ended, cluster, provided, owner } = yield* shop();
@@ -244,7 +271,7 @@ it.live("the entry trusting the passkey approves without asking every Server, an
     }));
     let fannedOut = 0;
     const trust = (entry: string[] | null, answering = servers) => ({
-      entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[] }),
+      entry: () => Effect.succeed(entry === null ? null : { passkeys: entry, devices: [] as string[], deviceKeys: [] as string[] }),
       trusted: () => Effect.sync(() => { fannedOut += 1; return answering; }),
     });
     const endEveryAct = Effect.gen(function* () {
@@ -345,10 +372,10 @@ it.live("steps staged at once all land, each at its own index, and the plan hold
     const stage = (verb: "stop" | "start" | "restart") => provided(stageStep(agent, id, { environment: ENVIRONMENT, service: "web", verb, only: null }));
     const landed = yield* Effect.all([stage("stop"), stage("start"), stage("restart")], { concurrency: "unbounded" });
     expect(landed.map((result) => result.ok && "value" in result ? result.value.step : expect.fail("not staged")).sort((left, right) => left - right)).toEqual([1, 2, 3]);
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { steps: [{ index: 1 }, { index: 2 }, { index: 3 }] } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { steps: [{ index: 1 }, { index: 2 }, { index: 3 }] } });
     yield* Effect.all(Array.from({ length: 7 }, () => stage("restart")), { concurrency: "unbounded" });
     expect(yield* stage("restart")).toMatchObject({ ok: false, refusal: { code: "invalid_argument", message: "A proposal holds at most 10 steps." } });
-    expect(yield* call("proposal_status", { proposal: id })).toMatchObject({ ok: true, value: { steps: expect.arrayContaining([{ index: 10, verb: "restart", service: "web", state: "not_run", reason: null }]) } });
+    expect(yield* call("approvals", { proposal: id })).toMatchObject({ ok: true, value: { steps: expect.arrayContaining([{ index: 10, verb: "restart", service: "web", state: "not_run", reason: null }]) } });
   }));
 
 it.live("a token limited to other Environments can't open or add to a proposal here, and a step rechecks that before it runs", () =>
@@ -499,7 +526,7 @@ const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exe
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false };
+  const answers = { pending: true, loss: false, effect: true };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
   vi.spyOn(store, "read").mockImplementation((organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
@@ -522,7 +549,7 @@ const pendingCopy = (store: ConfigStore, diff: DiffView) => {
     }
     if (trusted?.approval === "required" || JSON.stringify(trusted?.approval) !== JSON.stringify({ approved: approval })) {
       throw new RpcError({ code: "approval_required", message: "A human must approve this first: deletes data", details: {
-        approval, effects: [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }], diff: { ...diff, version },
+        approval, effects: answers.effect ? [{ kind: "deletes_volume", name: "data", node: "data", path: "data" }] : [], diff: { ...diff, version },
       } });
     }
     return write(organization, { ...command, version: null, accept_volume_loss: [] }, trusted && { ...trusted, approval: "not_required" }, principal);
@@ -548,6 +575,7 @@ it.live("a full Deploy's prune is on the approval page, and a Service running th
     runs(["old"]);
     const { proposal_id: id } = linkOf(yield* call("deploy", {}));
     expect(yield* provided(deployStep(id))).toMatchObject({ review: { review: { effects: [{ kind: "removes_service", name: "old" }] } } });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null }))).toMatchObject({ ok: true, output: { steps: [{ destroys: expect.arrayContaining(["Removes service old"]) }] } });
     runs(["old", "other"]);
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false });
     expect(yield* admitted(id)).toBe(0);
@@ -577,8 +605,22 @@ it.live("a copy whose password has no value yet and whose Deploy loses data take
       command: { accept_volume_loss: ["data"], version: expect.stringMatching(/#loss-0$/) },
       review: { review: { effects: [{ kind: "deletes_volume", name: "data" }] } },
     });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
+      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Deletes volume data. Not recoverable."] }], deploy: { version: expect.not.stringContaining("#loss-") } } });
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* admitted(id)).toBe(1);
+  }));
+
+it.live("a Volume loss the Deploy accepted that the review doesn't name still shows on the CLI's approval", () =>
+  Effect.gen(function* () {
+    const { cluster, provided, owner, agent, store } = yield* deployable();
+    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
+    answers.loss = true;
+    answers.effect = false;
+    const id = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
+    expect(yield* cluster(filledBy(owner, id))).toMatchObject({ ok: true });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
+      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Loses data on volume data. Not recoverable."] }] } });
   }));
 
 it.live("a fill another edit beat denies the proposal, even an edit that made the same password", () =>

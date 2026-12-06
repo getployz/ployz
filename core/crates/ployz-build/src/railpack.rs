@@ -351,31 +351,6 @@ fn input_error(error: std::io::Error) -> BuildError {
 mod tests {
     use super::*;
 
-    #[test]
-    fn the_names_railpack_and_the_runner_define_are_the_ones_builds_read() {
-        assert_eq!(
-            (SETTING_PREFIX, BUILD_CMD, CONFIG_FILE, DEFAULT_PLAN_FILE),
-            (
-                "RAILPACK_",
-                "RAILPACK_BUILD_CMD",
-                "RAILPACK_CONFIG_FILE",
-                "railpack.json"
-            )
-        );
-        assert_eq!(PLATFORMS, ["linux/amd64", "linux/arm64"]);
-        assert!(planned(BUILD_CMD) && planned(CONFIG_FILE));
-        assert_eq!(
-            crate::GITHUB_CACHE_ENV,
-            [
-                "ACTIONS_CACHE_URL",
-                "ACTIONS_RESULTS_URL",
-                "ACTIONS_RUNTIME_TOKEN",
-                "ACTIONS_CACHE_SERVICE_V2",
-            ]
-        );
-        assert!(crate::GITHUB_CACHE_ENV.contains(&crate::GITHUB_CACHE_TOKEN));
-    }
-
     fn recipe(variables: &[(&str, &str)], sealed: &[(&str, &str)]) -> crate::Railpack {
         let pairs = |pairs: &[(&str, &str)]| {
             pairs

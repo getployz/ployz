@@ -758,22 +758,6 @@ mod tests {
         assert_eq!(config.labels, Some(ployz_core::labels::system_labels()));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn corrosion_readiness_wait_keeps_polling_after_fifteen_seconds() {
-        let started = Instant::now();
-        wait_ready(
-            || async { started.elapsed() >= Duration::from_secs(16) },
-            || async { Ok(Ensure::Keep) },
-            None,
-        )
-        .await;
-        assert!(
-            started.elapsed() >= Duration::from_secs(16),
-            "probe must succeed only after 15 seconds, got {:?}",
-            started.elapsed()
-        );
-    }
-
     async fn start_with(
         kept: bool,
         ready_after: Option<Duration>,

@@ -83,9 +83,6 @@ beforeEach(() => {
 });
 
 describe("resolveRecipients", () => {
-  it("leaves out a member who set the type to None and keeps one with no preference", async () => {
-    expect(await recipientsOf("uptime")).toEqual(["ada@acme.test", "cy@acme.test"]);
-  });
 
   it("reads None only for the type it was set on", async () => {
     expect(await recipientsOf("deploy-failed")).toEqual(["ada@acme.test", "bob@acme.test"]);

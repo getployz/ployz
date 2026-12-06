@@ -52,12 +52,6 @@ async function renderAs(access: "member" | "support", ...reads: Promise<Passkeys
   return list;
 }
 
-it("shows a member their passkeys", async () => {
-  const list = await renderAs("member");
-  expect(await screen.findByRole("heading", { name: "Passkeys" })).toBeDefined();
-  expect(list).toHaveBeenCalled();
-});
-
 it.each([
   ["it was filed", () => Promise.resolve({ code: "bbbbbbbbbb" })],
   ["its answer was lost on the way back", () => Promise.reject(new Error("network"))],

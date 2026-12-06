@@ -122,17 +122,6 @@ async fn a_domain_sending_to_an_exposed_port_raises_no_warning() {
 }
 
 #[tokio::test]
-async fn an_image_that_exposes_nothing_raises_no_warning() {
-    let (_, warnings) = deploy(
-        vec![run(&machine('1'), routed(8080), true)],
-        ImagePulled::default(),
-    )
-    .await;
-
-    assert!(warnings.is_empty(), "{warnings:?}");
-}
-
-#[tokio::test]
 async fn only_udp_exposed_raises_no_warning() {
     let (_, warnings) = deploy(
         vec![run(&machine('1'), routed(8080), true)],

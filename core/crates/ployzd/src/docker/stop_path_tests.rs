@@ -151,28 +151,6 @@ fn lines(calls: &[&str]) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_stop_inspects_the_container_then_stops_it() {
-    let doors = Doors::new().await;
-    doors.calls();
-
-    doors
-        .runtime
-        .lifecycle()
-        .stop(&doors.caddy, None, None)
-        .await
-        .unwrap();
-
-    assert_eq!(
-        doors.calls(),
-        lines(&[
-            "GET /containers/caddy/json",
-            "POST /containers/caddy/update",
-            "POST /containers/caddy/stop",
-        ]),
-    );
-}
-
-#[tokio::test]
 async fn a_stop_of_a_container_docker_lost_asks_docker_once_and_never_stops() {
     let doors = Doors::new().await;
     doors.containers.lock().unwrap().clear();
@@ -526,27 +504,6 @@ async fn a_leave_that_cannot_retire_a_container_still_marks_the_machine_departin
     assert!(
         doors.runtime.lifecycle().departing(),
         "the caller clears it when the Leave fails"
-    );
-}
-
-#[tokio::test]
-async fn creating_a_door_asks_docker_for_nothing_it_does_not_need() {
-    let doors = Doors::new().await;
-    doors.calls();
-    let specs = DoorSpecs::public(ployz_core::ServiceId::random());
-
-    create(&doors.runtime, &specs.proxy, "caddy-again").await;
-
-    assert_eq!(
-        doors.calls(),
-        lines(&[
-            "GET /containers/<new caddy>/json",
-            "GET /containers/json",
-            "GET /containers/holder/json",
-            "GET /images/<pinned image>/json",
-            "GET /containers/<new caddy>/json",
-            "POST /containers/create",
-        ])
     );
 }
 

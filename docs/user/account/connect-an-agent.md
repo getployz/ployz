@@ -81,7 +81,7 @@ approval page itself. Otherwise the agent gets a link to the deploy and passes i
 1. Open the link.
 2. Read what the deploy does, and approve it with your passkey, or deny it.
 3. The agent picks up where the deploy stands and carries on. An agent app that doesn't open the
-   page for you follows the deploy with its `proposal_status` tool. Once you approve, that answers
+   page for you follows the deploy with its `approvals` tool. Once you approve, that answers
    with the deployment's number and how it went. Once you deny, it answers with your reason.
    Calling the deploy again with the same `request_key` answers the same way.
 

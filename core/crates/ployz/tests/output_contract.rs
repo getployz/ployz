@@ -20,6 +20,15 @@ const fn call(command: &'static str, args: &'static [&'static str]) -> Call {
 
 const CALLS: &[Call] = &[
     call(
+        "approval approve",
+        &[
+            "approval",
+            "approve",
+            "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a",
+            "--yes",
+        ],
+    ),
+    call(
         "approval wait",
         &["approval", "wait", "6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a"],
     ),
