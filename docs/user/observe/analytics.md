@@ -85,14 +85,14 @@ ployz analytics show errors --project shop --env production
 
 `--range` takes what **Web** takes: `today`, `7d`, `30d` or `2026-11-01..2026-11-07`. `--window`
 and `--service` take what **API** and **Errors** take. `--project` and `--env` work as they do
-for [`ployz uptime show`](uptime.md#from-the-cli-or-an-agent). The sidebar and `ployz mcp` offer
-it as `analytics_show`. Where the page shows a notice instead of numbers, the command refuses
-with the same words.
+for [`ployz uptime`](uptime.md#from-the-cli-or-an-agent). Each list shows up to 20 rows. The
+sidebar and `ployz mcp` offer it as `analytics`. Where the page shows a notice instead of numbers,
+the command refuses with the same words.
 
 `ployz analytics on` turns analytics on, counting days in UTC unless you pass `--timezone`, such
 as `--timezone Europe/Berlin`. `ployz analytics goal add NAME PATH` adds a goal, and
-`ployz analytics goal rm NAME` deletes one by its name or path. These three are yours to run:
-agents can't.
+`ployz analytics goal rm NAME` deletes one by its name or path. Agents don't get these three as
+tools.
 
 ## Good to know
 

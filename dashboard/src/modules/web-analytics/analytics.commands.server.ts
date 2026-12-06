@@ -4,6 +4,8 @@ import { refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
+import { refusedFor } from "#/modules/operations/operations.server";
+import { landsIn } from "#/modules/policy/decide";
 import type { Conflict, Forbidden, Validation } from "#/server/public-error";
 import type { RequestSample, RouteRow } from "./requests/routes";
 import {
@@ -211,7 +213,7 @@ const readRequests = Effect.fn("AnalyticsCommands.requests")(function* (caller: 
 });
 
 export const analyticsShow = defineCommand({
-  name: "analytics_show",
+  name: "analytics",
   requires: "metrics:read",
   path: ["analytics", "show"],
   about: "Show an Environment's web analytics in one of four views. web: visitors, pageviews and the top pages and referrers. api: the busiest routes with requests, error rate and p50/p95/p99 latency, and the slowest requests. errors: 4xx and 5xx counts, failures by route and status, and the newest failing requests. goals: each goal's visitors, views and conversion rate. Rates are percentages",
@@ -239,6 +241,8 @@ export const analyticsShow = defineCommand({
     const misplaced = misplacedFlags(view, input);
     if (misplaced.length > 0) return refused("invalid_argument", `The ${view} view doesn't take ${misplaced.join(" or ")}.`);
     const place = yield* placeOf(caller, input);
+    const held = refusedFor(caller, "metrics:read", landsIn(place.id));
+    if (held !== null) return held;
     return view === "web" || view === "goals"
       ? yield* readWeb(caller, place, view, input.range ?? DEFAULT_RANGE)
       : yield* readRequests(caller, place, view, input.window ?? DEFAULT_WINDOW, input.service);
