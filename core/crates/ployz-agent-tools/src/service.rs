@@ -95,7 +95,7 @@ fn template_schema(_: &mut SchemaGenerator) -> Schema {
     Schema::try_from(json!({
         "type": "string",
         "enum": names,
-        "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
+        "description": "Database to create.",
     }))
     .unwrap_or_default()
 }
@@ -104,7 +104,7 @@ impl Tool for ServiceAdd {
     const NAME: &'static str = "service_add";
     const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Create a Service";
-    const DESCRIPTION: &'static str = "Create a Service from a container image, a GitHub repository or a database template. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
+    const DESCRIPTION: &'static str = "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.";
     // The same input again finds the name taken and is refused.
     const EFFECT: Effect = Effect::Change { idempotent: true };
     // On Cloud, a repository is looked up on GitHub, and a branch checked there

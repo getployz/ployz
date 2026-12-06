@@ -165,7 +165,7 @@
       "title": "Show a Service"
     },
     {
-      "description": "Create a Service from a container image, a GitHub repository or a database template. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.",
+      "description": "Create a Service from a container image or a GitHub repository. Nothing runs yet: it is staged and starts on the next deploy. Fails if the name is taken.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -217,7 +217,7 @@
             "type": "string"
           },
           "template": {
-            "description": "Database to create instead: image, data Volume, healthcheck, exported connection variables such as DATABASE_URL and a sealed generated password.",
+            "description": "Database to create.",
             "enum": [
               "postgres",
               "redis",
