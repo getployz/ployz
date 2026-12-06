@@ -72,6 +72,20 @@ pub(crate) fn record_failover(
                     json!({ "volume": confirmed.name }),
                 )
             })?;
+        let mounted = environment
+            .service(&step.service)?
+            .volume_attachments
+            .iter()
+            .any(|mount| mount.volume_resource_id == volume.resource_id);
+        if !mounted {
+            return Err(error::invalid(
+                format!(
+                    "{} doesn't mount {}, so failing over into it wouldn't start it. Fail over again.",
+                    step.service, volume.name
+                ),
+                json!({ "volume": volume.name }),
+            ));
+        }
         let staged = volume.restored_from.as_ref().and_then(|from| {
             let source = environment
                 .working
