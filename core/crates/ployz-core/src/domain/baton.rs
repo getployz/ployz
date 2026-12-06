@@ -45,6 +45,15 @@ pub enum Record<I: Ids> {
 
 impl<I: Ids> Record<I> {
     #[must_use]
+    pub const fn number(&self) -> Number {
+        match self {
+            Self::Held(held) => held.number,
+            Self::Passing(passing) => passing.held.number,
+            Self::Passed(passed) => passed.number,
+        }
+    }
+
+    #[must_use]
     pub const fn held(&self) -> Option<&Held<I>> {
         match self {
             Self::Held(held) => Some(held),
@@ -107,6 +116,26 @@ impl<I: Ids> Held<I> {
             .iter()
             .any(|started| &started.container == container)
     }
+}
+
+/// Whether `me`'s own record for a Service closes a listing of `me` at `listed` among the
+/// holders a confirmation went past: `me` retired that copy, or holds a later number on a
+/// line that already went past it there.
+#[must_use]
+pub fn past_closed<I: Ids>(own: Option<&Record<I>>, me: &I::Machine, listed: Number) -> bool {
+    let (number, skipped, retired) = match own {
+        None => return false,
+        Some(Record::Held(held)) => (held.number, &held.skipped, false),
+        Some(Record::Passing(passing)) => (passing.held.number, &passing.held.skipped, false),
+        Some(Record::Passed(passed)) => {
+            (passed.number, &passed.skipped, passed.successor.is_none())
+        }
+    };
+    (retired && number >= listed)
+        || (number > listed
+            && skipped
+                .iter()
+                .any(|skipped| skipped.machine == *me && skipped.number == listed))
 }
 
 /// A Volume a Baton names, and the point a first start under the number must find newest.

@@ -197,7 +197,7 @@ fn pick(
     volume: &VolumeName,
 ) -> Result<FailoverChoice, Error> {
     let Some(to) = to else {
-        return choices.into_iter().find(|choice| !crate::failover::gone_past(choice)).ok_or_else(|| {
+        return choices.into_iter().find(|choice| choice.blocked.is_none()).ok_or_else(|| {
             Error::not_found(format!(
                 "No Server holds a Mirror of {volume} that can take over. A Mirror must answer and hold a whole point."
             ))
@@ -212,12 +212,10 @@ fn pick(
                 "{to} holds no Mirror of {volume} that can take over. Leave out --to to use the newest one."
             ))
         })?;
-    if crate::failover::gone_past(&choice) {
+    if let Some(blocked) = &choice.blocked {
         return Err(Error::coded(
             RpcErrorCode::Conflict,
-            format!(
-                "{to} can't take over {volume}: an earlier start went past it. Pick another mirror with --to. Nothing changed."
-            ),
+            format!("{to} can't take over {volume}: {blocked}. Nothing changed."),
         ));
     }
     Ok(choice)
@@ -370,7 +368,7 @@ pub(in crate::handlers) fn failover(
                 ),
             ));
         }
-        let choices = crate::failover::every_choice(&mut client, &at.docker).await?;
+        let choices = crate::failover::choices(&mut client, &at.docker).await?;
         pick(choices, to, &at.volume)
     })?;
     let moves = in_flight_moves(&store, &at.environment)?;

@@ -120,6 +120,10 @@ impl LocalMachine {
                 .find(|kept| kept.birth == body.birth)
                 .map(|kept| kept.record.clone());
             let taken = taken_by(kept.as_ref(), &verified.digest);
+            if !taken {
+                confirmation::target_past_closed(body, kept.as_ref())
+                    .map_err(Error::ConfirmationRefused)?;
+            }
             if lands.is_empty() {
                 start_anyway_past(kept.as_ref(), body, &verified.digest, answers)?;
                 if !taken {

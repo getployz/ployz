@@ -165,6 +165,7 @@ fn choice() -> FailoverChoice {
             number: 7,
         },
         before: Vec::new(),
+        blocked: None,
     }
 }
 
@@ -326,4 +327,79 @@ fn a_service_on_two_managed_volumes_is_refused_before_anything_is_signed() {
         listing("logs", managed(), &["db"], None),
     ];
     assert!(one_governed_volume(&two, &db).is_err());
+}
+
+#[test]
+fn a_mirror_on_a_server_an_earlier_start_went_past_waits_until_that_server_closed_its_old_copy() {
+    let gone_past = Skipped {
+        machine: machine('b'),
+        number: Number(3),
+    };
+    let held = |number: u64, skipped: Vec<Skipped<MachineIds>>| {
+        Record::Held(Held {
+            number: Number(number),
+            branch: None,
+            owner: DeploymentLogId::parse("r1").unwrap(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped,
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        })
+    };
+    let passed = |number: u64, successor: Option<MachineId>, skipped| {
+        Record::Passed(Passed {
+            number: Number(number),
+            branch: None,
+            run: DeploymentLogId::parse("r2").unwrap(),
+            successor,
+            volumes: Vec::new(),
+            skipped,
+            gave: Vec::new(),
+            service: None,
+            signed: true,
+        })
+    };
+    let mut past = choice();
+    past.before = vec![SkippedHolder {
+        machine: machine('b'),
+        number: 3,
+    }];
+    let cases = [
+        ("never gone past", choice(), None, false),
+        ("no record of the copy gone past", past.clone(), None, true),
+        (
+            "the copy gone past, still held",
+            past.clone(),
+            Some(held(3, Vec::new())),
+            true,
+        ),
+        (
+            "restarted on its own line",
+            past.clone(),
+            Some(held(4, Vec::new())),
+            true,
+        ),
+        (
+            "retired",
+            past.clone(),
+            Some(passed(3, None, Vec::new())),
+            false,
+        ),
+        (
+            "held the line again, then moved on",
+            past,
+            Some(passed(9, Some(machine('c')), vec![gone_past])),
+            false,
+        ),
+    ];
+    for (case, choice, own, blocked) in cases {
+        assert_eq!(
+            super::blocked(&choice, own.as_ref()).is_some(),
+            blocked,
+            "{case}"
+        );
+    }
 }

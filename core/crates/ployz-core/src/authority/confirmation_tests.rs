@@ -151,28 +151,115 @@ fn a_confirmation_starts_only_its_target_inside_its_namespace() {
             field: MismatchField::Namespace
         })
     );
+}
+
+#[test]
+fn a_target_an_earlier_start_went_past_starts_only_once_its_own_record_closed_that_copy() {
+    use crate::{
+        DeploymentLogId,
+        baton::{Held, Passed, Record},
+    };
+    let trusted = trusted();
+    let now = ISSUED + 1;
+    let gone_past = Skipped {
+        machine: target(),
+        number: Number(3),
+    };
+    let held = |number: u64, skipped: Vec<Skipped<MachineIds>>| {
+        Record::Held(Held {
+            number: Number(number),
+            branch: None,
+            owner: DeploymentLogId::parse("r1").unwrap(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped,
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        })
+    };
+    let passed = |number: u64, successor: Option<MachineId>, skipped| {
+        Record::Passed(Passed {
+            number: Number(number),
+            branch: None,
+            run: DeploymentLogId::parse("r2").unwrap(),
+            successor,
+            volumes: Vec::new(),
+            skipped,
+            gave: Vec::new(),
+            service: None,
+            signed: true,
+        })
+    };
+    let mut before = terms();
+    before.before = vec![SkippedHolder {
+        machine: target(),
+        number: 3,
+    }];
     let mut itself = terms();
     itself.skipped.machine = target();
-    assert_eq!(
-        verify(&signed(&itself, &device()), &facts(&trusted, target(), now)),
-        Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Confirmation
-        })
-    );
     let mut moving_here = terms();
     moving_here.handing_to = Some(SkippedHolder {
         machine: target(),
         number: 8,
     });
-    assert_eq!(
-        verify(
-            &signed(&moving_here, &device()),
-            &facts(&trusted, target(), now)
+    let refused = Err(AuthorityRefusal::Mismatch {
+        field: MismatchField::Confirmation,
+    });
+    let cases = [
+        (
+            "no record of the copy gone past",
+            &before,
+            None,
+            refused.clone(),
         ),
-        Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Confirmation
-        })
-    );
+        (
+            "the copy gone past, still held",
+            &before,
+            Some(held(3, Vec::new())),
+            refused.clone(),
+        ),
+        (
+            "the old copy, restarted on its own line",
+            &before,
+            Some(held(4, Vec::new())),
+            refused.clone(),
+        ),
+        (
+            "retired",
+            &before,
+            Some(passed(3, None, Vec::new())),
+            Ok(()),
+        ),
+        (
+            "held the line that went past it, then moved on",
+            &before,
+            Some(passed(9, Some(dead()), vec![gone_past])),
+            Ok(()),
+        ),
+        (
+            "the holder skipped is the target",
+            &itself,
+            None,
+            refused.clone(),
+        ),
+        (
+            "a move was handing to the target",
+            &moving_here,
+            None,
+            refused,
+        ),
+    ];
+    for (case, terms, own, expected) in cases {
+        let verified = verify(&signed(terms, &device()), &facts(&trusted, target(), now))
+            .unwrap_or_else(|refusal| panic!("{case}: {refusal}"));
+        assert_eq!(
+            target_past_closed(&verified.step, own.as_ref()),
+            expected,
+            "{case}"
+        );
+    }
 }
 
 #[test]

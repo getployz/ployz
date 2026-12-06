@@ -3,11 +3,14 @@ use std::time::Duration;
 use ployz_core::{
     BirthNonce, DeploymentLogId, MachineId, Namespace,
     authority::{StepDigest, Timestamp},
-    baton::{BatonStatus, Held, KeptBaton, Number, Record, ServiceBirth, Skipped},
+    baton::{
+        BatonStatus, Held, KeptBaton, MachineIds, Number, Passed, Record, ServiceBirth, Skipped,
+    },
 };
 
 use super::{BootGate, PeersSay, first_skip, lists};
 use crate::boot_pass::boot_pass_signal;
+use crate::machine::local_machine::LocalMachine;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -19,6 +22,29 @@ fn birth(nonce: u8) -> ServiceBirth {
         made_at: Timestamp::from_millis(1).unwrap(),
         nonce: BirthNonce::from_bytes([nonce; 16]),
     }
+}
+
+fn held(
+    number: u64,
+    branch: Option<StepDigest>,
+    skipped: Vec<Skipped<MachineIds>>,
+) -> Record<MachineIds> {
+    Record::Held(Held {
+        number: Number(number),
+        branch,
+        owner: DeploymentLogId::parse("r3").unwrap(),
+        volumes: Vec::new(),
+        started: Vec::new(),
+        skipped,
+        fault: None,
+        served: true,
+        service: None,
+        moved: false,
+    })
+}
+
+fn old_copy() -> Record<MachineIds> {
+    held(7, None, Vec::new())
 }
 
 fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
@@ -49,10 +75,73 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
 #[test]
 fn a_returning_server_stays_stopped_only_when_a_branch_holder_lists_it() {
     let branch = Some(StepDigest::of("confirmation"));
-    assert!(lists(&holding(branch, 'a'), &birth(4), machine('a')));
-    assert!(!lists(&holding(branch, 'b'), &birth(4), machine('a')));
-    assert!(!lists(&holding(branch, 'a'), &birth(5), machine('a')));
-    assert!(!lists(&holding(None, 'a'), &birth(4), machine('a')));
+    let own = old_copy();
+    assert!(lists(&holding(branch, 'a'), &birth(4), machine('a'), &own));
+    assert!(!lists(&holding(branch, 'b'), &birth(4), machine('a'), &own));
+    assert!(!lists(&holding(branch, 'a'), &birth(5), machine('a'), &own));
+    assert!(!lists(&holding(None, 'a'), &birth(4), machine('a'), &own));
+}
+
+#[test]
+fn a_listing_holds_back_only_the_copy_it_went_past() {
+    let branch = Some(StepDigest::of("confirmation"));
+    let me = machine('a');
+    let gone_past = Skipped {
+        machine: me,
+        number: Number(7),
+    };
+    let retired = Record::Passed(Passed {
+        number: Number(7),
+        branch: None,
+        run: DeploymentLogId::parse("retire").unwrap(),
+        successor: None,
+        volumes: Vec::new(),
+        skipped: Vec::new(),
+        gave: Vec::new(),
+        service: None,
+        signed: true,
+    });
+    let cases = [
+        (
+            "the old copy, still Held at the number gone past",
+            old_copy(),
+            true,
+        ),
+        (
+            "the old copy, restarted on its own line since",
+            held(8, None, Vec::new()),
+            true,
+        ),
+        ("retired", retired, false),
+        (
+            "holding the line that went past it, at a later number",
+            held(9, branch, vec![gone_past]),
+            false,
+        ),
+    ];
+    for (case, own, holds) in cases {
+        assert_eq!(
+            lists(&holding(branch, 'a'), &birth(4), me, &own),
+            holds,
+            "{case}"
+        );
+    }
+}
+
+#[test]
+fn a_hold_ends_once_this_server_takes_the_line_again() {
+    let birth = birth(31);
+    LocalMachine::hold_back(&birth, &old_copy());
+    assert!(LocalMachine::held_back(&birth, &old_copy()));
+    let retaken = held(
+        9,
+        Some(StepDigest::of("confirmation")),
+        vec![Skipped {
+            machine: machine('a'),
+            number: Number(7),
+        }],
+    );
+    assert!(!LocalMachine::held_back(&birth, &retaken));
 }
 
 #[tokio::test(start_paused = true)]
@@ -77,7 +166,7 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
     let restart = {
         let (gate, skipped, asked) = (gate.clone(), skipped.clone(), asked.clone());
         tokio::spawn(async move {
-            gate.clear_to_restart(&skipped, || async move {
+            gate.clear_to_restart(&skipped, &old_copy(), || async move {
                 asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 PeersSay::Skipped
             })
@@ -90,12 +179,12 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
     assert!(!restart.await.unwrap());
     assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 1);
     let again = gate
-        .clear_to_restart(&skipped, || async { PeersSay::NoAnswer })
+        .clear_to_restart(&skipped, &old_copy(), || async { PeersSay::NoAnswer })
         .await;
     assert!(!again);
     let other = birth(22);
     assert!(
-        gate.clear_to_restart(&other, || async { PeersSay::NoAnswer })
+        gate.clear_to_restart(&other, &old_copy(), || async { PeersSay::NoAnswer })
             .await
     );
 }
@@ -110,7 +199,7 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
     > = vec![Box::pin(silent), Box::pin(lister)];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
-        first_skip(asks, &birth(4), me, deadline).await,
+        first_skip(asks, &birth(4), (me, &old_copy()), deadline).await,
         PeersSay::Skipped
     );
     let quiet: Vec<
@@ -121,7 +210,7 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
     ];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
-        first_skip(quiet, &birth(4), me, deadline).await,
+        first_skip(quiet, &birth(4), (me, &old_copy()), deadline).await,
         PeersSay::NotListed
     );
 }

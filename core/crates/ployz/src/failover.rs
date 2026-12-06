@@ -42,6 +42,10 @@ pub struct FailoverChoice {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
     pub before: Vec<SkippedHolder>,
+    /// Why this Mirror's Server can't take over yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
@@ -56,22 +60,25 @@ pub struct Retired {
     pub number: u64,
 }
 
-pub async fn choices(
-    client: &mut Client,
-    volume: &DockerVolumeName,
-) -> Result<Vec<FailoverChoice>, RpcError> {
-    let mut found = every_choice(client, volume).await?;
-    found.retain(|choice| !gone_past(choice));
-    Ok(found)
-}
-
-pub(crate) fn gone_past(choice: &FailoverChoice) -> bool {
+pub(crate) fn blocked(
+    choice: &FailoverChoice,
+    own: Option<&ployz_core::baton::Record<ployz_core::baton::MachineIds>>,
+) -> Option<String> {
     std::iter::once(&choice.skipped)
         .chain(&choice.before)
-        .any(|holder| holder.machine == choice.server)
+        .any(|holder| {
+            holder.machine == choice.server
+                && !ployz_core::baton::past_closed(own, &choice.server, Number(holder.number))
+        })
+        .then(|| {
+            format!(
+                "an earlier start went past {}, so retire its old copy there first",
+                choice.server_name
+            )
+        })
 }
 
-pub(crate) async fn every_choice(
+pub async fn choices(
     client: &mut Client,
     volume: &DockerVolumeName,
 ) -> Result<Vec<FailoverChoice>, RpcError> {
@@ -91,7 +98,10 @@ pub(crate) async fn every_choice(
                 )
                 .await
                 .ok()?;
-            let mirrored = status.mirrors.into_iter().next()?;
+            let BatonStatus {
+                batons, mirrors, ..
+            } = status;
+            let mirrored = mirrors.into_iter().next()?;
             let newest = mirrored.newest?;
             let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
                 fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
@@ -104,7 +114,11 @@ pub(crate) async fn every_choice(
                 machine,
                 number: number.0,
             };
-            Some(FailoverChoice {
+            let own = batons
+                .into_iter()
+                .find(|kept| kept.birth == baton.birth)
+                .map(|kept| kept.record);
+            let mut choice = FailoverChoice {
                 server: id,
                 server_name: observed.machine.name.to_string(),
                 volume: baton.volume,
@@ -123,7 +137,10 @@ pub(crate) async fn every_choice(
                     .iter()
                     .map(|skipped| holder(skipped.machine, skipped.number))
                     .collect(),
-            })
+                blocked: None,
+            };
+            choice.blocked = blocked(&choice, own.as_ref());
+            Some(choice)
         })
         .buffer_unordered(ASKED_AT_ONCE)
         .filter_map(std::future::ready)
