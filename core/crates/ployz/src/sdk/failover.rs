@@ -163,6 +163,7 @@ async fn in_flight_moves(
                 environment,
                 limit: Some(1),
                 cursor: None,
+                service: None,
             },
         )?;
         let mut moves = Vec::new();
