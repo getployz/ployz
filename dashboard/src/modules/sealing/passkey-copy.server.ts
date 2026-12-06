@@ -6,7 +6,7 @@ import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
 import { requireAccess } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
-import { copiedPasskeyCodes, entryTrust, ownPasskeys } from "#/modules/passkeys/passkeys.server";
+import { copiedPasskeyCodes, entryTrust, ownPasskeys, trustedPasskeys } from "#/modules/passkeys/passkeys.server";
 import { organizationPasskeyCopy, passkey } from "#/modules/passkeys/tables";
 import { currentFounder } from "#/modules/runtime/connections.server";
 import { type ClusterOutOfTime, clusterRead, firstRuntimeRows, OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
@@ -49,7 +49,7 @@ export const readPasskeyCopySetup = Effect.fn("PasskeyCopy.readSetup")(function*
   const copied = yield* copiedPasskeyCodes(organizationId, actor.userId, sealingKey);
   const missing = (yield* ownPasskeys(actor.userId)).filter(({ code }) => !copied.has(code));
   if (missing.length === 0) return null;
-  const trusted = (yield* entryTrust(organizationId))?.passkeys ?? [];
+  const trusted = ((yield* trustedPasskeys(organizationId)) ?? []).flatMap(({ passkeys }) => passkeys?.map(({ code }) => code) ?? []);
   const passkeys = missing.filter(({ code }) => trusted.includes(code)).map(({ code, credentialId }) => ({ code, credentialId }));
   return passkeys.length === 0 ? null : { organizationId, sealingKey, passkeys };
 });

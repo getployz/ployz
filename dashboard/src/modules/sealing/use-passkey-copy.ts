@@ -27,7 +27,7 @@ async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
     ask(answered.credentialId);
     if (prf === null) {
       writeStored(noPrfKey(answered.credentialId), "1");
-      return false;
+      return setUpPasskeyCopy(organizationSlug, setup);
     }
     const { recipient } = await recoveryKeyPair(prf);
     const body = declarationBody(answered.credentialId, recipient, setup.sealingKey);
