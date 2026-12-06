@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "6bd2fc7591a2",
+  "revision": "3d25716ca9ae",
   "permissions": [
     "org:read",
     "org:settings",
@@ -731,23 +731,24 @@
       "render": "message"
     },
     {
-      "name": "uptime_show",
+      "name": "uptime",
       "path": [
-        "uptime",
-        "show"
+        "uptime"
       ],
-      "about": "Show a Service's uptime over a time range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, and its incidents with what each region saw",
-      "title": "Show a Service's uptime",
+      "about": "Without service: every Service with an uptime check in the Environment under `services`: whether visitors reach it now (up, unreachable, or pending before its first probe), its URL, its uptime percentage over the range, and its open incident with when it opened and what the check got back. Use it to find which Services are down. With service: its uptime over the range: whether visitors reach it now, its uptime percentage, each region's latest result and last error, its response time in ms, and its incidents with what each region saw. The response time is `series`: all regions together first, then each region, one value per step of series_step_seconds from series_from (the first step starts at series_from, later ones on whole steps), at most 60 values, null where no probe passed. With service and check true: checks its public address right now from every region, waits up to about ten seconds, then answers its status and each region's verdict, HTTP answer and response time under `results`. If answered is false, results are still coming in. Changes no setting",
+      "title": "Show or check uptime",
       "examples": [
-        "ployz uptime show web",
-        "ployz uptime show web --project shop --env staging --from 6h"
+        "ployz uptime",
+        "ployz uptime web --from 6h",
+        "ployz uptime web --check true",
+        "ployz uptime --project shop --env staging"
       ],
       "requires": "project:read",
       "kind": "read",
       "gate": "never",
       "removes": false,
       "idempotent": true,
-      "open_world": false,
+      "open_world": true,
       "agents": true,
       "positional": [
         "service"
@@ -758,7 +759,7 @@
           "service": {
             "type": "string",
             "minLength": 1,
-            "description": "The Service's name, e.g. web. Fails if it has no public address, since nothing checks it"
+            "description": "The Service's name, e.g. web. Fails if it has no public address, since nothing checks it. Leave it out to list every checked Service in the Environment"
           },
           "project": {
             "type": "string",
@@ -770,6 +771,10 @@
             "minLength": 1,
             "description": "The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment"
           },
+          "check": {
+            "type": "boolean",
+            "description": "true to check the Service's public address now from every region and answer that round instead. Needs service"
+          },
           "from": {
             "type": "string",
             "description": "Start of the range: how far back from now, e.g. 15m, 6h or 7d, or a UTC instant, e.g. 2026-10-11T14:00:00.000Z (default 1h)"
@@ -779,30 +784,50 @@
             "description": "End of the range: now, or an offset or UTC instant like from (default now)"
           }
         },
-        "required": [
-          "service"
-        ],
-        "additionalProperties": false
+        "additionalProperties": false,
+        "required": []
       },
       "output": {
         "type": "object",
         "properties": {
           "service": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "url": {
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "up",
-              "unreachable"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "up",
+                  "unreachable"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "checking": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "answered": {
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "uptime": {
             "type": [
@@ -912,6 +937,133 @@
               "additionalProperties": false
             }
           },
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "region": {
+                  "type": "string"
+                },
+                "at": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "routine",
+                    "confirm",
+                    "recheck",
+                    "triggered"
+                  ]
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "pass",
+                    "fail",
+                    "inconclusive"
+                  ]
+                },
+                "answer": {
+                  "type": "string"
+                },
+                "ms": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "region",
+                "at",
+                "kind",
+                "verdict",
+                "answer",
+                "ms"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "series_from": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "series_step_seconds": {
+            "anyOf": [
+              {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ms": {
+                  "type": "array",
+                  "items": {
+                    "anyOf": [
+                      {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "ms"
+              ],
+              "additionalProperties": false
+            }
+          },
           "incidents": {
             "type": "array",
             "items": {
@@ -970,141 +1122,62 @@
               ],
               "additionalProperties": false
             }
-          }
-        },
-        "required": [
-          "service",
-          "url",
-          "status",
-          "checking",
-          "uptime",
-          "regions",
-          "incidents"
-        ],
-        "additionalProperties": false
-      },
-      "render": "record"
-    },
-    {
-      "name": "uptime_check",
-      "path": [
-        "uptime",
-        "check"
-      ],
-      "about": "Check a Service's public address right now from every region. Waits up to about ten seconds, then shows its URL, its status and each region's verdict, HTTP answer and response time. If answered is false, results are still coming in. Changes no setting",
-      "title": "Check a Service's uptime now",
-      "examples": [
-        "ployz uptime check web",
-        "ployz uptime check web --project shop --env staging"
-      ],
-      "requires": "project:read",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": true,
-      "agents": true,
-      "positional": [
-        "service"
-      ],
-      "input": {
-        "type": "object",
-        "properties": {
-          "service": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The Service's name, e.g. web. Fails if it has no public address, since nothing checks it"
           },
-          "project": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The Service's Project, by name, e.g. shop. Leave it out when the Organization has only one Project"
-          },
-          "environment": {
-            "type": "string",
-            "minLength": 1,
-            "description": "The Service's Environment, by name, e.g. staging. Defaults to the Project's Default Environment"
-          }
-        },
-        "required": [
-          "service"
-        ],
-        "additionalProperties": false
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "service": {
-            "type": "string"
-          },
-          "url": {
-            "type": "string"
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "pending",
-              "up",
-              "unreachable"
-            ]
-          },
-          "answered": {
-            "type": "boolean"
-          },
-          "results": {
+          "services": {
             "type": "array",
             "items": {
               "type": "object",
               "properties": {
-                "region": {
+                "service": {
                   "type": "string"
                 },
-                "at": {
-                  "type": "string"
-                },
-                "kind": {
+                "status": {
                   "type": "string",
                   "enum": [
-                    "routine",
-                    "confirm",
-                    "recheck",
-                    "triggered"
+                    "pending",
+                    "up",
+                    "unreachable"
                   ]
                 },
-                "verdict": {
-                  "type": "string",
-                  "enum": [
-                    "pass",
-                    "fail",
-                    "inconclusive"
-                  ]
-                },
-                "answer": {
+                "url": {
                   "type": "string"
                 },
-                "ms": {
+                "uptime": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "incident": {
                   "anyOf": [
                     {
-                      "type": "number"
+                      "type": "object",
+                      "properties": {
+                        "opened_at": {
+                          "type": "string"
+                        },
+                        "cause": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "opened_at",
+                        "cause"
+                      ],
+                      "additionalProperties": false
                     },
                     {
-                      "type": "string",
-                      "enum": [
-                        "Infinity",
-                        "-Infinity",
-                        "NaN"
-                      ]
+                      "type": "null"
                     }
                   ]
                 }
               },
               "required": [
-                "region",
-                "at",
-                "kind",
-                "verdict",
-                "answer",
-                "ms"
+                "service",
+                "status",
+                "url",
+                "uptime",
+                "incident"
               ],
               "additionalProperties": false
             }
@@ -1114,8 +1187,16 @@
           "service",
           "url",
           "status",
+          "checking",
           "answered",
-          "results"
+          "uptime",
+          "regions",
+          "results",
+          "series_from",
+          "series_step_seconds",
+          "series",
+          "incidents",
+          "services"
         ],
         "additionalProperties": false
       },
