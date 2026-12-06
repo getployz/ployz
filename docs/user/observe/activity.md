@@ -29,10 +29,18 @@ ployz events --since 1h --json        # for scripts and agents
 ```
 
 `ployz events` prints a table of the time (UTC), the kind of row, where it happened, and what
-happened. It shows the newest 200 rows; the dashboard pages further back. In a
+happened. It shows the newest 200 rows, then the `--before` cursor for the next 200:
+`ployz events --since 7d --before <cursor>`. In a
 folder linked to an Environment, it shows that Environment unless you add `--project` and `--env`.
 
 Activity is in Ployz Cloud, so `ployz events` needs you signed in with `ployz login`.
+
+## Ask an agent
+
+The [Ployz agent](../account/agent-sidebar.md) and `ployz mcp` read Activity through
+`deployment_list` with `activity`: `environment` for one Environment's rows, or one service's with
+`service`, and `organization` for the whole Organization's, server rows included. Each answer ends with the call that
+reads older rows.
 
 ## Who sees what
 

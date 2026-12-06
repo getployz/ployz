@@ -3138,6 +3138,49 @@ fn finish(store: &ConfigStore, id: &DeploymentId, row: Value, outcome: Value) {
         .unwrap();
 }
 
+#[test]
+fn deployment_list_activity_reads_one_environment_or_the_organization() {
+    let store = deployed_shop();
+    let mut asked = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Events(query)) => {
+            asked.push(query);
+            Ok(json!({ "events": [], "next": "older" }))
+        }
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("a read acts on nothing: {act:?}"),
+    };
+    let mut call = |input: Value, key: &str| {
+        drive(&store, in_org(), "deployment_list", input, key, &mut cloud)
+    };
+
+    let one = call(
+        json!({ "activity": "environment", "service": "web", "cursor": "c1", "limit": 5 }),
+        "activity-1",
+    )
+    .ok();
+    let every = call(json!({ "activity": "organization" }), "activity-2").ok();
+
+    assert_eq!(one["next_cursor"], "older", "{one}");
+    let next = &one["next"][0]["input"];
+    assert_eq!(next["cursor"], "older", "{one}");
+    assert_eq!(next["activity"], "environment", "{one}");
+    assert_eq!(next["service"], "web", "{one}");
+    assert_eq!(every["at"], Value::Null, "{every}");
+    let [one, every] = asked.as_slice() else {
+        panic!("two activity asks: {asked:?}");
+    };
+    assert!(one.namespace.is_some(), "{one:?}");
+    assert_eq!(
+        one.service.as_ref().map(|service| service.as_str()),
+        Some("web")
+    );
+    assert_eq!(one.before.as_deref(), Some("c1"));
+    assert_eq!(one.limit, 5);
+    assert_eq!(every.namespace, None);
+    assert_eq!(every.service, None);
+}
+
 /// [`shop`] with `web` (Volume `data`, domain `app.example.com`) and `api` run by
 /// one finished Deploy.
 fn deployed_shop() -> ConfigStore {
