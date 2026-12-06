@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import type { JsonValue } from "@ployz/sdk";
-import { Effect, Schema, SchemaIssue } from "effect";
+import { Effect, Schedule, Schema, SchemaIssue } from "effect";
 import type { JsonObject } from "#/db/tables";
 import { asRecord, asString } from "#/lib/json";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
@@ -13,6 +13,8 @@ import { decide, denied, kindOf } from "#/modules/policy/decide";
 import type { Permission } from "#/modules/organization/permissions";
 import { NotFound } from "#/server/public-error";
 import type { Database } from "#/server/database.server";
+
+export const WITHIN_CLI_REQUEST = Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "9 seconds" }));
 
 /** A command's answer: its output and an optional line for a human, or the refusal `ployz` prints. */
 export type Ran<T> = { ok: true; output: T; message?: string } | { ok: false; refusal: StoreRefusal };

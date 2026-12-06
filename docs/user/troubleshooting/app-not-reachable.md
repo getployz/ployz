@@ -159,13 +159,13 @@ You'll see **Port 80 is closed on 203.0.113.10. Open port 80 in the Server's fir
 example ufw allow 80/tcp)**. Your servers use port 80 to get certificates,
 so Ployz leaves that server out of your organization's domain until it's open. When your other
 servers still take the traffic, your domains stay live and only **Domain** in
-**Organization → General** shows **Port 80 closed on 203.0.113.10.** An offline server is left
+**Organization → Network** shows **Port 80 closed on 203.0.113.10.** An offline server is left
 out without a warning here: it shows **Offline** on the Servers page instead.
 
 Open TCP port 80 and TCP and UDP port 443 to the internet on every server that takes web
 traffic, in your hosting provider's firewall (like a Hetzner Cloud Firewall or an AWS security
 group) as well as the server's own (with UFW, `ufw allow 80/tcp`). Then click **Check again**
-under **Domain** in **Organization → General**.
+under **Domain** in **Organization → Network**, or run `ployz cluster domain --check true`.
 
 ## Something else answers on port 80
 
@@ -173,7 +173,7 @@ You'll see **Something else answers on port 80 of 203.0.113.10**. The server ans
 but not as Ployz: another web server holds the port, often Caddy or nginx in front of a
 [self-hosted Ployz Cloud](../self-hosting.md#choose-where-it-runs). Until Ployz gets the port
 back, Ployz leaves that server out of your organization's domain. When your other servers still
-take the traffic, your domains stay live and only **Domain** in **Organization → General** shows
+take the traffic, your domains stay live and only **Domain** in **Organization → Network** shows
 **Port 80 taken on 203.0.113.10.** See what holds it:
 
 ```sh
@@ -184,7 +184,7 @@ Stop that web server, or move it to another server. To keep Ployz Cloud on the s
 publish it through a Cloudflare Tunnel instead, or serve your apps through one with
 [`ployz ingress use tunnel`](../services/cloudflare-tunnel.md). Once port 80 is free, the server starts its
 web server on its own within a minute. You don't need to remove and re-add the server. Then click
-**Check again** under **Domain** in **Organization → General**.
+**Check again** under **Domain** in **Organization → Network**, or run `ployz cluster domain --check true`.
 
 ## My servers only have IPv6 addresses
 
@@ -194,7 +194,7 @@ builds that need ghcr.io or github.com fail; see
 
 Ployz Cloud checks port 80 from its own network, which may have no IPv6 route. When a server with
 only an IPv6 address doesn't answer that check, Ployz doesn't call its port closed. **Domain** in
-**Organization → General** shows **Ployz Cloud can't reach 2001:db8::1 over IPv6, so it didn't
+**Organization → Network** shows **Ployz Cloud can't reach 2001:db8::1 over IPv6, so it didn't
 check port 80 there.**
 
 - When every server is IPv6-only, your organization's domain still points at them.
@@ -250,10 +250,10 @@ Use a name one level down, like `shop-a.example.com`.
 
 ## Ingress isn't running
 
-You'll see **Ingress isn't running on web-1**, under **Domain** in **Organization → General**
+You'll see **Ingress isn't running on web-1**, under **Domain** in **Organization → Network**
 or on a deployment. The web server Ployz runs on web-1 is missing or stopped, so web-1 takes
 no web traffic. When your other servers still take the traffic, your domains stay live and only
-**Domain** in **Organization → General** says so. Deploy any project to bring it back:
+**Domain** in **Organization → Network** says so. Deploy any project to bring it back:
 
 ```sh
 ployz deploy
