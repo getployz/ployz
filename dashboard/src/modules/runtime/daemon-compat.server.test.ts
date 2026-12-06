@@ -26,10 +26,13 @@ const lacking = (service: OrganizationRuntimeService, recorded = recording([])) 
   Effect.provideService(Database, recorded),
 );
 
-it.effect("names the Servers that can't ensure Containers among 250, and attempts the ones whose record lists nothing", () => Effect.gen(function* () {
-  const servers = Array.from({ length: 250 }, (_, index): Server => ({ name: `web-${index}`, capabilities: ["ployz.container.ensure.v1"] }));
-  expect(yield* lacking(runtime([...servers, { name: "beta", capabilities: ["ployz.volume.v1"] }, { name: "gamma" }])))
-    .toEqual({ checked: true, lacking: ["beta"] });
+const deployable = ["ployz.container.ensure.v1", "ployz.serving.routes.live.v1"];
+
+it.effect("names the Servers Cloud can't deploy to among 250, and attempts the ones whose record lists nothing", () => Effect.gen(function* () {
+  const servers = Array.from({ length: 250 }, (_, index): Server => ({ name: `web-${index}`, capabilities: deployable }));
+  const routesUnread: Server = { name: "beta-6", capabilities: ["ployz.container.ensure.v1"] };
+  expect(yield* lacking(runtime([...servers, { name: "beta", capabilities: ["ployz.volume.v1"] }, routesUnread, { name: "gamma" }])))
+    .toEqual({ checked: true, lacking: ["beta", "beta-6"] });
 }));
 
 it.effect("names none when the Organization has no Cluster", () => Effect.gen(function* () {
@@ -42,7 +45,7 @@ it.effect("says it couldn't check when the Cluster didn't answer, or answered wi
   expect(yield* lacking(unreachable)).toEqual({ checked: false });
   expect(yield* lacking(answering(Effect.fail(new RuntimeConnectionFailure({ cause: new Error("Runtime rows timed out"), waitable: true })))))
     .toEqual({ checked: false });
-  expect(yield* lacking(runtime([{ name: "alpha", capabilities: ["ployz.container.ensure.v1"] }], [{ kind: "machine", key: "m-2" }])))
+  expect(yield* lacking(runtime([{ name: "alpha", capabilities: deployable }], [{ kind: "machine", key: "m-2" }])))
     .toEqual({ checked: false });
 }));
 

@@ -4,7 +4,7 @@ import { createFileRoute, useLocation } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { Button } from "#/components/ui/button";
 import { Label } from "#/components/ui/label";
-import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { Spinner } from "#/components/ui/spinner";
 import { prefetchRemote } from "#/collections/route-data";
 import { connectAgentServerFn } from "#/modules/agent/connect.functions";
@@ -49,6 +49,7 @@ function ConnectSignIn() {
 function ConnectConsent({ email, organizations, selected, agent }: { email: string; organizations: ReadonlyArray<Organization>; selected: string | null; agent: Agent | null }) {
   const decide = useServerFn(connectAgentServerFn);
   const [organizationId, setOrganizationId] = useState(selected ?? "");
+  const picked = organizations.find((organization) => organization.id === organizationId);
   const [error, setError] = useState<string | null>(null);
   const [pending, startTransition] = useTransition();
 
@@ -105,11 +106,18 @@ function ConnectConsent({ email, organizations, selected, agent }: { email: stri
       </div>
       <div className="flex flex-col gap-2">
         <Label htmlFor="connect-organization">Organization</Label>
-        <NativeSelect id="connect-organization" value={organizationId} onChange={(event) => setOrganizationId(event.target.value)}>
-          {organizations.map((organization) => (
-            <NativeSelectOption key={organization.id} value={organization.id}>{organization.name} · {organization.slug}</NativeSelectOption>
-          ))}
-        </NativeSelect>
+        <Select value={organizationId} onValueChange={(next) => { if (next) setOrganizationId(next); }}>
+          <SelectTrigger id="connect-organization" className="w-full">
+            <SelectValue>{picked ? `${picked.name} · ${picked.slug}` : null}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectGroup>
+              {organizations.map((organization) => (
+                <SelectItem key={organization.id} value={organization.id} label={organization.name}>{organization.name} · {organization.slug}</SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
       </div>
       <div className="flex w-full gap-2">
         <Button type="button" variant="outline" className="flex-1" disabled={pending} onClick={() => answer(false)}>

@@ -6,9 +6,9 @@ import { tolerateForeignDom } from "#/lib/foreign-dom";
 import { asTestDouble } from "#/lib/test-double";
 import type { ClusterNameControl } from "#/modules/cluster-name/cluster-name.hooks";
 import * as doorsFunctions from "#/modules/ingress/doors.functions";
-import * as enrollmentFunctions from "#/modules/machines/enrollment.functions";
+import * as installCodeFunctions from "#/modules/machines/add-server/install-code.functions";
 import * as memberFunctions from "#/modules/organization/members.functions";
-import { membersKey, ROLE_CHECKING, ROLE_UNCHECKED } from "#/modules/organization/members.queries";
+import { membersKey } from "#/modules/organization/members.queries";
 import { forgetCloudflare, holdCloudflare, readHeldCloudflare } from "#/modules/ingress/cloudflare-setup";
 import type { TrafficPlan } from "#/modules/organization-setup/organization-setup";
 import type { TrafficPlanControl } from "#/modules/organization-setup/organization-setup.hooks";
@@ -49,45 +49,83 @@ const owner = () => {
   return client;
 };
 
-const line = () => ({
-  token: "pmet_first", expiresAt: "2026-10-24T10:00:00Z", ingressClosed: saved.plan?.kind === "tunnel", cloudOrigin: "https://ployz.dev", ployzVersion: "1.2.3",
+const CODE = "abcd-efgh-6ncn-qpn5-dng4-mtdj";
+const code = (servers: number) => ({
+  kind: "code" as const, id: "00000000-0000-4000-8000-000000000001", code: CODE, servers, expiresAt: "2026-10-24T10:00:00Z",
+  account: "ada@example.com", ingressClosed: saved.plan?.kind === "tunnel", cloudOrigin: "https://ployz.dev", ployzVersion: "1.2.3",
 });
-const minted = () => vi.spyOn(enrollmentFunctions, "mintMachineEnrollmentServerFn").mockImplementation(() => {
+const minted = () => vi.spyOn(installCodeFunctions, "mintInstallCodeServerFn").mockImplementation(({ data }) => {
   saved.order.push("mint");
-  return Promise.resolve(line());
+  return Promise.resolve(code(data.servers));
 });
-const SHOWN_ONCE = "Shown once. Works for one server, for 24 hours.";
+const progress = (servers: { connectedAt: string; claimedAt: string | null; joined: boolean; name: string | null }[] = []) =>
+  vi.spyOn(installCodeFunctions, "installCodeProgressServerFn").mockResolvedValue({ claimed: servers.length, servers });
+const LINE = `curl -fsSL https://ployz.sh | sh -s -- 1.2.3 join ${CODE}`;
 
-it("offers the install command only once your role allows it", async () => {
+it("makes a code once your role allows it, without a click", async () => {
   let resolve!: (members: Awaited<ReturnType<typeof memberFunctions.listMembersServerFn>>) => void;
   vi.spyOn(memberFunctions, "listMembersServerFn").mockReturnValue(new Promise((settle) => { resolve = settle; }));
+  const create = minted();
+  progress();
   render(<QueryClientProvider client={new QueryClient()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  const get = screen.getByRole("button", { name: "Get install command" });
-  expect(get).toHaveProperty("disabled", true);
-  expect(get.getAttribute("title")).toBe(ROLE_CHECKING);
-  expect(screen.queryByText("Only an owner or admin can add servers.")).toBeNull();
+  expect(create).not.toHaveBeenCalled();
   await act(async () => resolve({ members: [{ you: true, role: "owner", name: "Ada", email: "ada@example.com", joined_at: "2026-10-01T00:00:00Z" }], invites: [], mail: false, support: false }));
-  await waitFor(() => expect(get).toHaveProperty("disabled", false));
+  expect(await screen.findByText(LINE, { exact: false })).toBeTruthy();
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 1 } });
+  expect(screen.getByText("Works for one server, for 24 hours")).toBeTruthy();
 });
 
-it("keeps the install command closed when your role can't be read", async () => {
+it("makes no code when your role can't be read", async () => {
   vi.spyOn(memberFunctions, "listMembersServerFn").mockRejectedValue(new Error("offline"));
+  const create = minted();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   await waitFor(() => expect(client.getQueryState(membersKey("ada"))?.status).toBe("error"));
-  expect(screen.getByRole("button", { name: "Get install command" })).toHaveProperty("disabled", true);
-  expect(screen.getByRole("button", { name: "Get install command" }).getAttribute("title")).toBe(ROLE_UNCHECKED);
-  expect(screen.queryByText("Only an owner or admin can add servers.")).toBeNull();
+  expect(create).not.toHaveBeenCalled();
 });
 
-it("makes one Server's token, as ployz server add --command does", async () => {
+it("makes no code for a tunnel plan whose token this tab no longer has", () => {
+  saved.plan = { kind: "tunnel", zone: "zenploy.dev" };
   const create = minted();
-  const client = new QueryClient();
-  client.setQueryData(membersKey("ada"), { members: [], invites: [], mail: false, support: true });
-  render(<QueryClientProvider client={client}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
-  await screen.findByText(SHOWN_ONCE);
-  expect(create).toHaveBeenCalledWith({ data: { organizationSlug: "ada" } });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  expect(create).not.toHaveBeenCalled();
+  expect(screen.getByRole("status").textContent).toContain("Paste your Cloudflare token again");
+});
+
+it("makes a new code for as many servers as Options asks", async () => {
+  const create = minted();
+  progress();
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
+  fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "5" } });
+  fireEvent.blur(screen.getByLabelText("Servers"));
+  expect(await screen.findByText("Works for 5 servers, for 24 hours")).toBeTruthy();
+  expect(create).toHaveBeenLastCalledWith({ data: { organizationSlug: "ada", servers: 5 } });
+  fireEvent.change(screen.getByLabelText("Servers"), { target: { value: "101" } });
+  fireEvent.blur(screen.getByLabelText("Servers"));
+  expect(create).toHaveBeenCalledTimes(2);
+});
+
+it("keeps a copied code, and founds with public ports when no plan was chosen", async () => {
+  minted();
+  progress();
+  const keep = vi.spyOn(installCodeFunctions, "keepInstallCodeServerFn").mockResolvedValue(undefined);
+  Object.assign(navigator, { clipboard: { writeText: vi.fn().mockResolvedValue(undefined) } });
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  await screen.findByText(LINE, { exact: false });
+  fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+  await waitFor(() => expect(keep).toHaveBeenCalledWith({ data: { organizationSlug: "ada", id: code(1).id } }));
+  expect([saved.plan, saved.order]).toEqual([{ kind: "public" }, ["mint", "plan"]]);
+});
+
+it("follows the server through its steps", async () => {
+  minted();
+  progress([{ connectedAt: "2026-10-23T10:00:00Z", claimedAt: "2026-10-23T10:01:00Z", joined: false, name: "web-1" }]);
+  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
+  expect(await screen.findByText("Server connected")).toBeTruthy();
+  expect(screen.getByText("Installing Ployz")).toBeTruthy();
+  const starting = screen.getByText("Starting your cluster").closest("li");
+  expect(starting?.querySelector('[data-slot="spinner"]')).not.toBeNull();
 });
 
 /** Does to the page what Chrome's translate does: each text node is swapped for `<font><font>translated</font></font>`. */
@@ -103,56 +141,37 @@ function translate(root: HTMLElement) {
   }
 }
 
-it("gets the install command on a page the browser translated", async () => {
+it("shows the line on a page the browser translated", async () => {
   tolerateForeignDom();
+  progress();
   let answer!: () => void;
-  vi.spyOn(enrollmentFunctions, "mintMachineEnrollmentServerFn").mockReturnValue(new Promise((settle) => { answer = () => settle(line()); }));
+  vi.spyOn(installCodeFunctions, "mintInstallCodeServerFn").mockReturnValue(new Promise((settle) => { answer = () => settle(code(1)); }));
   const { container } = render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
   translate(container);
-  const get = screen.getByRole("button", { name: "es: Get install command" });
-  fireEvent.click(get);
-  await waitFor(() => expect(get.querySelector('[data-slot="spinner"]')).not.toBeNull());
   await act(async () => answer());
-  expect(await screen.findByText(SHOWN_ONCE)).toBeTruthy();
-});
-
-it("founds with public ports when no plan was chosen, saving it before the line exists", async () => {
-  const create = minted();
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  expect(screen.queryByLabelText("Cluster name")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
-  await screen.findByText(SHOWN_ONCE);
-  expect(create).toHaveBeenCalledOnce();
-  expect([saved.plan, saved.order]).toEqual([{ kind: "public" }, ["plan", "mint"]]);
-  expect(rename).not.toHaveBeenCalled();
-  expect(readHeldCloudflare("ada")).toBeUndefined();
-});
-
-it("holds the install command for a tunnel plan whose token this tab no longer has", () => {
-  saved.plan = { kind: "tunnel", zone: "zenploy.dev" };
-  render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  expect(screen.getByRole("button", { name: "Get install command" })).toHaveProperty("disabled", true);
-  expect(screen.getByRole("status").textContent).toContain("Paste your Cloudflare token again");
+  expect(await screen.findByText(LINE, { exact: false })).toBeTruthy();
 });
 
 it("founds closed once Cloudflare checks out in its dialog, with the token held for the first server and the edited name saved", async () => {
   vi.spyOn(doorsFunctions, "listCloudflareZonesServerFn").mockResolvedValue({ zones: ["zenploy.dev"] });
   const check = vi.spyOn(doorsFunctions, "checkCloudflareServerFn").mockResolvedValue({ zone: "zenploy.dev" });
   const create = minted();
+  progress();
   render(<QueryClientProvider client={owner()}><FirstRunCard organizationSlug="ada" cluster={cluster} /></QueryClientProvider>);
-  fireEvent.click(screen.getByRole("button", { name: "Cluster name and web traffic" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Options" }));
   fireEvent.change(screen.getByLabelText("Cluster name"), { target: { value: "acme" } });
+  fireEvent.blur(screen.getByLabelText("Cluster name"));
   fireEvent.click(screen.getByRole("button", { name: /Cloudflare Tunnel/u }));
-  fireEvent.change(await screen.findByLabelText("Cloudflare API token"), { target: { value: "cf-token" } });
+  fireEvent.change(await screen.findByLabelText("Cloudflare API token"), { target: { value: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" } });
   fireEvent.click(screen.getByRole("button", { name: "Find zones" }));
   await screen.findByLabelText("Zone");
   fireEvent.click(screen.getByRole("button", { name: "Use Cloudflare Tunnel" }));
   await waitFor(() => expect(saved.plan).toEqual({ kind: "tunnel", zone: "zenploy.dev" }));
-  expect(check).toHaveBeenCalledWith({ data: { organizationSlug: "ada", token: "cf-token", zone: "zenploy.dev" } });
-  expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "cf-token", zone: "zenploy.dev" });
-  fireEvent.click(screen.getByRole("button", { name: "Get install command" }));
+  expect(check).toHaveBeenCalledWith({ data: { organizationSlug: "ada", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" } });
+  expect(readHeldCloudflare("ada")).toEqual({ kind: "waiting", token: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", zone: "zenploy.dev" });
   await screen.findByText(/Keep this tab open until your server joins/u);
-  expect(create).toHaveBeenCalledOnce();
-  expect(saved.order).toEqual(["plan", "mint"]);
+  expect(screen.getByText(`${LINE} --ingress-closed`, { exact: false })).toBeTruthy();
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(saved.order).toEqual(["mint", "plan", "mint"]);
   expect(rename).toHaveBeenCalledWith("acme");
 });

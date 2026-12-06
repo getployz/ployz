@@ -40,7 +40,7 @@ describe("PublicDomainRow", () => {
   it("dims a domain the Store has not answered yet and offers no edit until it does", () => {
     render(row({ icon: null, phrase: null, action: null }, false, true));
 
-    expect(screen.getByText("Saving…")).toBeTruthy();
+    expect(screen.getByRole("status", { name: "Saving" })).toBeTruthy();
     expect(document.querySelector("[aria-busy='true']")?.textContent).toContain("www.acme.com");
     expect(screen.queryByRole("button", { name: "Edit www.acme.com" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Remove www.acme.com" })).toBeNull();

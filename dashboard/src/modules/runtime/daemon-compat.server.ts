@@ -3,22 +3,22 @@ import type { Machine, MachineId, RuntimeView } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { organizationMachine } from "#/modules/machines/tables";
-import { viewServers, requirements, serversLacking, type Requirement } from "#/modules/runtime/daemon-compat";
+import { deploys, viewServers, serversLacking, type Requirement } from "#/modules/runtime/daemon-compat";
 import { OrganizationRuntime, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
 import { entryLackingRuntimeRows } from "#/modules/runtime/ployz.server";
 import { incompleteKeys } from "#/modules/runtime/runtime-view";
 import { Database } from "#/server/database.server";
 
-/** The Servers `include` picks from `view`, every one by default, whose records say they can't run EnsureContainer. */
+/** The Servers `include` picks from `view`, every one by default, whose records say Cloud's runner can't deploy to them. */
 export const lackingEnsure = (view: RuntimeView | null, include?: (machine: Machine) => boolean) =>
-  serversLacking(viewServers(view, include), requirements.ensureContainer);
+  serversLacking(viewServers(view, include), deploys);
 
 export type ServersLacking = { readonly checked: true; readonly lacking: readonly string[] } | { readonly checked: false };
 
 const unchecked: ServersLacking = { checked: false };
 const SERVERS_CHECK_CLUSTER_BUDGET_MS = 5_000;
 
-export const serversLackingIn = (organizationId: string, requirement: Requirement) => Effect.gen(function* () {
+export const serversLackingIn = (organizationId: string, requirement: Requirement | readonly Requirement[]) => Effect.gen(function* () {
   const read = yield* (yield* OrganizationRuntime).rows(organizationId);
   if (read.kind === "unpaired") return { checked: true, lacking: [] } satisfies ServersLacking;
   if (read.kind === "unreachable" || incompleteKeys(read.view, "machine").length > 0) return unchecked;
@@ -36,4 +36,4 @@ const recordedName = (organizationId: string, machineId: MachineId) => Effect.ge
   return row?.name ?? "one of your servers";
 }).pipe(Effect.orElseSucceed(() => "one of your servers"));
 
-export const serversLackingEnsure = (organizationId: string) => serversLackingIn(organizationId, requirements.ensureContainer);
+export const serversLackingEnsure = (organizationId: string) => serversLackingIn(organizationId, deploys);

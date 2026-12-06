@@ -46,6 +46,7 @@ import {
 import { approvalUrl, RefusedReview } from "#/modules/proposals/proposal-link.server";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { deviceAnswers, deviceRefusal, passkeyRefusal } from "#/modules/passkeys/passkey-check.server";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signingInput, statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { operationProposals } from "#/modules/proposals/tables";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
@@ -669,15 +670,15 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried);
   const bundle = carried[0]?.proposal;
   if (carried.length > 0) {
-    if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+    if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
     const operation = Option.getOrUndefined(BundleOperation(bundle.body))?.operation;
-    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
   }
   const signed = bundle === undefined
     ? { body: statement, purpose: "proposal" as const, assertion: approve.passkey }
     : { body: bundle.body, purpose: "workflow" as const, assertion: bundle.assertions?.[0] };
   const { assertion } = signed;
-  if (assertion === undefined) return { ok: false as const, refusal: UNSIGNED_APPROVAL };
+  if (assertion === undefined) return { ok: false as const, refusal: { message: UNSIGNED_APPROVAL } };
   const challenge = yield* Effect.promise(() => statementChallenge(signed.body, signed.purpose));
   const refusal = yield* passkeyRefusal(row.organizationId, decider.userId, assertion, challenge, MISMATCHED_APPROVAL);
   return refusal === null ? { ok: true as const, bundle: { statement, ...signed } } : { ok: false as const, refusal };
@@ -686,15 +687,15 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
 const deviceSigned = Effect.fn("Proposals.deviceSigned")(function* (
   organizationId: string, statement: string, device: DeviceAnswer, carried: ReadonlyArray<{ readonly proposal?: unknown }>,
 ) {
-  if (carried.some((signed) => signed.proposal !== undefined)) return { ok: false as const, refusal: MISMATCHED_DEVICE };
-  if (!deviceAnswers(device, signingInput(statement, "proposal"))) return { ok: false as const, refusal: MISMATCHED_DEVICE };
+  if (carried.some((signed) => signed.proposal !== undefined)) return { ok: false as const, refusal: { message: MISMATCHED_DEVICE } };
+  if (!deviceAnswers(device, signingInput(statement, "proposal"))) return { ok: false as const, refusal: { message: MISMATCHED_DEVICE } };
   const refusal = yield* deviceRefusal(organizationId, device.key);
-  return refusal === null ? { ok: true as const, bundle: { statement, purpose: "proposal" as const, device } } : { ok: false as const, refusal };
+  return refusal === null ? { ok: true as const, bundle: { statement, purpose: "proposal" as const, device } } : { ok: false as const, refusal: { message: refusal } };
 });
 
 type Decider = Actor & { readonly organization: { readonly id: string; readonly slug: string } };
 
-type Decided = { readonly ok: true; readonly proposal: ProposalView } | { readonly ok: false; readonly message: string };
+type Decided = { readonly ok: true; readonly proposal: ProposalView } | ({ readonly ok: false } & Problem);
 
 const settled = (row: ProposalRow): Decided =>
   ({ ok: false, message: row.status === "draft" ? "The agent hasn't presented this proposal yet." : `This proposal was already decided elsewhere (${row.status}).` });
@@ -748,7 +749,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
     return denied === undefined ? settled((yield* readRow(decider.organization.id, id)) ?? row) : { ok: true, proposal: proposalView(denied) } satisfies Decided;
   }
   const signature = yield* approvalSigned(decider, row, decision.approve);
-  if (!signature.ok) return { ok: false, message: signature.refusal } satisfies Decided;
+  if (!signature.ok) return { ok: false, ...signature.refusal } satisfies Decided;
   const held = row.steps.flatMap((step) => isCall(step) && "command" in step.call ? findCommand(step.call.command)?.approverMustHold ?? [] : []);
   if (held.length > 0) {
     const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "approvals:answer");

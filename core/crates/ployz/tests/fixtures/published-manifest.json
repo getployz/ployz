@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "67918e023b1f",
+  "revision": "a2064a6e4b57",
   "permissions": [
     "org:read",
     "org:settings",
@@ -514,7 +514,7 @@
         "cluster",
         "private-access"
       ],
-      "about": "Turn Private Access off: every Server stops its router, so your tailnet no longer reaches private addresses. Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Integrations.",
+      "about": "Turn Private Access off: every Server stops its router, so your tailnet no longer reaches private addresses. Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Servers, Private networking.",
       "title": "Turn Private Access off",
       "examples": [
         "ployz cluster private-access off"

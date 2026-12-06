@@ -9,6 +9,7 @@ import {
   AlertDialogTitle,
 } from "#/components/ui/alert-dialog";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import {
   DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger,
 } from "#/components/ui/dropdown-menu";
@@ -181,8 +182,12 @@ function ConfigBody({ state, item, services, targets, serviceNames, values, remo
                 {unsaved.size > 0 ? (
                   <Button variant="ghost" onClick={() => { submittedFiles.current.clear(); setPendingSaves(new Set()); setFailedSaves(new Set()); setDrafts(new Map()); setSaveError(null); }}>Discard</Button>
                 ) : null}
-                {unsaved.size > 0 ? <Button onClick={save} disabled={dirty.size === 0 || oversized !== undefined}>Save</Button> : null}
-                {pendingSaves.size > 0 ? <span role="status" className="text-sm text-muted-foreground">Saving…</span> : null}
+                {unsaved.size > 0 ? (
+                  <Button onClick={save} disabled={dirty.size === 0 || oversized !== undefined}>
+                    {pendingSaves.size > 0 && dirty.size === 0 ? <Spinner data-icon="inline-start" /> : null}
+                    Save
+                  </Button>
+                ) : null}
               </div>
             )} />
           </SettingsWorkspace>

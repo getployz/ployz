@@ -14,7 +14,7 @@ export function useTunnelTokenMissing(organizationSlug: string, plan: TrafficPla
 
 /**
  * How visitors will reach your apps, chosen before the first Server: public ports, or Cloudflare Tunnel through its
- * dialog. Setup, the first-run card, Add servers and Settings, Network all show this one picker over the one saved plan.
+ * dialog.
  */
 export function TrafficPlanPicker({ organizationSlug, traffic, disabled = false, onChosen }: {
   organizationSlug: string;

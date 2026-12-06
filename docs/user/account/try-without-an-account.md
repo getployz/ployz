@@ -83,7 +83,7 @@ logout` and signs in again for you to approve; if only the organization differs,
 its deploys are yours: signed by the device your servers already trust, with nothing to approve.
 
 Your servers trust only the agent's device until you approve your passkey on them. Copy the
-`ployz device approve …` command **Account** shows beside your passkey, and have the agent run it
+`ployz device approve …` command **Security** shows beside your passkey, and have the agent run it
 with `--yes` added.
 
 If the agent is gone, approve your own computer over SSH instead:

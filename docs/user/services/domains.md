@@ -19,8 +19,9 @@ free https address under your organization's domain, and you can add domains you
 The address is the service's name under your organization's domain, like
 `web.acme-x7q2.ployz.app`. It shows in full, with a copy button, as soon as you generate it, and
 answers once you deploy. Generating your organization's first domain reserves its domain. A [copy](../environments/environments.md) adds its own name:
-`web-staging.acme-x7q2.ployz.app`. Your organization's domain never changes; it's under
-**Domain** in **Organization → General**.
+`web-staging.acme-x7q2.ployz.app`. Your cluster's domain never changes; it's under
+**Domain** in **Servers → Public networking**, which also lists every public address in every
+project and environment, with its status.
 
 To change a service's subdomain, click the pencil on its domain, edit **Subdomain**, and click
 **Save domain**.
@@ -140,7 +141,7 @@ same path. Until then, plain http shows **Nothing is deployed here**.
 
 Servers that can't open ports can serve every domain through a
 [Cloudflare Tunnel](cloudflare-tunnel.md) instead. Cloudflare then holds the certificate, and the
-DNS records point at the tunnel rather than at your servers. Switching from **Organization → Network**
+DNS records point at the tunnel rather than at your servers. Switching from **Servers → Public networking**
 also moves your generated addresses from your organization's domain to your Cloudflare zone, one
 level below it, like `web-prod.example.com`.
 

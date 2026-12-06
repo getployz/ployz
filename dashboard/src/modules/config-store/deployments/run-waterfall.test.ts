@@ -102,7 +102,7 @@ describe("run waterfall", () => {
     ]);
   });
 
-  it("says nothing retries a failed Deployment, and waits for the Server that stopped answering", () => {
+  it("waits for the Server that stopped answering before a failed Deployment is redeployed", () => {
     const view = deployment({
       status: "failed",
       outcome: { type: "executed", summary: {}, reason: "Server s009 did not answer during create Container", cause: [], services: [] },
@@ -110,7 +110,7 @@ describe("run waterfall", () => {
     });
     expect(terminalMessage(view, makeRunGraph(view))).toEqual({
       title: "Server s009 did not answer during create Container",
-      next: "Nothing retries it. Redeploy once s009 answers.",
+      next: "Redeploy once s009 is back.",
     });
     expect(terminalMessage({ ...view, status: "applied" }, makeRunGraph(view))).toBeNull();
   });

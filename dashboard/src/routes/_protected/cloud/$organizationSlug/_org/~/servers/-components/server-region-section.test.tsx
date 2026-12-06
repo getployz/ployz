@@ -131,14 +131,14 @@ it("shows a region named like a menu entry as that region, and does not clear it
   expect(requestChange).not.toHaveBeenCalled();
 });
 
-it("sends the picked region's key as a change and shows its name queued until the Server reports it", async () => {
+it("sends the picked region's key as a change and shows its name, held, until the Server reports it", async () => {
   section(bare);
   await pick("Sydney");
   expect(requestChange).toHaveBeenCalledWith({
     data: { organizationSlug: "acme", machineId: "4".repeat(32), change: { region: "syd" } },
   });
-  expect(screen.getByText("Queued")).toBeTruthy();
   expect(screen.getByRole("combobox", { name: "Region" }).textContent).toContain("Sydney");
+  expect(screen.getByRole("combobox", { name: "Region" }).hasAttribute("data-disabled")).toBe(true);
 });
 
 it("makes a new region from a typed name: the Server moves to its key and the region keeps the name", async () => {

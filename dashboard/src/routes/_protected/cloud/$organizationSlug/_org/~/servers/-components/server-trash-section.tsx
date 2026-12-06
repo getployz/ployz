@@ -11,6 +11,8 @@ import { Checkbox } from "#/components/ui/checkbox";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { bytesText } from "#/modules/metrics/metric-chart-data";
 import { useRoleGate } from "#/modules/organization/members.queries";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { emptyServerTrashServerFn, restoreServerTrashServerFn } from "#/modules/trash/trash.functions";
 import { serverTrash, serverTrashKey } from "#/modules/trash/trash.queries";
@@ -99,7 +101,7 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
       )}
     >
       {restore.isError ? (
-        <SettingsRow label="Couldn't restore" hint={<span role="alert">{restore.error.message}</span>} commit="none" />
+        <SettingsRow label="Couldn't restore" hint={<ProblemAlert problem={problemOf(restore.error, (error) => error.message)} organizationSlug={organizationSlug} from="trash" />} commit="none" />
       ) : null}
       {empty ? <SettingsEmpty title="Trash is empty" /> : (
         <SettingsList label="Trash entries">

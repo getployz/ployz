@@ -18,7 +18,6 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { FieldError } from "#/components/ui/field";
-import { Switch } from "#/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "#/components/ui/dropdown-menu";
 import { sourceText } from "#/modules/config-store/store-branches";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
@@ -31,6 +30,7 @@ import { useStoreWriter, type Write } from "#/modules/config-store/store-write";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
 import { useStorePendingName, useStorePendingNodes } from "#/modules/config-store/store-pending";
 import { SettingsAddButton, SettingsDanger, SettingsFoot, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
+import { CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsDisclosure } from "./settings-disclosure";
 import { StorePlacement } from "./StorePlacement";
@@ -393,10 +393,8 @@ function StoreSettingField({ state, name }: { state: StoreService; name: Service
 
   if (setting.type === "boolean") {
     return (
-      <SettingsRow label={setting.title} hint={hint(name, setting)} commit="change" control={
-        <Switch id={`setting-${name}`} aria-label={setting.title} checked={current === "true"}
-          onCheckedChange={(next) => hold(String(next), state.set(name, next))} />
-      } />
+      <CommitSwitchRow id={`setting-${name}`} label={setting.title} ariaLabel={setting.title} hint={hint(name, setting)}
+        checked={current === "true"} onCommit={(next) => state.set(name, next)} />
     );
   }
   if (setting.type === "array") return <StoreListField state={state} name={name} setting={setting} row={row} />;
@@ -782,12 +780,14 @@ function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
   state: StoreService; consumers: readonly string[]; repository: string; gitRef: { repositoryId: number; installationId: number }; onDone: () => void;
 }) {
   const [picking, setPicking] = useState(true);
+  const [picked, setPicked] = useState<string | null>(null);
   const tap = useDeployTap(state.organizationSlug);
   const params = useParams({ from: SERVICE_ROUTE_FROM });
   const navigate = useNavigate();
   const branch = settingText(state.changes.get("branch")?.before ?? state.rows.get("branch")?.value);
   const deploy = async (commit: string) => {
     setPicking(false);
+    setPicked(commit);
     const id = crypto.randomUUID();
     const command = { ...admitDeploy(state.environment, id, { services: [state.service.name, ...consumers] }), at: { [state.service.name]: commit } };
     const started = await tap.admit(command).then(() => true, () => false);
@@ -795,7 +795,8 @@ function DeployVersion({ state, consumers, repository, gitRef, onDone }: {
     if (started) void navigate(deploymentDestination(params, id));
   };
   return <>
-    <DeployVersionDialog open={picking} onOpenChange={(open) => { if (!open) onDone(); }} organizationSlug={state.organizationSlug}
+    <DeployVersionDialog open={picking || tap.preparing} onOpenChange={(open) => { if (!open && !tap.preparing) onDone(); }}
+      preparingSha={tap.preparing ? picked : null} organizationSlug={state.organizationSlug}
       repository={repository} gitRef={gitRef} branch={branch} onPick={(commit) => void deploy(commit)} />
     {tap.sheet}
   </>;

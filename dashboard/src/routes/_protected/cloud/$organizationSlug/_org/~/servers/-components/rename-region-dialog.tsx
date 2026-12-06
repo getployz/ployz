@@ -5,7 +5,7 @@ import { Button } from "#/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "#/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "#/components/ui/field";
 import { Input } from "#/components/ui/input";
-import { NativeSelect, NativeSelectOption } from "#/components/ui/native-select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
 import { DEFAULT_REGION } from "#/modules/machines/server-regions";
 import { regionNameProblem } from "#/modules/machines/server-region-rules";
 import { StoreRefused } from "#/lib/refusal";
@@ -67,9 +67,16 @@ export function RenameRegionDialog({ organizationSlug, regions, labels, gate }: 
             <FieldGroup>
               <Field>
                 <FieldLabel htmlFor="rename-region-key">Region</FieldLabel>
-                <NativeSelect id="rename-region-key" value={key} onChange={(event) => pick(regions.find((each) => each.key === event.target.value))}>
-                  {regions.map((each) => <NativeSelectOption key={each.key} value={each.key}>{each.name}</NativeSelectOption>)}
-                </NativeSelect>
+                <Select value={key} onValueChange={(next) => pick(regions.find((each) => each.key === next))}>
+                  <SelectTrigger id="rename-region-key" className="w-full">
+                    <SelectValue>{regions.find((each) => each.key === key)?.name}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectGroup>
+                      {regions.map((each) => <SelectItem key={each.key} value={each.key} label={each.name}>{each.name}</SelectItem>)}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
               </Field>
               <Field data-invalid={problem !== null || refused !== null || undefined}>
                 <FieldLabel htmlFor="rename-region-name">Name</FieldLabel>

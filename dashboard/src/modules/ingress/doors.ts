@@ -1,5 +1,6 @@
 import type { OwnedNamespace, PublishedHostname } from "@ployz/sdk";
 import { Schema } from "effect";
+import { PLAUSIBLE_API_TOKEN } from "#/modules/ingress/cloudflare.zone";
 import { DOORS_WANTS, type DoorsStage, type DoorsWant } from "#/modules/ingress/doors.states";
 
 /** A request no run picked up in this long never starts; the hourly sweep closes it. */
@@ -24,14 +25,14 @@ export type SwitchDoorsInput = typeof SwitchDoorsInput.Type;
 
 export const SetUpCloudflareInput = Schema.Struct({
   organizationSlug: Schema.String.check(Schema.isNonEmpty()),
-  token: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(512)),
+  token: Schema.String.check(Schema.isPattern(PLAUSIBLE_API_TOKEN)),
   zone: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(253)),
 });
 export type SetUpCloudflareInput = typeof SetUpCloudflareInput.Type;
 
 export const ListCloudflareZonesInput = Schema.Struct({
   organizationSlug: Schema.String.check(Schema.isNonEmpty()),
-  token: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(512)),
+  token: Schema.String.check(Schema.isPattern(PLAUSIBLE_API_TOKEN)),
 });
 
 /** One switch as the page reads it: each state with exactly its evidence. */
@@ -39,7 +40,7 @@ export type LatestDoorsChange =
   | { readonly attemptId: string; readonly want: DoorsWant; readonly state: "pending"; readonly requestedAt: string }
   | { readonly attemptId: string; readonly want: DoorsWant; readonly state: "running"; readonly startedAt: string; readonly stage: DoorsStage | null }
   | { readonly attemptId: string; readonly want: DoorsWant; readonly state: "finished"; readonly endedAt: string }
-  | { readonly attemptId: string; readonly want: DoorsWant; readonly state: "failed"; readonly endedAt: string; readonly failure: string };
+  | { readonly attemptId: string; readonly want: DoorsWant; readonly state: "failed"; readonly endedAt: string; readonly failure: string; readonly stage: DoorsStage | null };
 
 /**
  * The Cluster's Cloudflare setup. `setting_up`: a setup reserved the Cluster and is creating the tunnel; no switch

@@ -64,7 +64,7 @@ export type StepName = Exclude<AnyStepName, "unrecognized">;
 
 /** How each step of a Deploy reads, and whether it is time spent waiting rather than working. */
 export const stepNames = {
-  queued: ["Before the runner started", true], receiving: ["Receive", false], fetching_source: ["Fetch source", false],
+  queued: ["Queued", true], receiving: ["Receive", false], fetching_source: ["Fetch source", false],
   preparing: ["Prepare", false], uploading: ["Upload", false], starting_builder: ["Start builder", false], building: ["Build", false],
   planning: ["Plan", false], delivering_image: ["Deliver image", false], pulling_images: ["Pull images", false],
   starting: ["Start copies", false], health_check: ["Health checks", true], waiting_for_new_routes: ["Wait for new routes", true],

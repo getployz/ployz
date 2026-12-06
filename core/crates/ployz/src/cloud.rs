@@ -6,6 +6,7 @@
 pub(crate) mod account;
 pub(crate) mod enroll;
 pub(crate) mod http;
+pub(crate) mod install_code;
 pub(crate) mod login;
 pub(crate) mod origin;
 pub(crate) mod reply;

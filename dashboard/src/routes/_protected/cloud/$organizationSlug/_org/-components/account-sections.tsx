@@ -7,7 +7,7 @@ import { prefetchRemote } from "#/collections/route-data";
 import type { CollectionScope } from "#/collections/scope";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { GitHubMarkIcon } from "#/components/icons/github-mark";
-import { SettingsList, SettingsListItem } from "#/components/settings/settings-list";
+import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Avatar, AvatarFallback, AvatarImage } from "#/components/ui/avatar";
 import { Badge } from "#/components/ui/badge";
@@ -33,20 +33,17 @@ import { NotificationsSection } from "./notifications-section";
 import { calendarDay, useTimeZone } from "#/utils/time-zone";
 
 export function prefetchAccount(scope: CollectionScope) {
-  return prefetchRemote(scope, ...accountReads(scope));
+  return prefetchRemote(scope, ...accountReads(scope), ...securityReads(scope));
 }
 
-/** The reads every Account page shows, for a page that prefetches them with its own. */
-export const accountReads = (scope: CollectionScope) =>
-  [notificationSettingsQueryOptions(), accountSessionsRead(scope), linkedAccountsRead(scope), connectedAgentsRead(scope)] as const;
+export const accountReads = (scope: CollectionScope) => [notificationSettingsQueryOptions(), linkedAccountsRead(scope)] as const;
 
-/** The whole Account page: inside an Organization, or on its own for a user in none. */
+export const securityReads = (scope: CollectionScope) => [accountSessionsRead(scope), connectedAgentsRead(scope)] as const;
+
 export function AccountSections() {
   return (
     <div className="flex flex-col gap-6">
       <ProfileSection />
-      <SessionsSection />
-      <ConnectedAgentsSection />
       <AccountNotificationsSection />
     </div>
   );
@@ -90,13 +87,14 @@ function ProfileSection() {
 }
 
 /** Every place you're signed in. Browsers end here; the CLI signs out with `ployz logout`, which also drops its Server access. */
-function SessionsSection() {
+export function SessionsSection() {
   const scope = useCollectionScope();
   const { data } = useLiveSuspenseQuery(getAccountSessionsCollection(scope));
   // A collection iterates by key, not in the server's order.
   const sessions = [...data].sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt));
   return (
-    <SettingsSection id="sessions" title="Sessions">
+    <SettingsSection id="sessions" title="Sessions"
+      description="Signing out a computer's CLI also ends the server access that sign-in gave it.">
       <SessionList sessions={sessions} currentSessionId={scope.sessionId} onSignOut={(id) => {
         revokeAccountSession(scope, id).catch(() => toast.error("Couldn't sign out that session."));
       }} />
@@ -137,18 +135,21 @@ export function SessionList({ sessions, currentSessionId, onSignOut }: {
   );
 }
 
-function ConnectedAgentsSection() {
+export function ConnectedAgentsSection() {
   const scope = useCollectionScope();
   const { data } = useLiveSuspenseQuery(getConnectedAgentsCollection(scope));
-  if (data.length === 0) return null;
   // A collection iterates by key, not in the server's order.
   const agents = [...data].sort((a, b) => b.allowedAt.localeCompare(a.allowedAt));
   return (
     <SettingsSection id="connected-agents" title="Connected agents"
-      description="Disconnecting an agent stops it at once.">
-      <ConnectedAgentList agents={agents} onDisconnect={(id) => {
-        disconnectAgent(scope, id).catch(() => toast.error("Couldn't disconnect that agent."));
-      }} />
+      description="They act as you and hold no key, so a deploy one asks for waits for your passkey.">
+      {agents.length === 0
+        ? <SettingsEmpty title="No agents connected" />
+        : (
+          <ConnectedAgentList agents={agents} onDisconnect={(id) => {
+            disconnectAgent(scope, id).catch(() => toast.error("Couldn't disconnect that agent."));
+          }} />
+        )}
     </SettingsSection>
   );
 }

@@ -9,7 +9,7 @@ import type { MachineId, Signed, TrashAction } from "@ployz/sdk";
 import { Schema } from "effect";
 import { trashApprovalBody } from "@ployz/sdk/authority";
 import { rustMachineIdSchema } from "#/lib/schema";
-import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 
 /** Why the approval couldn't be made, in words the page shows as they are. */
@@ -29,9 +29,7 @@ export async function approveTrash(
   try {
     return await signWithPasskey(body, "workflow");
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new TrashNotApproved(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new TrashNotApproved("Your passkey didn't answer. Try again.");
-    throw new TrashNotApproved("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
 }
 

@@ -1,7 +1,7 @@
-/** @data-source remote: the Cluster's Cloudflare setup and latest switch, prefetched by Settings › Network and refetched by the change stream when a row changes; what the Servers hold now is asked of them live once the section shows, polled every 4s while a switch runs or the tunnel is in use; a switch review is read when its dialog opens and kept no longer */
+/** @data-source remote: the Cluster's Cloudflare setup and latest switch, prefetched by Public networking and refetched by the change stream when a row changes; what the Servers hold now is asked of them live once the page shows, polled every 4s while a switch runs or the tunnel is in use; the public addresses list is prefetched by Public networking and polled every 30s while one is setting up, since certificates and DNS change without a Store write; a switch plan is read when its review step opens and kept no longer */
 import { queryOptions, useSuspenseQuery } from "@tanstack/react-query";
 import type { DoorsWant } from "./doors.states";
-import { observeClusterIngressServerFn, readClusterIngressServerFn, reviewDoorsSwitchServerFn } from "./doors.functions";
+import { listPublicAddressesServerFn, observeClusterIngressServerFn, planDoorsSwitchServerFn, readClusterIngressServerFn } from "./doors.functions";
 import { defineChange } from "#/collections/change-log/declare";
 
 /** The Cluster's ingress; the change stream's `cluster_ingress` invalidates this root. */
@@ -38,11 +38,19 @@ export function clusterIngressObservationQueryOptions(organizationSlug: string, 
   });
 }
 
-/** What a switch to `to` moves, as the Servers show it when the review opens. Read afresh each time and kept no longer. */
-export function reviewDoorsSwitchQueryOptions(organizationSlug: string, to: DoorsWant) {
+export function publicAddressesQueryOptions(organizationSlug: string) {
   return queryOptions({
-    queryKey: [...clusterIngressKeys.all, organizationSlug, "review", to] as const,
-    queryFn: () => reviewDoorsSwitchServerFn({ data: { organizationSlug, to } }),
+    queryKey: [...clusterIngressKeys.all, organizationSlug, "addresses"] as const,
+    queryFn: () => listPublicAddressesServerFn({ data: { organizationSlug } }),
+    staleTime: 30_000,
+    refetchInterval: (query) => (query.state.data?.addresses.some((address) => address.status !== "ready" && !address.undeployed) ? 30_000 : false),
+  });
+}
+
+export function planDoorsSwitchQueryOptions(organizationSlug: string, to: DoorsWant) {
+  return queryOptions({
+    queryKey: [...clusterIngressKeys.all, organizationSlug, "plan", to] as const,
+    queryFn: () => planDoorsSwitchServerFn({ data: { organizationSlug, to } }),
     staleTime: 0,
     gcTime: 0,
   });

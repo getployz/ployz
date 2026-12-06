@@ -1,10 +1,11 @@
-/** @data-source remote: your passkeys and what one Server says of each, prefetched by the Account page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved from a trusted device's `ployz device approve` and no Cloud write announces it */
+/** @data-source remote: your passkeys and Devices and what each Server says of them, prefetched by the Security page, and the bare list the passkey page loads; polled every 5 seconds while one waits, since it is approved from a trusted device's `ployz device approve` and no Cloud write announces it */
 import { queryOptions } from "@tanstack/react-query";
 import { listPasskeysServerFn, ownPasskeysServerFn } from "#/modules/passkeys/passkeys.functions";
 
 export type PasskeysView = Awaited<ReturnType<typeof listPasskeysServerFn>>;
 export type PasskeyRow = PasskeysView["passkeys"][number];
 export type ServerTrust = PasskeyRow["servers"][number];
+export type DeviceRow = PasskeysView["devices"][number];
 
 /** Whether every Server Cloud reads lists the passkey. None read, none trusted. */
 export const trustedEverywhere = (passkey: PasskeyRow) =>

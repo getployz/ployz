@@ -16,6 +16,7 @@ import { volumePlacementsQueryOptions } from "#/modules/volume-placement/volume-
 import { prefetchRemote } from "#/collections/route-data";
 import { RunningHere } from "./-components/running-here";
 import { ServerLeftoversSection } from "./-components/server-leftovers-section";
+import { ServerRecoveryNote } from "./-components/server-recovery-note";
 import { ServerResources } from "./-components/server-resources";
 import { ServerSettings } from "./-components/server-settings";
 import { ServerStatusLabel } from "./-components/server-status-label";
@@ -90,7 +91,7 @@ function RouteComponent() {
           <AlertTitle>Can’t reach {server.name}</AlertTitle>
           <AlertDescription>Check that it’s powered on and online.</AlertDescription>
         </Alert>
-      ) : null}
+      ) : <ServerRecoveryNote sealing={machine.sealing} />}
       {server.status === "offline" ? null : <ServerResources organizationSlug={organizationSlug} server={{ id: machine.id, name: server.name, version: machine.daemonVersion }} />}
       <RunningHere organizationSlug={organizationSlug} server={server} servers={servers} stale={stale} />
       <Suspense fallback={null}>

@@ -18,6 +18,7 @@ import { Alert, AlertDescription } from "#/components/ui/alert";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandItem, CommandList, CommandShortcut } from "#/components/ui/command";
 import { InputGroupInput } from "#/components/ui/input-group";
 import { Skeleton } from "#/components/ui/skeleton";
+import { Spinner } from "#/components/ui/spinner";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { SourcePickerInput, SourcePickerLayout } from "#/routes/_protected/cloud/$organizationSlug/_project/-components/service-create/source-picker-layout";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
@@ -127,9 +128,10 @@ export function StorePreferredBuilderField({ organizationSlug, value, onSet }: {
 
 const SHA = /^[0-9a-f]{4,40}$/iu;
 
-export function DeployVersionDialog({ open, onOpenChange, organizationSlug, repository, gitRef, branch, onPick }: {
+export function DeployVersionDialog({ open, onOpenChange, organizationSlug, repository, gitRef, branch, onPick, preparingSha = null }: {
   open: boolean; onOpenChange: (open: boolean) => void; organizationSlug: string; repository: string; gitRef: GitRef; branch: string;
   onPick: (commit: string) => void;
+  preparingSha?: string | null;
 }) {
   const [query, setQuery] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -179,8 +181,8 @@ export function DeployVersionDialog({ open, onOpenChange, organizationSlug, repo
               {commits.isSuccess && listed.length === 0 && pasted === null ? <CommandEmpty>No commits match.</CommandEmpty> : null}
               {pasted === null ? null : (
                 <CommandGroup>
-                  <CommandItem value={`sha:${pasted}`} disabled={resolving} onSelect={() => void resolve(pasted)}>
-                    <GitCommitHorizontalIcon />
+                  <CommandItem value={`sha:${pasted}`} disabled={resolving || preparingSha !== null} onSelect={() => void resolve(pasted)}>
+                    {preparingSha?.startsWith(pasted) ? <Spinner /> : <GitCommitHorizontalIcon />}
                     <span>Deploy <span className="font-mono">{pasted.slice(0, 12)}</span></span>
                   </CommandItem>
                 </CommandGroup>
@@ -188,7 +190,8 @@ export function DeployVersionDialog({ open, onOpenChange, organizationSlug, repo
               {listed.length === 0 ? null : (
                 <CommandGroup>
                   {listed.map((commit) => (
-                    <CommandItem key={commit.sha} value={commit.sha} disabled={resolving} onSelect={() => pick(commit.sha)}>
+                    <CommandItem key={commit.sha} value={commit.sha} disabled={resolving || preparingSha !== null} onSelect={() => pick(commit.sha)}>
+                      {preparingSha === commit.sha ? <Spinner /> : null}
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span className="truncate">{commit.message}</span>
                         <span className="truncate text-xs text-muted-foreground">

@@ -332,7 +332,7 @@ describe("drain-server", () => {
   });
 
   it("refuses a Drain a move could land on a Server too old to ensure Containers, before turning anything off", async () => {
-    frame = frameOf("replicated", { [web1.id]: ["ployz.logs.tail.v1"], [machineId]: ["ployz.container.ensure.v1"] });
+    frame = frameOf("replicated", { [web1.id]: ["ployz.logs.tail.v1"], [machineId]: ["ployz.container.ensure.v1", "ployz.serving.routes.live.v1"] });
     await request();
 
     expect((await drain()).result).toEqual({ attemptId: requestId, state: "failed" });

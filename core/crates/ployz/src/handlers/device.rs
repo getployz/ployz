@@ -46,7 +46,7 @@ pub(crate) fn approve_command(command: Command) -> Command {
             "Examples:\n",
             "  ployz device approve mmg42-klgyq-p3w7d-xa5re\n",
             "  ployz device approve --this-device --connect ssh://root@HOST\n\n",
-            "A passkey's code is on Account in Ployz Cloud, beside the passkey."
+            "A passkey's code is on Security in Ployz Cloud."
         ))
         .arg(positional("code", false).required_unless_present("this-device").help(
             "The code the requesting device or server printed, or your passkey's code",

@@ -9,7 +9,7 @@ import { setPrivateAccess } from "#/modules/private-access/private-access.server
 
 const use = OPERATIONS["private_access.use"];
 
-const ON_ELSEWHERE = "Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Integrations.";
+const ON_ELSEWHERE = "Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Servers, Private networking.";
 
 export const privateAccessUse = defineCommand({
   name: "private_access_use",

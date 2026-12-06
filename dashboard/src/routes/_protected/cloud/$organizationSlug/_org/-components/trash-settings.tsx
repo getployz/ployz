@@ -6,6 +6,7 @@ import { DeletionDialog } from "#/components/deletion-dialog";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
 import { TRASH_DAYS } from "#/modules/config-store/store-trash";
 import { trashQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
@@ -49,12 +50,8 @@ function TrashEntry({ organizationSlug, entry }: { organizationSlug: string; ent
 
   async function restore() {
     setRestoring(true);
-    try {
-      await writer.commit({ command: "cancel_removal", ...target });
-      toast(`${place} restored`);
-    } finally {
-      setRestoring(false);
-    }
+    await writer.commit({ command: "cancel_removal", ...target }).catch(() => undefined);
+    setRestoring(false);
   }
 
   return (
@@ -66,7 +63,7 @@ function TrashEntry({ organizationSlug, entry }: { organizationSlug: string; ent
       actions={(
         <>
           <Button variant="outline" size="sm" disabled={!restoreGate.allowed || restoring} title={restoreGate.reason} onClick={() => void restore()}>
-            <ArchiveRestoreIcon data-icon="inline-start" />
+            {restoring ? <Spinner data-icon="inline-start" /> : <ArchiveRestoreIcon data-icon="inline-start" />}
             Restore
           </Button>
           <Button variant="destructive" size="sm" disabled={!deleteGate.allowed || restoring || entry.removing} title={entry.removing ? "Coming off your servers" : deleteGate.reason} onClick={() => setDeleting(true)}>

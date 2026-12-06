@@ -96,7 +96,6 @@ const offeredTemplate = Effect.fn("Github.offeredTemplate")(function* (
 
 const disconnected = { fullName: null, defaultBranch: null, readiness: "no_permission" as const, template: null, dispatchable: false };
 
-/** One repository's row on Organization → Builds: the file Ployz offers it, and whether it holds that file. */
 export const checkGithubBuildRepository = Effect.fn("Github.checkBuildRepository")(function* (organizationId: string, repository: StoreRepository) {
   const access = organizationAccess(organizationId, repository.installationId);
   const checked = yield* checkGithubBuildWorkflow(access, repository.repositoryId).pipe(

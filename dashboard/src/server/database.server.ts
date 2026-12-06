@@ -151,7 +151,6 @@ function effectDatabase(pool: Pool) {
   return Effect.gen(function* () {
     const client = yield* PgClient.fromPool({
       acquire: Effect.succeed(pool),
-      applicationName: "ployz-cloud",
     }).pipe(Effect.provide(Reactivity.layer));
     const applicationDatabase = yield* makeWithDefaults().pipe(
       Effect.provideService(PgClient.PgClient, client),
@@ -163,7 +162,7 @@ function effectDatabase(pool: Pool) {
 
 const makeDatabaseViews = Effect.gen(function* () {
   const config = yield* AppConfig;
-  const pool = yield* acquirePool({ connectionString: config.database.url.href });
+  const pool = yield* acquirePool({ connectionString: config.database.url.href, application_name: "ployz-cloud" });
   const applicationDatabase = yield* effectDatabase(pool);
   const betterAuthDatabase = drizzle({ client: pool });
 

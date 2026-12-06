@@ -34,6 +34,12 @@ export function wildcardRecord(zone: string, tunnelId: string) {
 
 export type CloudflareZone = { readonly id: string; readonly name: string; readonly accountId: string };
 
+export const PLAUSIBLE_API_TOKEN = /^[\x21-\x7E]{32,128}$/u;
+
+export function apiTokenProblem(typed: string) {
+  return PLAUSIBLE_API_TOKEN.test(typed.trim()) ? null : "That doesn't look like a Cloudflare API token. Copy it again from Cloudflare → My Profile → API Tokens.";
+}
+
 /** The permission a refused Cloudflare call lacked, as the token's creation page names it. */
 export const PERMISSIONS = {
   zones: "Zone Read",
