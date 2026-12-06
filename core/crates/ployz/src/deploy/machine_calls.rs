@@ -264,6 +264,11 @@ pub(crate) trait DeployOperations: Session {
         auth: Option<SealedLogin>,
         holders: &ImageHolders,
     ) -> Result<ImagePulled, RpcError>;
+    async fn snapshot_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError>;
 }
 
 /// Placing the Ingress Proxy's doors and the Private Access router on a Machine.
@@ -532,6 +537,19 @@ impl CopyLifecycle for Client {
 }
 
 impl DeployOperations for Client {
+    async fn snapshot_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        self.call_shared::<op::SnapshotVolume>(
+            request,
+            Call::once().to(&MachineTarget::from(machine_id)),
+        )
+        .await
+        .map_err(crate::connect::rpc_error)
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,
@@ -925,6 +943,14 @@ impl CopyLifecycle for Approved {
 }
 
 impl DeployOperations for Approved {
+    async fn snapshot_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        self.client.snapshot_volume(machine_id, request).await
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,

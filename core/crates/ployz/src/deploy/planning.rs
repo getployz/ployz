@@ -158,6 +158,71 @@ pub(super) struct Facts {
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
+    pub(super) asked: BTreeMap<ServiceName, Asked>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Asked {
+    pub(super) volumes: Vec<AskedVolume>,
+    pub(super) unknown: Vec<ServiceName>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AskedVolume {
+    pub(super) service: ServiceName,
+    pub(super) server: MachineId,
+    pub(super) volume: DockerVolumeName,
+}
+
+fn asked_snapshots(
+    intent: &DeployIntent,
+    snapshot: &DeploySnapshot,
+) -> BTreeMap<ServiceName, Asked> {
+    intent
+        .target
+        .iter()
+        .filter(|spec| !spec.update.snapshot_before_start.is_empty())
+        .map(|spec| {
+            let mut asked = Asked::default();
+            for of in &spec.update.snapshot_before_start {
+                if !intent.target.iter().any(|named| named.name == *of) {
+                    asked.unknown.push(of.clone());
+                    continue;
+                }
+                let held: BTreeSet<(MachineId, DockerVolumeName)> = snapshot
+                    .containers
+                    .iter()
+                    .filter(|copy| {
+                        copy.kind == ContainerKind::ServiceContainer
+                            && copy.namespace == intent.namespace
+                            && copy.resolved_spec.name == *of
+                            && super::is_active_runtime(&copy.runtime)
+                    })
+                    .flat_map(|copy| {
+                        copy.resolved_spec
+                            .volumes()
+                            .iter()
+                            .filter(|volume| {
+                                matches!(
+                                    volume.source.kind(),
+                                    ployz_core::RawVolumeSource::Provisioned { .. }
+                                )
+                            })
+                            .filter_map(|volume| volume.source.docker_volume_name())
+                            .map(|name| (copy.machine_id, name.clone()))
+                    })
+                    .collect();
+                asked
+                    .volumes
+                    .extend(held.into_iter().map(|(server, volume)| AskedVolume {
+                        service: of.clone(),
+                        server,
+                        volume,
+                    }));
+            }
+            (spec.name.clone(), asked)
+        })
+        .collect()
 }
 
 fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
@@ -742,6 +807,7 @@ fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned)
     let budgets = std::mem::take(&mut planned.volumes.budgets);
     let mut plan = seal_plan(planned, snapshot, &intent.namespace);
     plan.registry_logins.clone_from(&intent.registry_logins);
+    plan.facts.asked = asked_snapshots(intent, snapshot);
     for storage in &budgets {
         let budget = &storage.budget;
         let remaining_bytes = budget
@@ -1071,6 +1137,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                 .collect(),
             image_hints: crate::image::ImageHints::Unread,
             chosen_ssh: BTreeMap::new(),
+            asked: BTreeMap::new(),
         },
         unasked_weighed,
     }

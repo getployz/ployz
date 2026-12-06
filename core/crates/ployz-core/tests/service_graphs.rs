@@ -154,6 +154,7 @@ fn requested_and_resolved_conversions_preserve_graph_invariants() {
     let update = ResolvedUpdateConfig {
         order: UpdateOrder::StopFirst,
         monitor_millis: Some(1_000),
+        snapshot_before_start: Vec::new(),
     };
 
     let resolved = requested
