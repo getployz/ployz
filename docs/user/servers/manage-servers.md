@@ -246,20 +246,20 @@ from your browser, and nothing else: it can't open a connection, run `exec`, or 
 
 Ployz Cloud asks you to add a passkey when you sign up, before any organization opens. A passkey
 is yours, not an organization's: you add it once, and it works in every organization you join.
-To add another, open **Account** in any organization and choose **Add passkey**. Your browser
+To add another, open **Security** from your avatar in any organization and choose **Add passkey**. Your browser
 asks for a fingerprint, face or security key. That files the passkey with Ployz Cloud, which
 approves nothing by itself: a passkey counts on a server only once that server trusts it, and
-**Account** shows which servers do.
+**Security** shows which servers do.
 
 To approve a passkey on every server at once, run this on a computer whose device your servers
-trust, with the passkey's code from **Account**:
+trust, with the passkey's code from **Security**:
 
 ```sh
 ployz device approve 3dcgu-crdnx-p3w7d-xa5re
 ```
 
 It says what the passkey can do and asks first; `--yes` answers for you. Your device signs one
-approval, and each server checks it before it trusts the passkey. **Account** shows this command
+approval, and each server checks it before it trusts the passkey. **Security** shows this command
 beside a passkey your servers don't trust yet, with the device of yours to run it on, and a
 signed-in `ployz` on a trusted device names such a passkey once, after a command.
 
@@ -282,6 +282,15 @@ Anyone in the server's `ployz` group can add a key; see
 [Use Ployz on a server without root](#use-ployz-on-a-server-without-root). Until a server trusts your passkey, deploy from an
 approved device with `ployz deploy`, which also signs the automatic deploy rule unless you turned
 it off, and turn Private Access on with `ployz private-access on`.
+
+When your passkey can't act from the browser you're in, the dashboard says why and links to
+**Security**, at any prompt: a deploy, an approval link or Agent card, automatic deploys, previews,
+Private Access, and approving a computer at `ployz login`:
+
+- `Your passkey didn't answer. Try again.` Your browser offered none of your passkeys, or you closed the
+  prompt. If your passkey is on another device, use that device, or add a passkey in this browser
+  under **Security** and approve it.
+- `Your servers don't trust your passkey yet.` **Security** shows the command that approves it.
 
 `ployz device ls` lists each passkey under your devices as `passkey, approve-only`, with its
 account and who approved it on each server: a device, or `on <server>` for that server's own
@@ -626,7 +635,9 @@ counts as moved. It follows the drain for as long as Ployz Cloud runs it, up to 
 move. A global service stops it before it starts, as in the dialog.
 
 Under **Web traffic** on a server's page, **Takes web traffic** is a switch. On, the line under it
-reads **Your domains point at 203.0.113.10**: the server's address. Turn it off and a dialog lists the
+reads **Your domains point at 203.0.113.10**: the server's address. When your servers use
+[Cloudflare Tunnel](../services/cloudflare-tunnel.md), it reads **Serves visitors through Cloudflare
+Tunnel** instead. Turn it off and a dialog lists the
 domains pointed at your servers. When another server takes web traffic, it keeps serving them; when
 this is the only one, the dialog warns that they stop working. Confirm with **Stop**: the row reads
 **Stopping…** while the web server on it stops, and then **Web traffic is off**. Your
@@ -1345,4 +1356,4 @@ volume data on the forgotten servers can't be recovered. Forgetting also deletes
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
 for each server you add. When you add a server again, Ployz deploys
 your environments to it. If your organization has a [recovery code](recovery-code.md), that
-server shows **Needs recovery** until you give it the code with `ployz recover`.
+server's sealed values stay locked until you give it the code with `ployz recover`.

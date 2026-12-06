@@ -210,7 +210,7 @@ it.live("an approval without the decider's passkey answering this proposal as it
     const refused = (decision: Parameters<typeof decideProposal>[2]) => cluster(decideProposal(owner, id, decision));
     expect(yield* refused({ approve: {} })).toEqual({ ok: false, message: UNSIGNED_APPROVAL });
     // Another member's passkey, the owner's passkey over another proposal, and an answer made for another origin.
-    expect(yield* refused(yield* provided(signedApproval(bo, id)))).toEqual({ ok: false, message: NOT_YOUR_PASSKEY });
+    expect(yield* refused(yield* provided(signedApproval(bo, id)))).toEqual({ ok: false, message: NOT_YOUR_PASSKEY, passkey: "untrusted" });
     const otherSigned = yield* provided(signedApproval(owner, other));
     expect(yield* refused(otherSigned)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
     const passkey = yield* provided(passkeyOf(owner.userId));
@@ -225,7 +225,7 @@ it.live("an approval without the decider's passkey answering this proposal as it
     yield* swap(steps);
     // A passkey no Server trusts, while the Servers answer.
     const untrusted = { entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: null }]) };
-    expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, untrusted))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY });
+    expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, untrusted))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY, passkey: "untrusted" });
     expect(yield* acts).toEqual([]);
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
@@ -264,7 +264,7 @@ it.live("the entry trusting the passkey approves without asking every Server, an
     expect(fannedOut).toBe(1);
     expect(yield* decide(trust(null))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(fannedOut).toBe(2);
-    expect(yield* decide(trust(null, servers.slice(0, 249)))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY });
+    expect(yield* decide(trust(null, servers.slice(0, 249)))).toEqual({ ok: false, message: UNTRUSTED_PASSKEY, passkey: "untrusted" });
     expect(yield* decide(trust([], servers.map((server) => ({ ...server, passkeys: null }))))).toEqual({ ok: false, message: UNREACHED_PASSKEY });
     expect(fannedOut).toBe(4);
   }));

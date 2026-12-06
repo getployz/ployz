@@ -46,6 +46,7 @@ import {
 import { approvalUrl, RefusedReview } from "#/modules/proposals/proposal-link.server";
 import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { passkeyRefusal } from "#/modules/passkeys/passkey-check.server";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { statementChallenge } from "#/modules/passkeys/passkey-statement";
 import { operationProposals } from "#/modules/proposals/tables";
 import { tokenRuns } from "#/modules/sandbox/claim-required.server";
@@ -654,15 +655,15 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   ];
   const bundle = carried[0]?.proposal;
   if (carried.length > 0) {
-    if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+    if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
     const operation = Option.getOrUndefined(BundleOperation(bundle.body))?.operation;
-    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: MISMATCHED_APPROVAL };
+    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
   }
   const signed = bundle === undefined
     ? { body: statement, purpose: "proposal" as const, assertion: approve.passkey }
     : { body: bundle.body, purpose: "workflow" as const, assertion: bundle.assertions?.[0] };
   const { assertion } = signed;
-  if (assertion === undefined) return { ok: false as const, refusal: UNSIGNED_APPROVAL };
+  if (assertion === undefined) return { ok: false as const, refusal: { message: UNSIGNED_APPROVAL } };
   const challenge = yield* Effect.promise(() => statementChallenge(signed.body, signed.purpose));
   const refusal = yield* passkeyRefusal(row.organizationId, decider.userId, assertion, challenge, MISMATCHED_APPROVAL);
   return refusal === null ? { ok: true as const, bundle: { statement, ...signed } } : { ok: false as const, refusal };
@@ -670,7 +671,7 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
 
 type Decider = Actor & { readonly organization: { readonly id: string; readonly slug: string } };
 
-type Decided = { readonly ok: true; readonly proposal: ProposalView } | { readonly ok: false; readonly message: string };
+type Decided = { readonly ok: true; readonly proposal: ProposalView } | ({ readonly ok: false } & Problem);
 
 const settled = (row: ProposalRow): Decided =>
   ({ ok: false, message: row.status === "draft" ? "The agent hasn't presented this proposal yet." : `This proposal was already decided elsewhere (${row.status}).` });
@@ -725,7 +726,7 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   }
   // Only the decider's own passkey approves, over exactly the steps they saw: a session or token alone runs nothing.
   const signature = yield* approvalSigned(decider, row, decision.approve);
-  if (!signature.ok) return { ok: false, message: signature.refusal } satisfies Decided;
+  if (!signature.ok) return { ok: false, ...signature.refusal } satisfies Decided;
   const [first] = row.steps;
   let steps = row.steps;
   if (first !== undefined && isDeploy(first)) {

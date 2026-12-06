@@ -1,0 +1,76 @@
+---
+title: Security
+description: Your passkeys and devices, which servers trust each one, where you're signed in, and your connected agents.
+---
+
+Security lists what can sign or act as you. Click your avatar at the bottom of the sidebar and
+choose **Security**, or choose **Open Security** on [Account](account.md). Like Account, it's
+the same in every organization, and the avatar stays highlighted while it's open.
+
+Your servers decide what they trust, not Ployz Cloud. A passkey or device you add counts on a
+server only once that server trusts it, and Ployz Cloud can't make a server trust anything.
+Security asks each of your servers what it trusts while the page is open.
+
+## Passkeys
+
+Each passkey you added, by the code `ployz device ls` shows, with which servers trust it:
+
+- **Trusted on every server**, or **Trusted on web-1** when you have one server.
+- **Trusted on 2 of 3 servers**, with the servers that don't trust it named under it, or that
+  didn't answer.
+- **Not trusted yet** when no server trusts it.
+- **No server answered** when Ployz Cloud couldn't read any of them. Trust shows once they answer.
+- **No servers yet** before you add one. The first server you add from the dashboard trusts your
+  passkey.
+
+To add one, choose **Add passkey**. With none, the list says **No passkey yet** and offers
+**Add a passkey**.
+
+A passkey that some server doesn't trust yet shows the command that approves it on every server.
+Run it on a computer whose device your servers trust. Security names that device when it knows
+one:
+
+```sh
+ployz device approve 3dcgu-crdnx-p3w7d-xa5re
+```
+
+When no device of yours is trusted, choose **No trusted device? Add it on each server instead**
+for the `sudo ployz key add pk1_…` command to run on each server. See
+[Add a passkey](../servers/manage-servers.md#add-a-passkey).
+
+The list checks again every few seconds until every server trusts each passkey.
+
+## Devices
+
+Each computer you signed in with `ployz login`, by the first 10 characters of its device code,
+with which servers trust it, as for passkeys. A trusted device has full access to your servers.
+
+A computer shows here once its `ployz` has told Ployz Cloud its device, which a signed-in `ployz`
+command does. To trust one, run `ployz login` on it and approve it with your passkey on the page
+that opens. Or, from a device your servers already trust, run `ployz device approve` with the
+full code that computer prints. See [Approve a device](../servers/manage-servers.md#approve-a-device).
+
+Removing a passkey or a device from your servers takes `ployz device rm <code>` from a trusted
+device or a server's own terminal. Ployz Cloud can't remove one.
+
+## Sessions
+
+Every place you're signed in, most recently active first: each browser, and each computer where you ran
+`ployz login`. The browser you're using says **This device**.
+
+To sign a browser or a computer's CLI out, click **Sign out** on its row. It's signed out at once,
+and the row goes away. A CLI signed out this way also loses the access to your servers that its
+sign-in gave it, as `ployz logout` takes it away. Its device stays trusted until you remove it with
+`ployz device rm`. Your agents that no remaining signed-in browser
+[connected](connect-an-agent.md#disconnect) are disconnected too.
+
+## Connected agents
+
+The agents you [connected](connect-an-agent.md) to Ployz Cloud that can still use it, newest first,
+each with the organization you picked and when you allowed it. With none, it says **No agents
+connected**. An agent holds no key, so a deploy it asks for waits for your passkey.
+
+To disconnect an agent, click **Disconnect** on its row. It stops at once, and the row goes away.
+
+Ployz support, visiting an organization it doesn't belong to, sees only Sessions and Connected
+agents there.

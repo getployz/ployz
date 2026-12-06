@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { Building2Icon, ChevronsUpDownIcon, HouseIcon, LogOutIcon, PlusIcon, UserIcon } from "lucide-react";
+import { Building2Icon, ChevronsUpDownIcon, HouseIcon, LogOutIcon, PlusIcon, ShieldCheckIcon, UserIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import {
   useAuth,
@@ -61,8 +61,8 @@ const themes = [
 ] as const;
 
 /**
- * The account menu: Account, switching or creating an organization (Ployz support sees the Organizations that allow it apart), Theme, Home (the public page) and Log out. The organization's
- * pages are places, and so is Account: while it is open, this trigger is marked current. As a `row` (the wide rail)
+ * The account menu: Account, Security, switching or creating an organization (Ployz support sees the Organizations that allow it apart), Theme, Home (the public page) and Log out. The organization's
+ * pages are places, and so are Account and Security: while either is open, this trigger is marked current. As a `row` (the wide rail)
  * its trigger names you and the organization beside the avatar; otherwise it's the avatar alone. `minimal`, on Setup,
  * leaves out Account and Home, which lead past the gate.
  */
@@ -82,7 +82,7 @@ export default function DashboardAccountMenu({
   const navigate = useNavigate();
   const { userTheme, setTheme } = useTheme();
   const section = useDashboardSection();
-  const current = section === "account";
+  const current = section === "account" || section === "security";
   const [creating, setCreating] = useState(false);
   const organizations = useQuery(organizationStateQueryOptions(scope.organizationSlug)).data?.organizations ?? [];
 
@@ -155,6 +155,12 @@ export default function DashboardAccountMenu({
             <DropdownMenuItem render={<Link to="/cloud/$organizationSlug/~/account" params={{ organizationSlug: scope.organizationSlug }} />}>
               <UserIcon />
               Account
+            </DropdownMenuItem>
+          )}
+          {minimal ? null : (
+            <DropdownMenuItem render={<Link to="/cloud/$organizationSlug/~/security" params={{ organizationSlug: scope.organizationSlug }} />}>
+              <ShieldCheckIcon />
+              Security
             </DropdownMenuItem>
           )}
           <DropdownMenuSub>

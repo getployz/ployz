@@ -529,14 +529,16 @@ deploy before it asks, with the same words as the CLI.
 A version someone already signed needs no prompt: a change of only replicas, placement or
 limits, and a rollback or redeploy of a signed deployment.
 
-Your servers must trust your passkey. Add it under **Account**, **Passkeys**. Before it asks,
+Every server must trust your passkey. **Security** shows which ones do; see
+[Add a passkey](../servers/manage-servers.md#add-a-passkey). Before it asks,
 Deploy stops and says why, and deploys nothing, when:
 
 - a service pulls a private tag: `web pulls a private tag. Write its image by digest (image@sha256:…).`
 - a server runs an older `ployz`: `Upgrade web-1 first. Its ployz can't check your passkey.`
 - Ployz Cloud can't read your servers: `Couldn't reach your servers. Try again.` A server that
   doesn't answer is named instead: `Couldn't reach web-1. Try again.`
-- no server trusts your passkey: `Your servers don't trust your passkey. Add it under Account, Passkeys, or run ployz deploy.`
+- no passkey of yours is trusted on every server: `Your servers don't trust your passkey yet.`, with
+  **Open Security**, which shows how to approve it. Until then, `ployz deploy` from an approved device works.
 
 If your changes moved after you looked, Deploy asks nothing and says
 `Your changes moved since you looked. Check them, then deploy again.` If the Config Store refuses

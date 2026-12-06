@@ -5,7 +5,9 @@ import { useCollectionScope } from "#/collections/use-collection-scope";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
 import { StoreRefused } from "#/lib/refusal";
 import { useStoreWriter } from "#/modules/config-store/store-write";
-import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { ChangeList } from "./change-summary";
 import { prepareSaveTapServerFn } from "./deploy-tap.functions";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
@@ -15,7 +17,7 @@ import { type Answered, prepareSave, type Publish, type SaveAsk, type SaveSteps,
 /** A Save that was not sent: refused before any prompt, or cancelled. Whoever said why already showed it. */
 class SaveNotSent extends Error {}
 
-type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error | null) => void; problem: string | null; rule?: SavedRule };
+type Open = { ask: SaveAsk; handles: readonly string[]; settle: (failed: Error | null) => void; problem: Problem | null; rule?: SavedRule };
 
 /**
  * Saves from this tab. When what the Save saves isn't what the kept automatic deploy rule approves, the sheet shows the
@@ -62,10 +64,7 @@ export function useSaveTap(organizationSlug: string) {
         try {
           rule = await signRule(current.ask);
         } catch (error) {
-          const problem = error instanceof PasskeyDeclined ? error.message
-            : error instanceof Error && error.name === "NotAllowedError" ? "Your passkey didn't answer. Try again."
-            : "Your browser couldn't use a passkey here.";
-          return setOpen({ ...current, problem });
+          return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }
       }
       setBusy("saving");
@@ -75,7 +74,7 @@ export function useSaveTap(organizationSlug: string) {
       // The Store refused it: the caller asks its own question, or the writer already said why.
       if (error instanceof StoreRefused) return close(current, error);
       // The Store may have saved it: a resend carries the same Save and rule, and a stale one is refused.
-      setOpen({ ...current, rule, problem: "Couldn't reach Ployz Cloud. Try again." });
+      setOpen({ ...current, rule, problem: { message: "Couldn't reach Ployz Cloud. Try again." } });
     } finally {
       setBusy(null);
     }
@@ -93,7 +92,7 @@ export function useSaveTap(organizationSlug: string) {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ChangeList draft={open.ask.draft} names={new Map()} rule={{ label: ruleSource(summary), details: <RuleSummaryList summary={summary} /> }} />
-        {open.problem === null ? null : <p role="alert" className="text-sm text-destructive">{open.problem}</p>}
+        {open.problem === null ? null : <ProblemAlert problem={open.problem} organizationSlug={organizationSlug} from="rule" />}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy !== null}>Cancel</AlertDialogCancel>
           <AlertDialogAction disabled={busy !== null} onClick={() => void approve(open)}>
