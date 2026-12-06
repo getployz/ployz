@@ -211,11 +211,10 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     const fixtures: ReadonlyArray<readonly [string, JsonValue]> = [
       ["org_members", {}],
       ["uptime", { service: "web", from: new Date(Date.now() - 3_600_000).toISOString(), to: new Date().toISOString() }],
-      ["cluster_domain", {}],
+      ["cluster_show", {}],
     ];
-    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use"];
-    const inCloud = ["private_access_use"];
-    expect([...fixtures.map(([name]) => name), ...asked, ...inCloud].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
+    const asked = ["cluster_rename", "org_member_role", "org_member_remove", "web_traffic_use", "private_access_use"];
+    expect([...fixtures.map(([name]) => name), ...asked].sort()).toEqual(COMMANDS.filter((command) => command.agents).map((command) => command.name).sort());
     for (const [name, input] of fixtures) {
       const before = yield* rows;
       const viaRoute = yield* route(name, input);
@@ -386,15 +385,15 @@ it.live("checks a Service now through ployz and the sidebar alike, returns the r
 it.live("says why the Cluster Domain needs attention through ployz and the sidebar alike, worded as the dashboard words it", () =>
   Effect.gen(function* () {
     const { route, sidebar, provided } = yield* parity();
-    const shown = yield* route("cluster_domain", {});
+    const shown = yield* route("cluster_show", {});
     expect(shown.status).toBe(200);
-    expect(asRecord(shown.body)?.["output"]).toMatchObject({
+    expect(asRecord(asRecord(shown.body)?.["output"])?.["domain"]).toMatchObject({
       domain: "shop.ployz.app",
       state: "needs_attention",
       hint: "Traffic can’t reach 203.0.113.1. Open port 80 in the Server’s firewall (for example ufw allow 80/tcp).",
       checking: false,
     });
-    expect(yield* sidebar("cluster_domain", {})).toEqual({ ok: true, value: asRecord(shown.body)?.["output"] });
+    expect(yield* sidebar("cluster_show", {})).toEqual({ ok: true, value: asRecord(shown.body)?.["output"] });
 
     yield* provided(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -402,8 +401,9 @@ it.live("says why the Cluster Domain needs attention through ployz and the sideb
         values (${ORGANIZATION}, 'example.com', 'tunnel-1', 'shop', 'active')`);
     }));
     const tunneled = { domain: null, state: null, hint: "Web traffic goes through Cloudflare, so generated addresses live under example.com instead.", checked_at: null, checking: false };
-    expect(asRecord((yield* route("cluster_domain", { check: true })).body)?.["output"]).toEqual(tunneled);
-    expect(yield* sidebar("cluster_domain", {})).toEqual({ ok: true, value: tunneled });
+    const checked = asRecord((yield* route("cluster_show", { check: true })).body)?.["output"];
+    expect(asRecord(checked)?.["domain"]).toEqual(tunneled);
+    expect(yield* sidebar("cluster_show", {})).toEqual({ ok: true, value: checked });
   }));
 
 it.live("refuses every kind of uptime read and check to a hosted Organization without Production through ployz and the sidebar alike, and asks the checker for nothing", () =>

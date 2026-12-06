@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "45676825edd6",
+  "revision": "3b173fa22601",
   "permissions": [
     "org:read",
     "org:settings",
@@ -150,6 +150,253 @@
       "render": "record"
     },
     {
+      "name": "cluster_show",
+      "path": [
+        "cluster",
+        "show"
+      ],
+      "about": "Show the Cluster's name; its Cluster Domain and why it isn't ready (no Server takes web traffic, no public IP, port 80 closed or taken, or Ingress not running); where web traffic goes and any switch under way; which Doors each Server opens; and Private Access. With check true, checks the Cluster Domain again first, as the dashboard's Check again does, and waits up to about ten seconds; if domain.checking is still true, the check hasn't landed yet. Changes no setting",
+      "title": "Show the Cluster",
+      "examples": [
+        "ployz cluster show",
+        "ployz cluster show --check true"
+      ],
+      "requires": "servers:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": true,
+      "agents": true,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "boolean",
+            "description": "true checks the Cluster Domain again first, as the dashboard's Check again does"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "domain": {
+            "type": "object",
+            "properties": {
+              "domain": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "state": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "ready",
+                      "setting_up",
+                      "needs_attention"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "hint": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checked_at": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "checking": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "domain",
+              "state",
+              "hint",
+              "checked_at",
+              "checking"
+            ],
+            "additionalProperties": false
+          },
+          "web_traffic": {
+            "type": "string",
+            "enum": [
+              "public",
+              "cloudflare",
+              "closed"
+            ]
+          },
+          "cloudflare": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "setting_up",
+                      "set_up",
+                      "active",
+                      "left"
+                    ]
+                  },
+                  "zone": {
+                    "type": "string"
+                  },
+                  "tunnel": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "state",
+                  "zone",
+                  "tunnel"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "switch": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "to": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "cloudflare"
+                    ]
+                  },
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "pending",
+                      "running",
+                      "finished",
+                      "failed"
+                    ]
+                  },
+                  "stage": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "enum": [
+                          "opening",
+                          "moving",
+                          "closing"
+                        ]
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "failure": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "to",
+                  "state",
+                  "stage",
+                  "failure"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "private_access": {
+            "type": "string",
+            "enum": [
+              "on",
+              "off"
+            ]
+          },
+          "servers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "doors": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "public",
+                      "tunnel"
+                    ]
+                  }
+                },
+                "router": {
+                  "type": "string",
+                  "enum": [
+                    "running",
+                    "stopped",
+                    "none"
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "doors",
+                "router"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "partial": {
+            "type": "boolean",
+            "description": "Some Servers didn't answer, so servers, doors and private_access may be incomplete"
+          }
+        },
+        "required": [
+          "name",
+          "domain",
+          "web_traffic",
+          "cloudflare",
+          "switch",
+          "private_access",
+          "servers",
+          "partial"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
+    },
+    {
       "name": "cluster_rename",
       "path": [
         "cluster",
@@ -198,88 +445,6 @@
         "additionalProperties": false
       },
       "render": "message"
-    },
-    {
-      "name": "cluster_domain",
-      "path": [
-        "cluster",
-        "domain"
-      ],
-      "about": "Show the Cluster Domain generated addresses live under, whether it is ready, and why not: no Server takes web traffic, no public IP, port 80 closed or taken, or Ingress not running. With check true, runs the check again first, as the dashboard's Check again does, and waits up to about ten seconds; if checking is still true, the check hasn't landed yet. Changes no setting",
-      "title": "Show the Cluster Domain's health",
-      "examples": [
-        "ployz cluster domain",
-        "ployz cluster domain --check true"
-      ],
-      "requires": "org:read",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
-      "idempotent": true,
-      "open_world": true,
-      "agents": true,
-      "positional": [],
-      "input": {
-        "type": "object",
-        "properties": {
-          "check": {
-            "type": "boolean",
-            "description": "true runs the check again first, as the dashboard's Check again does"
-          }
-        },
-        "additionalProperties": false,
-        "required": []
-      },
-      "output": {
-        "type": "object",
-        "properties": {
-          "domain": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "ready",
-                  "setting_up",
-                  "needs_attention"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "hint": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "checked_at": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "checking": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "domain",
-          "state",
-          "hint",
-          "checked_at",
-          "checking"
-        ],
-        "additionalProperties": false
-      },
-      "render": "record"
     },
     {
       "name": "web_traffic_use",
@@ -349,15 +514,15 @@
         "cluster",
         "private-access"
       ],
-      "about": "Turn Private Access on or off in Ployz Cloud, under Integrations.",
-      "title": "Turn Private Access on or off",
+      "about": "Turn Private Access off: every Server stops its router, so your tailnet no longer reaches private addresses. Turning Private Access on takes a Tailscale auth key: run `ployz private-access on --auth-key-stdin`, or connect it in Ployz Cloud under Integrations.",
+      "title": "Turn Private Access off",
       "examples": [
         "ployz cluster private-access off"
       ],
       "requires": "servers:operate",
-      "kind": "read",
-      "gate": "never",
-      "removes": false,
+      "kind": "write",
+      "gate": "ask",
+      "removes": true,
       "idempotent": true,
       "open_world": false,
       "agents": true,
@@ -373,7 +538,7 @@
               "on",
               "off"
             ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            "description": "off. Turning it on is refused here; it takes an auth key"
           }
         },
         "required": [
@@ -387,30 +552,37 @@
           "to": {
             "type": "string",
             "enum": [
-              "on",
               "off"
-            ],
-            "description": "Turn Private Access on or off in Ployz Cloud, under Integrations."
+            ]
           },
           "routers": {
-            "anyOf": [
-              {
-                "type": "number"
+            "type": "integer",
+            "description": "Servers that answered and still run a router"
+          },
+          "failures": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "server": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
               },
-              {
-                "type": "string",
-                "enum": [
-                  "Infinity",
-                  "-Infinity",
-                  "NaN"
-                ]
-              }
-            ]
+              "required": [
+                "server",
+                "message"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
           "to",
-          "routers"
+          "routers",
+          "failures"
         ],
         "additionalProperties": false
       },
