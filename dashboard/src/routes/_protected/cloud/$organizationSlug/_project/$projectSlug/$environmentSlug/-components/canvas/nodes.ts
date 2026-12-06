@@ -158,24 +158,6 @@ export function arrivingNodes(arriving: readonly Arriving[], answered: readonly 
   return arriving.flatMap(({ node, id, name }) => node !== "domain" && !ids.has(id) ? [{ node, id, name }] : []);
 }
 
-/** The copies of each Volume with any to hang, keyed by the node that shows the Volume: its first Service's, else its own. */
-export function hangByNode(store: Pick<StoreCanvas, "services"> & Partial<Pick<StoreCanvas, "copies">>) {
-  const byNode = new Map<string, VolumeCopies[]>();
-  for (const [volumeId, copies] of store.copies ?? []) {
-    if (hangingCopies(copies).length === 0) continue;
-    const shownBy = store.services.find(({ trays }) => trays.some((tray) => tray.volume.id === volumeId))?.service.id ?? volumeId;
-    byNode.set(shownBy, [...byNode.get(shownBy) ?? [], copies]);
-  }
-  return byNode;
-}
-
-/** How far a node's row of copies reaches past each side of its card, centred under it. */
-export function hangOverhang(hang: readonly VolumeCopies[]) {
-  const cards = hang.reduce((sum, copies) => sum + hangingCopies(copies).length, 0);
-  const width = cards * COPY_CARD_WIDTH + Math.max(0, cards - 1) * COPY_CARD_GAP;
-  return Math.max(0, (width - SERVICE_NODE_WIDTH) / 2);
-}
-
 export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 65%, var(--background))";
 export const SERVICE_EDGE_SHOWN_COLOR = "var(--muted-foreground)";
 const SERVICE_EDGE_STYLE = { stroke: SERVICE_EDGE_COLOR, strokeWidth: 1, strokeDasharray: "6 6" };
