@@ -94,8 +94,9 @@ async function dialog() {
 it("opens Sync from the Environment it was copied from, with every row ticked", async () => {
   const app = open();
   const sync = await dialog();
-  expect(sync.getAllByRole("option").map((option) => option.textContent)).toEqual(["production", "staging", "demo"]);
-  expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Environment to sync from" }).value).toBe("production");
+  expect(within(sync.getByRole("combobox", { name: "Environment to sync from" })).getByText("production")).toBeTruthy();
+  fireEvent.click(sync.getByRole("combobox", { name: "Environment to sync from" }));
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["production", "staging", "demo"]);
   expect(sync.getByText("These become fix-api's changes to deploy.")).toBeTruthy();
   expect(within(sync.getByRole("region", { name: "api" })).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "api source shop/api:1.8 → shop/api:1.9",
@@ -146,8 +147,10 @@ it("syncs into an Environment that wasn't copied from the first other one", asyn
   const app = open({ at: "production" });
   app.store.sync = syncView({ from: summary("staging"), into: summary("production") });
   const sync = await dialog();
-  expect(sync.getByRole<HTMLSelectElement>("combobox", { name: "Environment to sync from" }).value).toBe("staging");
-  expect(sync.getAllByRole("option").map((option) => option.textContent)).toEqual(["staging", "fix-api", "demo"]);
+  expect(within(sync.getByRole("combobox", { name: "Environment to sync from" })).getByText("staging")).toBeTruthy();
+  fireEvent.click(sync.getByRole("combobox", { name: "Environment to sync from" }));
+  expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["staging", "fix-api", "demo"]);
+  fireEvent.keyDown(await screen.findByRole("listbox"), { key: "Escape" });
   fireEvent.click(await sync.findByRole("button", { name: "Sync 5 changes" }));
   await waitFor(() => expect(app.commands()[0]).toMatchObject({ command: "sync", from: { project: "shop", environment: "staging" }, into: production }));
 });
