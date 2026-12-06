@@ -134,7 +134,8 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   const approve = async () => {
     if (!begin("approve")) return;
     const removes = removedServer(proposal.steps);
-    const restore = rolledBack(proposal.steps) === null ? null : await rollbackTerms(organizationSlug, proposal.id);
+    const restore = rolledBack(proposal.steps) === null ? null
+      : await rollbackTerms(organizationSlug, proposal.id).catch(() => ({ ok: false as const, message: "Couldn't read this rollback. Try again." }));
     if (restore !== null && !restore.ok) {
       setSending(false);
       return setRefused({ message: restore.message });

@@ -6,7 +6,8 @@ import { callStore, readStore } from "#/modules/config-store/config-store.server
 import { cloudStore, deployDialOf, storeTry } from "#/modules/config-store/store-sdk.server";
 import type { Actor } from "#/modules/identity/actor";
 import { refusalWords } from "#/modules/machines/server-web-traffic.server";
-import { requireAccess } from "#/modules/organization/access.server";
+import { type Access, requireAccess } from "#/modules/organization/access.server";
+import { callStoreBy } from "#/modules/volume-placement/volume-placement.server";
 import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import type { PloyzSdkError, PloyzSession } from "#/modules/runtime/ployz.server";
@@ -316,14 +317,15 @@ const rollbackOf = Effect.fn("Volumes.rollbackOf")(function* (organizationId: st
 });
 
 /**
- * What an approver's passkey signs to roll back as `plan` says, staging the restore as `userId` first unless one for
+ * What an approver's passkey signs to roll back as `plan` says, staging the restore as `by` first unless one for
  * the same point already waits: the Copy step names the new Volume the Store minted for it.
  */
-export const rollbackTerms = Effect.fn("Volumes.rollbackTerms")(function* (organizationId: string, userId: string, environment: EnvironmentRef, plan: RollbackPlan) {
+export const rollbackTerms = Effect.fn("Volumes.rollbackTerms")(function* (by: Access, environment: EnvironmentRef, plan: RollbackPlan) {
+  const organizationId = by.organization.id;
   const waiting = yield* rollbackOf(organizationId, environment, plan);
   if (waiting.restored === undefined) {
     const command: ConfigCommand = { command: "restore_volume", id: crypto.randomUUID(), environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
-    const staged = yield* callStore(organizationId, userId, { operation: "write", command });
+    const staged = yield* callStoreBy(organizationId, by, { operation: "write", command });
     if (!staged.ok) return yield* refuse(staged.refusal.message);
   }
   const { namespace, restored } = waiting.restored === undefined ? yield* rollbackOf(organizationId, environment, plan) : waiting;

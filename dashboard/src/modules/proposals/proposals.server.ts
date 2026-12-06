@@ -669,7 +669,6 @@ export const ROLLBACK_UNSIGNED = "A rollback is approved in Ployz Cloud, where y
 
 const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, machine: Schema.optional(Schema.String) })));
 
-
 /**
  * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
  * signed versions or a rule signed one bundle for the Servers, which approves the proposal when its operation is the

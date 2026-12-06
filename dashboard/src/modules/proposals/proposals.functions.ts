@@ -65,7 +65,7 @@ export const rollbackTermsServerFn = createServerFn({ method: "POST" })
     if (rolls === null) return { ok: false as const, message: "This proposal isn't a rollback waiting for approval." };
     const environment = { project: proposal.project, environment: proposal.environment };
     return yield* planRollback(access.organization.id, environment, rolls.volume, rolls.snapshot).pipe(
-      Effect.flatMap((plan) => rollbackTerms(access.organization.id, access.userId, environment, plan)),
+      Effect.flatMap((plan) => rollbackTerms(access, environment, plan)),
       Effect.map((terms) => ({ ok: true as const, terms })),
       Effect.catchTags({
         Validation: (refused) => Effect.succeed({ ok: false as const, message: refused.message }),

@@ -257,7 +257,7 @@ fn grow(
     if to < held {
         return Err(Refusal::invalid(
             format!(
-                "{name} is deployed at {}, and a deployed Volume only grows here; the member shrinks one from their terminal",
+                "{name} is deployed at {} and only grows here. A person shrinks it with ployz volume set {name} --size in their terminal.",
                 size(held)
             ),
             "size",

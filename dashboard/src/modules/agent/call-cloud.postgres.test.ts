@@ -37,7 +37,8 @@ import { sealedSecret } from "#/test/sealed-secret";
 import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization, storeTestCloud } from "#/test/store-cloud";
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
 import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
-import { decideProposal } from "#/modules/proposals/proposals.server";
+import { isCall } from "#/modules/proposals/proposal";
+import { decideProposal, ROLLBACK_UNSIGNED } from "#/modules/proposals/proposals.server";
 import { withRows } from "#/test/organization-runtime";
 
 /**
@@ -720,8 +721,8 @@ describe("callCloud", () => {
         ({ ok: false, refusal: { code: "forbidden", message: `This token's grant doesn't include ${permission}.`, details: { permission } } });
       for (const opened of [{ status: "unreachable", error: null }, { status: "no_connection" }] as const) {
         const opens: Array<string> = [];
-        for (const run of [{ run: "move", to }, { run: "mirror", to }] as const) {
-          expect(yield* callCloud(deployer, { act: volume(run) }).pipe(runtime(opened, opens), Effect.provide(services))).toEqual(lacking("services:control"));
+        for (const [run, permission] of [[{ run: "move", to }, "services:control"], [{ run: "mirror", to }, "servers:operate"]] as const) {
+          expect(yield* callCloud(deployer, { act: volume(run) }).pipe(runtime(opened, opens), Effect.provide(services))).toEqual(lacking(permission));
         }
         expect(yield* callCloud(deployer, { act: REMOVE }).pipe(runtime(opened, opens), Effect.provide(services))).toEqual(lacking("servers:remove"));
         expect(opens).toEqual([]);
@@ -981,6 +982,16 @@ describe("callCloud", () => {
       const approved = yield* approveSigned(person, forgetting, false).pipe(cluster, Effect.provide(services));
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
+
+      // A rollback restores a Volume only under a Copy step the approver's passkey signs: a tap that signs the proposal alone approves nothing.
+      const [waiting] = yield* drizzle.select().from(operationProposals).where(eq(operationProposals.id, proposalOf(removal)));
+      const [step] = waiting?.steps ?? [];
+      if (waiting === undefined || step === undefined || !isCall(step)) return expect.fail("no proposal to copy");
+      const rollback: Act = { attempt: "9".repeat(32), digest: "d".repeat(64), action: { action: "volume", volume: VOLUME, run: { run: "rollback", snapshot: "manual-1" } } };
+      const rolling = crypto.randomUUID();
+      yield* drizzle.insert(operationProposals).values({ ...waiting, id: rolling, steps: [{ ...step, title: "Roll back data", call: { act: rollback } }] });
+      expect(yield* approveSigned(person, rolling, false).pipe(cluster, Effect.provide(services))).toEqual({ ok: false, message: ROLLBACK_UNSIGNED });
+      expect((yield* drizzle.select().from(operationProposals).where(eq(operationProposals.id, rolling)))[0]?.status).toBe("presented");
     }));
 
   for (const [title, others] of [
