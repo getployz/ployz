@@ -89,8 +89,8 @@ const serviceStopping = (tool: `service_${"restart" | "stop"}`) =>
         input: ActServiceInput,
         options: {
           ...SERVICE_ACT_SURFACES.uiOptions,
-          signal: { omitted: "The dashboard stops with the Service's own stop signal, set in its settings." },
-          timeout: { omitted: "The dashboard waits the Service's own stop grace period, set in its settings." },
+          signal: { omitted: "The dashboard stops with the stop signal the Service deployed with, set in its settings." },
+          timeout: { omitted: "The dashboard waits the stop grace period the Service deployed with, set in its settings." },
         },
       },
     },
@@ -412,7 +412,7 @@ export const OPERATION_PARITY = {
   "deploy": operation({
     options: Schema.Struct({ recreate: Schema.Boolean, forgetOlder: Schema.Boolean, image: Names, at: Name }),
     surfaces: {
-      cli: { absent: "`ployz deploy` signs the Deployment on the device and sends it to the Servers, so --recreate, --forget-older, --image and --at ride on that, not a Cloud run." },
+      cli: { absent: "`ployz deploy` admits its Deployment through the Config Store, not an /api/cli operation; --forget-older rides in the Service versions the device signs." },
       agent: {
         tool: "deploy",
         options: {
@@ -423,7 +423,7 @@ export const OPERATION_PARITY = {
         },
       },
       ui: {
-        absent: "The dashboard deploys through Store writes. Redeploy on a past Deployment ships the image digest it froze (--at), and the image is set in the Service's settings before Deploy (--image). Replacing unchanged containers (--recreate) is a repair, and refusing older versions (--forget-older) is signed by the person's own key, both from the CLI.",
+        absent: "The dashboard deploys through Store writes. An older commit deploys from the Service's Git settings (--at), and the image is set in the Service's settings before Deploy (--image). Replacing unchanged containers (--recreate) is a repair, and refusing older versions (--forget-older) is signed by the person's device key, both from the CLI.",
       },
     },
   }),

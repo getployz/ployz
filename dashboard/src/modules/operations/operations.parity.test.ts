@@ -15,7 +15,7 @@ const ADDRESSING = {
   // `approval` is the Device's signed VolumeApproval the Machines check, like the dialog's `approvalId`, and
   // `service` the start spec a Move's approval signs.
   cli: new Set(["kind", "server_name", "approval", "service"]),
-  ui: new Set(["organizationSlug", "requestId", "approvalId", "approval", "verb"]),
+  ui: new Set(["organizationSlug", "requestId", "approvalId", "approval"]),
 } as const;
 
 const AgentTools = Schema.fromJsonString(Schema.Struct({
@@ -93,7 +93,8 @@ function drift(): string[] {
         if (!cliRoutes.includes(`"${route}":`)) problems.push(`${operation} cli: no CLI route table has "${route}"`);
       }
       for (const field of fields) {
-        if (!claimed.has(field) && !ADDRESSING[surface].has(field)) {
+        const picksOperation = surface === "ui" && where === "actServiceServerFn's input" && field === "verb";
+        if (!claimed.has(field) && !ADDRESSING[surface].has(field) && !picksOperation) {
           problems.push(`${operation} ${surface}: ${where} has "${field}", which carries no option`);
         }
       }
