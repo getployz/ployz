@@ -231,9 +231,9 @@ isn't the one Ployz Cloud has for that organization.
 
 Until you pin the key, the CLI refuses to seal through Ployz Cloud and names `ployz device pin`.
 If Ployz Cloud later sends a different key, the CLI refuses too, and the secret never leaves your
-computer. `ployz server forget` with no server named drops this computer's pin with the cluster, and the
-next cluster you start over SSH pins its own key. If your cluster's key changed another way, for
-example because you started a new cluster from another computer, run `pin` again. Over
+computer. The pin stays when you forget your servers, since the next server may recover the same
+key. If your cluster's key changed, for example after you [started fresh](recovery-code.md#start-fresh)
+or started a new cluster without a recovery code, run `pin` again. Over
 `--connect ssh://`, `ployz private-access on` and `ployz ingress use tunnel` read the key from
 that server and need no pin.
 
@@ -1346,5 +1346,6 @@ Ployz refuses while any server answers. Your projects, settings and deployment h
 volume data on the forgotten servers can't be recovered. Forgetting also deletes your organization's
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
 for each server you add. When you add a server again, Ployz deploys
-your environments to it. If your organization has a [recovery code](recovery-code.md), that
-server shows **Needs recovery** until you give it the code with `ployz recover`.
+your environments to it. If your organization has sealed values and a
+[recovery code](recovery-code.md), that server shows **Needs recovery** until you give it the
+code with `ployz recover`, or you [start fresh](recovery-code.md#start-fresh).
