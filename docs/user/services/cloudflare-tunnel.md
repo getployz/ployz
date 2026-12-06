@@ -99,11 +99,27 @@ Their DNS still points at the old way in, so update their records once the switc
 one's row under its service shows the records to set. A custom domain in your zone, like
 `shop.example.com`, is one of them.
 
+## Set up from the CLI
+
+Create the same API token as above, then pipe it in with the zone:
+
+```sh
+ployz ingress use tunnel --cloudflare-token-stdin --zone example.com < api-token.txt
+```
+
+Ployz Cloud sets the tunnel up exactly as **Set up** does, and the same refusals and clean-up
+apply. Leave out `--zone` to pick one of the token's zones. The token is used for this one step
+and is never printed or kept. Only a person signed in as themselves can run it: an agent or a CI
+key is refused. Then switch with `ployz cluster web-traffic cloudflare`.
+
+`ployz cluster show` says where web traffic goes, any switch under way and how far it got, and
+which doors each server opens. Agents can read the same.
+
 `ployz cluster web-traffic cloudflare` and `ployz cluster web-traffic public` ask for the same
 switch from the CLI. They wait for an owner or admin to approve it in the dashboard, as do
 agents. Approved while a switch the same way already runs, they say so and start no second one.
 
-## Open the tunnel from the CLI
+## Open a tunnel you made yourself
 
 1. In Cloudflare, under **Zero Trust → Networks → Tunnels**, create a tunnel and copy its token.
    Don't follow Cloudflare's install steps; Ployz runs the connector for you.

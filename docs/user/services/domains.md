@@ -165,7 +165,7 @@ A live domain shows no status.
 | **via proxy** | Nothing. It works behind a proxy like Cloudflare. |
 | **via tunnel** | Nothing. It's served through your [Cloudflare Tunnel](cloudflare-tunnel.md). |
 
-`ployz cluster domain` shows your organization's domain and why it needs attention, as **Domain** in
+`ployz cluster show` shows your organization's domain and why it needs attention, as **Domain** in
 **Organization → Network** does. Add `--check true` to check again first, as **Check again** does.
 
 For any other status, see [My app isn't reachable](../troubleshooting/app-not-reachable.md).
