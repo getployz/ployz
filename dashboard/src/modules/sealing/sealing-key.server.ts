@@ -143,17 +143,22 @@ export const lockOrganizationSealingKey = Effect.fn("SealingKey.lockOrganization
   return row;
 });
 
-export const forgetOrganizationSealingKey = Effect.fn("SealingKey.forgetOrganizationKey")(function* (organizationId: string) {
+export const forgetOrganizationSealingKey = Effect.fn("SealingKey.forgetOrganizationKey")(function* (
+  organizationId: string, publicKey: string,
+) {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(organizationSealingKey).where(organizationKeyOf(organizationId));
+  yield* drizzle.delete(organizationSealingKey)
+    .where(and(organizationKeyOf(organizationId), eq(organizationSealingKey.publicKey, publicKey)));
 });
 
 export const forgetClusterSealingKey = Effect.fn("SealingKey.forgetClusterKey")(function* (
-  organizationId: string, clusterKey: string,
+  organizationId: string, clusterKey: string, publicKey: string,
 ) {
   const { drizzle } = yield* Database;
-  yield* drizzle.delete(clusterSealingKey)
-    .where(and(eq(clusterSealingKey.organizationId, organizationId), eq(clusterSealingKey.clusterKey, clusterKey)));
+  yield* drizzle.delete(clusterSealingKey).where(and(
+    eq(clusterSealingKey.organizationId, organizationId), eq(clusterSealingKey.clusterKey, clusterKey),
+    eq(clusterSealingKey.publicKey, publicKey),
+  ));
   yield* drizzle.delete(clusterSealingKeyGenerator).where(generatorOf(organizationId, clusterKey));
 });
 

@@ -329,7 +329,7 @@ impl ConfigStore {
             .read(|tx| reseal::legacy_count(tx, organization))
     }
 
-    /// Every Sealed variable in the Working State of `organization`'s Environments, whoever
+    /// Every Sealed variable in the Working State, Saved head or Applied State of `organization`'s Environments, whoever
     /// sealed it, ordered by Project, Environment, Service and key. Empty when the
     /// Organization holds no Sealed value. In-process only.
     ///

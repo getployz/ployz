@@ -440,6 +440,16 @@ describe("organization enrollment coordinator", () => {
       expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
     });
 
+    it("keeps the backup of a founder that resumes, though it seals nothing", async () => {
+      await sealValue();
+      expect(recoveryOf(await found())).toEqual({ kind: "back_up" });
+      await storeOrganizationKey(backup);
+      await harness.pool.query("delete from config_project where organization_id = $1", [organizationId]);
+
+      expect(recoveryOf(await found())).toEqual({ kind: "seed", expectedPublicKey: sealingKey, backup });
+      expect(await organizationKey()).toEqual([{ public_key: sealingKey, recovery_blob: backup }]);
+    });
+
     it("keeps the key when Cloud can't list the Sealed values", async () => {
       await storeOrganizationKey(backup);
       const opened = store;

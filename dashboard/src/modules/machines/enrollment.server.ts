@@ -470,16 +470,16 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
     Effect.orElseSucceed(() => null),
   );
   if (sealed === null || sealed.length > 0) return false;
-  yield* forgetOrganizationSealingKey(organizationId);
+  yield* forgetOrganizationSealingKey(organizationId, publicKey);
   yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
     .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
   return true;
 });
 
-const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string) {
+const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
   if (organizationKey?.recoveryBlob == null) return { kind: "back_up" as const };
-  if (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey)) return { kind: "back_up" as const };
+  if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };
   return { kind: "seed" as const, expectedPublicKey: organizationKey.publicKey, backup: organizationKey.recoveryBlob };
 });
 
@@ -529,7 +529,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: false,
             pairing: { secret },
-            recovery: yield* foundingRecovery(input.organizationId),
+            recovery: yield* foundingRecovery(input.organizationId, "new"),
           };
         }
 
@@ -555,7 +555,7 @@ const claimOrLoadEnrollment = Effect.fn("MachineEnrollment.claimOrLoad")(
             kind: "initialize" as const,
             resumed: true,
             pairing,
-            recovery: yield* foundingRecovery(input.organizationId),
+            recovery: yield* foundingRecovery(input.organizationId, "resumed"),
           };
         }
         if (current.founderMachineId) {

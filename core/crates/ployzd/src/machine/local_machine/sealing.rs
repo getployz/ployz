@@ -101,6 +101,13 @@ impl LocalMachine {
         match &file {
             KeyFile::Held(held) => {
                 let public_key = held.public_key();
+                if replaces.is_some_and(|awaited| awaited != public_key) {
+                    let replicated = self.replicated()?;
+                    let cluster = replicated.cluster_sealing(record.recovery_seed()).await?;
+                    if cluster.blocking_recovery(None) == replaces {
+                        replicated.publish_sealing_public_key(public_key).await?;
+                    }
+                }
                 tracing::info!(
                     machine = %record.id(),
                     %public_key,

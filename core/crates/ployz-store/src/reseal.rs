@@ -469,7 +469,7 @@ pub(crate) mod tests {
     }
 
     /// Plant Working State's `web`, changed by `change`, as Applied State.
-    fn plant_applied(store: &ConfigStore, change: impl FnOnce(&mut SavedServiceIntent)) {
+    pub(crate) fn plant_applied(store: &ConfigStore, change: impl FnOnce(&mut SavedServiceIntent)) {
         let mut web = web(&working(store)).clone();
         change(&mut web);
         store

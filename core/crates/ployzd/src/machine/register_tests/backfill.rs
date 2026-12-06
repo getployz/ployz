@@ -242,6 +242,31 @@ async fn generate_replacing_the_awaited_key_publishes_a_new_one() {
 }
 
 #[tokio::test]
+async fn generate_replacing_the_awaited_key_publishes_a_new_key_saved_before() {
+    let cluster = FakeCluster::start();
+    let replicated = cluster.store();
+    let awaited = SealingKey::generate().public_key();
+    cluster.write_sealing_awaits_recovery(&awaited.to_string());
+    let peer = Peer::needing_access("ployzd-backfill-replaces-saved", &replicated).await;
+    let saved = SealingKey::generate();
+    SealingKey::set(&peer.dir, Some(&saved)).unwrap();
+
+    let generated = peer
+        .local
+        .generate_sealing_key(GenerateSealingKeyRequest {
+            replaces: Some(awaited),
+        })
+        .await
+        .unwrap();
+
+    assert_eq!(generated.public_key, saved.public_key());
+    assert_eq!(
+        replicated.sealing_public_key().await.unwrap(),
+        Some(saved.public_key())
+    );
+}
+
+#[tokio::test]
 async fn install_replacing_the_awaited_key_lands_before_the_new_one_replicates() {
     let (here, there) = (FakeCluster::start(), FakeCluster::start());
     let awaited = SealingKey::generate().public_key();

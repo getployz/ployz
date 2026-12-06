@@ -54,23 +54,31 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
   if (replaces === null) {
     return yield* new Conflict({ message: "Your servers aren't waiting for recovery.", reason: "not_awaiting", userFacing: true });
   }
-  const database = yield* Database;
-  yield* database.transaction(Effect.all([
-    forgetOrganizationSealingKey(organizationId),
-    forgetClusterSealingKey(organizationId, pairing.generation),
-  ]));
-  yield* Effect.logWarning("Start fresh forgot the Organization's Sealing Key.").pipe(
-    Effect.annotateLogs({ organizationId, replaces, userId: actor.userId }),
-  );
   const target = { clusterKey: pairing.generation, founder: pairing.founder, throughFounder: true };
   const report = yield* backfillClusterSealingKey(organizationId, { expected: null, generator: pairing.founder, replaces }, target).pipe(
     Effect.mapError((cause) => new Unavailable({ message: UNANSWERED, userFacing: true, cause })),
   );
   if (report === null) return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
-  yield* handleSealingBackfillReport(organizationId, target, report);
   if (report.result !== "distributed") {
+    yield* handleSealingBackfillReport(organizationId, target, report);
     return yield* new Unavailable({ message: "Your servers didn't make a new key. Try again.", reason: report.result, userFacing: true });
   }
+  if (report.public_key === replaces) {
+    return yield* new Conflict({ message: "Your servers aren't waiting for recovery.", reason: "not_awaiting", userFacing: true });
+  }
+  const database = yield* Database;
+  const current = yield* database.transaction(Effect.gen(function* () {
+    const now = yield* currentFounder(organizationId);
+    if (now?.generation !== pairing.generation) return false;
+    yield* forgetOrganizationSealingKey(organizationId, replaces);
+    yield* forgetClusterSealingKey(organizationId, pairing.generation, replaces);
+    return true;
+  }));
+  if (!current) return yield* new Unavailable({ message: "Your servers didn't make a new key. Try again.", reason: "refounded", userFacing: true });
+  yield* Effect.logWarning("Start fresh forgot the Organization's Sealing Key.").pipe(
+    Effect.annotateLogs({ organizationId, replaces, publicKey: report.public_key, userId: actor.userId }),
+  );
+  yield* handleSealingBackfillReport(organizationId, target, report);
   return { publicKey: report.public_key };
 });
 
