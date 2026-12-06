@@ -103,6 +103,7 @@ export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (a
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
     supportedAlgorithmIDs: [-8, -7],
+    // SAFETY: WebAuthn Level 3 defines `prf` at registration; the installed DOM types predate it.
     extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
   }));
   const { drizzle } = yield* Database;

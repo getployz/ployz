@@ -53,9 +53,7 @@ pub enum Error {
         held: SealingPublicKey,
         recovered: SealingPublicKey,
     },
-    #[error(
-        "this Server copies or recovers its Sealing Key only for a passkey it trusts: {refusal}"
-    )]
+    #[error("this Server copies or recovers its Sealing Key only for a passkey it trusts")]
     Refused {
         capability: &'static str,
         #[source]
