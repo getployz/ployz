@@ -24,7 +24,6 @@ import { Database } from "#/server/database.server";
 import { encodePublicError, statusForPublicError } from "#/server/public-error";
 import { holdProduction, hostedPolar } from "#/test/billing";
 import { seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
-import { PERSON_ONLY_REFUSAL } from "#/modules/policy/decide";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000c301";
 const PROJECT = "00000000-0000-4000-8000-00000000c302";
@@ -227,7 +226,7 @@ it.live("gives the same answer and leaves the same rows through ployz and the si
     }
   }));
 
-it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and refuses the sidebar's, so the agent never changes the team", () =>
+it.live("changes a role, removes a member or revokes an invite through ployz once its person says yes, and holds the sidebar's for a person, so the agent never changes the team alone", () =>
   Effect.gen(function* () {
     const { route, converse, team, provided, userId } = yield* parity();
     yield* provided(createInvite(ORGANIZATION, userId, { email: "cy@example.test", role: "member" }));
@@ -251,7 +250,7 @@ it.live("changes a role, removes a member or revokes an invite through ployz onc
       const asking = chunks.flatMap((chunk) =>
         chunk.type === EventType.RUN_FINISHED && chunk.outcome?.type === "interrupt" ? chunk.outcome.interrupts : []);
       expect(asking, name).toEqual([]);
-      expect(JSON.stringify(chunks), name).toContain(PERSON_ONLY_REFUSAL);
+      expect(JSON.stringify(chunks), name).toContain("Waiting for approval");
       expect(yield* team, name).toEqual(before);
     }
     for (const [name, input, changed] of writes) {
@@ -294,7 +293,7 @@ it.live("refuses an input a command doesn't take and a Service it can't find, sa
     expect(yield* sidebar("uptime", { project: "shop", service: "nope" })).toMatchObject({ ok: false, refusal: { writes: "none", retry: { tool: "uptime" } } });
   }));
 
-it.live("an agent's role change is refused, and changes nothing", () =>
+it.live("an agent's role change waits for a person, and changes nothing until one approves", () =>
   Effect.gen(function* () {
     const { provided, team, userId } = yield* parity();
     const bob = yield* provided(Effect.gen(function* () {
@@ -309,7 +308,7 @@ it.live("an agent's role change is refused, and changes nothing", () =>
     const input = { member: "bob@example.test", role: "member" };
 
     const asked = yield* provided(runAsAgent(agent, { tool: "org_member_role", input, key: "demote-ask", page: { at: "organization" } }));
-    expect(asked).toMatchObject({ outcome: { ok: false, refusal: { code: "forbidden", message: PERSON_ONLY_REFUSAL } } });
+    expect(asked).toMatchObject({ outcome: { ok: true, value: { status: "presented" } } });
     expect(yield* roleOf).toBe("owner");
   }));
 

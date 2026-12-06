@@ -220,8 +220,9 @@ call then comes back once with what it destroys, and runs when the agent repeats
 `approve` set to the yes Ployz handed back. Stops, restarts, drains and upgrades run without
 asking. An agent app that can open links for you, such as a recent Claude Code, asks you to open
 that page itself; otherwise the agent passes you the link. Agreeing to open it approves nothing:
-you still approve or deny on the page. What only a person does is refused with where a person
-does it: in Ployz Cloud, or the `ployz` command when there is one. No tool can approve a link.
+you still approve or deny on the page. Changing a member's role and `org_member_remove` always
+come back with a link. What only a person does is refused with where a person does it: in Ployz
+Cloud, or the `ployz` command when there is one. No tool can approve a link.
 
 `ployz mcp` stops a call that runs for more than 30 minutes. A deployment or Volume run it
 started keeps going in Cloud, and the error names the tool that shows where it stands. A call
