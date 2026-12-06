@@ -94,17 +94,18 @@ within a few minutes.
 
 A server that joins with the line from `ployz server add --command` or the dashboard has no
 approved device key, so its first join stops and waits for a person to approve it. The line
-carries a key, `--key pk1_…`: the device or passkey the new server trusts to approve its join.
-The line from `ployz server add --command` carries your computer's device. The dashboard's line
-carries your passkey. The new server refuses an approval signed by any other key.
+names the device or passkey the new server trusts to approve its join. The line from
+`ployz server add --command` carries your computer's device as `--key pk1_…`. The dashboard's line
+carries a code that names your passkey; see [The code on the dashboard's line](#the-code-on-the-dashboards-line).
+The new server refuses an approval signed by any other key.
 
 With the dashboard's line, approve the join from your browser. The **Servers** page lists the
 server under **Waiting for approval**, with its join code. Choose **Approve** and
 answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
-offers no button: ask them to approve it. Once it's approved, run the same line again on the
-server.
+offers no button: ask them to approve it. The dashboard's line waits on the server and joins
+once you approve.
 
 With the line from `ployz server add --command`, approve from the computer whose device the line
 carries. The join command on the server prints a 20-character code. On that computer, run:
@@ -248,59 +249,75 @@ that isn't a server it prints the `ployz device approve` command instead.
 
 ## Add a server from the dashboard
 
-Each install line adds one server. Before your first server, the **Servers** page shows the card
-**Add your first server**. While you have no server, the bottom bar of an environment offers the
-same card under **Add server**; you can skip it and build your project first. Once you have a
-server, click **Add server** on the **Servers** page, which opens **Add a server**.
+Before your first server, the **Servers** page shows the card **Add your first server**. While
+you have no server, the bottom bar of an environment offers the same card under **Add server**;
+you can skip it and build your project first. Once you have a server, click **Add server** on the
+**Servers** page, which opens **Add a server**.
 
-1. Click **Get install command**. It makes a token for one server and shows the install line on
-   the **Shell** tab, with the token under it and **Shown once. Works for one server, for 24
-   hours.** Copy the token now: Ployz can't show it again.
-2. Open a shell on the server, as root or as a user with `sudo`, and paste the line. Not on Ubuntu,
-   Debian or Amazon Linux, or can't run ZFS? See [Start without ZFS](#start-without-zfs).
-3. Paste the token when it asks. The prompt doesn't show what you paste.
-
-The line is the same one `ployz server add --command` prints:
+The card shows its install line as soon as it opens:
 
 ```sh
-curl -fsSL https://ployz.sh | sh -s -- VERSION && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key pk1_…
+curl -fsSL https://ployz.sh | sh -s -- VERSION join abcd-efgh-ijkl-mnop-qrst-uvwx
 ```
 
-To start the server from user data, take the **cloud-init** tab instead. It sets the token before
-the same line, so nothing asks for it:
+Copy it, open a shell on the server as root or as a user with `sudo`, and paste it. Nothing asks
+for a token. Not on Ubuntu, Debian or Amazon Linux, or can't run ZFS? See
+[Start without ZFS](#start-without-zfs).
+
+Under the line, **Works for one server, for 24 hours** says what the code adds, and the steps
+below it follow the server as it goes: **Server connected**, **Installing Ployz**, **Starting your
+cluster** (or **Joining your cluster**), then **Online**.
+
+Each time the card opens it makes a new code. A code you didn't copy and no server used stops
+working then, so an old card left open can't add a server. A code you copied keeps working until
+it expires or adds its servers.
+
+To start the server from user data, choose **Use cloud-init**. It shows the same line as user
+data:
 
 ```yaml
 #cloud-config
 runcmd:
-  - export PLOYZ_ENROLL_TOKEN=pmet_…; curl -fsSL https://ployz.sh | sh -s -- VERSION && sudo --preserve-env=PLOYZ_ENROLL_TOKEN ployz server add --key pk1_…
+  - curl -fsSL https://ployz.sh | sh -s -- VERSION join abcd-efgh-ijkl-mnop-qrst-uvwx
 ```
 
-Any process on the server, containers included, can read user data from the provider's metadata
-service for as long as the server runs. The token in it works for one server, for 24 hours.
+### Add many servers at once
+
+Choose **Options** and set **Servers**, from 1 to 100. The card makes a new code that adds that
+many servers within 24 hours, and says how many are left. Each server that runs the line takes one,
+so you can put the same line in the user data of every server you start. Running the line again
+on the same server doesn't take another.
 
 The server joins the `default` region. To put it in another, see
 [Set a server's region](manage-servers.md#set-a-servers-region), or add the server with
-`ployz server add --command --region NAME` instead. For the next server, click **Get install
-command** again: each token adds one server.
+`ployz server add --command --region NAME` instead.
 
 ### Your first server
 
-Your first server starts your cluster as soon as its line runs. The card says **Waiting for your
-server…** until the server shows in the list.
+Your first server starts your cluster as soon as its line runs, and the card shows **Online** when
+it's in.
 
 ### Every server after the first
 
-A later server waits for your approval to join, and the dialog says so: **The server waits for your
-approval to join: approve it under Waiting for approval on the Servers page, then run the line
-again.**
+A later server waits for your approval to join. The card says **Waiting for your approval**.
 
-1. Run the line on the server. It stops and prints a join code.
+1. Run the line on the server. It prints a join code and waits.
 2. On the **Servers** page, find the server under **Waiting for approval** and choose **Approve**.
    See [Approve a join](#approve-a-join).
-3. Run the same line again on the server. The token still works, for 24 hours from when you made
-   it.
 
-The server then joins and trusts the same devices and passkeys as your other servers.
+The server then joins and trusts the same devices and passkeys as your other servers. A code for
+many servers needs one approval per server.
+
+### The code on the dashboard's line
+
+The code is 24 characters: a short token from Ployz Cloud, then the first 80 bits of your passkey's
+fingerprint. The server fetches your passkey's key from Ployz Cloud and refuses it unless it
+matches that fingerprint, so Ployz Cloud can't swap in a key of its own. The token works only
+for the servers the code was made for, and Ployz Cloud stops taking codes for your organization
+for an hour after 20 wrong ones.
+
+The line that runs the code is `ployz server add --code CODE`, which the installer runs after it
+installs Ployz.
 
 ### The key on the dashboard's line
 
@@ -322,19 +339,19 @@ Run it on each server; members of its `ployz` group can leave out `sudo`. It cha
 server you run it on.
 
 Only an owner or admin, or [Ployz support](../account/organizations.md#let-ployz-support-in), can
-get an install command. For a member, **Add server** and **Get install command** say so instead.
+get an install command. For a member, **Add server** and the card say so instead.
 
 ### Choose a name and Cloudflare Tunnel first
 
 Your organization's **Setup** asks how visitors reach your apps before your first server, and
-the **Add your first server** card shows the same choice under **Cluster name and web traffic**.
+the **Add your first server** card shows the same choice under **Options**.
 Ployz remembers it, and your first server starts with it.
 
 - **Cluster name** is the name your services' private addresses end in, like
   `.acme.ployz.internal`. It starts as your organization's slug. Change it here, or later in
-  **Organization → Networking**.
+  **Servers → Private networking**.
 - **Public ports** opens ports 80 and 443 on your servers, and your apps get addresses under your
-  organization's free domain. **Get install command** picks it when you chose nothing.
+  organization's free domain. Copying the line picks it when you chose nothing.
 - **Cloudflare Tunnel** serves your apps through your own Cloudflare zone, so your servers never
   open ports 80 and 443. It opens the **Cloudflare Tunnel** dialog: paste a Cloudflare API token
   with **Zone Read**, **DNS Edit** and **Cloudflare Tunnel Edit**, click **Find zones**, pick the
@@ -342,8 +359,8 @@ Ployz remembers it, and your first server starts with it.
   the tunnel and that `*.example.com` is free, and creates nothing yet.
 
 The token stays in this tab and Ployz never stores it. If you reload or come back later, the
-choice says **Paste your token again before your first server**, and **Get install command**
-waits until you paste it again or pick **Public ports**.
+choice says **Paste your token again before your first server**, and the card shows no line
+until you paste it again or pick **Public ports**.
 
 With Cloudflare ready, the install line starts your first server with ports 80 and 443 closed.
 Keep the tab open while it joins: the tab holds your token, and Ployz never stores it. Once the
@@ -352,7 +369,7 @@ record, opens the tunnel on the server, drops the token, and the Servers page sa
 Tunnel is set up on example.com**. With no open ports to keep your apps answering meanwhile,
 Ployz then switches your web traffic to the tunnel by itself, and a deployment that is already
 running when it looks moves with it. Your apps get addresses like `web-production.example.com`. If that
-switch stops, **Organization → Networking** says why, and **Review and switch** finishes it.
+switch stops, **Servers → Public networking** says why, and **Retry** finishes it.
 
 If setup stops, the Servers page says why. **Try again** runs it with the same token. **Use
 public ports instead** opens ports 80 and 443. A setup that fails once it has reached your server
@@ -370,8 +387,9 @@ as it did: new servers copy the doors the servers already run. So does one whose
 older `ployz`, when no server of the Cluster can record doors. When one can, `ployz ingress use` run
 through the older server records the doors on that one and goes on.
 
-Once a server has joined, the card is gone. Rename the Cluster and switch between public ports
-and Cloudflare Tunnel in **Organization → Networking**; see [Cloudflare Tunnel](../services/cloudflare-tunnel.md).
+Once a server has joined, the card is gone. Rename the Cluster in **Servers → Private networking**,
+and switch between public ports and Cloudflare Tunnel in **Servers → Public networking**; see
+[Cloudflare Tunnel](../services/cloudflare-tunnel.md).
 
 ## Use an empty spare disk for volumes
 

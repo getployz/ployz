@@ -12,6 +12,7 @@ import {
   enrollMachine,
   recordMachineSetupReport,
 } from "#/modules/machines/enrollment.server";
+import { serveInstallKey, tradeInstallCode } from "#/modules/machines/add-server/install-code.server";
 import { bearerToken } from "#/server/bearer";
 import { machineErrorResponse, machineRefusal, Unauthorized, Validation } from "#/server/public-error";
 
@@ -90,4 +91,23 @@ export const handleMachineSetupReport = Effect.fn("Enrollment.setupReport")(func
   return Result.isFailure(recorded)
     ? failureResponse(recorded.failure, "setup report")
     : new Response(null, { status: 204, headers: noStore });
+});
+
+const InstallKeyBody = Schema.Struct({ fingerprint: Schema.String.check(Schema.isMaxLength(64)) });
+const InstallCodeBody = Schema.Struct({ code: Schema.String.check(Schema.isMaxLength(64)) });
+
+/** The key a live install code names, by the code's fingerprint. The Server checks it hashes to that fingerprint. */
+export const handleInstallKey = Effect.fn("Enrollment.installKey")(function* (request: Request) {
+  const parsed = Schema.decodeUnknownOption(InstallKeyBody)(Option.getOrNull(yield* readJson(request)));
+  if (Option.isNone(parsed)) return errorResponse(new Validation({ message: "Invalid install key request." }));
+  const served = yield* Effect.result(serveInstallKey(parsed.value.fingerprint));
+  return Result.isFailure(served) ? errorResponse(served.failure) : Response.json(served.success, { headers: noStore });
+});
+
+/** One Server's enrollment token for an install code. */
+export const handleInstallCode = Effect.fn("Enrollment.installCode")(function* (request: Request) {
+  const parsed = Schema.decodeUnknownOption(InstallCodeBody)(Option.getOrNull(yield* readJson(request)));
+  if (Option.isNone(parsed)) return errorResponse(new Validation({ message: "Invalid install code request." }));
+  const traded = yield* Effect.result(tradeInstallCode(parsed.value.code));
+  return Result.isFailure(traded) ? errorResponse(traded.failure) : Response.json(traded.success, { headers: noStore });
 });

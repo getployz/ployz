@@ -44,6 +44,8 @@ import { Route as ApiCliPasskeysRouteImport } from './routes/api/cli/passkeys'
 import { Route as ApiConfigSplatRouteImport } from './routes/api/config/$'
 import { Route as ApiEnrollIndexRouteImport } from './routes/api/enroll/index'
 import { Route as ApiEnrollCallbackRouteImport } from './routes/api/enroll/callback'
+import { Route as ApiEnrollCodeRouteImport } from './routes/api/enroll/code'
+import { Route as ApiEnrollKeyRouteImport } from './routes/api/enroll/key'
 import { Route as ApiEnrollReportRouteImport } from './routes/api/enroll/report'
 import { Route as ApiGithubCallbackRouteImport } from './routes/api/github/callback'
 import { Route as ApiGithubConnectRouteImport } from './routes/api/github/connect'
@@ -293,6 +295,16 @@ const ApiEnrollIndexRoute = ApiEnrollIndexRouteImport.update({
 const ApiEnrollCallbackRoute = ApiEnrollCallbackRouteImport.update({
   id: '/api/enroll/callback',
   path: '/api/enroll/callback',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEnrollCodeRoute = ApiEnrollCodeRouteImport.update({
+  id: '/api/enroll/code',
+  path: '/api/enroll/code',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiEnrollKeyRoute = ApiEnrollKeyRouteImport.update({
+  id: '/api/enroll/key',
+  path: '/api/enroll/key',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiEnrollReportRoute = ApiEnrollReportRouteImport.update({
@@ -801,6 +813,8 @@ export interface FileRoutesByFullPath {
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
+  '/api/enroll/code': typeof ApiEnrollCodeRoute
+  '/api/enroll/key': typeof ApiEnrollKeyRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -903,6 +917,8 @@ export interface FileRoutesByTo {
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
+  '/api/enroll/code': typeof ApiEnrollCodeRoute
+  '/api/enroll/key': typeof ApiEnrollKeyRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -1006,6 +1022,8 @@ export interface FileRoutesById {
   '/api/cli/passkeys': typeof ApiCliPasskeysRoute
   '/api/config/$': typeof ApiConfigSplatRoute
   '/api/enroll/callback': typeof ApiEnrollCallbackRoute
+  '/api/enroll/code': typeof ApiEnrollCodeRoute
+  '/api/enroll/key': typeof ApiEnrollKeyRoute
   '/api/enroll/report': typeof ApiEnrollReportRoute
   '/api/github/callback': typeof ApiGithubCallbackRoute
   '/api/github/connect': typeof ApiGithubConnectRoute
@@ -1115,6 +1133,8 @@ export interface FileRouteTypes {
     | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
+    | '/api/enroll/code'
+    | '/api/enroll/key'
     | '/api/enroll/report'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -1217,6 +1237,8 @@ export interface FileRouteTypes {
     | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
+    | '/api/enroll/code'
+    | '/api/enroll/key'
     | '/api/enroll/report'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -1319,6 +1341,8 @@ export interface FileRouteTypes {
     | '/api/cli/passkeys'
     | '/api/config/$'
     | '/api/enroll/callback'
+    | '/api/enroll/code'
+    | '/api/enroll/key'
     | '/api/enroll/report'
     | '/api/github/callback'
     | '/api/github/connect'
@@ -1424,6 +1448,8 @@ export interface RootRouteChildren {
   ApiCliPasskeysRoute: typeof ApiCliPasskeysRoute
   ApiConfigSplatRoute: typeof ApiConfigSplatRoute
   ApiEnrollCallbackRoute: typeof ApiEnrollCallbackRoute
+  ApiEnrollCodeRoute: typeof ApiEnrollCodeRoute
+  ApiEnrollKeyRoute: typeof ApiEnrollKeyRoute
   ApiEnrollReportRoute: typeof ApiEnrollReportRoute
   ApiGithubCallbackRoute: typeof ApiGithubCallbackRoute
   ApiGithubConnectRoute: typeof ApiGithubConnectRoute
@@ -1704,6 +1730,20 @@ declare module '@tanstack/react-router' {
       path: '/api/enroll/callback'
       fullPath: '/api/enroll/callback'
       preLoaderRoute: typeof ApiEnrollCallbackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/enroll/code': {
+      id: '/api/enroll/code'
+      path: '/api/enroll/code'
+      fullPath: '/api/enroll/code'
+      preLoaderRoute: typeof ApiEnrollCodeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/enroll/key': {
+      id: '/api/enroll/key'
+      path: '/api/enroll/key'
+      fullPath: '/api/enroll/key'
+      preLoaderRoute: typeof ApiEnrollKeyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/enroll/report': {
@@ -2506,6 +2546,8 @@ const rootRouteChildren: RootRouteChildren = {
   ApiCliPasskeysRoute: ApiCliPasskeysRoute,
   ApiConfigSplatRoute: ApiConfigSplatRoute,
   ApiEnrollCallbackRoute: ApiEnrollCallbackRoute,
+  ApiEnrollCodeRoute: ApiEnrollCodeRoute,
+  ApiEnrollKeyRoute: ApiEnrollKeyRoute,
   ApiEnrollReportRoute: ApiEnrollReportRoute,
   ApiGithubCallbackRoute: ApiGithubCallbackRoute,
   ApiGithubConnectRoute: ApiGithubConnectRoute,

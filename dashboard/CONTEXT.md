@@ -111,8 +111,12 @@ An Organization Token of kind `agent` and an agent key on the same computer (see
 _Avoid_: MCP token, agent token (for the whole login)
 
 **Install Line**:
-The one command that adds one Server: `ployz server add`, pinned to this Cloud's release, with a single-use enrollment token that works for 24 hours and the passkey or Device the Server trusts to found its Cluster or approve its join. The dashboard's **Get install command** and `ployz server add --command` print the same line. Every Server after the first joins only under its own approval, which Cloud relays and never signs. A line minted with Cloudflare Tunnel chosen founds the Cluster with every Door closed.
+The one command that adds a Server, pinned to this Cloud's release, naming the passkey or Device the Server trusts to found its Cluster or approve its join. `ployz server add --command` prints it with a single-use enrollment token and `--key pk1_…`. The dashboard's carries an Install Code instead. Every Server after the first joins only under its own approval, which Cloud relays and never signs. A line minted with Cloudflare Tunnel chosen founds the Cluster with every Door closed.
 _Avoid_: Fleet Token, join token, bootstrap token, Waiting Server
+
+**Install Code**:
+The 24 characters the dashboard's Install Line passes to `join`: an 8-character token, then the first 80 bits of the SHA-256 of the `pk1_` key the Server will trust. The Server fetches the key from Cloud by that fingerprint and refuses one that doesn't hash to it, then trades the code for its own single-use enrollment token. It works for 1 to 100 Servers for 24 hours. The card makes one each time it opens and revokes the person's earlier codes that no Server used and no one copied. Twenty wrong codes against an Organization's fingerprint in an hour stop its codes working until the hour passes. Only its hash is stored.
+_Avoid_: join code (that names a joining Server), enrollment code
 
 **Passkey**:
 A person's WebAuthn key, kept by Cloud as its public half under the person, not an Organization: one passkey serves every Organization they belong to. Cloud asks for one before any Organization opens, since it is how a person approves joins, Proposals, Deploy sheets and other signed changes from the browser. It signs; it encrypts nothing, and it counts on a Server only once that Server trusts it.

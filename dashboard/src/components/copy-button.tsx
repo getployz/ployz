@@ -7,11 +7,13 @@ export function CopyButton({
   value,
   label = "Copy",
   showLabel = false,
+  onCopied,
   ...props
 }: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
   value: string;
   label?: string;
   showLabel?: boolean;
+  onCopied?: () => void;
 }) {
   const [copiedValue, setCopiedValue] = useState<string | null>(null);
   const [copying, setCopying] = useState(false);
@@ -31,6 +33,7 @@ export function CopyButton({
     const succeeded = await copyText(value);
     if (currentRequest !== request.current) return;
     if (succeeded) {
+      onCopied?.();
       setCopiedValue(value);
       timer.current = setTimeout(() => setCopiedValue(null), 1500);
     }

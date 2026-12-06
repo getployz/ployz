@@ -20,7 +20,6 @@ import { type TrafficPlanControl, useTrafficPlan } from "#/modules/organization-
 import { TrafficPlanPicker } from "#/modules/organization-setup/traffic-plan-picker";
 import { useClusterName } from "#/modules/cluster-name/cluster-name.hooks";
 import { InstallCommand } from "#/modules/machines/add-server/install-command";
-import { useMintInstallLine } from "#/modules/machines/add-server/use-install-line";
 import { GithubSettings } from "../-components/github-settings";
 
 const STEPS = ["traffic", "server", "github", "app"] as const;
@@ -82,12 +81,12 @@ function SetupPage() {
     <DashboardPage width="content" title="Set up your organization" className="max-w-2xl">
       <ol className="flex flex-col gap-3">
         <Step n={1} title="Choose how visitors reach your apps" {...stepProps("traffic")}
-          summary={hasServer ? "Your servers chose already. Change it under Settings, Networking."
+          summary={hasServer ? "Your servers chose already. Change it under Servers, Public networking."
             : traffic.plan === null ? null
             : traffic.plan.kind === "public" ? "Public ports 80 and 443"
             : <>Cloudflare Tunnel on <span className="font-mono">{traffic.plan.zone}</span></>}>
           {hasServer ? (
-            <p className="text-sm text-muted-foreground">Your servers chose already. Change it under Settings, Networking after setup.</p>
+            <p className="text-sm text-muted-foreground">Your servers chose already. Change it under Servers, Public networking after setup.</p>
           ) : (
             <TrafficPlanPicker organizationSlug={organizationSlug} traffic={traffic} onChosen={() => go({ step: undefined })} />
           )}
@@ -182,7 +181,6 @@ function ServerStep({ organizationSlug, traffic, onSkip }: {
   traffic: TrafficPlanControl;
   onSkip: () => void;
 }) {
-  const mint = useMintInstallLine(organizationSlug);
   const cluster = useClusterName(organizationSlug);
   const { servers } = useServers(organizationSlug);
   if (servers.length > 0) {
@@ -190,8 +188,8 @@ function ServerStep({ organizationSlug, traffic, onSkip }: {
   }
   return (
     <div className="flex min-w-0 flex-col gap-3">
-      <InstallCommand organizationSlug={organizationSlug} cluster={{ name: cluster, traffic }} mint={mint} steps={false} />
-      {mint.data === undefined ? <Button variant="ghost" className="w-fit" onClick={onSkip}>Skip for now</Button> : null}
+      <InstallCommand organizationSlug={organizationSlug} cluster={{ name: cluster, traffic }} />
+      <Button variant="ghost" className="w-fit" onClick={onSkip}>Skip for now</Button>
     </div>
   );
 }

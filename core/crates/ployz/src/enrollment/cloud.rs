@@ -47,6 +47,9 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
 }
 
+/// How often a join waiting for approval asks Cloud again.
+const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The Server this enrollment asked Cloud for, as its daemon reported it.
 struct Identified {
     details: MachineDetails,
@@ -271,6 +274,26 @@ where
                     }
                 } else if !dials_this_host(plan) {
                     return Err(unpinnable_join(&name));
+                } else if plan.waits_for_approval() {
+                    ui::note(format_args!(
+                        "Approve this Server in Ployz Cloud, under Waiting for approval. Its join code is {}.",
+                        ployz_core::authority::join::code(
+                            machine_token.id,
+                            machine_token.public_key
+                        ),
+                    ));
+                    loop {
+                        tokio::time::sleep(APPROVAL_POLL).await;
+                        match cloud::enroll::enroll(&url, token, &asking)
+                            .instrument(crate::trace::phase("cloud.enroll"))
+                            .await
+                        {
+                            Err(error)
+                                if error.capability().as_deref()
+                                    == Some(ployz_core::JOIN_APPROVAL_CAPABILITY) => {}
+                            result => break result?,
+                        }
+                    }
                 } else {
                     return Err(Error::from(error).hint(Hint::Next(format!(
                         "ployz device approve --join {}",

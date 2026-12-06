@@ -8,7 +8,7 @@ import { storeSystem } from "#/modules/config-store/config-store.server";
 import { releasingExpectation } from "#/modules/runtime/connections.server";
 import { rustMachineIdSchema } from "#/lib/schema";
 import {
-  clusterSealingKey, clusterSealingKeyGenerator, enrollmentAllocation, machineEnrollmentToken, machineRemoveAttempt,
+  clusterSealingKey, clusterSealingKeyGenerator, enrollmentAllocation, machineEnrollmentToken, machineInstallCode, machineRemoveAttempt,
   organizationMachine, serverAccess,
 } from "#/modules/machines/tables";
 import { clusterRead, OrganizationRuntime, SESSION_CLOSE_CLUSTER_MS, withClusterBudget } from "#/modules/runtime/organization-runtime.server";
@@ -41,6 +41,7 @@ const decodeEndpoints = Effect.fn("PairingRemoval.decodeEndpoints")(
  export const deleteEnrollmentTokens = Effect.fn("PairingRemoval.deleteEnrollmentTokens")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   yield* drizzle.delete(machineEnrollmentToken).where(eq(machineEnrollmentToken.organizationId, organizationId));
+  yield* drizzle.delete(machineInstallCode).where(eq(machineInstallCode.organizationId, organizationId));
 });
 
 /** A claim lives while any unspent, unexpired founding token its Machine holds with its key could still complete it. */
