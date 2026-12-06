@@ -47,8 +47,7 @@ type Kind<F extends Fields, E, R> =
   | { readonly kind: "read"; readonly gate?: never; readonly removes?: never; readonly idempotent?: never }
   /**
    * `removes`: it removes or revokes something, so agent hosts mark it destructive. `idempotent`: the same call made
-   * again, with the same input, changes nothing more; a read always is. `reads`: this input only reads, so the call
-   * runs as a read would: no gate, and nothing written when it refuses.
+   * again, with the same input, changes nothing more; a read always is.
    */
   | {
     readonly kind: "write";
@@ -188,7 +187,7 @@ export function defineCommand<const N extends string, F extends Fields, O extend
     }).pipe(
       Effect.catchIf((failure) => failure instanceof NotFound, (missing) => Effect.succeed(refused("not_found", missing.message))),
       Effect.catchIf((failure) => failure instanceof StoreRefused, (store) => Effect.succeed({ ok: false, refusal: store.refusal } as const)),
-      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { ...ran.refusal, writes: started && !reads ? "unknown" : "none" } }),
+      Effect.map((ran): Called<O["Type"]> => ran.ok ? ran : { ok: false, refusal: { writes: started && !reads ? "unknown" : "none", ...ran.refusal } }),
       Effect.withSpan("Commands.invoke", { attributes: { command: def.name } }),
     ) as Effect.Effect<Called<O["Type"]>, Exclude<E, Refusable>, R | Database>;
   };

@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { Effect, Schema } from "effect";
-import { refused } from "#/lib/refusal";
+import { refusal, refused } from "#/lib/refusal";
 import { defineCommand } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
@@ -115,6 +115,8 @@ const closed = (gate: ClosedGate) => {
   const [code, message] = CLOSED[gate];
   return refused(code, message);
 };
+
+const unwritten = (message: string) => ({ ok: false, refusal: { ...refusal("invalid_argument", message), writes: "none" } }) as const;
 
 const forbidden = (failure: Forbidden) => Effect.succeed(refused("forbidden", failure.message));
 const conflict = (failure: Conflict) => Effect.succeed(refused("conflict", failure.message));
@@ -302,16 +304,16 @@ export const analyticsShow = defineCommand({
   run: (caller, input) => Effect.gen(function* () {
     const mode = input.mode ?? "web";
     const misplaced = misplacedFlags(mode, Object.keys(input));
-    if (misplaced.length > 0) return refused("invalid_argument", `The ${mode} mode doesn't take ${misplaced.join(" or ")}.`);
-    if (!isRead(mode) && caller.via === "cli") return refused("invalid_argument", `Run ${WRITES[mode]} to change analytics from the CLI.`);
+    if (misplaced.length > 0) return unwritten(`The ${mode} mode doesn't take ${misplaced.join(" or ")}.`);
+    if (!isRead(mode) && caller.via === "cli") return unwritten(`Run ${WRITES[mode]} to change analytics from the CLI.`);
     const place = yield* placeOf(caller, input);
     if (mode === "on") return written(mode, yield* turnOn(caller, place, input.timezone ?? "UTC"));
     if (mode === "goal_add") {
-      if (input.name === undefined || input.path === undefined) return refused("invalid_argument", "goal_add takes name and path.");
+      if (input.name === undefined || input.path === undefined) return unwritten("goal_add takes name and path.");
       return written(mode, yield* addGoal(caller, place, input.name, input.path));
     }
     if (mode === "goal_rm") {
-      if (input.goal === undefined) return refused("invalid_argument", "goal_rm takes goal, its name or path.");
+      if (input.goal === undefined) return unwritten("goal_rm takes goal, its name or path.");
       const removed = yield* removeGoal(caller, place, input.goal);
       return removed.ok ? written(mode, removed) : removed;
     }
