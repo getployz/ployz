@@ -2,15 +2,16 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hpke::{Kem as _, Serializable as _, kem::X25519HkdfSha256};
 use p256::ecdsa::signature::Signer as _;
 use ployz_core::authority::{
-    AuthorityRefusal, MismatchField, Passkey, PasskeyAccount, PasskeyApprover, PasskeyAssertion,
-    PasskeyPublicKey, PasskeyRecover, RecoveryDeclaration, Signed, Statement, Timestamp,
-    TrustedPasskey, UnixSeconds,
+    AuthorityRefusal, KeyChange, KeyMember, KeyStep, MismatchField, NewKey, Passkey,
+    PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, PasskeyRecover,
+    ProposalApproval, ProposalRef, ProposalStep, RecoveryDeclaration, Signed, Signer, Statement,
+    StepDigest, StepKind, Timestamp, TrustedPasskey, UnixSeconds,
     trusted_key::{Base64Url, CredentialId, PasskeyAlgorithm, RelyingParty},
 };
 use ployz_core::{
-    MachineId, PasskeyRecoveryKey, RecoverSealingKeyWithPasskeyRequest, SealedSealingKey,
-    SealingPublicKey, WireGuardPublicKey, WrapSealingKeyForPasskeyRequest, hpke_suite,
-    passkey_recovery, separation,
+    DeviceKey, DeviceSet, KeyStepRequest, MachineId, Namespace, OperationId, PasskeyRecoveryKey,
+    RecoverSealingKeyWithPasskeyRequest, SealedSealingKey, SealingPublicKey, SetDeviceRequest,
+    WireGuardPublicKey, WrapSealingKeyForPasskeyRequest, hpke_suite, passkey_recovery, separation,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -360,6 +361,104 @@ async fn recover_keeps_the_handed_key_only_for_its_machine_wireguard_key_and_sea
         replicated.sealing_public_key().await.unwrap(),
         Some(sealing_key)
     );
+    server.abort();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+fn trust_passkey_step(
+    local: &LocalMachine,
+    device: &Signer,
+    passkey: &Authenticator,
+    cluster: SealingPublicKey,
+) -> KeyStepRequest {
+    let record = local.record();
+    let operation = OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap();
+    let step = KeyStep {
+        cluster,
+        change: KeyChange::Trust {
+            key: Box::new(NewKey::Passkey {
+                passkey: passkey.trusted().passkey,
+            }),
+            members: vec![KeyMember {
+                id: record.id(),
+                public_key: record.private_key().public_key(),
+            }],
+            prior: None,
+        },
+        signer: device.public().into(),
+        proposal: Some(ProposalRef {
+            operation,
+            index: 0,
+        }),
+    };
+    let issued_at = Timestamp::now();
+    let bundle = ProposalApproval {
+        cluster,
+        environment: Namespace::parse("app").unwrap(),
+        operation,
+        steps: vec![ProposalStep {
+            index: 0,
+            kind: StepKind::Key,
+            digest: StepDigest::of(&Signed::unsigned(&step).unwrap().body),
+        }],
+        issued_at,
+        expires_at: issued_at.plus(10 * 60 * 1000),
+        signer: device.public().into(),
+    };
+    KeyStepRequest {
+        step: Signed::proposed(&step, Signed::sign(&bundle, device).unwrap()).unwrap(),
+    }
+}
+
+#[tokio::test]
+async fn a_founder_awaiting_recovery_trusts_a_passkey_a_device_approves_for_the_awaited_key() {
+    let sealing_key = SealingKey::generate().public_key();
+    let (founder, _, dir, server) = awaiting(sealing_key, None).await;
+    let device = Signer::from_seed(&[11; 32]);
+    founder
+        .set_device(SetDeviceRequest::Approve {
+            key: device.public().into(),
+        })
+        .await
+        .unwrap();
+    let passkey = Authenticator::new(7);
+    let other_key = SealingKey::generate().public_key();
+
+    let refused = founder
+        .key_step(trust_passkey_step(&founder, &device, &passkey, other_key))
+        .await;
+    assert!(
+        matches!(
+            refused,
+            Err(LocalMachineError::KeyRefused(AuthorityRefusal::Mismatch {
+                field: MismatchField::Cluster
+            }))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(founder.record().passkeys(), []);
+
+    let trusted = founder
+        .key_step(trust_passkey_step(&founder, &device, &passkey, sealing_key))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        trusted,
+        DeviceSet::Approved {
+            code: passkey.trusted().passkey.code()
+        }
+    );
+    assert_eq!(
+        founder.record().passkeys(),
+        [TrustedPasskey {
+            approved_by: PasskeyApprover::Device {
+                code: DeviceKey::from(device.public()).code()
+            },
+            ..passkey.trusted()
+        }]
+    );
+    assert_eq!(SealingKey::load(&dir).unwrap(), None);
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
