@@ -183,7 +183,6 @@ jobs:
         include:
           # Every crate the other groups leave out, so a new crate's tests run here.
           - group: cli
-            # The model checks run each night in main.yml.
             packages: --workspace --exclude ployzd --exclude ployz-store --exclude ployz-agent-tools --exclude ployz-verify
             node: true
           - group: daemon

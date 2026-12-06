@@ -1010,7 +1010,6 @@ async fn out_of_the_last_in_copy() {
     assert_eq!(fleet.node(0).rotation(a).await, CopyRotation::In);
 }
 
-// Lane 5.
 #[tokio::test]
 async fn out_while_a_proxy_has_not_acked() {
     let fleet = Fleet::start().await;
