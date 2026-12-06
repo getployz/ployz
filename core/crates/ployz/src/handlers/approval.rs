@@ -93,9 +93,14 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
              Nothing was approved.",
         )
     })?;
-    if !crate::yes::said(matches) {
+    if shown.deploy.is_some() {
+        crate::ui::note(steps(
+            &format!("Approving {id} in {}:", shown.place),
+            &shown,
+        ));
+    } else if !crate::yes::said(matches) {
         crate::ui::confirm(
-            &asking(&id, &shown),
+            &steps(&format!("Approve {id} in {}?", shown.place), &shown),
             |why| {
                 Error::coded(
                     RpcErrorCode::ConfirmationRequired,
@@ -166,8 +171,8 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
     )
 }
 
-fn asking(id: &str, shown: &Shown) -> String {
-    let mut lines = vec![format!("Approve {id} in {}?", shown.place)];
+fn steps(heading: &str, shown: &Shown) -> String {
+    let mut lines = vec![heading.to_owned()];
     for step in &shown.steps {
         lines.push(format!("  {}", step.title));
         lines.extend(step.destroys.iter().map(|loss| format!("    {loss}")));

@@ -31,6 +31,7 @@ import {
 import { DEPLOY_MOVED, type ProposalStep } from "#/modules/proposals/proposal";
 import type { CliCall } from "#/modules/commands/cli-call.server";
 import { proposalsCliRoutes } from "#/modules/proposals/proposals.cli.server";
+import { approvalShow } from "#/modules/proposals/proposals.commands.server";
 import { proposeServiceAct, proposeStoreWrite } from "#/modules/proposals/proposal-link.server";
 import { operationProposals } from "#/modules/proposals/tables";
 import type { Change, ConfigCommand, ConfigQuery, ConfigStore, ConfigTrusted, DiffView, MachineId } from "@ployz/sdk";
@@ -574,6 +575,7 @@ it.live("a full Deploy's prune is on the approval page, and a Service running th
     runs(["old"]);
     const { proposal_id: id } = linkOf(yield* call("deploy", {}));
     expect(yield* provided(deployStep(id))).toMatchObject({ review: { review: { effects: [{ kind: "removes_service", name: "old" }] } } });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null }))).toMatchObject({ ok: true, output: { steps: [{ destroys: expect.arrayContaining(["Removes service old"]) }] } });
     runs(["old", "other"]);
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: false });
     expect(yield* admitted(id)).toBe(0);
@@ -603,6 +605,8 @@ it.live("a copy whose password has no value yet and whose Deploy loses data take
       command: { accept_volume_loss: ["data"], version: expect.stringMatching(/#loss-0$/) },
       review: { review: { effects: [{ kind: "deletes_volume", name: "data" }] } },
     });
+    expect(yield* provided(approvalShow.invoke(owner, { proposal: id }, { approved: null, key: null })))
+      .toMatchObject({ ok: true, output: { steps: [{ destroys: ["Deletes volume data. Not recoverable."] }], deploy: { version: expect.not.stringContaining("#loss-") } } });
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* admitted(id)).toBe(1);
   }));

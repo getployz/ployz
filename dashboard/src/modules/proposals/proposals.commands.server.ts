@@ -93,8 +93,10 @@ const losses = (step: ProposalStep) => {
   const review = step.deploy.review?.review;
   if (review === undefined) return [];
   const dropped = droppedLine(review);
+  const deleted = new Set(review.effects.flatMap((effect) => effect.kind === "deletes_volume" && effect.name !== undefined ? [effect.name] : []));
   return [
     ...review.effects.map((effect) => said(destroyedLine(effect))),
+    ...(step.deploy.command.accept_volume_loss ?? []).filter((name) => !deleted.has(name)).map((name) => `Loses data on volume ${name}. Not recoverable.`),
     ...prunes(review) ? [`Also removes any other service running in this environment${dropped === null ? "" : `. ${dropped}`}`] : [],
   ];
 };
