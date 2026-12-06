@@ -236,16 +236,6 @@ pub(in crate::handlers) fn sign(
     let sources = sourced(matches, store, environment, &ruled.sources, &target)?;
     let pins = pin_tags(matches, &target)?;
     let namespace = plan.namespace;
-    let minted = birth::mint(&mut target, (&namespace, &plan.volumes), now, |name| {
-        birth::nonce(&seed, name)
-    })
-    .map_err(|error| {
-        Error::caused(
-            RpcErrorCode::InvalidArgument,
-            "Can't sign this deploy",
-            error,
-        )
-    })?;
     let mounts = target.iter().any(named_mounts);
     let _ = decide.send(mounts);
     let evidence = (evidence.join().ok().flatten())
@@ -264,6 +254,19 @@ pub(in crate::handlers) fn sign(
         &evidence,
         enforcing.cluster,
     );
+    let minted = birth::mint(
+        &mut target,
+        (&namespace, &plan.volumes, Some(&before)),
+        now,
+        |name| birth::nonce(&seed, name),
+    )
+    .map_err(|error| {
+        Error::caused(
+            RpcErrorCode::InvalidArgument,
+            "Can't sign this deploy",
+            error,
+        )
+    })?;
     let held = evidence.as_ref().and_then(|evidence| {
         let listing = evidence.listing.as_ref()?;
         let unheard = (unanswered(&enforcing, evidence, listing).into_iter())

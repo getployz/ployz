@@ -79,3 +79,25 @@ test("a rule over 20 Services drafts in under 20 ms", async () => {
   console.log(`rule body for 20 Services: median ${median.toFixed(2)} ms, max ${times[20].toFixed(2)} ms`);
   assert.ok(median < 20, `median ${median} ms`);
 });
+
+test("a restore's bundle lists the step the Server is handed, so the Server takes it", async () => {
+  const { copyStep } = await authority;
+  const { createHash } = require("node:crypto");
+  const namespace = "app";
+  const draft = copyStep({
+    cluster: "CQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQkJCQk=",
+    namespace,
+    machine: "a".repeat(32),
+    source: "app_vol-data",
+    point: "42",
+    taken_at: 1_700_000_000_000,
+    into: "app_vol-data-restored",
+    birth: { namespace, name: "data-restored", made_at: 1_700_000_100_000, nonce: "03".repeat(16) },
+    operation: "0f8fad5bd9cb469fa16570867728950e",
+    issued_at: 1_700_000_100_000,
+    expires_at: 1_700_000_700_000,
+  });
+  const bundle = JSON.parse(draft.bundle);
+  assert.deepEqual(bundle.steps, [{ index: 0, kind: "copy", digest: createHash("sha256").update(draft.step).digest("hex") }]);
+  assert.equal(JSON.parse(draft.step).point, "42");
+});

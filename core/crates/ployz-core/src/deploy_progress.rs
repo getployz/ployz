@@ -199,7 +199,8 @@ impl FailedAt {
                     | MachineAction::UpdateContainerLimits
                     | MachineAction::UpdateContainerPlacement
                     | MachineAction::ListContainers
-                    | MachineAction::ReadRoutes => from_phase(),
+                    | MachineAction::ReadRoutes
+                    | MachineAction::MoveVolume => from_phase(),
                 })
             }
             ExecutionError::Health { .. } | ExecutionError::DependencyHealth { .. } => {
@@ -209,6 +210,7 @@ impl FailedAt {
             ExecutionError::TakenBack { cause, .. } => Self::of(cause, last),
             ExecutionError::NewerServing { .. }
             | ExecutionError::StoppedPartway { .. }
+            | ExecutionError::Move { .. }
             | ExecutionError::Unrecognized => None,
             ExecutionError::Cancelled => from_phase(),
         }
@@ -862,6 +864,7 @@ impl Failure {
                     std::iter::once(step.reason).chain(step.cause).collect(),
                 )
             }
+            moved @ ExecutionError::Move { .. } => (moved.to_string(), Vec::new()),
             ExecutionError::Cancelled => ("Cancelled".to_owned(), Vec::new()),
             ExecutionError::Unrecognized => (
                 "It failed in a way this version of Ployz can't show. Upgrade Ployz to see why"
@@ -1022,13 +1025,15 @@ fn failed_container(
             | MachineAction::RemoveVolume
             | MachineAction::PullImage
             | MachineAction::ListContainers
-            | MachineAction::ReadRoutes => None,
+            | MachineAction::ReadRoutes
+            | MachineAction::MoveVolume => None,
         },
         ExecutionError::TakenBack { cause, .. } => failed_container(cause, row, last),
         ExecutionError::DependencyHealth { .. }
         | ExecutionError::NewerServing { .. }
         | ExecutionError::StoppedPartway { .. }
         | ExecutionError::Cancelled
+        | ExecutionError::Move { .. }
         | ExecutionError::Unrecognized => None,
     }
 }
@@ -1043,6 +1048,7 @@ fn out_of_memory(error: &ExecutionError) -> Option<OutOfMemory> {
         | ExecutionError::NewerServing { .. }
         | ExecutionError::StoppedPartway { .. }
         | ExecutionError::Cancelled
+        | ExecutionError::Move { .. }
         | ExecutionError::Unrecognized => None,
     }
 }

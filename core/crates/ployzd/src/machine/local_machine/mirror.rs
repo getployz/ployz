@@ -2,6 +2,10 @@ use std::{net::IpAddr, time::Duration};
 
 use ployz_core::{
     DockerVolumeName, MachineId, ManagementAddress, RpcError, SlotId, VOLUME_SEND_PORT,
+    authority::{
+        AuthorityRefusal, MirrorEnd, MirrorStopFacts, MirrorStopStep, Purpose, Signed, Timestamp,
+        mirror_stop,
+    },
     baton::{
         MirrorAsk, MirrorCopying, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage,
     },
@@ -9,7 +13,7 @@ use ployz_core::{
 };
 use tokio_util::sync::CancellationToken;
 
-use super::{Error, LocalMachine, baton::refused};
+use super::{Error, LocalMachine, Scope, baton::refused};
 use crate::{
     volume_copy::{
         MIRROR_HOLD_PREFIX as HOLD_PREFIX, MIRROR_HOLD_ROUTE, MIRROR_HOLDS_ROUTE,
@@ -51,6 +55,31 @@ enum Answer {
 }
 
 impl LocalMachine {
+    async fn admit_mirror_stop(
+        &self,
+        approval: Option<&Signed<MirrorStopStep>>,
+        end: MirrorEnd<'_>,
+    ) -> Result<(), Error> {
+        if let Scope::Full(_) = self.scope_now()? {
+            return Ok(());
+        }
+        let approval = approval.ok_or(Error::MirrorStopRefused(AuthorityRefusal::Unsigned {
+            purpose: Purpose::Workflow,
+        }))?;
+        let record = self.record();
+        let trusted = record.trusted_keys();
+        let facts = MirrorStopFacts {
+            trusted: &trusted,
+            cluster: self.cluster_key(record.phase()),
+            machine: record.id(),
+            now: self.approvals.observed_now(Timestamp::now).await?,
+        };
+        let approver =
+            mirror_stop::verify(approval, end, &facts).map_err(Error::MirrorStopRefused)?;
+        tracing::info!(%approver, "a mirror's removal approved");
+        Ok(())
+    }
+
     /// A person's ask about `request.name`'s Mirrors: a start or a stop of a slot on the
     /// Server that holds the Mirror, or a pull, a forget or the list on the Volume's own.
     ///
@@ -63,6 +92,22 @@ impl LocalMachine {
         request: MirrorVolumeRequest,
     ) -> Result<VolumeMirrors, Error> {
         let name = request.name;
+        let end = match &request.ask {
+            MirrorAsk::Stop { slot } => Some(MirrorEnd::Stop {
+                volume: &name,
+                slot: *slot,
+            }),
+            MirrorAsk::Forget { to, slot } => Some(MirrorEnd::Forget {
+                volume: &name,
+                to: *to,
+                slot: *slot,
+            }),
+            MirrorAsk::Start { .. } | MirrorAsk::Pull { .. } | MirrorAsk::List => None,
+        };
+        if let Some(end) = end {
+            self.admit_mirror_stop(request.approval.as_ref(), end)
+                .await?;
+        }
         match request.ask {
             MirrorAsk::Start { home, request } => {
                 let home = self.machine_address(&home).await?;
@@ -269,6 +314,7 @@ impl LocalMachine {
             slot,
             newest,
             copying,
+            pulling,
             failure,
             silent: None,
             size_bytes,
@@ -311,6 +357,7 @@ impl LocalMachine {
                     Some(_) => self.copying(name, &to).await,
                     None => None,
                 },
+                pulling,
                 failure,
                 silent: None,
                 size_bytes,
@@ -414,6 +461,7 @@ fn silent(to: &MachineId, slot: SlotId, why: String) -> VolumeMirror {
         slot,
         newest: None,
         copying: None,
+        pulling: None,
         failure: None,
         silent: Some(why),
         size_bytes: None,

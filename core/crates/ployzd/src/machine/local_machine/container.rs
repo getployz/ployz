@@ -1313,11 +1313,6 @@ impl LocalMachine {
         }
     }
 
-    /// This Machine's Kept Volumes, each measured if there is time.
-    ///
-    /// # Errors
-    ///
-    /// Returns when Docker is unavailable or the record can't be read.
     /// Every Baton record this Machine keeps.
     ///
     /// # Errors
@@ -1332,6 +1327,11 @@ impl LocalMachine {
         })
     }
 
+    /// This Machine's Kept Volumes, each measured if there is time.
+    ///
+    /// # Errors
+    ///
+    /// Returns when Docker is unavailable or the record can't be read.
     pub(crate) async fn list_kept_volumes(
         &self,
         _request: ListKeptVolumesRequest,
@@ -2056,9 +2056,12 @@ impl LocalMachine {
             ContainerWant::Gone {
                 container: ContainerLocator::Key(_),
                 ..
+            } | ContainerWant::Stopped {
+                container: ContainerLocator::Key(_),
+                ..
             }
         ) {
-            // Detached so a caller that stops waiting still removes what the
+            // Detached so a caller that stops waiting still stops or removes what the
             // admitted create puts in the slot.
             let local = self.clone();
             return tokio::spawn(

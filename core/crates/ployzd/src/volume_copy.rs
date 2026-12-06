@@ -65,7 +65,14 @@ pub const DESTROY_ROUTE: &str = "Volume.Copy.Destroy";
 /// A snapshot of a Volume's writer root taken when named and absent, its filesystem
 /// synced first, then that Volume's snapshots pruned; answers its newest snapshot.
 pub const SNAPSHOT_TAKE_ROUTE: &str = "Ployz.Snapshot.Take";
-pub const ROLLBACK_ROUTE: &str = "Ployz.Volume.Rollback";
+/// A Volume's snapshots a person can roll back or restore from, newest first.
+pub const SNAPSHOT_LIST_ROUTE: &str = "Ployz.Snapshot.List";
+/// Sets a Volume's writer root read-only, or writable again: a Volume leaving the Baton's
+/// Held set keeps its data and takes no more writes.
+pub const READONLY_ROUTE: &str = "Ployz.Volume.Readonly";
+/// Whether a writer root's data arrived by a seed or a promote of a copy, with no signed
+/// Copy step: a Baton's first start refuses such a root.
+pub const ARRIVED_ROUTE: &str = "Ployz.Volume.Arrived";
 /// The Volume loop's hour: an Hourly snapshot of each writer root written since its newest,
 /// then every Volume's snapshots pruned as the Pool's room calls for.
 pub const SNAPSHOT_TICK_ROUTE: &str = "Ployz.Snapshot.Tick";
@@ -182,24 +189,25 @@ pub struct SnapshotTakeRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct RollbackRequest {
+pub struct ArrivedRequest {
     pub name: DockerVolumeName,
-    /// The part after `@`.
-    pub snapshot: String,
 }
 
-/// The rolled-back root's newest snapshot, the chosen one, and the Trash entry the data
-/// it replaced went to; none when a rollback run again found that already done.
 #[derive(Clone, Debug, Deserialize, Serialize)]
-pub struct RolledBack {
-    pub point: SnapshotGuid,
-    pub trash: Option<ployz_core::TrashId>,
+pub struct ReadonlyRequest {
+    pub name: DockerVolumeName,
+    pub readonly: bool,
 }
 
+/// The snapshot a take named, and the Volume's newest after it: a kept point nothing was
+/// written since, else its newest snapshot.
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 pub struct TakenSnapshot {
     pub taken: Option<SnapshotGuid>,
     pub newest: Option<SnapshotGuid>,
+    /// The first kept point the root was not written after since, if any.
+    #[serde(default)]
+    pub unwritten: Option<SnapshotGuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -268,6 +276,9 @@ pub const MIRROR_POINT_ROUTE: &str = "Ployz.Mirror.Point";
 pub const MIRROR_HOLD_ROUTE: &str = "Ployz.Mirror.Hold";
 /// On the Volume's own Server: the Mirror holds on its writer roots, which are its Mirrors.
 pub const MIRROR_HOLDS_ROUTE: &str = "Ployz.Mirror.Holds";
+/// On a Baton's successor: its Mirror slot of the giver's Volume made the root of a new
+/// Volume, at the point the Baton passed. Answers the same once landed.
+pub const MIRROR_LAND_ROUTE: &str = "Ployz.Mirror.Land";
 /// On the Volume's own Server: what its writer root takes, against its size limit.
 pub const VOLUME_USAGE_ROUTE: &str = "Ployz.Volume.Usage";
 

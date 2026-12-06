@@ -972,6 +972,10 @@ pub(super) fn lower(
                 deployed: deployed.contains(&volume.resource_id),
                 birth: born.get(&volume.resource_id).cloned(),
                 first_copy: first_copies.get(&volume.resource_id).copied(),
+                moved_from: volume
+                    .restored_from
+                    .as_ref()
+                    .and_then(|from| Some((from.volume.clone(), from.moved?))),
                 shared_writes: volume.shared_writes,
             })
             .collect(),

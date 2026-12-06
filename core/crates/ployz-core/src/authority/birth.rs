@@ -32,6 +32,11 @@ pub struct PlannedVolume {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     #[ts(optional, as = "Option<bool>")]
     pub unborn: bool,
+    /// A move fills it with the data of the Volume it replaces, so the Service moves with
+    /// its data.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub moved: bool,
 }
 
 /// Each Volume a plan mounts, by the name its specs declare it under.
@@ -45,6 +50,12 @@ pub type Births = BTreeMap<DockerVolumeName, VolumeBirth>;
 pub enum BirthError {
     #[error("{0} mounts a volume from another environment. Nothing signed.")]
     OtherEnvironment(ServiceName),
+    #[error(
+        "{service} moves with its data at {path}, but no version you approved mounts data \
+         there to move. Approve the version {service} runs now, then approve the move. \
+         Nothing signed."
+    )]
+    Unmoved { service: ServiceName, path: String },
     #[error(
         "{service} mounts {volume}, data from before Ployz recorded where data began, but \
          {why} Nothing signed."
@@ -77,17 +88,50 @@ pub enum Unvouched {
 
 /// Give every mount in `target`'s specs of a Volume `volumes` lists as unborn, and whose
 /// spec carries no birth for it, a birth minted now: one per Volume, named as `volumes` names
-/// it and made in `namespace`, with the nonce `nonce` gives it.
+/// it and made in `namespace`, with the nonce `nonce` gives it. A Volume a move fills
+/// takes the nonce [`continued`] finds against `before` instead, so the signature carries
+/// the move.
 ///
 /// # Errors
 /// Returns [`BirthError::OtherEnvironment`] for a spec carrying a birth from another
 /// Namespace, which every Server refuses.
 pub fn mint<'a>(
     target: impl IntoIterator<Item = &'a mut RequestedServiceSpec>,
-    (namespace, volumes): (&Namespace, &PlannedVolumes),
+    (namespace, volumes, before): (
+        &Namespace,
+        &PlannedVolumes,
+        Option<&BTreeMap<ServiceName, Before>>,
+    ),
     made_at: Timestamp,
     mut nonce: impl FnMut(&DockerVolumeName) -> BirthNonce,
 ) -> Result<Births, BirthError> {
+    let target: Vec<&mut RequestedServiceSpec> = target.into_iter().collect();
+    let continued = before.map_or_else(BTreeMap::new, |before| {
+        continued(
+            target.iter().map(|spec| &**spec),
+            (namespace, volumes),
+            before,
+        )
+    });
+    for spec in &target {
+        if let Some(unmoved) = mounts_of(namespace, spec).into_iter().find(|mounted| {
+            mounted.volume.birth.is_none()
+                && volumes
+                    .get(mounted.volume.name)
+                    .is_some_and(|planned| planned.unborn && planned.moved)
+                && !continued.contains_key(mounted.volume.name)
+        }) {
+            return Err(BirthError::Unmoved {
+                service: spec.name.clone(),
+                path: unmoved.mount.target.as_str().to_owned(),
+            });
+        }
+    }
+    let mut nonce = |name: &DockerVolumeName| {
+        continued
+            .get(name)
+            .map_or_else(|| nonce(name), VolumeBirth::moved_nonce)
+    };
     let mut births = Births::new();
     for spec in target {
         if !spec.volume_graph().born_in(namespace) {
@@ -112,6 +156,42 @@ pub fn mint<'a>(
         });
     }
     Ok(births)
+}
+
+/// The data each Volume a move fills continues, by the name the specs declare it under:
+/// what the approved version of a Service mounting it mounts at the same path. A move
+/// mints its birth from that, so the signature carries the move. A Service with no
+/// approved version gives none, and its Volume is born new.
+fn continued<'a>(
+    services: impl IntoIterator<Item = &'a RequestedServiceSpec>,
+    (namespace, volumes): (&Namespace, &PlannedVolumes),
+    before: &BTreeMap<ServiceName, Before>,
+) -> BTreeMap<DockerVolumeName, VolumeOrigin> {
+    let mut continued = BTreeMap::new();
+    for spec in services {
+        let Some(Before::Approved(base)) = before.get(&spec.name) else {
+            continue;
+        };
+        let was = mounts_of(namespace, &base.spec);
+        for mounted in mounts_of(namespace, spec) {
+            let name = mounted.volume.name;
+            if continued.contains_key(name)
+                || !volumes
+                    .get(name)
+                    .is_some_and(|planned| planned.unborn && planned.moved)
+            {
+                continue;
+            }
+            if let Some(origin) = was
+                .iter()
+                .find(|was| was.mount.target == mounted.mount.target)
+                .and_then(Mounted::origin)
+            {
+                continued.insert(name.clone(), origin);
+            }
+        }
+    }
+    continued
 }
 
 /// The nonce minted for the Volume declared as `name` from `seed`, 16 random bytes one
@@ -645,7 +725,17 @@ impl Mounts<'_> {
                 || mine
                     .iter()
                     .any(|container| container.mounts.contains_key(target));
+            let moved = self
+                .volumes
+                .get(mounted.volume.name)
+                .is_some_and(|planned| planned.moved);
             return Ok(match (replaced, complete) {
+                (true, _) if moved => Said::Asked(
+                    Shown::text(service.as_str())
+                        .and_words(" moves with its data at ")
+                        .and_text(target)
+                        .and_words(", in a new volume."),
+                ),
                 (true, _) => Said::Asked(
                     Shown::words("a new volume in place of the data at ")
                         .and_text(target)

@@ -659,6 +659,33 @@ async fn a_late_sweep_loses_no_hour() {
     assert_eq!(next.pointer("/Ok/hours"), Some(&json!(2)), "{next}");
 }
 
+#[tokio::test]
+async fn the_sweep_moves_a_restore_that_never_landed_to_the_trash_after_a_day() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["seed-slot", "seed-fs", "slot"], Ok(vec![]));
+    let made = (START_MS / 1000 - 23 * 3600).to_string();
+    let parent = "tank/ployz-mirror/seed";
+    set_property(&test, parent, "ployz:copy-step", &"7".repeat(64));
+    set_property(&test, parent, "creation", &made);
+    super::copy_tests::set_snapshots(&test, &format!("{parent}/fs"), &[("w-1-1", 42)]);
+    set_property(&test, "tank/ployz-mirror/copy", "creation", &made);
+
+    plugin.sweep().await;
+    assert!(test.0.join("seed-slot").exists());
+
+    plugin.later(1);
+    let swept = plugin.sweep().await;
+
+    assert!(swept.get("Ok").is_some(), "{swept}");
+    assert!(!test.0.join("seed-slot").exists());
+    let [entry] = trashed(&test).try_into().unwrap();
+    assert_eq!(
+        property(&test, &entry, "ployz:trash-place").as_deref(),
+        Some("slot")
+    );
+    assert!(test.0.join("slot").exists());
+}
+
 fn id_of(entry: &str) -> &str {
     entry.rsplit('/').next().unwrap()
 }

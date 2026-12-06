@@ -856,7 +856,7 @@ pub(super) fn old_copies(
         })
         .filter_map(|index| match operation_at(operations, index) {
             DeployOperation::ReplaceContainer(replacement) => {
-                Some((replacement.machine_id, replacement.old_container_id))
+                Some((replacement.old_machine(), replacement.old_container_id))
             }
             DeployOperation::PrepareVolumes { .. }
             | DeployOperation::WaitHealthy { .. }

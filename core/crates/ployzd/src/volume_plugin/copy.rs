@@ -463,6 +463,18 @@ impl VolumeStorage {
                 .await);
         };
         let fs_name = fs.name.clone();
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
+        if self.marks(&parent).local(Mark::MirrorHome).await?.is_some() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::NoTransition,
+                    format!(
+                        "Volume {name} is a Mirror here; it becomes the writer only through a move"
+                    ),
+                )
+                .await);
+        }
         self.require_at(&scope, &fs_name, request).await?;
         if self.receives.status(name).busy() {
             return Err(self
@@ -1032,12 +1044,21 @@ impl VolumeStorage {
         if scope.slot().is_none() {
             return Ok(None);
         }
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(name);
+        if self.marks(&parent).local(Mark::MirrorHome).await?.is_some() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::NoTransition,
+                    format!("Volume {name} is a Mirror here; stop it with ployz volume mirror rm"),
+                )
+                .await);
+        }
         crate::faults::kill_inside(
             Point::Copy(CopyTransition::MirrorToForget),
             Some(forgetting(wire, request.r#gen)),
         );
-        self.discard_slot(&DatasetLayout::of(&scope.pool).slot_parent(name), name)
-            .await?;
+        self.discard_slot(&parent, name).await?;
         self.receives.forget(name);
         self.copy_now(&scope).await
     }

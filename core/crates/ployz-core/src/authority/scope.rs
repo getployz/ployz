@@ -232,6 +232,7 @@ pub enum Ask<'a> {
     /// A restore or empty of named entries in one Machine's Trash.
     Trash,
     Removal,
+    MirrorStop,
 }
 
 impl Ask<'_> {
@@ -253,6 +254,7 @@ impl Ask<'_> {
             Self::Copy => "a copy of a Volume",
             Self::Trash => "a restore or empty of the Trash",
             Self::Removal => "a Server's removal",
+            Self::MirrorStop => "a mirror's removal",
         }
     }
 
@@ -266,7 +268,8 @@ impl Ask<'_> {
             | Self::Commit
             | Self::Selected
             | Self::Copy
-            | Self::Trash => CapSet::bit(Cap::Spec),
+            | Self::Trash
+            | Self::MirrorStop => CapSet::bit(Cap::Spec),
             Self::Key => CapSet::bit(Cap::Key),
             Self::Join | Self::PrivateAccess | Self::Removal => CapSet::bit(Cap::Join),
         })

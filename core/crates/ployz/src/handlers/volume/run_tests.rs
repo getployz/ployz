@@ -181,6 +181,16 @@ fn a_mirror_name_splits_at_the_one_volume_it_starts_with() {
     assert_eq!(error.hints(), [Hint::valid(["logs"])]);
     let error = MirrorName::resolve(&names(&["data"]), "data").unwrap_err();
     assert_eq!(error.report().code, RpcErrorCode::NotFound);
+
+    let mirror =
+        MirrorName::named(&names(&["data", "data-3"]), "data-3", Some("machine-1")).unwrap();
+    assert_eq!(
+        (mirror.volume.as_str(), mirror.slot.as_str()),
+        ("data-3", "machine-1")
+    );
+    let error =
+        MirrorName::named(&names(&["data", "data-3"]), "data-4", Some("machine-1")).unwrap_err();
+    assert_eq!(error.report().code, RpcErrorCode::NotFound);
 }
 
 #[test]

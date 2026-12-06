@@ -103,9 +103,14 @@ pub fn named_volumes(record: &Record<MachineIds>) -> &[Mount<MachineIds>] {
 
 pub fn naming<'a>(batons: &'a [KeptBaton], origins: &[VolumeOrigin]) -> Option<&'a KeptBaton> {
     batons.iter().find(|kept| {
+        let gave = match &kept.record {
+            Record::Passed(passed) => passed.gave.as_slice(),
+            Record::Held(_) | Record::Passing(_) => &[],
+        };
         named_volumes(&kept.record)
             .iter()
             .any(|mount| origins.contains(&mount.volume))
+            || gave.iter().any(|volume| origins.contains(volume))
     })
 }
 
@@ -139,6 +144,10 @@ impl Lifecycle {
         record: &Record<MachineIds>,
     ) -> Result<(), Error> {
         Ok(self.specs.keep_baton(birth, record).await?)
+    }
+
+    pub async fn kept_spec(&self, id: &ContainerId) -> Result<Option<ResolvedServiceSpec>, Error> {
+        Ok(self.specs.get(id).await?)
     }
 
     /// `id` as the Baton reads it, `None` when it is gone or mounts no Provisioned Volume it
@@ -283,10 +292,65 @@ impl Lifecycle {
 
 #[cfg(test)]
 mod tests {
-    use ployz_core::{ContainerKind, Namespace};
+    use ployz_core::{
+        BirthNonce, ContainerKind, DeploymentLogId, MachineId, Namespace, SnapshotGuid,
+        VolumeOrigin,
+        authority::Timestamp,
+        baton::{Held, KeptBaton, Mount, Number, Pass, Record, ServiceBirth, To},
+    };
+    use ployz_decide::baton::{Begin, Steps, begin_pass, end_pass};
 
-    use super::docker_restarts;
+    use super::{docker_restarts, naming};
     use crate::docker::test_support::{provisioned_source, spec_with_sources};
+
+    fn origin(digit: char) -> VolumeOrigin {
+        VolumeOrigin::parse(&digit.to_string().repeat(64)).unwrap()
+    }
+
+    #[test]
+    fn a_volume_handed_to_another_server_stays_under_its_baton_here() {
+        let given = origin('a');
+        let held = Record::Held(Held {
+            number: Number::FIRST,
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: vec![Mount {
+                volume: given,
+                point: Some(SnapshotGuid::new(7)),
+            }],
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: false,
+            service: None,
+            moved: false,
+        });
+        let pass = Pass {
+            signed: false,
+            number: Number::FIRST,
+            to: To::Machine(MachineId::random()),
+            run: DeploymentLogId::parse("run-2").unwrap(),
+            volumes: vec![Mount {
+                volume: origin('b'),
+                point: Some(SnapshotGuid::new(7)),
+            }],
+        };
+        let Ok(Begin::Passing(passing)) = begin_pass(Some(&held), &pass) else {
+            panic!("the pass didn't begin");
+        };
+        let batons = vec![KeptBaton {
+            birth: ServiceBirth {
+                namespace: Namespace::parse("app").unwrap(),
+                made_at: Timestamp::from_millis(1_700_000_000_000).unwrap(),
+                nonce: BirthNonce::parse(&"0".repeat(32)).unwrap(),
+            },
+            record: end_pass(&passing, &Steps::Done { newest: Vec::new() }),
+        }];
+        assert!(matches!(
+            naming(&batons, &[given]).map(|kept| &kept.record),
+            Some(Record::Passed(_))
+        ));
+    }
 
     #[test]
     fn only_a_preview_keeps_dockers_restart_policy_for_its_stateful_service() {

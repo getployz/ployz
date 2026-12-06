@@ -469,6 +469,7 @@ impl LocalMachine {
                         if !super::is_running(&runtime) {
                             return Ok(Written::NotRunning(runtime));
                         }
+                        local.mark_served(containers, &id).await?;
                     }
                     turn.write(&to, mark.as_ref()).await?;
                     Ok(Written::Wrote)

@@ -7,6 +7,8 @@ export type {
   AutoDeployRule,
   BuildPolicy,
   CommitApproval,
+  CopyDraft,
+  CopyTerms,
   GithubSource,
   JoinApproval,
   Passkey,
@@ -39,6 +41,9 @@ export type {
   TrashAction,
   TrashApproval,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopStep,
+  MirrorStopTerms,
   VersionsDraft,
   VersionStep,
 } from "./generated/payloads";
@@ -46,6 +51,8 @@ export type {
 import type {
   ClientSealedValue,
   CommitApproval,
+  CopyDraft,
+  CopyTerms,
   HeldContainer,
   JoinApproval,
   MachineDetails,
@@ -73,6 +80,8 @@ import type {
   Signed,
   SourceNeed,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopTerms,
   VersionsDraft,
 } from "./generated/payloads";
 
@@ -116,6 +125,22 @@ export function trashApprovalBody(terms: TrashTerms): string;
  * Servers run. Throws an Error for malformed terms.
  */
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
+
+/**
+ * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
+ * answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to
+ * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
+ */
+export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
+
+/**
+ * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one
+ * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the Server is handed with it. `terms.birth.nonce` is 16 random
+ * bytes from this browser. Send it with `volumeSwitch(machine, { command: "seed_copy", payload })`, then write
+ * `record_restore` with the signed step once the Server answers. Throws an Error for malformed terms.
+ */
+export function copyStep(terms: CopyTerms): CopyDraft;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`
