@@ -103,6 +103,8 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::WrapSealingKeyForPasskeyResponse>();
     declarations.add::<ployz_core::RecoverSealingKeyWithPasskeyRequest>();
     declarations.add::<ployz_core::SealingKeyRecovered>();
+    declarations.add::<ployz_core::authority::RemovalApproval>();
+    declarations.add::<ployz_core::authority::RemovalTerms>();
     declarations.add::<ployz_core::TrashList>();
     declarations.add::<ployz_core::TrashEmptied>();
     declarations.add::<super::TrashRestores>();
@@ -222,6 +224,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_agent_tools::cloud::WorkflowReadiness>();
     declarations.add::<ployz_agent_tools::cloud::ContainersAnswer>();
     declarations.add::<ployz_agent_tools::cloud::LogsAnswer>();
+    declarations.add::<ployz_agent_tools::cloud::StoredLogsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::MetricsAnswer>();
     declarations.add::<ployz_agent_tools::cloud::CopiesAnswer>();
     declarations.add::<ployz_agent_tools::cloud::OperationsAnswer>();

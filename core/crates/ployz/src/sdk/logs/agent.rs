@@ -1,10 +1,10 @@
 //! The lines an agent reads from a Machine's Containers or its processes.
 use futures_util::future::join_all;
-use ployz_agent_tools::{LineCap, LogExcerpt, LogText, SealedValues, Withheld};
+use ployz_agent_tools::{LineCap, LogExcerpt, LogText, LogsQuery, SealedValues, Withheld};
 use ployz_core::error_chain;
 use ployz_core::{
     ContainerId, LiveLogTarget, LogBody, LogEntry, LogsOptions, MachineId, MachineLogService,
-    MachineTarget, RpcError, RpcErrorCode, TailLogsRequest, op,
+    MachineTarget, RpcError, RpcErrorCode, TailLogsRequest, at_levels, op,
 };
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -34,22 +34,15 @@ impl From<LogText> for AgentTail {
     }
 }
 
-/// The newest `cap` lines Docker holds for `containers` on `machine` since `since_nanos`,
-/// merged in time order and scrubbed of each Container's values for the `sealed` names as
-/// its Machine reports them, or of every env value when `sealed` is None. The env is
-/// read here and never leaves, and not at all when `sealed` names nothing. A Container
-/// whose env cannot be read has its lines left out and is named in
-/// [`AgentTail::withheld`], labelled under `service`; the text is withheld when no
-/// Container's env can be read. None when no Container holds a line in range.
 pub(crate) async fn service_tail(
     client: &Client,
     machine: MachineId,
-    service: &str,
+    query: &LogsQuery,
     containers: &[ContainerId],
     since_nanos: Option<i64>,
-    cap: LineCap,
     sealed: Option<&BTreeSet<String>>,
 ) -> Result<Option<AgentTail>, RpcError> {
+    let (service, cap, levels) = (query.service.as_str(), query.lines, &query.levels);
     let read = async {
         let fetch = i32::from(LineCap::MAX);
         let reads = join_all(
@@ -72,11 +65,15 @@ pub(crate) async fn service_tail(
         newest.sort_by_key(|(timestamp, ..)| *timestamp);
         let kept = newest.len().saturating_sub(usize::from(LineCap::MAX));
         newest.drain(..kept);
+        let excerpt = |shown: Vec<String>, values: &SealedValues| {
+            LogExcerpt::scrub_kept(shown, values, cap, |line| {
+                at_levels(levels, line.as_bytes())
+            })
+        };
         if sealed.is_some_and(BTreeSet::is_empty) {
-            return Ok(Some(AgentTail::from(LogText::Shown(LogExcerpt::scrub(
+            return Ok(Some(AgentTail::from(LogText::Shown(excerpt(
                 frames(newest.into_iter().map(|(_, _, text)| text)),
                 &SealedValues::none(),
-                cap,
             )))));
         }
         let envs = join_all(
@@ -113,7 +110,7 @@ pub(crate) async fn service_tail(
                 .map(|(_, _, text)| text),
         );
         Ok(Some(AgentTail {
-            text: LogText::Shown(LogExcerpt::scrub(shown, &values, cap)),
+            text: LogText::Shown(excerpt(shown, &values)),
             withheld,
         }))
     };

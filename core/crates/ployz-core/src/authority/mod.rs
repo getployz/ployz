@@ -23,6 +23,7 @@ pub mod private_access;
 pub mod proposal;
 pub mod recovery;
 pub mod refusal;
+pub mod removal;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -63,6 +64,7 @@ pub use recovery::{
     verify_recover,
 };
 pub use refusal::{AuthorityRefusal, MismatchField};
+pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
 pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,

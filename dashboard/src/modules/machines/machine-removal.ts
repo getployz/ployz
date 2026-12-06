@@ -8,6 +8,8 @@ import { requirements, ServerLacks, serverSupports } from "#/modules/runtime/dae
 import { rustMachineIdSchema } from "#/lib/schema";
 import type { MachineRemoveAttemptState, MachineRemoveResult } from "#/modules/machines/machine-removal-states";
 
+const SignedRemoval = Schema.String.check(Schema.isMaxLength(64_000));
+
 export const LoadMachineDataLossInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   machineId: rustMachineIdSchema,
@@ -19,6 +21,7 @@ export const EnqueueMachineRemoveInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   machineId: rustMachineIdSchema,
   confirmDataLoss: Schema.Array(dataLossIdentitySchema),
+  approval: Schema.optional(SignedRemoval),
 });
 
 export type EnqueueMachineRemoveInput = typeof EnqueueMachineRemoveInput.Type;
@@ -30,6 +33,7 @@ export const ForgetServerInput = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   machineId: rustMachineIdSchema,
   requestId: Schema.String.check(Schema.isUUID()),
+  approval: Schema.optional(SignedRemoval),
 });
 /** Forget one Server, as a removal does. `requestId` keys the request. */
 export type ForgetServerInput = typeof ForgetServerInput.Type;

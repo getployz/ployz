@@ -71,8 +71,8 @@ it.live("holds a token to its Environment's rows, and pages through rows with on
 
     const seen: string[] = [];
     let before: string | null = null;
-    for (let page = 0; page < 5; page++) {
-      const read: Effect.Success<ReturnType<typeof readActivity>> = yield* provide(readActivity(owner, { ...QUERY, before, limit: 2 }));
+    for (let page = 0; page < 8; page++) {
+      const read: Effect.Success<ReturnType<typeof readActivity>> = yield* provide(readActivity(owner, { ...QUERY, before, limit: 1 }));
       if (!read.ok) throw new Error(read.refusal.message);
       seen.push(...read.value.events.map(({ text, environment }) => `${text} ${environment}`));
       before = read.value.next;

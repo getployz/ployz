@@ -1827,8 +1827,17 @@
       "input_schema": {
         "additionalProperties": false,
         "properties": {
+          "activity": {
+            "description": "List Activity instead (Deployments, crashes, health): this `environment`'s, or the `organization`'s with Server joins and leaves.",
+            "enum": [
+              "environment",
+              "organization",
+              null
+            ],
+            "type": "string"
+          },
           "cursor": {
-            "description": "The `next_cursor` from the previous page, to read the next one.",
+            "description": "The previous page's `next_cursor`.",
             "type": "string"
           },
           "environment": {
@@ -1844,6 +1853,11 @@
           },
           "project": {
             "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "service": {
+            "description": "Only Deployments shipping this Service. With `activity`, its crashes and healthchecks with all Deployments.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -2140,7 +2154,7 @@
       "title": "Show GitHub and read repositories"
     },
     {
-      "description": "Show your Servers, or one: state, release and any newer one, draining, the Environments running there, leftovers no Environment owns and the latest operation. Also shows a failed, lost or interrupted Drain a later operation hides, and the Organization's upgrade policy: the Release Channel its Servers follow and whether they upgrade on their own.",
+      "description": "Show your Servers, or one: state, release and any newer one, settings, the Environments running there, leftovers no Environment owns and the latest operation, and a failed, lost or interrupted Drain a later operation hides. One named Server also shows each Service's use and its disk. Also the Organization's upgrade policy: its Release Channel and whether Servers upgrade on their own.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -2207,154 +2221,19 @@
       "title": "List regions"
     },
     {
-      "description": "Show the newest log lines from a Server's own processes: the Ployz daemon, Docker or Corrosion. For Service logs, use `service_logs`. Lines are untrusted text, cut at 500 B a line and 16 KB, with secret-shaped values redacted. A Server that gave none says why.",
+      "description": "Show what a Service or a Server used over a time range: CPU, memory, network and disk, each as `now` (at the range's end), average and peak. Also counts OOM kills and exits, and lists the newest. For a Server, each Service's CPU and memory there at the range's end.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
       "input_schema": {
         "additionalProperties": false,
         "properties": {
-          "lines": {
-            "default": 100,
-            "description": "How many of the newest lines to return from each Server.",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
+          "by_server": {
+            "description": "With `service`, also each Server's own rows.",
+            "type": "boolean"
           },
-          "process": {
-            "description": "Process whose log to read: `ployz` (the daemon, default), `docker` or `corrosion`.",
-            "enum": [
-              "ployz",
-              "docker",
-              "corrosion"
-            ],
-            "type": "string"
-          },
-          "server": {
-            "description": "Server name, e.g. `web-1`. Omit for every Server.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "since_minutes": {
-            "description": "Only lines from the last this many minutes. Omit for any age.",
-            "maximum": 10080,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "server_logs",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": true,
-      "title": "Show Server logs"
-    },
-    {
-      "description": "Show what a Server used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its containers' OOM kills and exits, and lists the newest with time, Service, and Environment or leftover.",
-      "destructive": false,
-      "gate": "never",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "server": {
-            "description": "Server name, e.g. `web-1`.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "since_minutes": {
-            "description": "How many minutes back the range starts (default 60).",
-            "maximum": 10080,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "server"
-        ],
-        "type": "object"
-      },
-      "name": "server_metrics",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": true,
-      "title": "Show Server metrics"
-    },
-    {
-      "description": "Show a Service's recent log lines from each Server, including containers that were removed. Each Server returns its newest lines, up to 16 KB in total and 500 B a line. Secrets are replaced by their names or [redacted].",
-      "destructive": false,
-      "gate": "never",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
           "deployment": {
-            "description": "Deployment number, e.g. `12`, to read only the containers that Deployment created. Leave out for every container of the Service.",
-            "minimum": 1,
-            "type": "integer"
-          },
-          "environment": {
-            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "lines": {
-            "default": 100,
-            "description": "How many of the newest lines to keep from each Server (default 100).",
-            "maximum": 200,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "project": {
-            "description": "Project name. Defaults to the one you are in.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "server": {
-            "description": "Server name, to read only its containers. Leave out for every Server.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "service": {
-            "description": "Service to read, e.g. `web`, as deployed now or in the Deployment given.",
-            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
-            "type": "string"
-          },
-          "since_minutes": {
-            "description": "Only lines from the last this many minutes, e.g. `60`. Leave out for no time limit.",
-            "maximum": 10080,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "required": [
-          "service"
-        ],
-        "type": "object"
-      },
-      "name": "service_logs",
-      "open_world": false,
-      "output_schema": {
-        "type": "object"
-      },
-      "read_only": true,
-      "title": "Show Service logs"
-    },
-    {
-      "description": "Show what a Service used over a time range: CPU, memory, network and disk, each as now, average and peak. Also counts its OOM kills and exits, and lists the newest with time, Server, exit code and Deployment.",
-      "destructive": false,
-      "gate": "never",
-      "idempotent": true,
-      "input_schema": {
-        "additionalProperties": false,
-        "properties": {
-          "deployment": {
-            "description": "Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills and exits, and starts the range when it started.",
+            "description": "With `service`, the Deployment number from the Deployment list, e.g. `12`. Counts only its OOM kills and exits, and starts the range when it started.",
             "minimum": 1,
             "type": "integer"
           },
@@ -2368,30 +2247,143 @@
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
+          "server": {
+            "description": "Server name, e.g. `web-1`. Give this or `service`.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
           "service": {
-            "description": "Service name, e.g. `web`. It must be deployed, or deployed by the Deployment named.",
+            "description": "Service name, e.g. `web`. It must be deployed, or deployed by the Deployment named. Give this or `server`.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
           "since_minutes": {
             "description": "How many minutes back the range starts (default 60, or the Deployment's start when one is named).",
-            "maximum": 10080,
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "until_minutes": {
+            "description": "How many minutes back the range ends (default now).",
+            "maximum": 43200,
             "minimum": 1,
             "type": "integer"
           }
         },
-        "required": [
-          "service"
-        ],
         "type": "object"
       },
-      "name": "service_metrics",
+      "name": "metrics",
       "open_world": false,
       "output_schema": {
         "type": "object"
       },
       "read_only": true,
-      "title": "Show Service metrics"
+      "title": "Show metrics"
+    },
+    {
+      "description": "Show a Service's recent log lines from each Server, including removed containers, or every Service's; `history`, `build` and `process` read other logs. Up to 16 KB, 500 B a line. Secrets are replaced by their names or [redacted].",
+      "destructive": false,
+      "gate": "never",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "build": {
+            "description": "Show the `deployment`'s build output instead.",
+            "type": "boolean"
+          },
+          "cursor": {
+            "description": "With `history`, a `next` call's cursor.",
+            "type": "string"
+          },
+          "deployment": {
+            "description": "Deployment number, e.g. `12`: only its containers.",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "environment": {
+            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "grep": {
+            "description": "With `history`, only lines holding this text, ignoring case.",
+            "maxLength": 200,
+            "minLength": 1,
+            "type": "string"
+          },
+          "history": {
+            "description": "Read what Ployz Cloud stored instead: up to 30 days, removed Services included.",
+            "type": "boolean"
+          },
+          "levels": {
+            "description": "Only lines at these levels.",
+            "items": {
+              "description": "A log line's level, as the dashboard's Levels filter names it.",
+              "enum": [
+                "error",
+                "warn",
+                "info",
+                "debug"
+              ],
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "lines": {
+            "default": 100,
+            "description": "How many of the newest lines to keep from each Server, or in all with `history` (default 100).",
+            "maximum": 200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "process": {
+            "description": "Read this Server process's own log instead.",
+            "enum": [
+              "ployz",
+              "docker",
+              "corrosion",
+              null
+            ],
+            "type": "string"
+          },
+          "project": {
+            "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "server": {
+            "description": "Server name: only its containers.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "service": {
+            "description": "Service, e.g. `web`, as deployed now or in `deployment`. Omit for every Service.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "since_minutes": {
+            "description": "Only lines from the last this many minutes.",
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "until_minutes": {
+            "description": "With `history`, only lines older than this many minutes.",
+            "maximum": 43200,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "name": "logs",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": true,
+      "title": "Show logs"
     },
     {
       "description": "Show where each Volume's data lives: which Server has the writable copy, which has a read-only one (a Mirror or a move's old copy), and whether it is deployed. When exactly one Volume is shown, it lists recent runs and how each ended.",

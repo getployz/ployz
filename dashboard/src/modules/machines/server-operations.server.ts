@@ -406,5 +406,5 @@ export const planRemove = Effect.fn("ServerOperations.planRemove")(function* (
   const owned = volumeLabels(owners);
   const labels = new Map(removal.volumes.map((identity) =>
     [identity.id.name, owned.get(identity.id.name) ?? volumeMountLabel(frame, identity)]));
-  return removePlan(machineId, name, removal, labels);
+  return { ...removePlan(machineId, name, removal, labels), last: frame.machines.every(({ machine }) => machine.id === machineId) };
 });

@@ -92,10 +92,10 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Compat:** CLI→daemon
 - **Docs:** **undocumented** (only --help; cli/overview.md#manage-your-team names it as needing an admin)
 
-### OBS-11 Agents read logs (`service_logs`, `server_logs`)
+### OBS-11 Agents read logs (`logs`)
 - **Surface:** MCP
-- **Reach:** `service_logs` for web; `server_logs` for machine-1 with `ployz` and `docker`; also via the Agent sidebar
-- **Proof:** `service_logs` returns recent lines per server with Sealed and secret-shaped values replaced, no follow; `server_logs` returns at most 200 lines with secret-shaped values replaced; a support session can't read `server_logs`
+- **Reach:** `logs` for web, with `levels`; with `history`, `grep` and `until_minutes`; a Deployment's `build` output; `process` `ployz` and `docker` on machine-1; also via the Agent sidebar
+- **Proof:** `logs` returns recent lines per server with Sealed and secret-shaped values replaced, no follow, only at the asked levels; `history` reads Cloud's stored lines, removed Services included, and its `next` reads on; `process` returns at most 200 lines with secret-shaped values replaced, and a support session can't read it
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** Cloud→Server
@@ -155,10 +155,10 @@ Seeing what runs: live and stored logs (the Environment's **Logs** page, a servi
 - **Compat:** Cloud→Server
 - **Docs:** observe/metrics.md#see-a-servers-metrics
 
-### OBS-18 Agents read metrics (`service_metrics`, `server_metrics`)
+### OBS-18 Agents read metrics (`metrics`)
 - **Surface:** MCP
-- **Reach:** `service_metrics` for postgres with a range; with a deployment number; `server_metrics` for machine-1; `deployment_show` on a failed deploy
-- **Proof:** returns readings with each OOM kill and exit and its server; a deployment number starts the range at that deployment and keeps only its events; `deployment_show` names `service_logs` and `service_metrics` for the failed service; without Cloud history both say so
+- **Reach:** `metrics` for postgres with a range, `until_minutes` and `by_server`; with a deployment number; for machine-1; `server_show` for machine-1; `deployment_show` on a failed deploy
+- **Proof:** returns readings with each OOM kill and exit and its server; a deployment number starts the range at that deployment and keeps only its events; `deployment_show` names `logs` and `metrics` for the failed service; `server_show` shows its settings, what runs there and its disk; without Cloud history both say so
 - **Needs:** 1 Machine · Volumes: none · Cloud: local Cloud · External: ClickHouse
 - **Drive:** verify-server (`--cloud`)
 - **Compat:** none

@@ -37,14 +37,15 @@ replied. It can:
 
 - Show a server, a service's containers, and where each volume's copies live
   (**server show**, **service status**, **volume show**).
-- Read a service's recent logs from each server that ran it, with sealed variables and
-  secret-shaped values replaced (**service logs**). Ployz support sees them only if your organization
-  shows its logs to support. It reads the latest lines and doesn't follow new ones.
-- Read a server's own recent logs from the Ployz daemon, Docker or Ployz's network store, up to 200 lines,
-  with secret-shaped values replaced (**server logs**). Ployz support can't read them.
+- Read [logs](../observe/logs.md) (**logs**): a service's recent lines from each server that ran
+  it, or every service's; the lines Ployz Cloud kept, searched by text, up to 30 days; a
+  deployment's build output; or a server's own Ployz daemon, Docker or network store log. Sealed
+  variables and secret-shaped values are replaced. Ployz support sees service lines only if your
+  organization shows its logs to support, and never a server's own log. It reads and doesn't
+  follow new lines.
 - Read a service's or a server's [metrics](../observe/metrics.md), with the OOM kills and exits
-  in the range (**service metrics**, **server metrics**). Name a deployment and it reads
-  from that deployment's start and keeps only its events.
+  in the range, up to 30 days back and split by server (**metrics**). Name a deployment and it
+  reads from that deployment's start and keeps only its events.
 - Restart, start or stop a service (**service restart**, **service start**, **service stop**).
 - Drain, upgrade, clean up after, remove or forget a server (**server drain**, **server upgrade**,
   **server clean**, **server remove**, **server forget**). It can also upgrade every server
@@ -116,7 +117,8 @@ too, as a card marked **Proposal** titled by what it does, like **Forget fra-1**
 save or deploy that removes a service or a volume, restoring a volume, and removing or forgetting
 a server. The card lists what it destroys, like
 **Removes server fra-1**. The environment's **Destructive deploys** setting, and for servers the
-organization's **Server removals**, can let these go ahead without you. See
+organization's **Server removals**, can let these go ahead without you. A server's removal
+from this agent always waits: your servers take it only with your passkey's approval. See
 [Permissions](permissions.md#choose-what-asks-first).
 
 1. Read what it destroys.

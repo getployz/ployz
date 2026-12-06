@@ -211,7 +211,7 @@ const ROWS: &[(&str, &str, &str, &str, &str, &str)] = &[
         "leave",
         "ployz.machine.leave.v1",
         "Always",
-        "Operator",
+        "Full",
         "Unary",
     ),
     (

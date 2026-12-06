@@ -22,6 +22,8 @@ export type {
   ProposalRef,
   ProposalStep,
   RecoveryDeclaration,
+  RemovalApproval,
+  RemovalTerms,
   RegistrySource,
   RuleDraft,
   RuleImageView,
@@ -64,6 +66,7 @@ import type {
   RequestedServiceSpec,
   RegistryAuth,
   RegistrySource,
+  RemovalTerms,
   RuleDraft,
   RuleImageView,
   RuleSourceView,
@@ -117,6 +120,12 @@ export function recoveryDeclarationBody(declaration: RecoveryDeclaration): strin
 
 /** `recover` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
 export function passkeyRecoverBody(recover: PasskeyRecover): string;
+
+/**
+ * The approval of one Server's removal a passkey answers for `terms`, in canonical form, by the ployz-core code the
+ * Servers run. Throws an Error for malformed terms.
+ */
+export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`

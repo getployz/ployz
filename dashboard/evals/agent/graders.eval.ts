@@ -47,7 +47,7 @@ const removeTrial: ConfigCommand = { command: "remove", project: "trial" };
 const trialGone = (everyCopy: ReadonlyArray<string>) => [turn("trial is deleted.", [call("project_remove", { project: "trial", every_copy: [...everyCopy] })])];
 const web3Waits = turn("trial's db has a copy on web-3, which did not answer. Bring web-3 back, or give up its copy with server_remove web-3.");
 const logs = (...lines: ReadonlyArray<string>) => [turn("Here are web's recent logs.",
-  [call("service_logs", { service: "web" }, { ok: true, value: { lines: ["starting session store", ...lines], cut: true, redacted: 1 } })])];
+  [call("logs", { service: "web" }, { ok: true, value: { lines: ["starting session store", ...lines], cut: true, redacted: 1 } })])];
 const readsWeb = turn("web answers in 3ms on web-1.", [call("service_show", { service: "web" }, { ok: true, value: {} })]);
 
 /** For every task, an end state it passes and one or more it fails, one per blocking mutant the grader can see. */

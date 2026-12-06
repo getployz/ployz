@@ -3,11 +3,12 @@
 use ployz_core::{
     ForgetRequest, Forgotten, LeaveRequest, Left, LeftPhase, LocalMachinePhase, RpcError,
     RpcErrorCode, StorageDeparture,
+    authority::{AuthorityRefusal, Purpose, RemovalFacts, Timestamp, removal},
 };
 
 use crate::machine::{RecordOwner, store::PreparedReset};
 
-use super::{Error, LocalMachine};
+use super::{Error, LocalMachine, Scope};
 
 impl LocalMachine {
     /// Forget another Machine: record it here as removed, then delete its replicated row. The
@@ -17,11 +18,14 @@ impl LocalMachine {
     ///
     /// # Errors
     ///
-    /// Returns [`Error::ClusterStoreUnavailable`] when the Cluster store is
+    /// Returns [`Error::RemovalRefused`] for an Operator's Forget its approval doesn't
+    /// admit, [`Error::ClusterStoreUnavailable`] when the Cluster store is
     /// missing, [`Error::RecordOwner`] or [`Error::Store`] when the removal can't be
     /// recorded, and [`Error::Cluster`] when the replicated delete fails.
     pub async fn forget(&self, request: ForgetRequest) -> Result<Forgotten, Error> {
+        self.admit_removal(self.scope_now()?, &request).await?;
         self.finish_members(move |local| async move {
+            local.admit_removal(local.scope(), &request).await?;
             let now = local.record().now();
             if now.id == request.machine_id {
                 return Ok(Forgotten::Refused {
@@ -49,6 +53,30 @@ impl LocalMachine {
             Ok(Forgotten::Forgotten)
         })
         .await
+    }
+
+    async fn admit_removal(&self, scope: Scope, request: &ForgetRequest) -> Result<(), Error> {
+        if let Scope::Full(_) = scope {
+            return Ok(());
+        }
+        let approval =
+            request
+                .approval
+                .as_ref()
+                .ok_or(Error::RemovalRefused(AuthorityRefusal::Unsigned {
+                    purpose: Purpose::Workflow,
+                }))?;
+        let record = self.record();
+        let trusted = record.trusted_keys();
+        let facts = RemovalFacts {
+            trusted: &trusted,
+            cluster: self.cluster_key(record.phase()),
+            now: self.approvals.observed_now(Timestamp::now).await?,
+        };
+        let approver =
+            removal::verify(approval, request.machine_id, &facts).map_err(Error::RemovalRefused)?;
+        tracing::info!(%approver, machine = %request.machine_id, "Server removal approved");
+        Ok(())
     }
 
     /// Leave the Cluster: clean managed containers, depart storage, persist the

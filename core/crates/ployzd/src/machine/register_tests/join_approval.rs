@@ -363,6 +363,7 @@ async fn a_forgotten_server_is_refused_on_every_join_route_even_with_its_old_app
         entry
             .forget(ployz_core::ForgetRequest {
                 machine_id: request.machine_id,
+                approval: None,
             })
             .await
             .unwrap(),

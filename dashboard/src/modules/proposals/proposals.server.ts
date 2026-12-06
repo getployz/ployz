@@ -1,6 +1,6 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { Change, ConfigCommand, ConfigTrusted, DeploymentStatus, EnvironmentRef, PasskeyAssertion, PostedVersion, SavedRule, ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { Change, ConfigCommand, ConfigTrusted, DeploymentStatus, EnvironmentRef, PasskeyAssertion, PostedVersion, SavedRule, ServerRef, ServiceVerb, Signed } from "@ployz/sdk";
 import { and, desc, eq, gt, inArray, isNull, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { canonicalJson, projectJsonValue } from "#/lib/json";
@@ -38,6 +38,7 @@ import {
   PROPOSAL_STEP_LIMIT,
   type ProposalHalt,
   type ProposalStep,
+  removedServer,
   type ServiceStep,
   type StepProgress,
   stepService,
@@ -55,7 +56,7 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Forbidden, NotFound } from "#/server/public-error";
-import type { DeviceAnswer } from "#/modules/proposals/proposal-decision";
+import { type DeviceAnswer, Removal } from "#/modules/proposals/proposal-decision";
 import { checkedNow } from "#/db/tables";
 
 type ProposalRow = typeof operationProposals.$inferSelect;
@@ -531,7 +532,7 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
   const key = stepKey(row, index);
-  const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest)
+  const sent: StoreResult<unknown> | Called<unknown> = "act" in call ? yield* callCloud(now.caller, { act: { ...call.act, attempt: key } }, digest, removalOf(row))
     : "command" in call ? yield* runCommand(now.caller, call.command, call.input, { approved: digest, key })
     : yield* writeCall(row, asker, now.gate, call.write, digest);
   if (!sent.ok) return { refusal: sent.refusal.code === "approval_required" ? OPERATION_MOVED : sent.refusal.message };
@@ -540,6 +541,11 @@ const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, inde
     .where(eq(operationProposals.id, row.id));
   return started;
 });
+
+const CarriedRemoval = Schema.decodeUnknownOption(Schema.Struct({ removal: Removal }));
+
+const removalOf = (row: ProposalRow): Signed | undefined =>
+  removedServer(row.steps) === null ? undefined : Option.getOrUndefined(CarriedRemoval(row.bundle))?.removal;
 
 const writeCall = Effect.fn("Proposals.writeCall")(function* (row: ProposalRow, asker: string, gate: AskerGate, command: ConfigCommand, digest: string) {
   return yield* callStore(row.organizationId, asker, { operation: "write", command }, { ...gate, approval: { approved: digest }, asks: "every_deploy" });
@@ -647,14 +653,15 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  */
 type Carried = { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] };
 export type ProposalDecision =
-  | { readonly approve: Carried & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
+  | { readonly approve: Carried & { readonly removal?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
 export const MISMATCHED_DEVICE = "This device didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 
-const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String })));
+const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ operation: Schema.String, machine: Schema.optional(Schema.String) })));
+
 
 /**
  * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
@@ -667,12 +674,19 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   const carried = [
     ...(approve.versions ?? []).map((version) => version.statement), ...(approve.rule === undefined ? [] : [approve.rule.rule]), ...approve.selected ?? [],
   ];
-  if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried);
-  const bundle = carried[0]?.proposal;
+  const removes = removedServer(row.steps);
+  const { removal } = approve;
+  if (removes === null && removal !== undefined) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
+  const operation = yield* Effect.promise(() => statementOperation(statement));
+  if (removal !== undefined) {
+    const signedFor = Option.getOrUndefined(BundleOperation(removal.body));
+    if (signedFor?.operation !== operation || signedFor.machine !== removes) return { ok: false as const, refusal: { message: approve.device === undefined ? MISMATCHED_APPROVAL : MISMATCHED_DEVICE } };
+  }
+  if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried, removal);
+  const bundle = removal ?? carried[0]?.proposal;
   if (carried.length > 0) {
     if (bundle === undefined || carried.some((statement) => statement.proposal?.body !== bundle.body)) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
-    const operation = Option.getOrUndefined(BundleOperation(bundle.body))?.operation;
-    if (operation !== (yield* Effect.promise(() => statementOperation(statement)))) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
+    if (Option.getOrUndefined(BundleOperation(bundle.body))?.operation !== operation) return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
   }
   const signed = bundle === undefined
     ? { body: statement, purpose: "proposal" as const, assertion: approve.passkey }
@@ -681,16 +695,16 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (assertion === undefined) return { ok: false as const, refusal: { message: UNSIGNED_APPROVAL } };
   const challenge = yield* Effect.promise(() => statementChallenge(signed.body, signed.purpose));
   const refusal = yield* passkeyRefusal(row.organizationId, decider.userId, assertion, challenge, MISMATCHED_APPROVAL);
-  return refusal === null ? { ok: true as const, bundle: { statement, ...signed } } : { ok: false as const, refusal };
+  return refusal === null ? { ok: true as const, bundle: { statement, ...signed, removal } } : { ok: false as const, refusal };
 });
 
 const deviceSigned = Effect.fn("Proposals.deviceSigned")(function* (
-  organizationId: string, statement: string, device: DeviceAnswer, carried: ReadonlyArray<{ readonly proposal?: unknown }>,
+  organizationId: string, statement: string, device: DeviceAnswer, carried: ReadonlyArray<{ readonly proposal?: unknown }>, removal: Signed | undefined,
 ) {
   if (carried.some((signed) => signed.proposal !== undefined)) return { ok: false as const, refusal: { message: MISMATCHED_DEVICE } };
   if (!deviceAnswers(device, signingInput(statement, "proposal"))) return { ok: false as const, refusal: { message: MISMATCHED_DEVICE } };
   const refusal = yield* deviceRefusal(organizationId, device.key);
-  return refusal === null ? { ok: true as const, bundle: { statement, purpose: "proposal" as const, device } } : { ok: false as const, refusal: { message: refusal } };
+  return refusal === null ? { ok: true as const, bundle: { statement, purpose: "proposal" as const, device, removal } } : { ok: false as const, refusal: { message: refusal } };
 });
 
 type Decider = Actor & { readonly organization: { readonly id: string; readonly slug: string } };

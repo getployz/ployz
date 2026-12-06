@@ -804,16 +804,27 @@ impl Client {
         self.inner.stop_ingress(&machine).await.map_err(rpc_to_napi)
     }
 
-    /// Take `machine` out of the Cluster without resetting it.
+    /// Take `machine` out of the Cluster without resetting it, carrying the person's
+    /// `approval` of removing it when there is one.
     ///
     /// # Errors
     ///
-    /// Returns a generated [`RpcError`] JSON payload when the session is closed or the
-    /// Machine can't be taken out: not visible, or the last one while held.
+    /// Returns a generated [`RpcError`] JSON payload when the session is closed, the
+    /// approval is malformed, or the Machine can't be taken out: not visible, the last one
+    /// while held, or refused by the Server asked to forget it.
     #[napi]
-    pub async fn remove_machine_membership(&self, machine: String) -> Result<()> {
+    pub async fn remove_machine_membership(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "Signed | null")] approval: Option<serde_json::Value>,
+    ) -> Result<()> {
+        let approval = approval
+            .filter(|approval| !approval.is_null())
+            .map(from_js)
+            .transpose()
+            .map_err(invalid_argument)?;
         self.inner
-            .remove_machine_membership(&machine)
+            .remove_machine_membership(&machine, approval)
             .await
             .map_err(rpc_to_napi)
     }

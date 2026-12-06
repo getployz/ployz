@@ -10,11 +10,11 @@ import type { GithubAuthority } from "#/modules/github/github-authority.server";
 import type { Polar } from "#/modules/billing/polar-provider.server";
 import type { Ployz } from "#/modules/runtime/ployz.server";
 import type { Caller } from "#/modules/identity/actor";
-import { isDeploy, PROPOSAL_STATUSES, type ProposalStep, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { isDeploy, PROPOSAL_STATUSES, type ProposalStep, removedServer, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { destroyedLine, droppedLine, prunes } from "#/modules/deploy-approval/review";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import { DeviceApproval } from "#/modules/proposals/proposal-decision";
-import { proposalStatement } from "#/modules/proposals/proposal-statement";
+import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { askerNames, decideProposal, getProposal, pendingProposals, type ProposalDecision, type ProposalView } from "#/modules/proposals/proposals.server";
 import type { PairingSecretDecryptFailure } from "#/modules/runtime/connections.server";
 import type { Forbidden, NotFound } from "#/server/public-error";
@@ -84,6 +84,7 @@ const Shown = Schema.Struct({
   reason: Schema.NullOr(Schema.String),
   deploy: Schema.NullOr(Shipped),
   statement: Schema.String,
+  removes: Schema.NullOr(Schema.Struct({ machine: Schema.String, operation: Schema.String })),
 });
 
 const said = (line: ReturnType<typeof destroyedLine>) => `${line.verb}${line.name === null ? "" : ` ${line.name}`}${line.after}`;
@@ -105,6 +106,8 @@ const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* (
   const asker = yield* askedBy(caller, [proposal]);
   const [first] = proposal.steps;
   const command = first !== undefined && isDeploy(first) ? first.deploy.command : null;
+  const statement = yield* Effect.promise(() => proposalStatement(proposal));
+  const removes = removedServer(proposal.steps);
   return {
     id: proposal.id,
     status: proposal.status,
@@ -123,7 +126,8 @@ const shown = (caller: Caller, proposal: ProposalView) => Effect.gen(function* (
       version: command.version?.split(LOSS_MARK)[0] ?? null,
       at: { ...command.at },
     },
-    statement: yield* Effect.promise(() => proposalStatement(proposal)),
+    statement,
+    removes: removes === null ? null : { machine: removes, operation: yield* Effect.promise(() => statementOperation(statement)) },
   };
 });
 
@@ -182,8 +186,8 @@ export const approvalApprove = defineCommand({
   run: (caller, input) => Effect.gen(function* () {
     const approval = yield* Schema.decodeUnknownEffect(DeviceApproval)(input.approval).pipe(Effect.result);
     if (approval._tag === "Failure") return refused("invalid_argument", "That approval didn't read. Nothing was approved.");
-    const { device, versions, rule, selected } = approval.success;
-    return yield* decided(caller, input.proposal, { approve: { device, ...versions && { versions }, ...rule && { rule }, ...selected && { selected } } }, () => "Approved. It's running.");
+    const { device, versions, rule, selected, removal } = approval.success;
+    return yield* decided(caller, input.proposal, { approve: { device, ...versions && { versions }, ...rule && { rule }, ...selected && { selected }, ...removal && { removal } } }, () => "Approved. It's running.");
   }),
 });
 

@@ -541,6 +541,7 @@ async fn a_member_read_alone_is_refused_by_a_deletion_that_shares_its_key() {
     local
         .forget(ployz_core::ForgetRequest {
             machine_id: other.id,
+            approval: None,
         })
         .await
         .unwrap();

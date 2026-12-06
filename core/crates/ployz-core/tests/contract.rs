@@ -1427,6 +1427,7 @@ fn leave_and_forget_round_trip_under_stable_capabilities() {
         op::Leave::into_request(LeaveRequest {}),
         op::Forget::into_request(ForgetRequest {
             machine_id: MachineId::parse(MACHINE_ID).unwrap(),
+            approval: None,
         }),
     ];
     for request in requests {

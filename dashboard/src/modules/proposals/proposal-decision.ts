@@ -1,4 +1,4 @@
-import type { PostedVersion, SavedRule } from "@ployz/sdk";
+import type { PostedVersion, SavedRule, Signed } from "@ployz/sdk";
 import { Schema } from "effect";
 import type { SignedPick } from "#/modules/deploy-approval/deploy-tap";
 
@@ -16,8 +16,11 @@ const Versions = Schema.optional(Schema.Array(Posted).check(Schema.isMaxLength(2
 const Picks = Schema.optional(Schema.Array(Picked).check(Schema.isMaxLength(256)));
 const Reject = Schema.Struct({ reject: Schema.Struct({ reason: Schema.optional(Schema.String.check(Schema.isMaxLength(1024))) }) });
 
+const isRemoval = Schema.is(Schema.Struct({ body: Schema.String.check(Schema.isMaxLength(4096)), signatures: Schema.Array(Schema.Unknown).check(Schema.isMaxLength(1)), assertions: Schema.optional(Schema.Array(Assertion).check(Schema.isMaxLength(1))) }));
+export const Removal = Schema.declare<Signed>((value): value is Signed => isRemoval(value));
+
 export const Decision = Schema.Union([
-  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Versions, rule: Schema.optional(Saved), selected: Picks }) }),
+  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal) }) }),
   Reject,
 ]);
 
@@ -28,4 +31,4 @@ const DeviceAnswer = Schema.Struct({
 
 export type DeviceAnswer = typeof DeviceAnswer.Type;
 
-export const DeviceApproval = Schema.fromJsonString(Schema.Struct({ device: DeviceAnswer, versions: Versions, rule: Schema.optional(Saved), selected: Picks }));
+export const DeviceApproval = Schema.fromJsonString(Schema.Struct({ device: DeviceAnswer, versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal) }));

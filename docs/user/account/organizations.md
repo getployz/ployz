@@ -161,7 +161,7 @@ ployz approval deny 0b6f1c2e-4a7d-4c1e-9a55-0b8f1e2d3c4a --reason "Deploy stagin
 ```
 
 `approval approve` shows each step and what it destroys, asks yes or no, and approves with this
-computer's device key; a deploy in it is signed here, as `ployz deploy` signs one. Only a person
+computer's device key; a deploy in it is signed here, as `ployz deploy` signs one, and so is a server's removal. Only a person
 answers: an agent can list what waits with its `approvals` tool, but never approves or denies.
 
 Which commands ask:

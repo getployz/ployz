@@ -63,6 +63,7 @@ impl Tool for EnvironmentShow {
                 environment,
                 limit: Some(1),
                 cursor: None,
+                service: None,
             })?,
             store(&TrashQuery {})?,
         ];

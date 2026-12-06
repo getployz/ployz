@@ -132,6 +132,9 @@ struct State {
     crashed: bool,
     /// Ghost: some Forget wrote its denial.
     forgotten: bool,
+    unsigned_sent: bool,
+    forgot_with_authority: bool,
+    refused_unsigned: bool,
     /// Ghost: a Forget's delete failed.
     delete_failed: bool,
     /// Ghost: a Register was refused, and on what.
@@ -164,6 +167,7 @@ enum Action {
         at: usize,
         deletes: bool,
     },
+    UnsignedForget(usize),
     Gossip {
         from: usize,
         to: usize,
@@ -194,6 +198,7 @@ enum Mutation {
     /// The Register's write trusts its earlier check and inserts over a row its replica
     /// deleted since, as `registration_upsert` did before it asked `machines__crsql_pks`.
     RegisterWritesOverDeleted,
+    ForgetServesUnsigned,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -246,6 +251,9 @@ impl Model for MemberRemoval {
             registering: false,
             crashed: false,
             forgotten: false,
+            unsigned_sent: false,
+            forgot_with_authority: false,
+            refused_unsigned: false,
             delete_failed: false,
             refused_on_denial: false,
             refused_on_evidence: false,
@@ -260,6 +268,9 @@ impl Model for MemberRemoval {
             if state.forgets < ATTEMPTS && !admitted {
                 actions.push(Action::Forget { at, deletes: true });
                 actions.push(Action::Forget { at, deletes: false });
+            }
+            if !state.unsigned_sent && !admitted {
+                actions.push(Action::UnsignedForget(at));
             }
             for to in 0..MEMBERS {
                 if to != at && state.member(at).replica.length() > state.member(to).replica.length()
@@ -290,6 +301,7 @@ impl Model for MemberRemoval {
             Action::Forget { at, deletes } => {
                 state.forgets += 1;
                 state.forgotten = true;
+                state.forgot_with_authority = true;
                 let member = state.member_mut(at);
                 Self::remove(member);
                 member.forgot = true;
@@ -297,6 +309,18 @@ impl Model for MemberRemoval {
                     member.replica = member.replica.deleted();
                 } else {
                     state.delete_failed = true;
+                }
+            }
+            Action::UnsignedForget(at) => {
+                state.unsigned_sent = true;
+                if self.has(Mutation::ForgetServesUnsigned) {
+                    state.forgotten = true;
+                    let member = state.member_mut(at);
+                    Self::remove(member);
+                    member.forgot = true;
+                    member.replica = member.replica.deleted();
+                } else {
+                    state.refused_unsigned = true;
                 }
             }
             Action::Gossip { from, to } => {
@@ -413,6 +437,19 @@ impl Model for MemberRemoval {
             Property::always(ONLY_A_FORGET_REMOVES, |_, state: &State| {
                 state.forgotten || state.members.iter().all(|member| !member.removed)
             }),
+            Property::always(ONLY_A_PERSON_REMOVES, |_, state: &State| {
+                state.forgot_with_authority
+                    || state
+                        .members
+                        .iter()
+                        .all(|member| !member.removed && !member.replica.deleted_evidence())
+            }),
+            Property::sometimes(
+                "a Member refuses Cloud's Forget that carries no approval, and still trusts S",
+                |_, state: &State| {
+                    state.refused_unsigned && state.members.iter().all(|member| !member.removed)
+                },
+            ),
             Property::always(EVIDENCE_RECORDED_FIRST, |_, state: &State| {
                 state
                     .members
@@ -470,6 +507,8 @@ impl Model for MemberRemoval {
 const REMOVED_STAYS_OUT: &str =
     "a Member that recorded S removed keeps it removed and never pins or accepts S again";
 const ONLY_A_FORGET_REMOVES: &str = "no Member records S removed unless S was forgotten";
+const ONLY_A_PERSON_REMOVES: &str =
+    "no Member records S removed or deletes S's row unless a person approved S's removal";
 const EVIDENCE_RECORDED_FIRST: &str =
     "a Member that read deletion evidence records it before its observation filters";
 const DELETED_STAYS_DELETED: &str = "a replica that held S's row deleted never holds S's row again";
@@ -498,6 +537,10 @@ fn reads_as(action: Action) -> String {
             "{}: Forget writes its denial (remove_members), then forget_machine's delete {}",
             name(at),
             if deletes { "succeeds" } else { "fails" }
+        ),
+        Action::UnsignedForget(at) => format!(
+            "{}: Cloud's Forget arrives with no approval, and admit_removal weighs it",
+            name(at)
         ),
         Action::Gossip { from, to } => {
             format!("gossip: {} merges {}'s row", name(to), name(from))
@@ -587,6 +630,15 @@ mod tests {
             mutated(Mutation::RegisterWritesOverDeleted),
             DELETED_STAYS_DELETED,
         );
+    }
+
+    #[test]
+    fn a_forget_from_cloud_needs_a_persons_approval() {
+        let path = breaks(
+            mutated(Mutation::ForgetServesUnsigned),
+            ONLY_A_PERSON_REMOVES,
+        );
+        assert!(!last(&path).forgot_with_authority);
     }
 
     /// Recording removal from a missing row removes S on M3, which joined before S's row

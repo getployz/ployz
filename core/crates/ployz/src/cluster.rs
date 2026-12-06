@@ -21,6 +21,7 @@ use ployz_core::{
     RemoveVolumeRequest, RemoveVolumesRequest, Rpc, RpcError, RpcErrorCode, RuntimeChangesRequest,
     SetIngressDoorsRequest, SetPrivateAccessRequest, StopOptions, StorageCapacity,
     UnconfirmedDataLoss, VolumeInventory, VolumeMatch, VolumeRemoval, VolumeRemovalOutcome,
+    authority::{RemovalApproval, Signed},
     derive_live_services, op,
 };
 use serde::Serialize;
@@ -805,7 +806,8 @@ impl Client {
     }
 
     /// Remove Cluster membership for `machine`: its row goes, and every Member refuses its
-    /// key from then on. Nothing reaches the Machine itself.
+    /// key from then on. Nothing reaches the Machine itself. Over an Operator connection
+    /// the entry forgets only with `approval`, a person's approval of removing `machine`.
     ///
     /// Refused before membership mutation when this is the last Machine and any
     /// Management Client holds a key: Cloud lets go of its last Machine by forgetting the
@@ -823,8 +825,10 @@ impl Client {
     pub async fn remove_machine_membership(
         &mut self,
         machine: &MachineTarget,
+        approval: Option<Signed<RemovalApproval>>,
     ) -> Result<(), RpcError> {
-        self.remove_membership(machine, DeadConfirmed::Yes).await
+        self.remove_membership(machine, DeadConfirmed::Yes, approval)
+            .await
     }
 
     /// As [`Self::remove_machine_membership`], but a Server confirmed while it answered
@@ -833,6 +837,7 @@ impl Client {
         &mut self,
         machine: &MachineTarget,
         dead: DeadConfirmed,
+        approval: Option<Signed<RemovalApproval>>,
     ) -> Result<(), RpcError> {
         let machines = self.machines().await.map_err(RpcError::from)?;
         let Some(observation) = listed_unless_forgotten(machine, &machines)? else {
@@ -846,7 +851,7 @@ impl Client {
             (Reply::Dead, DeadConfirmed::No) => Err(stopped_answering(&observation.machine)),
             (Reply::Gone(_), _) => Ok(()),
             (Reply::Dead, DeadConfirmed::Yes) | (Reply::Answered, _) => {
-                forget(self, selected).await
+                forget(self, selected, approval).await
             }
         }
     }
@@ -1972,15 +1977,25 @@ async fn depart(
         },
     };
     if machine != current {
-        forget(client, machine).await?;
+        forget(client, machine, None).await?;
     }
     Ok(departed.into())
 }
 
 /// Delete `machine_id`'s shared row through the entry Machine.
-pub(crate) async fn forget(client: &mut Client, machine_id: MachineId) -> Result<(), RpcError> {
+pub(crate) async fn forget(
+    client: &mut Client,
+    machine_id: MachineId,
+    approval: Option<Signed<RemovalApproval>>,
+) -> Result<(), RpcError> {
     match client
-        .call::<op::Forget>(ForgetRequest { machine_id }, Call::keyed())
+        .call::<op::Forget>(
+            ForgetRequest {
+                machine_id,
+                approval,
+            },
+            Call::keyed(),
+        )
         .await
         .map_err(RpcError::from)?
     {

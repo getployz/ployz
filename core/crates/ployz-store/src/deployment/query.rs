@@ -267,6 +267,10 @@ pub struct DeploymentsQuery {
     /// The `next_cursor` of the previous page.
     #[serde(default)]
     pub cursor: Option<String>,
+    /// Only Deployments that ship this Service.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub service: Option<ServiceName>,
 }
 
 /// One page of Deployments.
@@ -750,8 +754,13 @@ pub(crate) fn page(
         })
         .transpose()?;
     let environment = scope::environment(tx, who, &query.environment)?;
-    let (deployments, next) =
-        deployment::page(tx, &environment.summary.id, limit, cursor.as_ref())?;
+    let (deployments, next) = deployment::page(
+        tx,
+        &environment.summary.id,
+        limit,
+        cursor.as_ref(),
+        query.service.as_ref(),
+    )?;
     let latest = deployment::latest_numbered(tx, &environment.summary.id)?;
     let in_flight = deployment::all_in_flight(tx, &environment.summary.id)?;
     Ok(DeploymentsView {

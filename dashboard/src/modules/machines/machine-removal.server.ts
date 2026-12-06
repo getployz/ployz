@@ -1,7 +1,8 @@
 import "@tanstack/react-start/server-only";
 
 import type { MachineId } from "@ployz/sdk";
-import { Data, Effect, Option } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
+import { Removal } from "#/modules/proposals/proposal-decision";
 import { machineRemoveRequested } from "#/modules/machines/machines.events";
 import type { Actor } from "#/modules/identity/actor";
 import {
@@ -16,6 +17,7 @@ import {
   claimMachineRemoveAttempt,
   completeMachineRemoveAttempt,
   loadAuthorizedMachineRemoveAttempt,
+  loadMachineRemoveApproval,
   loadMachineRemoveAttempt,
   loadMachineRemoveAttemptByRun,
   markOwnedMachineRemoveSent,
@@ -23,7 +25,7 @@ import {
 } from "#/modules/machines/machine-removal.repository";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { Database } from "#/server/database.server";
-import { NotFound } from "#/server/public-error";
+import { NotFound, Validation } from "#/server/public-error";
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { loadOrganizationConnections } from "#/modules/runtime/connections.server";
@@ -133,7 +135,8 @@ export const removeMachineActivity = Effect.fn("MachineRemoval.remove")(
     const owned = yield* markOwnedMachineRemoveSent({ attemptId: attempt.id, inngestRunId: attempt.inngestRunId });
     if (!owned) return { kind: "superseded" } as const;
     if (last) return { kind: "removed", last: true, generation: access.generation } as const;
-    const outcome = yield* asRemoveMachineOutcome(session.connected.removeMachineMembership(machine), servers);
+    const approval = yield* loadMachineRemoveApproval(attempt.id);
+    const outcome = yield* asRemoveMachineOutcome(session.connected.removeMachineMembership(machine, approval), servers);
     return { ...outcome, generation: access.generation };
   },
 );
@@ -288,6 +291,11 @@ export const loadMachineDataLoss = Effect.fn("MachineRemoval.loadDataLoss")(
   },
 );
 
+const decodeRemoval = Schema.decodeUnknownEffect(Schema.fromJsonString(Removal));
+
+export const signedRemoval = (text: string | undefined) => text === undefined ? Effect.succeed(null)
+  : decodeRemoval(text).pipe(Effect.mapError(() => new Validation({ message: "That approval didn't read. Try again." })));
+
 export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
   function* (actor: Actor, input: EnqueueMachineRemoveInput) {
     const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:remove");
@@ -297,6 +305,7 @@ export const enqueueMachineRemove = Effect.fn("MachineRemoval.enqueue")(
       return yield* new NotFound({ message: "The Server was not found." });
     }
     return yield* startMachineRemove({
+      approval: yield* signedRemoval(input.approval),
       organizationId: organization.id,
       requestedByUserId: actor.userId,
       machineId: input.machineId,

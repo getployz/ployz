@@ -32,6 +32,11 @@ pub(super) fn command(command: Command) -> Command {
             .default_value("1h")
             .help(format!("Range start: {TIME_FORMATS}")),
     )
+    .arg(
+        value("before", None)
+            .value_name("CURSOR")
+            .help("Only rows older than this, from the next: line of the page before"),
+    )
 }
 
 /// Print Activity from Cloud. Servers keep none of it, so without Cloud it refuses.
@@ -70,7 +75,7 @@ pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
             namespace,
             service,
             since: Some(Timestamp(since)),
-            before: None,
+            before: leaf.get_one::<String>("before").cloned(),
             limit: LIMIT,
         }),
     )?;
@@ -109,9 +114,9 @@ pub fn events(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     }
     out.reply(&answer, || {
         ui::rows(&table);
-        if answer.next.is_some() {
+        if let Some(next) = &answer.next {
             ui::note(format_args!(
-                "Showing the newest {LIMIT}. The Activity page in Ployz Cloud has older ones."
+                "Showing the newest {LIMIT}. For older rows, run this again with --before {next}"
             ));
         }
     })

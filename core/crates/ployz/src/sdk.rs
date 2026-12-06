@@ -1472,17 +1472,22 @@ impl Session {
     }
 
     /// Take `machine` out of the Cluster without resetting it: it keeps its state and
-    /// its keys, Cloud's included. The last Machine isn't taken out this way.
+    /// its keys, Cloud's included. The last Machine isn't taken out this way. `approval` is
+    /// the person's approval of removing it, which the Servers ask of Cloud.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] when the session is closed, `machine` is not a
     /// Machine Target or not visible, it is the last Machine and a Management Client
     /// holds a key or its holders can't be read, or shared-row removal fails.
-    pub async fn remove_machine_membership(&self, machine: &str) -> Result<(), RpcError> {
+    pub async fn remove_machine_membership(
+        &self,
+        machine: &str,
+        approval: Option<ployz_core::authority::Signed<ployz_core::authority::RemovalApproval>>,
+    ) -> Result<(), RpcError> {
         let target = resolve_target(machine)?;
         let mut client = self.client()?;
-        self.until_closed(client.remove_machine_membership(&target))
+        self.until_closed(client.remove_machine_membership(&target, approval))
             .await
     }
 

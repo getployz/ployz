@@ -1431,6 +1431,13 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
                 "ployz volume trash on the Server, or the Server's Trash in the dashboard with your passkey",
             ),
         )),
+        LocalMachineError::RemovalRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::FORGET_MACHINE_CAPABILITY).next(
+                "ployz server rm from an approved device, or remove the Server in the dashboard with your passkey",
+            ),
+        )),
         LocalMachineError::RuleGrantRefused(_)
         | LocalMachineError::RuleProofRefused(_)
         | LocalMachineError::RuleHeadUnread(_) => Err(build_refused(

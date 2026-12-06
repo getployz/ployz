@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Subject, VolumeRun } from "@ployz/sdk";
+import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Signed, Subject, VolumeRun } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -13,6 +13,9 @@ import { clusterExpectation, countOrganizationMachines, loadOrganizationConnecti
 
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { answerMetrics } from "#/modules/metrics/agent-metrics.server";
+import { OBSERVE_NOT_CONFIGURED } from "#/modules/observe-store/clickhouse.server";
+import { answerStoredLogs } from "#/modules/runtime/agent-stored-logs.server";
+import { isLogHistoryCursor } from "#/modules/runtime/log-history.server";
 import { readActivity } from "#/modules/activity/activity.server";
 import { admittedAt, type Admission } from "#/modules/operations/keyed.server";
 import { dashedAttempt, operationsOn, serverNames, settledDrain } from "#/modules/operations/operation-history.server";
@@ -187,7 +190,19 @@ const metricsRead = Effect.fn("CallCloud.metricsRead")(function* (caller: Caller
   if (scope.refused !== undefined) return scope.refused;
   const read = yield* answerMetrics(caller.organization.id, query, yield* Clock.currentTimeMillis, scope.readable);
   if (read.type === "not_configured") return refused("conflict", "Metrics aren’t enabled on this Cloud.");
+  if (read.type === "empty_range") return refused("invalid_argument", "The range ends at or before it starts.");
   return answer(read.answer);
+});
+
+const storedLogsRead = Effect.fn("CallCloud.storedLogsRead")(function* (caller: Caller, query: Extract<CloudQuery, { query: "stored_logs" }>) {
+  const lacking = refusedFor(caller, "logs:read", "store");
+  if (lacking !== null) return lacking;
+  const scope = yield* readableNamespaces(caller, "logs:read", query.namespace, false);
+  if (scope.refused !== undefined) return scope.refused;
+  if (query.cursor !== null && !isLogHistoryCursor(query.cursor)) return refused("invalid_argument", "That cursor didn't come from a logs answer.");
+  const read = yield* answerStoredLogs(caller.organization.id, query, yield* Clock.currentTimeMillis);
+  if (read === null) return refused("conflict", OBSERVE_NOT_CONFIGURED);
+  return answer(read);
 });
 
 const SEALED_REREADS = 2;
@@ -268,6 +283,11 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
         return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
       }
       return yield* logsRead(caller, query);
+    case "stored_logs":
+      if (caller.support !== null && !caller.support.logs) {
+        return refused("forbidden", "This Organization doesn't show its container logs to Ployz support.");
+      }
+      return yield* storedLogsRead(caller, query);
     case "server_logs":
       // The support logs switch promises only Container output, so it never opens a Server's own logs.
       if (caller.support !== null) {
@@ -325,10 +345,10 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
-const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null) {
+const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, removal?: Signed) {
   const organizationId = caller.organization.id;
   const call: OperationCall = {
-    key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), ...(caller.via === "agent" && { act: { digest, action } }),
+    key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), removal, ...(caller.via === "agent" && { act: { digest, action } }),
   };
   const admitted = (admission: Admission | null, subject: Subject, what: string, serverName: string | null = null) => Effect.gen(function* () {
     if (admission === null) return noSuch(what);
@@ -446,9 +466,9 @@ const refusalOf = (error: Failure, acting: boolean) => {
     : refused("unavailable", "Cloud couldn't answer this. Try again.");
 };
 
-export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null) =>
+export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, removal?: Signed) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
-    return "act" in call ? yield* act(caller, call.act, approved) : yield* ask(caller, call.ask);
+    return "act" in call ? yield* act(caller, call.act, approved, removal) : yield* ask(caller, call.ask);
   }).pipe(
     Effect.catch((error) => Effect.succeed(error instanceof BeforeWrite ? refusalOf(error.error, false) : refusalOf(error, "act" in call))),
     Effect.withSpan("CallCloud", { attributes: { call: "act" in call ? call.act.action.action : call.ask.query } }),

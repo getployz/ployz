@@ -1,9 +1,9 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb } from "@ployz/sdk";
+import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb, Signed } from "@ployz/sdk";
 import { Effect } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, operationDigest } from "#/modules/operations/gate.server";
+import { gateOperation, hasApprover, operationDigest } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, type Caller } from "#/modules/identity/actor";
 import { hasActiveMachineRemoveAttempt, machineRemovalInProgress } from "#/modules/machines/machine-removal.repository";
@@ -35,6 +35,7 @@ export type OperationCall = {
   readonly loss?: AcceptedLoss | null | undefined;
   /** The Cloud act an agent sent, which a person's proposal holds when the call needs one. */
   readonly act?: Omit<Act, "attempt">;
+  readonly removal?: Signed | undefined;
 };
 
 const refused = (refusal: Extract<Admission, { ok: false }>["refusal"]) => ({ ok: false, refusal }) as const;
@@ -70,14 +71,11 @@ const gate = (caller: Caller, call: OperationCall, asked: OperationAsked, place:
     ? gateOperation(caller, call.approved, asked)
     : gateOperation(caller, call.approved, asked, { environment: place.environmentId }, kindOf(caller) === "agent" ? (yield* environmentAsks(caller.organization.id, place.project, place.environmentId)) ?? {} : {});
   if (gated.ok || gated.asksPerson === undefined || call.act === undefined) return gated;
-  return refused(yield* proposeCall(caller, place, {
-    verb: "call",
-    call: { act: call.act },
-    title: operationTitle(asked.verb, asked.name),
-    effects: asked.effects,
-    digest: operationDigest(asked),
-  }));
+  return refused(yield* proposed(caller, place, call.act, asked));
 });
+
+const proposed = (caller: Caller, place: ProposalPlace, act: Omit<Act, "attempt">, asked: OperationAsked) =>
+  proposeCall(caller, place, { verb: "call", call: { act }, title: operationTitle(asked.verb, asked.name), effects: asked.effects, digest: operationDigest(asked) });
 
 const actor = (caller: Caller) => ({ userId: caller.userId, organizationId: caller.organization.id, credential: caller.credential });
 
@@ -167,11 +165,11 @@ export const forgetServer = (caller: Caller, machineId: MachineId, call: Operati
   removeServer(caller, machineId, null, call, serverName);
 
 /** The dashboard's Forget of Server `machineId`: only a Caller who may remove Servers; answers the removal's id. */
-export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, key: string) =>
+export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, key: string, removal: Signed | undefined) =>
   Effect.gen(function* () {
     const refusal = refusedFor(caller, OPERATIONS["server.forget"].requires, "organization");
     if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
-    const admission = yield* forgetServer(caller, machineId, { key, approved: null });
+    const admission = yield* forgetServer(caller, machineId, { key, approved: null, removal });
     if (admission === null) return yield* new NotFound({ message: "The server was not found." });
     if (admission.ok) return { id: admission.id };
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
@@ -206,9 +204,13 @@ export const removeServer = (
     if (plan === null) return null;
     const act = call.act ?? (kindOf(caller) === "agent" ? removalActOf(tool, forget, { machine: machineId, name: serverName || plan.name }, plan) : undefined);
     return yield* admitOperation(organizationId, request, Effect.gen(function* () {
-      const gated = yield* gate(caller, { ...call, act }, { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` });
+      const asked = { ...plan, ployz: `ployz server ${forget ? "forget" : "rm"} ${plan.name}` };
+      const gated = yield* gate(caller, { ...call, act }, asked);
       if (!gated.ok) return refused(gated.refusal);
+      const unsignedAgentForget = !plan.last && caller.via !== "dashboard" && act !== undefined && call.removal === undefined;
+      if (unsignedAgentForget && (yield* hasApprover(organizationId))) return refused(yield* proposed(caller, null, act, asked));
       return (id: string) => startMachineRemove({
+        approval: call.removal ?? null,
         id,
         organizationId,
         requestedByUserId: caller.userId,

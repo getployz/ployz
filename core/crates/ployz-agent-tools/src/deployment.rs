@@ -3,19 +3,24 @@
 
 use std::collections::BTreeMap;
 
-use ployz_core::MachineId;
+use ployz_core::{MachineId, ServiceName};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use super::ToolId;
+use super::cloud::EventsAnswer;
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool, store};
 use super::refusal::{Call, Refusal};
-use super::step::RequestKey;
+use super::runtime::deployed;
+use super::step::{Ask, CloudQuery, EventsQuery, RequestKey};
+use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     Admit, Cancel, CiVerdict, CommitSha, DeployedNode, DeploymentId, DeploymentQuery,
     DeploymentStatus, DeploymentSummary, DeploymentView, DeploymentsQuery, DeploymentsView,
-    EnvironmentRef, EnvironmentSummary, HistoryQuery, NodeOutcome, NumberedDeploymentQuery,
-    Outcome, Retry, RowState, Start, VolumeName,
+    EnvironmentRef, EnvironmentSummary, HistoryQuery, NamespaceQuery, NodeOutcome,
+    NumberedDeploymentQuery, Outcome, Retry, RowState, Start, VolumeName,
 };
 
 /// The Deployment `number` names, or the latest numbered one when it names none,
@@ -98,9 +103,6 @@ fn progress(view: &DeploymentView) -> Value {
     })
 }
 
-/// `service_logs` and `service_metrics` for the first Service whose work
-/// failed, over this Deployment: an exit code shows in logs, an OOM kill only in
-/// metrics.
 fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
     let service = view.nodes.iter().find_map(|node| match &node.node {
         DeployedNode::Service { name, .. }
@@ -126,8 +128,8 @@ fn diagnose(view: &DeploymentView, cx: &Cx<'_>) -> Option<[Call; 2]> {
     input.insert("deployment".into(), view.deployment.number.into());
     let input = Value::Object(input);
     Some([
-        Call::to(ToolId::ServiceLogs, input.clone()),
-        Call::to(ToolId::ServiceMetrics, input),
+        Call::to(ToolId::Logs, input.clone()),
+        Call::to(ToolId::Metrics, input),
     ])
 }
 
@@ -216,15 +218,29 @@ tool_input! {
         /// How many to return (default 20).
         #[serde(default)]
         #[schemars(range(min = 1, max = 100))]
-        limit: Option<usize>,
-        /// The `next_cursor` from the previous page, to read the next one.
+        limit: Option<u8>,
+        /// The previous page's `next_cursor`.
         #[serde(default)]
         cursor: Option<String>,
         /// List Saved revisions instead, with each change's path.
         #[serde(default)]
         versions: bool,
+        /// Only Deployments shipping this Service. With `activity`, its crashes and healthchecks with all Deployments.
+        #[serde(default)]
+        #[schemars(with = "Option<String>", pattern(NODE_NAME))]
+        service: Option<ServiceName>,
+        /// List Activity instead (Deployments, crashes, health): this `environment`'s, or the `organization`'s with Server joins and leaves.
+        #[serde(default)]
+        activity: Option<Activity>,
         @place(here),
     }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum Activity {
+    Environment,
+    Organization,
 }
 
 impl Tool for DeploymentList {
@@ -238,6 +254,23 @@ impl Tool for DeploymentList {
     }
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
+        if self.versions
+            && let Some(field) = [
+                ("activity", self.activity.is_some()),
+                ("service", self.service.is_some()),
+            ]
+            .into_iter()
+            .find_map(|(field, set)| set.then_some(field))
+        {
+            return Err(Refusal::invalid(
+                format!("versions lists Saved revisions, which have no {field}; leave out one"),
+                field,
+            )
+            .into());
+        }
+        if let Some(activity) = self.activity {
+            return self.activity(cx, activity);
+        }
         let scope = cx.scope(&self);
         if self.versions {
             if self.cursor.is_some() {
@@ -245,12 +278,13 @@ impl Tool for DeploymentList {
                     Refusal::invalid("Versions page by limit; omit cursor", "cursor").into(),
                 );
             }
-            return versions(cx, scope, self.limit);
+            return versions(cx, scope, self.limit.map(usize::from));
         }
         let page = cx.one(&DeploymentsQuery {
             environment: scope,
-            limit: self.limit,
-            cursor: self.cursor,
+            limit: self.limit.map(usize::from),
+            cursor: self.cursor.clone(),
+            service: self.service.clone(),
         })?;
         let mut listed = json!({
             "at": page.environment.to_string(),
@@ -258,15 +292,7 @@ impl Tool for DeploymentList {
             "next_cursor": page.next_cursor,
         });
         if let (Some(cursor), Value::Object(object)) = (&page.next_cursor, &mut listed) {
-            let mut input = cx.place_args();
-            input.insert("cursor".into(), cursor.as_str().into());
-            if let Some(limit) = self.limit {
-                input.insert("limit".into(), limit.into());
-            }
-            object.insert(
-                "next".into(),
-                json!([Call::to(ToolId::DeploymentList, Value::Object(input))]),
-            );
+            object.insert("next".into(), json!([self.next(cx, cursor)]));
         }
         Ok(listed)
     }
@@ -302,6 +328,63 @@ fn versions(
         "more": view.more,
     }))
 }
+
+impl DeploymentList {
+    fn next(&self, cx: &Cx<'_>, cursor: &str) -> Call {
+        let mut input = cx.place_args();
+        input.insert("cursor".into(), cursor.into());
+        if let Some(limit) = self.limit {
+            input.insert("limit".into(), limit.into());
+        }
+        if let Some(service) = &self.service {
+            input.insert("service".into(), service.as_str().into());
+        }
+        if let Some(activity) = self.activity {
+            input.insert("activity".into(), json!(activity));
+        }
+        Call::to(ToolId::DeploymentList, Value::Object(input))
+    }
+
+    fn activity(self, cx: &mut Cx<'_>, activity: Activity) -> Result<Value, Stop> {
+        if activity == Activity::Organization && self.service.is_some() {
+            return Err(Refusal::invalid(
+                "A Service is in one Environment; set activity to environment or leave out service",
+                "activity",
+            )
+            .into());
+        }
+        let (at, namespace, service) = if activity == Activity::Organization {
+            (None, None, None)
+        } else {
+            let scope = cx.scope(&self);
+            let namespace = cx.one(&NamespaceQuery { environment: scope })?;
+            let service = match &self.service {
+                Some(service) => Some(deployed(&namespace, service)?.clone()),
+                None => None,
+            };
+            (
+                Some(namespace.environment.to_string()),
+                Some(namespace.namespace),
+                service,
+            )
+        };
+        let query = EventsQuery {
+            namespace,
+            service,
+            since: None,
+            before: self.cursor.clone(),
+            limit: self.limit.unwrap_or(ACTIVITY_LIMIT),
+        };
+        let mut answers = cx
+            .read(vec![Ask::Cloud(CloudQuery::Events(query))])?
+            .into_iter();
+        let answer = cx.cloud::<EventsAnswer>(answers.next())?;
+        let next = answer.next.as_deref().map(|cursor| [self.next(cx, cursor)]);
+        Ok(json!({ "at": at, "activity": answer.events, "next_cursor": answer.next, "next": next }))
+    }
+}
+
+const ACTIVITY_LIMIT: u8 = 20;
 
 tool_input! {
     pub(crate) struct DeploymentShow {
@@ -406,6 +489,7 @@ fn show_by_commit(
         environment,
         limit: None,
         cursor: None,
+        service: None,
     };
     let page = cx.one(&listed)?;
     let found = started_by(cx, &page, commit)?;

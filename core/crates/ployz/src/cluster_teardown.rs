@@ -168,7 +168,7 @@ impl Client {
                 Err(error) => {
                     // Best effort: the failure below already reports this Machine.
                     if machine_id != current {
-                        let _ = forget(self, machine_id).await;
+                        let _ = forget(self, machine_id, None).await;
                     }
                     result.failures.push(MachineFailure { machine_id, error });
                 }

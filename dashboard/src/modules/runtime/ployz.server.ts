@@ -115,7 +115,7 @@ export interface PloyzSession {
   readonly observeEnrollment: () => Effect.Effect<EnrollmentSnapshot, PloyzProviderError>;
   readonly register: (assignment: EnrollmentAssignment) => Effect.Effect<JsonValue, PloyzProviderError>;
   /** Take a Server out of the Cluster: its row goes and every Member refuses its key. Nothing reaches the Server. */
-  readonly removeMachineMembership: (machine: MachineTarget) => Effect.Effect<void, PloyzSdkError>;
+  readonly removeMachineMembership: (machine: MachineTarget, approval: Signed | null) => Effect.Effect<void, PloyzSdkError>;
   readonly dataLossIfMachineRemoved: (
     machine: MachineTarget,
   ) => Effect.Effect<ObservedDataLoss, PloyzSdkError>;
@@ -412,8 +412,8 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
       },
       catch: (cause) => new PloyzProviderError({ operation: "register", cause }),
     }),
-    removeMachineMembership: (machine) =>
-      sdkPromise("remove machine membership", () => client.removeMachineMembership(machine)),
+    removeMachineMembership: (machine, approval) =>
+      sdkPromise("remove machine membership", () => client.removeMachineMembership(machine, approval)),
     dataLossIfMachineRemoved: (machine) =>
       sdkPromise("load machine data loss", () =>
         client.dataLossIfMachineRemoved(machine),

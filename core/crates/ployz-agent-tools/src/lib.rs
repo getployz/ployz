@@ -47,8 +47,8 @@ pub use status::{ServiceStatus, service_status};
 pub use step::{
     AcceptedLoss, Act, Action, Answer, Ask, AttemptId, BodyDigest, CloudQuery, DashboardPage,
     EventsQuery, Fix, Freshness, Gate, LabelChange, LogsQuery, MetricsQuery, MetricsSince,
-    MetricsSubject, OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef,
-    ServiceVerb, Source, Step, Subject, Timestamp, VolumeRun, Write, WriteSlot,
+    MetricsSubject, Moment, OperationsQuery, RequestKey, ServerLogsQuery, ServerName, ServerRef,
+    ServiceVerb, Source, Step, StoredLogsQuery, Subject, Timestamp, VolumeRun, Write, WriteSlot,
 };
 
 use machine::{Effect, Entry, Tool, entry};
@@ -121,10 +121,8 @@ tools! {
     server::ServerShow,
     server::ServerAdd,
     region::RegionList,
-    server::ServerLogs,
-    metrics::ServerMetrics,
-    runtime::ServiceLogs,
-    metrics::ServiceMetrics,
+    metrics::Metrics,
+    runtime::Logs,
     copies::VolumeShow,
     runtime::ServiceAction,
     server::ServerSet,

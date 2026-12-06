@@ -20,7 +20,7 @@ use report::{HISTORY_NOTE, NOT_ENABLED_NOTE, report, reports, services};
 pub(super) mod report;
 
 use crate::{
-    cli::{base, value},
+    cli::{base, switch, value},
     operator::input::TIME_FORMATS,
     sdk::{LiveMetrics, MetricSubject, metrics_live},
     ui::{self, Gaps},
@@ -45,6 +45,14 @@ pub(super) fn command(command: Command) -> Command {
     .arg(value("since", None).default_value("1h").help(format!(
         "Range start, for history in Ployz Cloud: {TIME_FORMATS}"
     )))
+    .arg(value("until", None).help(format!(
+        "Range end, for history in Ployz Cloud [default: now]: {TIME_FORMATS}"
+    )))
+    .arg(
+        switch("by-server", None)
+            .conflicts_with("server")
+            .help("Also split each Service's history by Server, from Ployz Cloud"),
+    )
     .group(
         ArgGroup::new("subject")
             .args(["service", "server"])
@@ -69,6 +77,21 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
             "--since is in the future; use 1h or an earlier time",
         ));
     }
+    let until = leaf
+        .get_one::<String>("until")
+        .map(|until| crate::operator::input::parse_log_time("until", until, now.timestamp()))
+        .transpose()?
+        .flatten();
+    if until.is_some_and(|until| until <= since_seconds) {
+        return Err(Error::usage(
+            "--until is at or before --since, so the range is empty; swap them",
+        ));
+    }
+    let range = cloud_read::MetricsRange {
+        since: since_seconds,
+        until,
+        by_server: leaf.get_flag("by-server"),
+    };
     let (asked, fallback) = match leaf.get_one::<String>("server") {
         Some(server) => (
             Asked::Server(MachineTarget::parse(server.as_str())?),
@@ -99,12 +122,20 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
         }
     };
     let (unread, out) = match route::cloud_runs(&super::runtime()?, leaf)? {
-        Some(credential) => match cloud_read::metrics(&credential, fallback, since_seconds, out)? {
+        Some(credential) => match cloud_read::metrics(&credential, fallback, range, out)? {
             CloudMetrics::Shown(done) => return Ok(done),
             CloudMetrics::NotEnabled(refusal, out) => (Unread::NotEnabled(refusal), out),
         },
         None => (Unread::Ask(fallback), out),
     };
+    if range.until.is_some() || range.by_server {
+        return Err(match unread {
+            Unread::NotEnabled(refusal) => refusal,
+            Unread::Ask(_) => Error::usage(
+                "--until and --by-server read history in Ployz Cloud; sign in with ployz login",
+            ),
+        });
+    }
     let note = match unread {
         Unread::Ask(_) => HISTORY_NOTE,
         Unread::NotEnabled(_) => NOT_ENABLED_NOTE,
@@ -200,7 +231,7 @@ pub fn metrics(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
         Err(asked) => asked,
     };
     match unread {
-        Unread::Ask(asked) => match cloud_read::metrics(&credential, asked, since_seconds, out)? {
+        Unread::Ask(asked) => match cloud_read::metrics(&credential, asked, range, out)? {
             CloudMetrics::Shown(done) => Ok(done),
             CloudMetrics::NotEnabled(refusal, _) => Err(refusal),
         },
