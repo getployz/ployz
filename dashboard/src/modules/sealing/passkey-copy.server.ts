@@ -44,12 +44,16 @@ const runtimeMachines = Effect.fn("PasskeyCopy.runtimeMachines")(function* (orga
 export const readPasskeyCopySetup = Effect.fn("PasskeyCopy.readSetup")(function* (actor: Actor, organizationSlug: string) {
   const organizationId = yield* memberOf(actor, organizationSlug, "servers:read");
   if (organizationId === null) return null;
-  const sealingKey = heldSealingKey((yield* runtimeMachines(organizationId)).map((machine) => machine.runtime.sealing));
+  const machines = yield* runtimeMachines(organizationId);
+  const sealingKey = heldSealingKey(machines.map((machine) => machine.runtime.sealing));
   if (sealingKey === null) return null;
+  const holders = new Set<string>(machines.filter(({ runtime }) => runtime.sealing?.kind === "held").map(({ id }) => id));
   const copied = yield* copiedPasskeyCodes(organizationId, actor.userId, sealingKey);
   const missing = (yield* ownPasskeys(actor.userId)).filter(({ code }) => !copied.has(code));
   if (missing.length === 0) return null;
-  const trusted = ((yield* trustedPasskeys(organizationId)) ?? []).flatMap(({ passkeys }) => passkeys?.map(({ code }) => code) ?? []);
+  const trusted = ((yield* trustedPasskeys(organizationId)) ?? [])
+    .filter(({ id }) => id !== null && holders.has(id))
+    .flatMap(({ passkeys }) => passkeys?.map(({ code }) => code) ?? []);
   const passkeys = missing.filter(({ code }) => trusted.includes(code)).map(({ code, credentialId }) => ({ code, credentialId }));
   return passkeys.length === 0 ? null : { organizationId, sealingKey, passkeys };
 });
