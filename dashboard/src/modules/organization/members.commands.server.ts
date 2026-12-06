@@ -62,7 +62,7 @@ const refuse = (code: string, message: string, details: JsonValue = null) => new
  * caller manages members, and unless they are an owner when `touchesOwner` says the change makes or removes one.
  */
 const managed = Effect.fn("Members.managed")(function* (caller: Caller, selector: string, touchesOwner: (role: MemberRole) => boolean) {
-  if (decide({ ...caller, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
+  if (decide({ role: caller.role, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
   const members = yield* listMembers(caller.organization.id);
   const wanted = selector.trim().toLowerCase();
   const named = members.filter((row) => (wanted.includes("@") ? row.email : row.name.trim()).toLowerCase() === wanted);
@@ -76,7 +76,7 @@ const managed = Effect.fn("Members.managed")(function* (caller: Caller, selector
 });
 
 const pendingInvite = Effect.fn("Members.pendingInvite")(function* (caller: Caller, selector: string) {
-  if (decide({ ...caller, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
+  if (decide({ role: caller.role, support: null }, "members:manage").effect !== "allow") return yield* refuse("forbidden", refusalFor("members:manage"));
   const wanted = selector.trim();
   const invites = yield* listPendingInvites(caller.organization.id);
   const found = invites.find((row) => row.id === wanted) ?? invites.find((row) => row.email === wanted.toLowerCase());
@@ -169,13 +169,14 @@ export const orgMemberRole = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
+    agentsPropose: true,
     asked: (caller, input) => roleTarget(caller, input).pipe(Effect.map((target) => ({
       subject: `member:${target.userId}`,
       action: "member.role",
       verb: "set",
-      name: target.email,
+      name: `${target.email} to ${input.role}`,
       preview: { email: target.email, from: target.role, to: input.role },
-      effects: target.role === input.role ? [] : [{ kind: "changes_role", name: target.email, node: target.userId, path: `members/${target.userId}` }],
+      effects: target.role === input.role ? [] : [{ kind: "changes_role", name: `${target.email} from ${target.role} to ${input.role}`, node: target.userId, path: `members/${target.userId}` }],
     }))),
   },
   agents: true,
@@ -221,6 +222,7 @@ export const orgMemberRemove = defineCommand({
   idempotent: true,
   gate: {
     gate: "ask",
+    agentsPropose: true,
     asked: (caller, input) => Effect.gen(function* (): Effect.fn.Return<OperationAsked, Effect.Error<ReturnType<typeof rmTarget>> | StoreRefused | NotFound, Database> {
       const target = yield* removing(input);
       if (target.member !== undefined) {
