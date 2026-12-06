@@ -93,12 +93,7 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
              Nothing was approved.",
         )
     })?;
-    if shown.deploy.is_some() {
-        crate::ui::note(steps(
-            &format!("Approving {id} in {}:", shown.place),
-            &shown,
-        ));
-    } else if !crate::yes::said(matches) {
+    if !crate::yes::said(matches) {
         confirm(root, &id, &shown)?;
     }
     let mut approval = Map::new();
@@ -125,11 +120,6 @@ pub(super) fn approve(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                  approved.",
             ));
         };
-        let unasked =
-            signed.versions.is_empty() && signed.rule.is_none() && signed.selected.is_empty();
-        if unasked && !crate::yes::said(matches) {
-            confirm(root, &id, &shown)?;
-        }
         if let Some(bound) = &deploy.version
             && *bound != signed.version
             && !bound.starts_with(&format!("{}:", signed.version))
