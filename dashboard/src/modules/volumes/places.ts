@@ -36,6 +36,9 @@ export function recoveryService(volume: VolumeListing, volumes: readonly VolumeL
   return moved?.mounts.length === 1 ? moved.mounts[0]?.service ?? null : null;
 }
 
+export const handoffName = (volume: { readonly name: string; readonly dockerVolume: string; readonly movedFrom: string | null }, listings: readonly VolumeListing[]) =>
+  listings.some((other) => other.restore?.moved === true && other.restore.from === volume.name) ? volume.dockerVolume : volume.movedFrom ?? volume.dockerVolume;
+
 export const notInUseOn = (places: Places) =>
   places.server === null && places.silent.length === 0 ? places.not_in_use[0]?.server ?? null : null;
 
