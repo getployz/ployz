@@ -5102,3 +5102,30 @@ fn sealing_a_plain_variable_is_left_to_the_member_with_the_way_to_do_it() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn domain_update_puts_a_domain_back_on_the_containers_port() {
+    let store = shop();
+    let service = json!({ "name": "web", "image": "traefik/whoami" });
+    call(&store, "service_add", service, "add-1").ok();
+    for (added, domain) in [
+        (
+            json!({ "service": "web", "prefix": "shop", "port": 8080 }),
+            "shop",
+        ),
+        (
+            json!({ "service": "web", "hostname": "app.example.com", "port": 8080 }),
+            "app.example.com",
+        ),
+    ] {
+        call(&store, "domain_add", added, &format!("add-{domain}")).ok();
+        let reset = call(
+            &store,
+            "domain_update",
+            json!({ "domain": domain, "default_port": true }),
+            &format!("reset-{domain}"),
+        )
+        .ok();
+        assert_eq!(reset["domain"]["port"], Value::Null, "{reset}");
+    }
+}

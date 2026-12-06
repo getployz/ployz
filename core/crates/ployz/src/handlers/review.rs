@@ -433,9 +433,11 @@ fn summary(revision: &ployz_store::SavedRevision) -> String {
                     .map(|row| crate::ui::escaped(labels.get(&row.path).unwrap_or(&row.path)))
                     .collect()
             } else {
+                let path =
+                    ployz_store::NodeChange::shown_paths(&revision.changes, &[change.path()]);
                 vec![format!(
                     "{} ({})",
-                    change.name,
+                    crate::ui::escaped(path.first().map_or(&change.name, |path| path)),
                     super::store::word(&change.lifecycle)
                 )]
             }

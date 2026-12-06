@@ -245,7 +245,10 @@ fn commits(
             (commit.committed_at.as_deref())
                 .and_then(|at| chrono::DateTime::parse_from_rfc3339(at).ok())
                 .map_or_else(|| "-".to_owned(), |at| crate::ui::ago(at.to_utc(), now)),
-            commit.author.clone().unwrap_or_else(|| "-".to_owned()),
+            commit
+                .author
+                .as_deref()
+                .map_or_else(|| "-".to_owned(), crate::ui::escaped),
             crate::ui::escaped(&commit.message),
         ]);
     }

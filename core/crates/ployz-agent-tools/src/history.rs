@@ -20,10 +20,12 @@ pub(crate) struct ChangeRow {
     change: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     undoes: Option<usize>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    nothing_to_undo: bool,
 }
 
 pub(crate) fn changes(revision: &SavedRevision) -> Vec<ChangeRow> {
-    let mut rows: Vec<(String, String)> = Vec::new();
+    let mut rows: Vec<(String, String, bool)> = Vec::new();
     for change in &revision.changes {
         let kind = match change.node.node_type {
             EnvironmentNodeType::Service => "service",
@@ -32,30 +34,43 @@ pub(crate) fn changes(revision: &SavedRevision) -> Vec<ChangeRow> {
         };
         match change.lifecycle {
             ReviewLifecycleKind::Create => {
-                rows.push((change.path(), format!("create {kind} {}", change.name)));
+                rows.push((
+                    change.path(),
+                    format!("create {kind} {}", change.name),
+                    false,
+                ));
             }
             ReviewLifecycleKind::Delete => {
-                rows.push((change.path(), format!("delete {kind} {}", change.name)));
+                rows.push((
+                    change.path(),
+                    format!("delete {kind} {}", change.name),
+                    false,
+                ));
             }
             ReviewLifecycleKind::Update => rows.extend(change.settings.iter().map(|setting| {
                 (
                     setting.path.clone(),
                     format!("{} -> {}", shown(&setting.before), shown(&setting.after)),
+                    setting.after.get("secret").is_some_and(Value::is_boolean),
                 )
             })),
         }
     }
     let paths = rows
         .iter()
-        .map(|(path, _)| path.clone())
+        .map(|(path, ..)| path.clone())
         .collect::<Vec<_>>();
     let labels = NodeChange::shown_paths(&revision.changes, &paths);
     rows.into_iter()
         .zip(labels)
-        .map(|((path, change), label)| ChangeRow {
-            undoes: revision.linked.get(&path).copied(),
-            path: label,
-            change,
+        .map(|((path, change, sealed), label)| {
+            let undoes = revision.linked.get(&path).copied();
+            ChangeRow {
+                nothing_to_undo: sealed && undoes.is_none_or(|linked| linked == 1),
+                undoes,
+                path: label,
+                change,
+            }
         })
         .collect()
 }

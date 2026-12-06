@@ -272,22 +272,22 @@ impl Tool for DomainUpdate {
                     port,
                 })?
             }
-            (None, Some(port), name) => {
-                let (hostname, prefix) = match name {
-                    DomainName::Custom { hostname } => (Some(hostname.clone()), None),
-                    DomainName::Generated { prefix, .. } => (
-                        None,
-                        Some(
-                            DomainPrefix::parse(prefix.clone())
-                                .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
-                        ),
-                    ),
-                };
+            (None, Some(port), DomainName::Generated { prefix, .. }) => {
+                cx.write(&SetGeneratedDomain {
+                    environment: scope,
+                    service: found.service.clone(),
+                    domain: Some(self.domain),
+                    prefix: DomainPrefix::parse(prefix.clone())
+                        .map_err(|_| Refusal::internal("A stored prefix did not parse"))?,
+                    port: Some(port),
+                })?
+            }
+            (None, Some(port), DomainName::Custom { hostname }) => {
                 cx.write(&AddDomain {
                     environment: scope,
                     service: found.service.clone(),
-                    hostname,
-                    prefix,
+                    hostname: Some(hostname.clone()),
+                    prefix: None,
                     port,
                 })?
                 .written

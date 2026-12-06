@@ -374,6 +374,13 @@ fn shut_down(
     remove: EnvironmentRemove,
     project: ProjectName,
 ) -> Result<Value, Stop> {
+    if remove.wait_seconds > 0 {
+        return Err(Refusal::invalid(
+            "A shutdown returns once its Deployment is queued; follow it with the next call",
+            "wait_seconds",
+        )
+        .into());
+    }
     if !remove.every_copy.is_empty() {
         return Err(Refusal::invalid(
             "A shutdown deletes no Mirror; omit every_copy",
