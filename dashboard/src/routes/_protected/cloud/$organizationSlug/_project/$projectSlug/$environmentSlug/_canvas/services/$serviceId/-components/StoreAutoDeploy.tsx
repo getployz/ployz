@@ -1,6 +1,4 @@
-import { SettingsRow } from "#/components/settings/settings-section";
-import { Switch } from "#/components/ui/switch";
-import { useCommitHold } from "#/components/store-write/use-commit-hold";
+import { CommitSwitchRow } from "#/components/settings/commit-switch-row";
 import { settingText } from "#/modules/config-store/store-services";
 import { ruleQuery, useStoreView } from "#/modules/config-store/store-view.queries";
 import { keptRules, sameSource } from "#/modules/deploy-approval/source-step";
@@ -14,7 +12,6 @@ const FOLLOWS = {
 
 export function StoreAutoDeploy({ state }: { state: StoreService }) {
   const row = state.rows.get("autoDeploy");
-  const [current, hold] = useCommitHold(settingText(row?.value ?? row?.default));
   const paused = usePaused(state);
   const followable = useImageStates(state.organizationSlug, state.environment);
   if (!row || (state.source !== "git" && state.source !== "image")) return null;
@@ -26,10 +23,8 @@ export function StoreAutoDeploy({ state }: { state: StoreService }) {
     : paused === "uncovered" ? "Paused. Your next deploy resumes it."
     : (state.source === "git" && row.note) || FOLLOWS[state.source];
   return (
-    <SettingsRow label="Auto-deploy" hint={hint} commit="change" control={
-      <Switch id="setting-autoDeploy" aria-label="Auto-deploy" checked={current === "true"}
-        onCheckedChange={(next) => hold(String(next), state.set("autoDeploy", next))} />
-    } />
+    <CommitSwitchRow id="setting-autoDeploy" label="Auto-deploy" ariaLabel="Auto-deploy" hint={hint}
+      checked={settingText(row.value ?? row.default) === "true"} onCommit={(next) => state.set("autoDeploy", next)} />
   );
 }
 

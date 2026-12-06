@@ -2,20 +2,11 @@ import { useState } from "react";
 import { useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { toast } from "sonner";
+import { ConfirmDialog } from "#/components/confirm-dialog";
 import { GitHubMarkIcon } from "#/components/icons/github-mark";
 import { RelativeTime } from "#/components/relative-time";
 import { SettingsEmpty, SettingsForm, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsFoot, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "#/components/ui/alert-dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "#/components/ui/avatar";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
@@ -136,10 +127,10 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
   const queryClient = useQueryClient();
   const disconnect = useServerFn(disconnectGithubAccountServerFn);
   const [open, setOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   async function confirm() {
-    setBusy(true);
+    setFailed(null);
     try {
       const result = await disconnect({ data: { organizationSlug, login: account.login } });
       setOpen(false);
@@ -148,9 +139,7 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
       });
       await queryClient.invalidateQueries({ queryKey: githubKeys.all });
     } catch (error) {
-      toast.error(toErrorMessage(error, `Couldn't disconnect ${account.login}.`));
-    } finally {
-      setBusy(false);
+      setFailed(toErrorMessage(error, `Couldn't disconnect ${account.login}.`));
     }
   }
 
@@ -171,20 +160,23 @@ function AccountRow({ organizationSlug, account, canManage }: { organizationSlug
       actions={canManage ? (
         <>
           <Button variant="outline" size="sm" onClick={() => setOpen(true)}>Disconnect</Button>
-          <AlertDialog open={open} onOpenChange={(next) => { if (!busy) setOpen(next); }}>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>Disconnect {account.login}?</AlertDialogTitle>
-                <AlertDialogDescription>
-                  Only this organization loses access. Its builds running on GitHub stop. Other organizations keep it.
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-                <AlertDialogAction variant="destructive" disabled={busy} onClick={() => void confirm()}>Disconnect</AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+          <ConfirmDialog
+            open={open}
+            onOpenChange={(next) => {
+              setOpen(next);
+              setFailed(null);
+            }}
+            title={`Disconnect ${account.login}?`}
+            description={(
+              <div className="flex flex-col gap-2">
+                <p>Only this organization loses access. Its builds running on GitHub stop. Other organizations keep it.</p>
+                {failed !== null ? <p role="alert" className="text-destructive">{failed}</p> : null}
+              </div>
+            )}
+            actionLabel="Disconnect"
+            variant="destructive"
+            onConfirm={confirm}
+          />
         </>
       ) : undefined}
     />

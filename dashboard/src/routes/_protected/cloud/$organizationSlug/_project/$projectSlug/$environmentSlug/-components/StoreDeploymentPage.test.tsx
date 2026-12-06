@@ -8,14 +8,14 @@ afterEach(cleanup);
 
 it("says copy changes wait for Deploy beside Redeploy, which ships what the Deployment froze", () => {
   const onRedeploy = vi.fn();
-  render(<RedeployAction copiesWait disabled={false} onRedeploy={onRedeploy} />);
+  render(<RedeployAction copiesWait pending={false} onRedeploy={onRedeploy} />);
   expect(screen.getByText("Copies wait for Deploy")).toBeTruthy();
   fireEvent.click(screen.getByRole("button", { name: "Redeploy" }));
   expect(onRedeploy).toHaveBeenCalledOnce();
 });
 
 it("says nothing more beside Redeploy when no copy change is staged", () => {
-  render(<RedeployAction copiesWait={false} disabled={false} onRedeploy={() => {}} />);
+  render(<RedeployAction copiesWait={false} pending={false} onRedeploy={() => {}} />);
   expect(screen.getByRole("button", { name: "Redeploy" })).toBeTruthy();
   expect(screen.queryByText("Copies wait for Deploy")).toBeNull();
 });
