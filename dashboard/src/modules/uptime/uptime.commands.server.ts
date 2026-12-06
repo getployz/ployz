@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
-import { Effect, Schedule, Schema } from "effect";
+import { Effect, Schema } from "effect";
 import { isNeedsProduction, type NeedsProduction } from "#/modules/billing/billing";
 import { refused } from "#/lib/refusal";
-import { defineCommand } from "#/modules/commands/define";
+import { defineCommand, WITHIN_CLI_REQUEST } from "#/modules/commands/define";
 import { readStore } from "#/modules/config-store/config-store.server";
 import type { Caller } from "#/modules/identity/actor";
 import { refusedFor } from "#/modules/operations/operations.server";
@@ -225,7 +225,7 @@ const probeOf = (read: ServiceUptime | null | NeedsProduction) => read === null 
 export const whileChecking = <A extends ServiceUptime | null | NeedsProduction, E, R>(read: Effect.Effect<A, E, R>) =>
   read.pipe(
     Effect.repeat({
-      schedule: Schedule.spaced("1 second").pipe(Schedule.upTo({ duration: "9 seconds" })),
+      schedule: WITHIN_CLI_REQUEST,
       while: (current) => probeOf(current)?.answered === false,
     }),
     Effect.flatMap((last) => probeOf(last)?.answered ? read.pipe(Effect.delay("1500 millis")) : Effect.succeed(last)),

@@ -726,3 +726,25 @@ it.live("the CLI follows a Deploy's proposal only through the credential that as
     if (!(refused instanceof Response)) return expect.fail(`read: ${JSON.stringify(refused)}`);
     expect(yield* Effect.promise(() => refused.json())).toMatchObject({ error: { code: "not_found" } });
   }));
+
+it.live("an agent's role change or removal of a member waits for a person, and their approval makes it", () =>
+  Effect.gen(function* () {
+    const { call, cluster, provided, owner } = yield* deployable();
+    const roleOf = (email: string) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(
+      sql`select m.role from member m join "user" u on u.id = m.user_id where u.email = ${email} and m.organization_id = ${ORGANIZATION}`, "objects",
+    ).pipe(Effect.map((rows) => (rows[0] as { role?: string } | undefined)?.role ?? null))));
+    yield* provided(Effect.flatMap(Database, ({ drizzle }) => Effect.gen(function* () {
+      const [person] = yield* drizzle.insert(user).values({ email: "bob@example.test", name: "Bob" }).returning();
+      yield* drizzle.insert(member).values({ userId: person?.id ?? "", organizationId: ORGANIZATION, role: "member" });
+    })));
+    for (const [tool, input, after] of [
+      ["org_member_role", { member: "bob@example.test", role: "admin" }, "admin"],
+      ["org_member_remove", { member: "bob@example.test" }, null],
+    ] as const) {
+      const asked = yield* call(tool, input);
+      const id = idOf(asked);
+      expect(yield* roleOf("bob@example.test"), tool).toBe(tool === "org_member_role" ? "member" : "admin");
+      expect(yield* cluster(approveSigned(owner, id)), tool).toMatchObject({ ok: true, proposal: { status: "approved" } });
+      expect(yield* roleOf("bob@example.test"), tool).toBe(after);
+    }
+  }));

@@ -12,8 +12,11 @@ One rule decides who says yes in Ployz:
 - **No key means ask.** A deploy your servers need signed, from someone with no key that covers
   it, such as the Ployz agent, waits for a person's passkey on a link, whatever the settings say.
 - **Some things only a person does:** changing these settings, keys and device approvals,
-  members, billing, GitHub connections, emptying Trash and permanent deletes. An agent or a key
-  that asks for one is refused.
+  inviting members, billing, GitHub connections, emptying Trash and permanent deletes. An agent
+  or a key that asks for one is refused.
+- **An agent's team changes always ask.** Changing a member's role, removing a member and
+  revoking an invite wait for a person to approve them on a link, whatever the settings say. A
+  key that asks is refused.
 - **Interruptions just run.** Draining or upgrading a server, and stopping or restarting a
   service, never ask.
 

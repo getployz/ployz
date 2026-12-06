@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "revision": "2893277d7d4d",
+  "revision": "c228872931c0",
   "permissions": [
     "org:read",
     "org:settings",
@@ -389,6 +389,88 @@
         "additionalProperties": false
       },
       "render": "message"
+    },
+    {
+      "name": "cluster_domain",
+      "path": [
+        "cluster",
+        "domain"
+      ],
+      "about": "Show the Cluster Domain generated addresses live under, whether it is ready, and why not: no Server takes web traffic, no public IP, port 80 closed or taken, or Ingress not running. With check true, runs the check again first, as the dashboard's Check again does, and waits up to about ten seconds; if checking is still true, the check hasn't landed yet. Changes no setting",
+      "title": "Show the Cluster Domain's health",
+      "examples": [
+        "ployz cluster domain",
+        "ployz cluster domain --check true"
+      ],
+      "requires": "org:read",
+      "kind": "read",
+      "gate": "never",
+      "removes": false,
+      "idempotent": true,
+      "open_world": true,
+      "agents": true,
+      "positional": [],
+      "input": {
+        "type": "object",
+        "properties": {
+          "check": {
+            "type": "boolean",
+            "description": "true runs the check again first, as the dashboard's Check again does"
+          }
+        },
+        "additionalProperties": false,
+        "required": []
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "domain": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "ready",
+                  "setting_up",
+                  "needs_attention"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checked_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "checking": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "domain",
+          "state",
+          "hint",
+          "checked_at",
+          "checking"
+        ],
+        "additionalProperties": false
+      },
+      "render": "record"
     },
     {
       "name": "web_traffic_use",

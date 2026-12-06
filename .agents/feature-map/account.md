@@ -158,7 +158,7 @@ Who you are and what you may do in Ployz Cloud: signing in from a browser and fr
 ### ACC-18 Manage the team from the CLI (`ployz org member`, `ployz org invite`)
 - **Surface:** CLI
 - **Reach:** `ployz org member ls`; `ployz org member invite bob@example.com --role admin`; `ployz org member role grace@example.com member`; `ployz org member rm linus@example.com`; `ployz org invite ls`; `ployz org invite revoke bob@example.com`
-- **Proof:** `invite` prints a link (and says it emailed under MAIL=1); `role`, `rm` and `revoke` show the change and the Organization and ask yes or no, and without a terminal exit 4 with the `--yes` retry; with a CI key in `PLOYZ_KEY` they're refused naming your own `ployz login`; `invite ls` as Linus is refused; two members with one name refuse with `ambiguous`, list both emails, exit 2; through `ployz mcp` an agent is told to do it in Ployz Cloud
+- **Proof:** `invite` prints a link (and says it emailed under MAIL=1); `role`, `rm` and `revoke` show the change and the Organization and ask yes or no, and without a terminal exit 4 with the `--yes` retry; with a CI key in `PLOYZ_KEY` they're refused naming your own `ployz login`; `invite ls` as Linus is refused; two members with one name refuse with `ambiguous`, list both emails, exit 2; through `ployz mcp` an agent's `org_member_role` or `org_member_remove` comes back with an approval link, and the change lands only after a person approves it; no tool invites
 - **Needs:** 0 Machines · Volumes: none · Cloud: local Cloud
 - **Drive:** verify-dashboard (`PLOYZ_KEY` per seeded user)
 - **Compat:** CLI→Cloud: published commands; a 0.3.19 CLI fetches the manifest too, so check it lists them
