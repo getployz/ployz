@@ -189,9 +189,13 @@ your services at their private addresses, on any port and protocol.
    their own.
 
 **Integrations** lists each server's router. **Approve routes** links to the Tailscale admin
-console, and the Linux command is there to copy. `ployz cluster private-access` and agents
-can't turn Private Access on or off. They point you to **Integrations**. If Tailscale refuses
-the key, try another key, or turn Private Access off, in **Integrations**.
+console, and the Linux command is there to copy. If Tailscale refuses the key, try another key,
+or turn Private Access off, in **Integrations**.
+
+`ployz cluster private-access off` turns Private Access off once you say
+[yes](../account/organizations.md#destructive-actions-ask-first), and agents can ask for it too. Neither can turn it on, since that takes the auth key: use **Integrations** or
+`ployz private-access on`. `ployz cluster show`, which agents can run too, says whether Private
+Access is on and lists each server's router.
 
 `ployz private-access` shows which servers run a router, meaning one whose node joined your
 tailnet. A router Tailscale refused the key for isn't one, though its container keeps

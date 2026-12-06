@@ -9,6 +9,7 @@ import {
 } from "#/modules/organization/members.commands.server";
 import { webTrafficUse } from "#/modules/ingress/doors.commands.server";
 import { clusterRename } from "#/modules/cluster-name/cluster-name.commands.server";
+import { clusterShow } from "#/modules/ingress/cluster-show.commands.server";
 import { privateAccessUse } from "#/modules/private-access/private-access.commands.server";
 import { serverUpgradePolicySet, serverUpgradePolicyShow } from "#/modules/server-upgrade/server-upgrade.commands.server";
 import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
@@ -17,6 +18,7 @@ import { uptimeCommand } from "#/modules/uptime/uptime.commands.server";
 export const COMMANDS = [
   serverUpgradePolicyShow,
   serverUpgradePolicySet,
+  clusterShow,
   clusterRename,
   webTrafficUse,
   privateAccessUse,

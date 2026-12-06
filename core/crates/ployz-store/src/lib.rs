@@ -60,8 +60,8 @@ use std::collections::BTreeSet;
 use ployz_core::RpcError;
 
 pub use auto_rule::{
-    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RulePrior, RuleQuery,
-    RuleView, SavedRule, revoked_reason,
+    ApproveRule, ONLY_A_PERSON_SIGNS_RULES, RULE_APPROVE_GONE, RuleChange, RuleLine, RulePrior,
+    RuleQuery, RuleState, RuleView, SavedRule, revoked_reason,
 };
 pub use automation::{
     Automated, BranchHead, CheckConclusion, CheckStatus, CheckSuite, Skipped, SystemEvent,
