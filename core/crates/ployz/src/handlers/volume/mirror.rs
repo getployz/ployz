@@ -576,8 +576,7 @@ fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, 
 }
 
 impl Places {
-    /// Says Live only for a Mirror failover would take over from now.
-    fn ready(&mut self, offered: &[FailoverChoice]) {
+    fn demote_unoffered(&mut self, offered: &[FailoverChoice]) {
         for placed in &mut self.mirrors {
             if placed.kind == Kind::Live && !takes_over(offered, placed.machine, placed.slot) {
                 (placed.state, placed.tone, placed.kind) = not_ready();
@@ -689,7 +688,7 @@ pub(crate) async fn places(
         .into_iter()
         .flatten()
         .collect();
-    places.ready(&offered);
+    places.demote_unoffered(&offered);
     if places.server.is_none() {
         let left = match moved_from {
             Some(from) => copies(client, rows, from, false)

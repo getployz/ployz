@@ -147,8 +147,6 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
     }
 }
 
-/// Failover takes over only from a Mirror whose newest point its writer stamped, so a
-/// Mirror it would refuse never reads Live, however fresh its newest point.
 #[test]
 fn a_mirror_reads_live_only_while_failover_would_take_over_from_it() {
     let volume = ployz_store::VolumeName::parse("data").unwrap();
@@ -225,7 +223,7 @@ fn a_mirror_reads_live_only_while_failover_would_take_over_from_it() {
                 listed,
                 &[],
             );
-            places.ready(&offered);
+            places.demote_unoffered(&offered);
             let placed: Vec<(&str, Kind)> = places
                 .mirrors
                 .iter()

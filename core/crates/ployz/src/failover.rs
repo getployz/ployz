@@ -101,8 +101,6 @@ pub async fn choices(
     Ok(found)
 }
 
-/// What failover offers from `server_name`'s Mirror of `volume`, or `None` when it offers
-/// nothing there.
 pub(crate) async fn offered(
     client: &Client,
     id: MachineId,
