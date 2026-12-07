@@ -107,3 +107,46 @@ export function wouldCreateCanvasGroupCycle(
   }
   return false;
 }
+
+/**
+ * Computes which canvas groups became empty after discarding member nodes, walking bottom-up
+ * so nested groups whose children all emptied are pruned too while unrelated manually-created
+ * empty groups stay untouched.
+ */
+export function findEmptyAffectedCanvasGroups(
+  parents: ReadonlyMap<string, string | null>,
+  liveMembers: readonly { readonly groupId: string | null }[],
+  affectedGroupIds: ReadonlySet<string>,
+): string[] {
+  if (affectedGroupIds.size === 0) return [];
+  const liveMemberCounts = new Map<string, number>();
+  for (const row of liveMembers) {
+    if (row.groupId !== null) {
+      liveMemberCounts.set(row.groupId, (liveMemberCounts.get(row.groupId) ?? 0) + 1);
+    }
+  }
+  const childCounts = new Map<string, number>();
+  for (const parentId of parents.values()) {
+    if (parentId !== null) {
+      childCounts.set(parentId, (childCounts.get(parentId) ?? 0) + 1);
+    }
+  }
+
+  const removedGroupIds: string[] = [];
+  const removed = new Set<string>();
+  const queue = [...affectedGroupIds];
+  while (queue.length > 0) {
+    const groupId = queue.pop();
+    if (groupId === undefined || removed.has(groupId) || !parents.has(groupId)) continue;
+    if ((liveMemberCounts.get(groupId) ?? 0) > 0) continue;
+    if ((childCounts.get(groupId) ?? 0) > 0) continue;
+    removed.add(groupId);
+    removedGroupIds.push(groupId);
+    const parentId = parents.get(groupId) ?? null;
+    if (parentId !== null) {
+      childCounts.set(parentId, Math.max(0, (childCounts.get(parentId) ?? 1) - 1));
+      queue.push(parentId);
+    }
+  }
+  return removedGroupIds;
+}

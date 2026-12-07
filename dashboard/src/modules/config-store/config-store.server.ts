@@ -32,6 +32,7 @@ import { Database } from "#/server/database.server";
 import { countOrganizationMachines } from "#/modules/runtime/connections.server";
 import { readClusterSealing } from "#/modules/sealing/cluster-sealing.server";
 import { writeAdmitted } from "#/modules/volume-placement/volume-placement.server";
+import { pruneDiscardedCanvasGroups } from "#/modules/canvas/canvas-groups.server";
 import type { StoreAnswer, StoreWriteResult, StoreCall, StoreRead, StoreResult, ViewAnswer } from "./store.contract";
 import { environmentKey } from "./environment-ref";
 import { TRASH_SECONDS } from "./store-trash";
@@ -224,6 +225,20 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
         yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${left.deployment.environment_id}`);
       }
     }
+  }
+  if (command.command === "discard" && written.written === "discarded") {
+    const store = yield* cloudStore;
+    const environment = { project: written.environment.project, environment: written.environment.name };
+    const [servicesView, volumesView, configsView] = yield* Effect.all([
+      storeTry(() => store.read(organizationId, { query: "services", environment })),
+      storeTry(() => store.read(organizationId, { query: "volumes", environment })),
+      storeTry(() => store.read(organizationId, { query: "configs", environment })),
+    ]);
+    yield* pruneDiscardedCanvasGroups(organizationId, written.environment.id, {
+      services: new Set(servicesView.services.map((service) => service.id)),
+      volumes: new Set(volumesView.volumes.map((volume) => volume.id)),
+      configs: new Set(configsView.configs.map((config) => config.id)),
+    });
   }
   const sweepOwed = written.written === "deployment" ? written.remove && written.status === "applied"
     : written.written === "removal" ? written.removal === "removing" && written.left.some((left) => left.deployment?.status === "applied")
