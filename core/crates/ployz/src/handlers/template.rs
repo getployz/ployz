@@ -306,7 +306,13 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
                 .as_ref()
                 .map(ToString::to_string)
                 .unwrap_or_default();
-            let retry_cmd = format!("ployz domain add {} {hostname}", domain.service);
+            let port_flag = domain
+                .port
+                .map_or_else(String::new, |port| format!(" --port {port}"));
+            let retry_cmd = format!(
+                "ployz domain add {} {hostname} --project {} --env {}{port_flag}",
+                domain.service, plan.environment.project, plan.environment.name
+            );
             err.hint(Hint::Next(format!(
                 "Staged services ({staged_services}) are already saved; retry only the domain attachment: {retry_cmd}"
             )))

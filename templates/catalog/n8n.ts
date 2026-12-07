@@ -3,7 +3,7 @@ import { group, hex, input, inputRef, postgres, service, template, volume } from
 const db = postgres("postgres", { database: "n8n" });
 
 const app = service("n8n", {
-  image: "docker.io/n8nio/n8n:1.121.3",
+  image: "docker.io/n8nio/n8n:1.123.32",
   template: { id: "n8n", version: 1 },
   healthcheck: { path: "/healthz", timeoutSeconds: 60 },
   public: { port: 5678 },
@@ -27,7 +27,7 @@ const app = service("n8n", {
 export default template({
   id: "n8n",
   version: 1,
-  appVersion: "1.121",
+  appVersion: "1.123",
   name: "n8n",
   description: "Workflow automation backed by PostgreSQL.",
   category: "automation",
