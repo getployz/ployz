@@ -387,6 +387,21 @@ impl Client {
         to_json(&self.inner.cluster())
     }
 
+    /// Hand a key trust a person's passkey approved to each Server it names; each checks it
+    /// itself. One answer per Server, refused or not.
+    ///
+    /// # Errors
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed trust or the
+    /// session is closed.
+    #[napi(ts_return_type = "Promise<KeyTrustAnswer[]>")]
+    pub async fn trust_key(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        to_json(&self.inner.trust_key(step).await.map_err(rpc_to_napi)?)
+    }
+
     /// Inspect identity and Management Client labels on this session.
     ///
     /// # Errors

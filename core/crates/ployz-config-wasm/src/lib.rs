@@ -354,6 +354,38 @@ pub fn passkey_device_step(input: &str) -> Result<String, JsError> {
     serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PasskeyInput {
+    cluster: SealingPublicKey,
+    passkey: Passkey,
+    members: Vec<KeyMember>,
+    operation: OperationId,
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+}
+
+/// Trusting another person's `passkey` on each of `members` as step 0 of a bundle a passkey
+/// answers, as [`KeyStep::passkey_passkey`] builds it: the step body, the bundle and the
+/// passkey's full code.
+///
+/// # Errors
+/// Rejects malformed input.
+#[wasm_bindgen]
+pub fn passkey_passkey_step(input: &str) -> Result<String, JsError> {
+    let input: PasskeyInput =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    let draft = KeyStep::passkey_passkey(
+        input.cluster,
+        input.passkey,
+        input.members,
+        input.operation,
+        (input.issued_at, input.expires_at),
+    )
+    .map_err(|error| JsError::new(&error.to_string()))?;
+    serde_json::to_string(&draft).map_err(|error| JsError::new(&error.to_string()))
+}
+
 /// One version of each Service `input` asks for, and the Source step it asks for, as steps
 /// of one bundle a passkey answers, as [`VersionsAsked::draft`] builds it: the bundle, each
 /// step body with what the Store records beside it, and the lines the person reads. `null`

@@ -263,6 +263,27 @@ mod passkey_device {
     }
 
     #[test]
+    fn a_trusted_passkey_trusts_exactly_the_member_passkey_its_page_showed() {
+        let authenticator = authenticator();
+        let member = Authenticator::eddsa([5; 32]).passkey();
+        let draft = KeyStep::passkey_passkey(
+            cluster(),
+            member.clone(),
+            vec![here()],
+            operation(),
+            (at(ISSUED), at(ISSUED + WINDOW)),
+        )
+        .unwrap();
+        assert_eq!(draft.code, member.public_key.check_code());
+        let step = sent(&draft.step, &draft.bundle, &authenticator);
+        let (verified, _) = verify(&step, &facts(&trusting(&authenticator), ISSUED)).unwrap();
+        let KeyVerified::Trust { key, .. } = verified else {
+            panic!("a trust");
+        };
+        assert_eq!(*key, NewKey::Passkey { passkey: member });
+    }
+
+    #[test]
     fn a_step_naming_another_device_under_the_signed_bundle_is_refused() {
         let authenticator = authenticator();
         let draft = draft();

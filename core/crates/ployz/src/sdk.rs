@@ -32,6 +32,7 @@ mod deploy;
 mod failover;
 pub use failover::{FailoverTermsQuery, StartAnywayQuery, failover_terms_kept};
 mod github_build;
+mod keys;
 mod logs;
 mod metrics;
 mod observe;
@@ -55,6 +56,7 @@ pub use github_build::{
     RuleCheckIn, RuleGranted, github_check_in, github_finish, github_report, github_rule_check_ins,
     github_rule_grant, github_start,
 };
+pub use keys::KeyTrustAnswer;
 pub use observe::{observe_copies, observe_running, observe_volumes};
 pub use preview::{
     PreviewFailed, PreviewHomes, PreviewOn, PreviewsSwept, close_unheld_previews,

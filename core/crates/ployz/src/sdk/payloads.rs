@@ -128,6 +128,7 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::TrashList>();
     declarations.add::<ployz_core::TrashEmptied>();
     declarations.add::<super::TrashRestores>();
+    declarations.add::<super::KeyTrustAnswer>();
     declarations.add::<crate::ingress::IngressCheck>();
     declarations.add::<ExecutionError>();
     declarations.add::<LocalMachineRemoved>();

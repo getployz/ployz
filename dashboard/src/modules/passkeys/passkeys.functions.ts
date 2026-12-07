@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { askTrust, beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks } from "#/modules/passkeys/passkeys.server";
+import { askTrust, beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
 import { Effect } from "effect";
+import { SignedJson } from "#/modules/volumes/volume-inputs";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 
@@ -47,3 +48,9 @@ export const trustAsksServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(InOrganization))
   .handler(({ context, data }) => runActor(context, trustAsks(context.actor, data.organizationSlug)));
+
+/** An owner or admin's passkey approval of a member's passkey, handed to every Server it names. */
+export const trustMemberPasskeyServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, userId: Schema.String, code: PasskeyCode, step: SignedJson })))
+  .handler(({ context, data }) => runActor(context, trustMemberPasskey(context.actor, data)));

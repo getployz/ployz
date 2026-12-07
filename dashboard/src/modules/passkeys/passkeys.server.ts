@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { KeyMember, MachineDetails, Passkey, TrustedPasskey } from "@ployz/sdk";
+import type { KeyMember, MachineDetails, Passkey, Signed, TrustedPasskey } from "@ployz/sdk";
 import { type Against, deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import {
   generateRegistrationOptions,
@@ -7,7 +7,7 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { session, user, verification } from "#/modules/identity/tables";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
@@ -254,6 +254,57 @@ export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor
     asks: asks.filter(({ servers: answers }) => answers.length === 0 || answers.some(({ approval }) => approval === null)),
     terms: cluster === null ? null : { cluster, members: servers.flatMap(({ member }) => member ?? []) },
   };
+});
+
+/** The key a trust step names, by the fields Cloud compares with the passkey a member filed. */
+const TrustedInStep = Schema.Struct({
+  body: Schema.fromJsonString(Schema.Struct({
+    change: Schema.Struct({
+      kind: Schema.Literal("trust"),
+      key: Schema.Struct({ kind: Schema.Literal("passkey"), passkey: Schema.Struct({ public_key: Schema.Struct({ algorithm: Schema.String, key: Schema.String }) }) }),
+    }),
+  })),
+});
+
+const NOT_THIS_PASSKEY = "That approval names another passkey. Try again.";
+
+/**
+ * Hand an owner or admin's passkey approval of a member's passkey `code` to every Server it names, while that member
+ * asked for it here. Each Server checks the approval itself. Answers the Servers that trust it now and why any refused;
+ * once none refused, the ask is done.
+ */
+export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly userId: string; readonly code: string; readonly step: Signed },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:shell");
+  const { drizzle } = yield* Database;
+  const [asked] = yield* drizzle.select({ algorithm: passkey.algorithm, publicKey: passkey.publicKey }).from(passkeyTrustAsk)
+    .innerJoin(passkey, and(eq(passkey.userId, passkeyTrustAsk.userId), eq(passkey.code, passkeyTrustAsk.passkeyCode)))
+    .where(and(eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code)))
+    .limit(1);
+  if (asked === undefined) return yield* new PasskeyRefused({ message: "Nobody is waiting for that passkey to be trusted." });
+  const named = Option.getOrUndefined(Schema.decodeUnknownOption(TrustedInStep)(input.step))?.body.change.key.passkey.public_key;
+  if (named?.algorithm !== asked.algorithm || named.key !== asked.publicKey) return yield* new PasskeyRefused({ message: NOT_THIS_PASSKEY });
+  const loaded = yield* loadOrganizationConnections(organization.id);
+  if (loaded.kind !== "ready" || loaded.connections.length === 0) return yield* new PasskeyRefused({ message: "Couldn't reach your servers. Try again." });
+  const ployz = yield* Ployz;
+  const frame = yield* firstRuntimeRows(organization.id).pipe(Effect.orElseSucceed(() => null));
+  const names = new Map<string, string>(frame?.machines.map(({ machine }) => [machine.id, machine.name]) ?? []);
+  const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
+  const answers = yield* Effect.scoped(Effect.gen(function* () {
+    const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
+    return yield* session.trustKey(input.step);
+  })).pipe(Effect.mapError(() => new PasskeyRefused({ message: "Couldn't reach your servers. Try again." })));
+  const server = (machine: string) => names.get(machine) ?? machine;
+  const trusted = answers.flatMap((answer) => answer.answer === "set" ? [server(answer.machine)] : []);
+  const refused = answers.flatMap((answer) => answer.answer === "refused" ? [{ server: server(answer.machine), reason: answer.reason }] : []);
+  if (refused.length === 0) {
+    yield* drizzle.delete(passkeyTrustAsk).where(and(
+      eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code),
+    ));
+  }
+  return { trusted, refused };
 });
 
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };

@@ -1,6 +1,6 @@
 ---
 title: Security
-description: Your passkeys and devices, which servers trust each one, where you're signed in, and your connected agents.
+description: Your passkeys and devices, which servers trust each one, members' passkeys waiting for trust, where you're signed in, and your connected agents.
 ---
 
 Security lists what can sign or act as you. Click your avatar at the bottom of the sidebar and
@@ -42,6 +42,13 @@ With no trusted device, choose **Ask to be trusted**. Your organization's owners
 your passkey on their Security page under **Waiting for trust**, and the row says **Waiting for an
 owner or admin** until one of them trusts it. A deploy or approval your servers refuse because they
 don't trust your passkey shows the same command and button.
+
+## Waiting for trust
+
+Owners and admins see each member's passkey that member asked to have trusted, with who asked and
+when. Choose **Trust** on a row, confirm, and use your passkey. Each server checks your approval
+itself before it trusts that passkey, as it does for `ployz device approve`. The row goes away once
+every server trusts it. If a server refuses, the dialog says which and why, and you can try again.
 
 The list checks again every few seconds until every server trusts each passkey.
 

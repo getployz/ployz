@@ -233,9 +233,9 @@ pub struct KeyMember {
     pub public_key: WireGuardPublicKey,
 }
 
-/// A Device a person's passkey trusts from the browser: the step body each Member is
-/// handed, the one-step bundle the passkey answers, each in canonical form, and the
-/// Device's full code, taken from the key the step names, for the person to compare.
+/// A Device or passkey a person's passkey trusts from the browser: the step body each
+/// Member is handed, the one-step bundle the passkey answers, each in canonical form, and
+/// the key's full code, taken from the key the step names, for the person to compare.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 pub struct PasskeyDeviceDraft {
     pub step: String,
@@ -254,6 +254,48 @@ impl KeyStep {
         key: DeviceKey,
         members: Vec<KeyMember>,
         operation: crate::OperationId,
+        window: (Timestamp, Timestamp),
+    ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
+        let code = key.check_code();
+        Self::passkey_trust(
+            cluster,
+            NewKey::Device { key },
+            code,
+            members,
+            operation,
+            window,
+        )
+    }
+
+    /// Trusting another person's `passkey` on each of `members`, as [`Self::passkey_device`]
+    /// trusts a Device: an owner or admin's passkey answers the bundle.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_passkey(
+        cluster: SealingPublicKey,
+        passkey: Passkey,
+        members: Vec<KeyMember>,
+        operation: crate::OperationId,
+        window: (Timestamp, Timestamp),
+    ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
+        let code = passkey.public_key.check_code();
+        Self::passkey_trust(
+            cluster,
+            NewKey::Passkey { passkey },
+            code,
+            members,
+            operation,
+            window,
+        )
+    }
+
+    fn passkey_trust(
+        cluster: SealingPublicKey,
+        key: NewKey,
+        code: CheckCode,
+        members: Vec<KeyMember>,
+        operation: crate::OperationId,
         (issued_at, expires_at): (Timestamp, Timestamp),
     ) -> Result<PasskeyDeviceDraft, super::canonical::CanonicalError> {
         use super::proposal::{ProposalApproval, ProposalStep, StepDigest};
@@ -261,7 +303,7 @@ impl KeyStep {
         let step = super::canonical::to_canonical(&Self {
             cluster,
             change: KeyChange::Trust {
-                key: Box::new(NewKey::Device { key }),
+                key: Box::new(key),
                 members,
                 prior: None,
             },
@@ -287,7 +329,7 @@ impl KeyStep {
         Ok(PasskeyDeviceDraft {
             bundle: super::canonical::to_canonical(&bundle)?,
             step,
-            code: key.check_code(),
+            code,
         })
     }
 }
