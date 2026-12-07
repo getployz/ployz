@@ -1,0 +1,603 @@
+//! Application template planning: embedded catalog, collision-free naming,
+//! sandboxing, secret slots, branch copy regeneration, and latency.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
+use ployz_store::testing::backend;
+use ployz_store::{
+    Actor, BatchCommand, Change, ClusterDomain, ClusterDomainStatus, ConfigStore,
+    CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId, EnvironmentName,
+    EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId, ProjectName,
+    SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
+    TemplateEnvEntry, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
+    TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec, TemplatesQuery, Trusted,
+};
+use serde_json::{Value, json};
+use uuid::Uuid;
+
+fn uuid(n: u8) -> String {
+    format!("00000000-0000-4000-8000-0000000000{n:02}")
+}
+
+fn shop() -> (ConfigStore, Actor) {
+    let store = backend::open();
+    let who = Actor::system(OrganizationId::parse("org").unwrap());
+    store
+        .write(
+            &who,
+            &CreateProject {
+                id: ProjectId::parse(uuid(1)).unwrap(),
+                name: ProjectName::parse("shop").unwrap(),
+                default_environment: EnvironmentId::parse(uuid(2)).unwrap(),
+                region: None,
+            },
+        )
+        .unwrap();
+    (store, who)
+}
+
+fn with_cluster_domain() -> (Keypair, Trusted) {
+    let keypair = Keypair::generate();
+    let trusted = Trusted {
+        domains: DomainEvidence {
+            cluster_domain: Some(ClusterDomain {
+                name: Hostname::parse("org.ployz.app").unwrap(),
+                status: ClusterDomainStatus::Ready,
+            }),
+            ..DomainEvidence::default()
+        },
+        sealing: Some(SealingRecipient {
+            public_key: keypair.public(),
+        }),
+        ..Trusted::default()
+    };
+    (keypair, trusted)
+}
+
+fn base_spec(services: Vec<TemplateService>) -> TemplateSpec {
+    TemplateSpec {
+        schema: 1,
+        id: Some("custom".to_owned()),
+        version: None,
+        app_version: None,
+        name: "Custom".to_owned(),
+        description: "Test template".to_owned(),
+        category: "test".to_owned(),
+        icon: "box".to_owned(),
+        inputs: Vec::new(),
+        services,
+        volumes: Vec::new(),
+        configs: Vec::new(),
+        groups: Vec::new(),
+    }
+}
+
+fn image_service(key: &str, env: BTreeMap<String, TemplateEnvEntry>) -> TemplateService {
+    TemplateService {
+        key: key.to_owned(),
+        source: TemplateSource::Image {
+            image: "alpine:3.21".to_owned(),
+        },
+        template: None,
+        start_command: None,
+        pre_deploy_command: None,
+        healthcheck: None,
+        replicas: None,
+        stop_grace_period: None,
+        stop_signal: None,
+        restart_policy: None,
+        public: None,
+        env,
+    }
+}
+
+fn env_val(value: &str) -> TemplateEnvEntry {
+    TemplateEnvEntry {
+        value: value.to_owned(),
+        exported: false,
+        secret: false,
+    }
+}
+
+#[test]
+fn all_eight_embedded_templates_plan_commit_and_lower_cleanly() {
+    let (store, who) = shop();
+    let catalog = store.read(&who, &TemplatesQuery {}).unwrap();
+    assert_eq!(catalog.templates.len(), 8);
+
+    let (_keypair, trusted) = with_cluster_domain();
+    for spec in &catalog.templates {
+        let id = spec.id.as_deref().expect("catalog template has id");
+        let (store, who) = shop();
+        let planned = store
+            .read(
+                &who,
+                &TemplatePlanQuery {
+                    template_id: Some(id.to_owned()),
+                    ..TemplatePlanQuery::default()
+                },
+            )
+            .unwrap_or_else(|err| panic!("template {id} failed to plan: {err:?}"));
+        assert!(
+            planned.missing_secrets.is_empty(),
+            "catalog template {id} has unexpected missing secrets"
+        );
+        store
+            .write_trusted(&who, &planned.batch, &trusted)
+            .unwrap_or_else(|err| panic!("template {id} batch failed to commit: {err:?}"));
+
+        let diff = store
+            .read_trusted(
+                &who,
+                &DiffQuery {
+                    environment: EnvironmentRef::default(),
+                },
+                &trusted,
+            )
+            .unwrap_or_else(|err| panic!("template {id} diff failed: {err:?}"));
+        assert!(
+            diff.broken.is_empty(),
+            "template {id} had broken references: {:?}",
+            diff.broken
+        );
+    }
+}
+
+#[test]
+fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
+    let (store, who) = shop();
+    let (_keypair, trusted) = with_cluster_domain();
+
+    let first = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        first.services.get("n8n").map(ServiceName::as_str),
+        Some("n8n")
+    );
+    assert_eq!(
+        first.services.get("postgres").map(ServiceName::as_str),
+        Some("n8n-postgres")
+    );
+    assert_eq!(
+        first.services.get("redis").map(ServiceName::as_str),
+        Some("n8n-redis")
+    );
+    store.write_trusted(&who, &first.batch, &trusted).unwrap();
+
+    let second = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        second.services.get("n8n").map(ServiceName::as_str),
+        Some("n8n-2")
+    );
+    assert_eq!(
+        second.services.get("postgres").map(ServiceName::as_str),
+        Some("n8n-2-postgres")
+    );
+    assert_eq!(
+        second.services.get("redis").map(ServiceName::as_str),
+        Some("n8n-2-redis")
+    );
+    store.write_trusted(&who, &second.batch, &trusted).unwrap();
+
+    let diff = store
+        .read_trusted(
+            &who,
+            &DiffQuery {
+                environment: EnvironmentRef::default(),
+            },
+            &trusted,
+        )
+        .unwrap();
+    assert!(diff.broken.is_empty(), "broken refs: {:?}", diff.broken);
+}
+
+#[test]
+fn omit_if_empty_optional_env_vars() {
+    let (store, who) = shop();
+    let (_keypair, trusted) = with_cluster_domain();
+
+    for (name, tz_input, expected_present) in [
+        ("n8n-omitted", None, false),
+        ("n8n-empty", Some(json!("")), false),
+        ("n8n-utc", Some(json!("UTC")), true),
+    ] {
+        let mut inputs = BTreeMap::new();
+        if let Some(val) = tz_input {
+            inputs.insert("TIMEZONE".to_owned(), val);
+        }
+        let planned = store
+            .read(
+                &who,
+                &TemplatePlanQuery {
+                    template_id: Some("n8n".to_owned()),
+                    name: Some(name.to_owned()),
+                    inputs,
+                    ..TemplatePlanQuery::default()
+                },
+            )
+            .unwrap();
+        store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+        let env = store
+            .read(
+                &who,
+                &EnvironmentQuery {
+                    environment: EnvironmentRef::default(),
+                    path: Some(SettingPath::parse(name).unwrap()),
+                    all: false,
+                },
+            )
+            .unwrap();
+        let tz_row = env
+            .settings
+            .iter()
+            .find(|row| row.path.to_string() == format!("{name}.env.GENERIC_TIMEZONE"));
+        assert_eq!(tz_row.is_some(), expected_present, "case {name}");
+        if expected_present {
+            assert_eq!(tz_row.map(|r| &r.value), Some(&json!("UTC")));
+        }
+    }
+}
+
+#[test]
+fn refuses_cross_service_reference_outside_template() {
+    let (store, who) = shop();
+    let mut env = BTreeMap::new();
+    env.insert("STOLEN".to_owned(), env_val("${{ secret-vault.TOKEN }}"));
+    let spec = base_spec(vec![image_service("app", env)]);
+
+    let err = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+    assert!(err.message.contains("outside this template"));
+}
+
+#[test]
+fn refuses_config_file_secret_reference_direct_and_transitive() {
+    let (store, who) = shop();
+    let mut env = BTreeMap::new();
+    env.insert(
+        "DB_PASS".to_owned(),
+        env_val(r#"${{ secret(32, "a-zA-Z0-9") }}"#),
+    );
+    env.insert("DB_URL".to_owned(), env_val("pg://u:${{ DB_PASS }}@h/db"));
+
+    for content in ["pass=${{ app.DB_PASS }}", "url=${{ app.DB_URL }}"] {
+        let mut spec = base_spec(vec![image_service("app", env.clone())]);
+        spec.configs.push(TemplateConfig {
+            key: "app-cfg".to_owned(),
+            files: vec![TemplateConfigFile {
+                name: ployz_core::ConfigFileName::parse("app.conf").unwrap(),
+                content: content.to_owned(),
+                mode: None,
+                uid: None,
+                gid: None,
+            }],
+            mounts: vec![TemplateMount {
+                service: "app".to_owned(),
+                path: "/etc/app".to_owned(),
+            }],
+        });
+        let err = store
+            .read(
+                &who,
+                &TemplatePlanQuery {
+                    spec: Some(Box::new(spec)),
+                    ..TemplatePlanQuery::default()
+                },
+            )
+            .unwrap_err();
+        assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+        assert!(err.message.contains("cannot reference secret"));
+    }
+}
+
+#[test]
+fn refuses_variable_cycle() {
+    let (store, who) = shop();
+    let mut a_env = BTreeMap::new();
+    a_env.insert("X".to_owned(), env_val("${{ b.Y }}"));
+    let mut b_env = BTreeMap::new();
+    b_env.insert("Y".to_owned(), env_val("${{ a.X }}"));
+    let spec = base_spec(vec![image_service("a", a_env), image_service("b", b_env)]);
+
+    let err = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+    assert!(err.message.contains("Circular"));
+}
+
+#[test]
+fn refuses_plaintext_secret_in_plan_query_and_supports_client_slots() {
+    let (store, who) = shop();
+    let mut env = BTreeMap::new();
+    env.insert("API_KEY".to_owned(), env_val("${{ inputs.API_KEY }}"));
+    let mut spec = base_spec(vec![image_service("app", env)]);
+    spec.inputs.push(TemplateInput {
+        key: "API_KEY".to_owned(),
+        label: "API key".to_owned(),
+        hint: None,
+        kind: TemplateInputKind::Secret,
+        required: true,
+        default: None,
+        min: None,
+        max: None,
+        options: Vec::new(),
+    });
+
+    // 1. Plaintext in `inputs` is refused.
+    let mut bad_inputs = BTreeMap::new();
+    bad_inputs.insert(
+        "API_KEY".to_owned(),
+        Value::String("super-secret".to_owned()),
+    );
+    let err = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec.clone())),
+                inputs: bad_inputs,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+
+    // 2. Omitted secret input stages without it and reports `missing_secrets`.
+    let missing_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec.clone())),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(missing_plan.missing_secrets.len(), 1);
+    assert_eq!(
+        missing_plan
+            .missing_secrets
+            .first()
+            .map(|m| m.input_key.as_str()),
+        Some("API_KEY")
+    );
+
+    // 3. `secret_inputs_provided` returns a UserInput slot; `apply_user_secrets` injects it
+    // for client sealing (and unsealed plaintext is refused by Cloud's Store, while client-sealed commits).
+    let (keypair, trusted) = with_cluster_domain();
+    let mut provided = BTreeSet::new();
+    provided.insert("API_KEY".to_owned());
+    let mut provided_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                secret_inputs_provided: provided,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert!(provided_plan.missing_secrets.is_empty());
+    let slot = provided_plan
+        .secret_slots
+        .iter()
+        .find(|slot| {
+            matches!(
+                &slot.kind,
+                TemplateSecretKind::UserInput { input_key } if input_key == "API_KEY"
+            )
+        })
+        .cloned()
+        .expect("UserInput secret slot present");
+
+    let mut secrets = BTreeMap::new();
+    secrets.insert("API_KEY".to_owned(), "real-secret-value".to_owned());
+    provided_plan.apply_user_secrets(&secrets).unwrap();
+    // Cloud refuses unsealed plaintext before client sealing.
+    let unsealed_err = store
+        .write_trusted(&who, &provided_plan.batch, &trusted)
+        .unwrap_err();
+    assert_eq!(unsealed_err.code, RpcErrorCode::InvalidArgument);
+
+    // Replace with a client-sealed value (as CLI `seal_batch` / Dashboard `useSealing` does).
+    let env_uuid = Uuid::parse_str(provided_plan.environment.id.as_str()).unwrap();
+    let svc_uuid = Uuid::parse_str(slot.service_id.as_str()).unwrap();
+    let sealed = seal_value(
+        &keypair.public(),
+        &SealedIdentity {
+            organization: "org".to_owned(),
+            environment: env_uuid,
+            service: svc_uuid,
+        },
+        &slot.env_key,
+        "real-secret-value",
+    )
+    .unwrap();
+    for cmd in &mut provided_plan.batch.commands {
+        if let BatchCommand::Edit(edit) = cmd {
+            for change in &mut edit.changes {
+                if let Change::Patch {
+                    value: Value::Object(map),
+                    ..
+                } = change
+                    && let Some(Value::Object(env_map)) = map.get_mut("env")
+                {
+                    env_map.insert(
+                        slot.env_key.clone(),
+                        json!({ "secret": serde_json::to_value(&sealed).unwrap() }),
+                    );
+                }
+            }
+        }
+    }
+    store
+        .write_trusted(&who, &provided_plan.batch, &trusted)
+        .unwrap();
+}
+
+#[test]
+fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
+    let (store, who) = shop();
+    let mut domains = BTreeMap::new();
+    domains.insert(
+        "n8n".to_owned(),
+        TemplateDomainChoice::Custom {
+            hostname: Hostname::parse("n8n.example.com").unwrap(),
+        },
+    );
+    let custom_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                domains,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        !custom_plan
+            .batch
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, BatchCommand::AddDomain(_)))
+    );
+    assert_eq!(custom_plan.post_batch_domains.len(), 1);
+    assert_eq!(
+        custom_plan
+            .post_batch_domains
+            .first()
+            .and_then(|d| d.hostname.as_ref())
+            .map(Hostname::as_str),
+        Some("n8n.example.com")
+    );
+
+    let mut none_domains = BTreeMap::new();
+    none_domains.insert("n8n".to_owned(), TemplateDomainChoice::None);
+    let none_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                domains: none_domains,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    assert!(
+        !none_plan
+            .batch
+            .commands
+            .iter()
+            .any(|cmd| matches!(cmd, BatchCommand::AddDomain(_)))
+    );
+    assert!(none_plan.post_batch_domains.is_empty());
+}
+
+#[test]
+fn branch_copy_regenerates_every_generated_secret_cleanly() {
+    let (store, who) = shop();
+    let (_keypair, trusted) = with_cluster_domain();
+    let planned = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    store.write_trusted(&who, &planned.batch, &trusted).unwrap();
+
+    let created = store
+        .write_trusted(
+            &who,
+            &CreateEnvironment {
+                id: EnvironmentId::parse(uuid(10)).unwrap(),
+                project: Some(ProjectName::parse("shop").unwrap()),
+                name: EnvironmentName::parse("staging").unwrap(),
+                from: Some(EnvironmentName::parse("production").unwrap()),
+                region: None,
+            },
+            &trusted,
+        )
+        .unwrap();
+
+    // Every generated secret carries its Generator into the copied environment as Pending
+    // (never NotSet and never copying production's ciphertext).
+    assert!(
+        created.not_set.is_empty(),
+        "expected zero NotSet secrets on branch copy; got {:?}",
+        created.not_set
+    );
+
+    let staging_ref = EnvironmentRef {
+        project: Some(ProjectName::parse("shop").unwrap()),
+        environment: Some(EnvironmentName::parse("staging").unwrap()),
+    };
+    let diff = store
+        .read_trusted(
+            &who,
+            &DiffQuery {
+                environment: staging_ref,
+            },
+            &trusted,
+        )
+        .unwrap();
+    assert!(
+        diff.broken.is_empty(),
+        "broken refs in copy: {:?}",
+        diff.broken
+    );
+}
+
+#[test]
+fn template_plan_n8n_latency_under_20ms() {
+    let (store, who) = shop();
+    let query = TemplatePlanQuery {
+        template_id: Some("n8n".to_owned()),
+        ..TemplatePlanQuery::default()
+    };
+    // Warm up OnceLock catalog parsing.
+    let _ = store.read(&who, &query).unwrap();
+
+    let start = Instant::now();
+    let _ = store.read(&who, &query).unwrap();
+    let elapsed = start.elapsed();
+    eprintln!("TemplatePlanQuery(n8n) elapsed: {elapsed:?}");
+    assert!(
+        elapsed.as_millis() < 20,
+        "TemplatePlanQuery on n8n took {:?}, expected < 20ms",
+        elapsed
+    );
+}

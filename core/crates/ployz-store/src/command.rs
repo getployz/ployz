@@ -583,7 +583,7 @@ commands! {
     /// Writes of one Environment applied together, all or none.
     Batch(Batch) -> Batch(Batched)
         needs ChangesStage
-        agent [service_add, volume_add, config_write, config_rename, config_remove, discard]
+        agent [service_add, volume_add, config_write, config_rename, config_remove, discard, template_install]
         => {
             crate::scope::lock(tx, who, &c.environment)?.expect(c.expect)?;
             let mut at = Call { tx, who, trusted };
