@@ -1,4 +1,6 @@
-import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import Anser from "anser";
+import { escapeCarriageReturn } from "escape-carriage";
 import { useParams } from "@tanstack/react-router";
 import type { DeploymentView, ServerRow } from "@ployz/sdk";
 import { ContainerLogs } from "../logs/container-logs";
@@ -97,15 +99,37 @@ function StoreBuildLog({ deploymentId, service }: { deploymentId: string; servic
   }, [following, result.ok]);
   if (!result.ok) return <p className="text-muted-foreground">{result.refusal.message}</p>;
   return (
-    <div className="relative flex min-h-0 flex-1 flex-col @max-5xl:h-96 @max-5xl:flex-none">
+    <div className="relative flex min-h-0 flex-1 flex-col">
       <pre ref={element} aria-label={`${service} build output`} tabIndex={0}
         onScroll={({ currentTarget: pre }) => setFollowing(pre.scrollHeight - pre.scrollTop - pre.clientHeight <= 48)}
-        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-6 break-words whitespace-pre-wrap">
-        {log || "No output yet."}
+        className="min-h-0 flex-1 overflow-auto font-mono text-xs leading-5 break-words whitespace-pre-wrap">
+        {log ? <TerminalText text={log} /> : "No output yet."}
       </pre>
       {following ? null : <LatestButton onClick={() => setFollowing(true)} />}
     </div>
   );
+}
+
+const ansiTones = new Map(Object.entries({
+  "ansi-red": "text-destructive", "ansi-bright-red": "text-destructive",
+  "ansi-green": "text-success", "ansi-bright-green": "text-success",
+  "ansi-yellow": "text-warning", "ansi-bright-yellow": "text-warning",
+  "ansi-blue": "text-info", "ansi-bright-blue": "text-info",
+  "ansi-magenta": "text-chart-6", "ansi-bright-magenta": "text-chart-6",
+  "ansi-cyan": "text-chart-2", "ansi-bright-cyan": "text-chart-2",
+  "ansi-black": "text-muted-foreground", "ansi-bright-black": "text-muted-foreground",
+}));
+const ansiDecorations = {
+  bold: "font-semibold", dim: "text-muted-foreground", italic: "italic", underline: "underline", strikethrough: "line-through",
+  blink: null, reverse: null, hidden: "invisible",
+} satisfies Record<Anser.DecorationName, string | null>;
+
+/** Output as a terminal leaves it: a line rewritten with a carriage return shows its last state, colours in the theme's tones. */
+function TerminalText({ text }: { text: string }) {
+  const parts = useMemo(() => Anser.ansiToJson(escapeCarriageReturn(text), { use_classes: true, remove_empty: true }), [text]);
+  return parts.map((part, index) => (
+    <span key={index} className={cn(ansiTones.get(part.fg), part.decorations.map((decoration) => ansiDecorations[decoration]))}>{part.content}</span>
+  ));
 }
 
 function Rows({ rows, className }: { rows: ServerRow[]; className: string }) {
