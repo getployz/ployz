@@ -1,0 +1,135 @@
+{
+  "appVersion": "5.118",
+  "category": "cms",
+  "description": "Publishing platform and CMS backed by MySQL and persistent content storage.",
+  "groups": [
+    {
+      "children": [],
+      "members": [
+        "ghost",
+        "mysql"
+      ],
+      "name": "Ghost"
+    }
+  ],
+  "icon": "ghost",
+  "id": "ghost",
+  "name": "Ghost",
+  "schema": 1,
+  "services": [
+    {
+      "env": {
+        "DATABASE__CLIENT": {
+          "value": "mysql"
+        },
+        "DATABASE__CONNECTION__DATABASE": {
+          "value": "${{ mysql.MYSQL_DATABASE }}"
+        },
+        "DATABASE__CONNECTION__HOST": {
+          "value": "${{ mysql.MYSQLHOST }}"
+        },
+        "DATABASE__CONNECTION__PASSWORD": {
+          "value": "${{ mysql.MYSQL_ROOT_PASSWORD }}"
+        },
+        "DATABASE__CONNECTION__PORT": {
+          "value": "${{ mysql.MYSQLPORT }}"
+        },
+        "DATABASE__CONNECTION__USER": {
+          "value": "${{ mysql.MYSQLUSER }}"
+        },
+        "NODE_ENV": {
+          "value": "production"
+        },
+        "URL": {
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
+        }
+      },
+      "healthcheck": {
+        "path": "/ghost/api/admin/site/",
+        "timeoutSeconds": 60
+      },
+      "key": "ghost",
+      "public": {
+        "port": 2368
+      },
+      "source": {
+        "image": "ghost:5.118-alpine",
+        "kind": "image"
+      },
+      "template": {
+        "id": "ghost",
+        "version": 1
+      }
+    },
+    {
+      "env": {
+        "MYSQLDATABASE": {
+          "exported": true,
+          "value": "${{ MYSQL_DATABASE }}"
+        },
+        "MYSQLHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "MYSQLPASSWORD": {
+          "exported": true,
+          "value": "${{ MYSQL_ROOT_PASSWORD }}"
+        },
+        "MYSQLPORT": {
+          "exported": true,
+          "value": "3306"
+        },
+        "MYSQLUSER": {
+          "exported": true,
+          "value": "root"
+        },
+        "MYSQL_DATABASE": {
+          "exported": true,
+          "value": "ghost"
+        },
+        "MYSQL_ROOT_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "MYSQL_URL": {
+          "exported": true,
+          "value": "mysql://${{ MYSQLUSER }}:${{ MYSQL_ROOT_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:3306/${{ MYSQL_DATABASE }}"
+        }
+      },
+      "healthcheck": {
+        "command": "mysqladmin ping -h 127.0.0.1 -uroot -p\"$MYSQL_ROOT_PASSWORD\" --silent"
+      },
+      "key": "mysql",
+      "source": {
+        "image": "mysql:9.4",
+        "kind": "image"
+      },
+      "startCommand": "docker-entrypoint.sh mysqld --innodb-use-native-aio=0 --disable-log-bin --performance_schema=0",
+      "template": {
+        "id": "mysql",
+        "version": 1
+      }
+    }
+  ],
+  "version": 1,
+  "volumes": [
+    {
+      "key": "ghost-content",
+      "mounts": [
+        {
+          "path": "/var/lib/ghost/content",
+          "service": "ghost"
+        }
+      ]
+    },
+    {
+      "key": "mysql-data",
+      "mounts": [
+        {
+          "path": "/var/lib/mysql",
+          "service": "mysql"
+        }
+      ]
+    }
+  ]
+}
