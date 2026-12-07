@@ -414,7 +414,7 @@ pub(super) async fn replace<C: MachineOperations>(
                         &service,
                         if silent && !passed_back {
                             format!(
-                                "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers, or start {service} on {from_name} with ployz volume start-anyway {} --on {from_name}.",
+                                "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers, or start {service} on {from_name} by running ployz volume start-anyway {} --on {from_name} in this deploy's Project and Environment.",
                                 shared.volume_name(&hand_over.new_volume)
                             )
                         } else {

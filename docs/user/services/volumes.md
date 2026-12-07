@@ -208,7 +208,7 @@ there read-only and not in use, and the old copy never starts again.
 If a deploy moved the service and the server it moved to stopped answering, the deploy fails with:
 
 ```
-db is stopped on web-1: web-2 stopped answering during the move, so Ployz can't tell if db is there. Deploy again once web-2 answers, or start db on web-1 with ployz volume start-anyway data-2 --on web-1.
+db is stopped on web-1: web-2 stopped answering during the move, so Ployz can't tell if db is there. Deploy again once web-2 answers, or start db on web-1 by running ployz volume start-anyway data-2 --on web-1 in this deploy's Project and Environment.
 ```
 
 Deploy again once web-2 answers, or start it again where it was, on its own data:
