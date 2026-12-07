@@ -110,13 +110,13 @@ impl ReleaseSource {
         }
     }
 
-    /// The minisign key every release from this source must be signed with.
-    fn public_key(&self) -> String {
+    /// The minisign keys a release from this source may be signed with.
+    fn public_keys(&self) -> Vec<String> {
         #[cfg(test)]
         if matches!(self, Self::Local(_)) {
-            return ployz_testkit::release_key::release_public_key();
+            return vec![ployz_testkit::release_key::release_public_key()];
         }
-        ployz_core::RELEASE_PUBLIC_KEY.to_owned()
+        ployz_core::RELEASE_PUBLIC_KEYS.map(str::to_owned).to_vec()
     }
 }
 
@@ -311,7 +311,7 @@ async fn release_checksum(
         .ok_or_else(|| Error::Unsigned(target.clone()))?;
     let signature = String::from_utf8(signature)
         .map_err(|_| Error::Verification(format!("{RELEASE_SIGNATURE_ASSET} is not UTF-8")))?;
-    verify_release_checksums(&source.public_key(), &checksums, &signature, target)
+    verify_release_checksums(&source.public_keys(), &checksums, &signature, target)
         .map_err(Error::Signature)?;
     checksum_for(&checksums, archive)
         .ok_or_else(|| Error::Verification(format!("checksums.txt has no hash for {archive}")))

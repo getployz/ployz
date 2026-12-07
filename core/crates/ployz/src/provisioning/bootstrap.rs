@@ -8,7 +8,7 @@ use std::{
 };
 
 use ployz_core::{
-    MachineVersion, RELEASE_PUBLIC_KEY, RELEASE_SIGNATURE_ASSET, from_release_mirrors,
+    MachineVersion, RELEASE_PUBLIC_KEYS, RELEASE_SIGNATURE_ASSET, from_release_mirrors,
     release_mirrors, verify_release_checksums,
 };
 use sha2::{Digest, Sha256};
@@ -62,7 +62,7 @@ impl Release {
         .await
         .map_err(failed("download bootstrap release checksums signature"))?;
         Self::from_checksums(
-            RELEASE_PUBLIC_KEY,
+            &RELEASE_PUBLIC_KEYS,
             archive,
             &checksums,
             signature.as_deref(),
@@ -91,7 +91,7 @@ impl Release {
             }
         })?;
         Self::from_checksums(
-            &ployz_testkit::release_key::release_public_key(),
+            &[&ployz_testkit::release_key::release_public_key()],
             daemon_archive(architecture)?,
             &checksums,
             read_if_present(RELEASE_SIGNATURE_ASSET)?.as_deref(),
@@ -100,13 +100,13 @@ impl Release {
     }
 
     fn from_checksums(
-        public_key: &str,
+        public_keys: &[&str],
         archive: &'static str,
         checksums: &[u8],
         signature: Option<&[u8]>,
         mirrors: Mirrors,
     ) -> Result<Self, ProvisionError> {
-        let signature = verify_signature(public_key, checksums, signature)?;
+        let signature = verify_signature(public_keys, checksums, signature)?;
         Ok(Self {
             archive,
             sha256: checksum_for(checksums, archive)?,
@@ -309,9 +309,9 @@ async fn download_if_present(
     Ok(Some(response.error_for_status()?.bytes().await?.to_vec()))
 }
 
-/// The signature as text, once it checks against `public_key`.
+/// The signature as text, once it checks against one of `public_keys`.
 fn verify_signature<'signature>(
-    public_key: &str,
+    public_keys: &[&str],
     checksums: &[u8],
     signature: Option<&'signature [u8]>,
 ) -> Result<&'signature str, ProvisionError> {
@@ -323,7 +323,7 @@ fn verify_signature<'signature>(
             "{RELEASE_SIGNATURE_ASSET} is not UTF-8: {error}"
         ))
     })?;
-    verify_release_checksums(public_key, checksums, signature, &version)
+    verify_release_checksums(public_keys, checksums, signature, &version)
         .map_err(ProvisionError::BootstrapSignature)?;
     Ok(signature)
 }

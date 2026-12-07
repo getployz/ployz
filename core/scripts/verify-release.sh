@@ -101,7 +101,7 @@ install_native() {
     minisign -G -W -p "$release/test.pub" -s "$release/test.key" >/dev/null
     minisign -S -l -s "$release/test.key" -m "$release/releases/download/v$EXPECTED_VERSION/checksums.txt" \
         -t "ployz v$EXPECTED_VERSION" < /dev/null >/dev/null
-    PLOYZ_RELEASE_PUBLIC_KEY=$(sed -n 2p "$release/test.pub") \
+    PLOYZ_RELEASE_PUBLIC_KEYS=$(sed -n 2p "$release/test.pub") \
         PLOYZ_GITHUB_URL="file://$release" INSTALL_BIN_DIR="$release/bin" sh "$ROOT/install.sh" "$EXPECTED_VERSION" \
         || fail "install.sh could not install $archive"
     [ "$("$release/bin/ployz" --version)" = "$EXPECTED_VERSION" ] || fail "install.sh installed the wrong ployz"
