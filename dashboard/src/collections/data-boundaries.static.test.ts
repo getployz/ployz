@@ -55,6 +55,7 @@ const SPINNER_FILES = {
   "components/ui/sonner.tsx": "promise toasts for writes",
   "components/confirm-dialog.tsx": "confirm in flight",
   "components/deletion-dialog.tsx": "deletion in flight",
+  "modules/passkeys/ask-trust.tsx": "an ask to be trusted waiting on Cloud",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/deployments/RunTimeline.tsx": "a Retire waiting on the identity step, then on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-trash-section.tsx": "a Trash restore waiting on the identity step, then on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/pending-joins.tsx": "a join's approval waiting on the identity step, then on the Server",
@@ -116,6 +117,7 @@ const COMMAND_READ_FILES = {
   "routes/_protected/cloud/$organizationSlug/_project/-components/service-create/service-source-selector.tsx": "resolve a pasted public repository before connecting it",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/_canvas/services/$serviceId/-components/StoreGitFields.tsx": "resolve a pasted commit SHA before deploying it",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/remove-server-section.tsx": "gather data-loss evidence, then wait for the confirmed removal",
+  "routes/_protected/cloud/$organizationSlug/_org/-components/trust-asks-section.tsx": "trusting a passkey waits on the identity step and then on every Server, which each check the approval before they trust it",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/stray-namespaces.tsx": "gather a Namespace's data-loss evidence before the user confirms its removal",
   "routes/_protected/cloud/$organizationSlug/_org/-components/forget-servers-dialog.tsx": "try every Server and list what goes before the user confirms forgetting them",
 };
@@ -151,6 +153,7 @@ const ON_DEMAND_READS = {
   deviceApprovalQueryOptions: "the Device `ployz login` files once its sign-in lands, after the page opened; polled until it does",
   installCodeProgressQueryOptions: "names the Install Code the card minted when it opened, known only once that mint answers",
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
+  trustAsksQueryOptions: "read by the Security page's ask list only for owners and admins, who are a subset of its readers",
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",

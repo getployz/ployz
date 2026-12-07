@@ -11,9 +11,12 @@ Your servers decide what they trust, not Ployz Cloud. A passkey or device you ad
 server only once that server trusts it, and Ployz Cloud can't make a server trust anything.
 Security asks each of your servers what it trusts while the page is open.
 
-## Passkeys
+## Passkeys and devices
 
-Each passkey you added, by the code `ployz device ls` shows, with which servers trust it:
+One list of what your servers accept as you: your passkeys first, then the computers you approved.
+Each row says **Passkey** or **Computer** and shows which servers trust it.
+
+Each passkey you added is listed by the code `ployz device ls` shows, with which servers trust it:
 
 - **Trusted on every server**, or **Trusted on web-1** when you have one server.
 - **Trusted on 2 of 3 servers**, with the servers that don't trust it named under it, or that
@@ -52,10 +55,8 @@ every server trusts it. If a server refuses, the dialog says which and why, and 
 
 The list checks again every few seconds until every server trusts each passkey.
 
-## Devices
-
-Each computer you signed in with `ployz login`, by the first 10 characters of its device code,
-with which servers trust it, as for passkeys. A trusted device has full access to your servers.
+Each computer you signed in with `ployz login` is listed by the first 10 characters of its device
+code, with which servers trust it, as for passkeys. A trusted device has full access to your servers.
 
 A computer shows here once its `ployz` has told Ployz Cloud its device, which a signed-in `ployz`
 command does. To trust one, run `ployz login` on it and approve it with your passkey on the page
