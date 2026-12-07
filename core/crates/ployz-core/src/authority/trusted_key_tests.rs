@@ -98,7 +98,7 @@ pub(crate) const HONEST: Answer<'static> = Answer {
     challenge: CHALLENGE,
     origin: "https://ployz.cloud",
     rp_id: "ployz.cloud",
-    flags: USER_PRESENT | USER_VERIFIED,
+    flags: USER_PRESENT,
 };
 
 fn credential(tag: u8) -> CredentialId {
@@ -179,13 +179,7 @@ fn each_spoiled_part_of_an_assertion_is_refused_by_name() {
             },
             MismatchField::RelyingParty,
         ),
-        (
-            Answer {
-                flags: USER_PRESENT,
-                ..HONEST
-            },
-            MismatchField::UserVerification,
-        ),
+        (Answer { flags: 0, ..HONEST }, MismatchField::UserPresence),
     ];
     for (answer, field) in cases {
         assert_eq!(

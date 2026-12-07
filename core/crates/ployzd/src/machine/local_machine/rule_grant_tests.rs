@@ -648,7 +648,6 @@ pub(crate) fn passkey() -> ployz_core::authority::TrustedPasskey {
     }
 }
 
-/// The trusted passkey's user-verified answer to `challenge`, as a browser returns it.
 pub(crate) fn answer(challenge: &[u8]) -> ployz_core::authority::PasskeyAssertion {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
@@ -663,7 +662,7 @@ pub(crate) fn answer(challenge: &[u8]) -> ployz_core::authority::PasskeyAssertio
     .to_string()
     .into_bytes();
     let mut authenticator_data = Sha256::digest(b"ployz.cloud").to_vec();
-    authenticator_data.extend_from_slice(&[0x05, 0, 0, 0, 1]);
+    authenticator_data.extend_from_slice(&[0x01, 0, 0, 0, 1]);
     let mut answered = authenticator_data.clone();
     answered.extend_from_slice(&Sha256::digest(&client_data));
     let authenticator = ed25519_dalek::SigningKey::from_bytes(&[5; 32]);

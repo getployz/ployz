@@ -3,7 +3,7 @@ import type { PasskeyAssertion, TrustedPasskey } from "@ployz/sdk";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import { asTestDouble } from "#/lib/test-double";
-import { PasskeyTrust } from "#/modules/passkeys/passkey-check.server";
+import { PasskeyTrust, USER_PRESENT } from "#/modules/passkeys/passkey-check.server";
 import { passkeyCode, removalApprovalBody } from "@ployz/sdk/authority";
 import { relyingPartyOf } from "#/modules/passkeys/passkeys.server";
 import { passkey as passkeyTable } from "#/modules/passkeys/tables";
@@ -17,7 +17,6 @@ import { Database } from "#/server/database.server";
 
 type Decider = Parameters<typeof decideProposal>[0];
 
-/** A P-256 passkey that answers like an authenticator on `origin`: user present and verified. */
 export function testPasskey() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" });
@@ -29,7 +28,7 @@ export type TestPasskey = ReturnType<typeof testPasskey>;
 
 /** `passkey`'s answer to `challenge` for a page at `rp`. */
 export function answer(passkey: { readonly credentialId: string; readonly privateKey: KeyObject }, challenge: Uint8Array, rp: { readonly id: string; readonly origin: string }): PasskeyAssertion {
-  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(0x05), Buffer.alloc(4)]);
+  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(USER_PRESENT), Buffer.alloc(4)]);
   const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(challenge).toString("base64url"), origin: rp.origin, crossOrigin: false }));
   const signature = sign("sha256", Buffer.concat([authenticatorData, createHash("sha256").update(clientData).digest()]), { key: passkey.privateKey, dsaEncoding: "der" });
   return {

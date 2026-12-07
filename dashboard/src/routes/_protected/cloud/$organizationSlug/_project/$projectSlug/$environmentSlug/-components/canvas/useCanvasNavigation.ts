@@ -122,13 +122,31 @@ export function viewportShowing(viewport: Viewport, box: Box, width: number, hei
   };
 }
 
+function worldPositionOf(node: CanvasResourceNode, byId: ReadonlyMap<string, CanvasResourceNode>): FlowPosition {
+  let x = node.position.x;
+  let y = node.position.y;
+  const visited = new Set<string>([node.id]);
+  let parentId = node.parentId;
+  while (parentId && !visited.has(parentId)) {
+    const parent = byId.get(parentId);
+    if (!parent) break;
+    visited.add(parentId);
+    x += parent.position.x;
+    y += parent.position.y;
+    parentId = parent.parentId;
+  }
+  return { x, y };
+}
+
 export function nodesBox(nodes: readonly CanvasResourceNode[]): Box {
-  const x = Math.min(...nodes.map((node) => node.position.x));
-  const y = Math.min(...nodes.map((node) => node.position.y));
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const positioned = nodes.map((node) => ({ node, pos: worldPositionOf(node, byId) }));
+  const x = Math.min(...positioned.map(({ pos }) => pos.x));
+  const y = Math.min(...positioned.map(({ pos }) => pos.y));
   return {
     x, y,
-    width: Math.max(...nodes.map((node) => node.position.x + (node.measured?.width ?? SERVICE_NODE_WIDTH))) - x,
-    height: Math.max(...nodes.map((node) => node.position.y + (node.measured?.height ?? SERVICE_NODE_HEIGHT))) - y,
+    width: Math.max(...positioned.map(({ node, pos }) => pos.x + (node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH))) - x,
+    height: Math.max(...positioned.map(({ node, pos }) => pos.y + (node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT))) - y,
   };
 }
 
@@ -205,7 +223,9 @@ export function useCanvasNavigation(
       || previous.geometryVersion !== geometryVersion;
     const nodes = () => {
       const node = focusNodeId ? flow.getNode(focusNodeId) : undefined;
-      return node ? [node] : [];
+      if (!node) return [];
+      const abs = flow.getInternalNode(node.id)?.internals.positionAbsolute;
+      return [abs ? { ...node, position: abs, parentId: undefined } : node];
     };
     if (!changed || nodes().some((node) => node.dragging)) {
       return;
