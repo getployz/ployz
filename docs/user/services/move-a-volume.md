@@ -15,7 +15,7 @@ ployz deploy
 The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
 If the new copy fails before it serves, the deploy starts the old one again. If `web-2` stops
 answering once `web-1` has handed the service on, the deploy can't tell whether `web-2` has it, so
-`db` stays stopped on `web-1` and may still be running on `web-2`. The deploy names the next step;
+`db` stays stopped on `web-1` and may still be running on `web-2`. Follow what the deploy prints;
 see
 [When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
