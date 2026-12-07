@@ -3,9 +3,9 @@
 //! checks itself. `ployz volume trash` reaches the Server's own socket instead.
 
 use ployz_core::{
-    Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget, RestoreTrashRequest,
-    RpcError, RpcErrorCode, TRASH_APPROVAL_CAPABILITY, TrashEmptied, TrashId, TrashList,
-    TrashRestore, TrashRestored,
+    Claim, EmptyTrashRequest, ListTrashRequest, MachineId, MachineTarget, Replace,
+    RestoreTrashRequest, RpcError, RpcErrorCode, TRASH_APPROVAL_CAPABILITY, TrashEmptied, TrashId,
+    TrashList, TrashRestore, TrashRestored,
     authority::{Signed, TrashAction, TrashApproval},
     op,
 };
@@ -82,17 +82,18 @@ impl Session {
         let body = approval
             .open()
             .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
-        if body.action != TrashAction::Restore {
+        if body.action == TrashAction::Empty {
             return Err(RpcError::invalid_argument(
                 "This approval is for deleting, not restoring.",
             ));
         }
+        let replace = body.action.replace();
         let mut client = self.client()?;
         self.until_closed(async {
             let here = visible_machine_id(&mut client, &target).await?;
             let mut outcome = TrashRestores::default();
             for id in body.ids {
-                match restore_one(&client, &target, here, id, &approval).await {
+                match restore_one(&client, &target, here, (id, replace), &approval).await {
                     Ok(restored) => outcome.restored.push(restored),
                     Err(error) => outcome.failed.push(RestoreFailure {
                         id,
@@ -147,24 +148,25 @@ async fn restore_one(
     client: &Client,
     target: &MachineTarget,
     here: MachineId,
-    id: TrashId,
+    (id, replace): (TrashId, Option<Replace>),
     approval: &Signed<TrashApproval>,
 ) -> Result<TrashRestored, RpcError> {
-    let first = restore_call(client, target, id, false, approval).await?;
+    let first = restore_call(client, target, id, (false, replace), approval).await?;
     let TrashRestore::Pinned { .. } = first.state else {
         return Ok(first);
     };
     let view = client.runtime_rows().await?;
     let seen = copies(client, &view, &first.name, true).await;
-    proven(&first.name, id, here, &view, &seen).map_err(|refused| refused.report())?;
-    restore_call(client, target, id, true, approval).await
+    proven(&first.name, id, here, replace.is_some(), &view, &seen)
+        .map_err(|refused| refused.report())?;
+    restore_call(client, target, id, (true, replace), approval).await
 }
 
 async fn restore_call(
     client: &Client,
     target: &MachineTarget,
     id: ployz_core::TrashId,
-    promote: bool,
+    (promote, replace): (bool, Option<Replace>),
     approval: &Signed<TrashApproval>,
 ) -> Result<TrashRestored, RpcError> {
     client
@@ -172,6 +174,7 @@ async fn restore_call(
             RestoreTrashRequest {
                 id,
                 promote,
+                replace,
                 approval: Some(approval.clone()),
             },
             once(target),

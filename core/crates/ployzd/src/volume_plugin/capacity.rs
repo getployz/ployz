@@ -152,12 +152,32 @@ impl VolumeStorage {
             Some(pool) => self.datasets(pool).await.map_err(storage_error)?,
             None => Vec::new(),
         };
-        let trash_bytes = existing_pool.as_ref().map_or(0, |pool| {
-            super::storage::Commitment::trash_of(pool, &datasets)
-        });
+        let mut returning = 0u64;
+        if let Some(pool) = &existing_pool {
+            for name in requested.keys() {
+                let name =
+                    VolumeName::try_from(name).map_err(|error| storage_error(error.into()))?;
+                if Self::dataset(&datasets, pool, &name)
+                    .map_err(storage_error)?
+                    .is_none()
+                {
+                    returning = returning.saturating_add(
+                        self.deleted_root_bytes(pool, &datasets, &name)
+                            .await
+                            .map_err(storage_error)?,
+                    );
+                }
+            }
+        }
+        let trash_bytes = existing_pool
+            .as_ref()
+            .map_or(0, |pool| {
+                super::storage::Commitment::trash_of(pool, &datasets)
+            })
+            .saturating_sub(returning);
         // The host is budgeted for live data only, as a Pool grows for nothing else; what
         // fits only once the Trash is emptied is refused below, saying what it holds.
-        let unmanaged_used_bytes = capacity.unmanaged_used_bytes;
+        let unmanaged_used_bytes = capacity.unmanaged_used_bytes.saturating_sub(returning);
         capacity.unmanaged_used_bytes = unmanaged_used_bytes.saturating_sub(trash_bytes);
         let budget = capacity
             .budget(requested)

@@ -511,6 +511,66 @@ impl LocalMachine {
         }
     }
 
+    pub(super) async fn reanchor(
+        &self,
+        origin: VolumeOrigin,
+        name: &ployz_core::DockerVolumeName,
+        restored: &ployz_core::TrashId,
+    ) -> Result<(), Error> {
+        let Some(containers) = self.containers.as_ref() else {
+            return Ok(());
+        };
+        let lifecycle = containers.lifecycle();
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let Some(KeptBaton {
+            birth,
+            record: Record::Held(held),
+        }) = naming(&batons, &[origin])
+        else {
+            return Ok(());
+        };
+        if !held
+            .volumes
+            .iter()
+            .any(|mount| mount.volume == origin && mount.point.is_some())
+        {
+            return Ok(());
+        }
+        let keep = held
+            .volumes
+            .iter()
+            .filter(|mount| mount.volume != origin)
+            .filter_map(|mount| mount.point)
+            .collect();
+        let fix = snapshots::name(
+            snapshots::Kind::Pass,
+            &format!(
+                "{}-{}-{restored}",
+                &birth.nonce.to_string()[..8],
+                held.number.0
+            ),
+        )
+        .ok_or_else(|| refused(format!("{name} has no snapshot name for its restored data")))?;
+        let Some(point) = self.take_and_prune(name, Some(fix), keep).await?.taken else {
+            return Err(refused(format!(
+                "{name} took no snapshot of its restored data"
+            )));
+        };
+        let mut held = held.clone();
+        for mount in &mut held.volumes {
+            if mount.volume == origin {
+                mount.point = Some(point);
+            }
+        }
+        lifecycle.keep_baton(birth, &Record::Held(held)).await?;
+        tracing::info!(
+            ?birth,
+            "the Baton fixed its point on the data a restore put back"
+        );
+        Ok(())
+    }
+
     /// Refuse a cut of the writer root of `name`, which carries `origin`, when a Baton record
     /// here names it: a stateful Service's data changes Server only by a hand-over, which
     /// `ployz service move` runs.

@@ -35,9 +35,9 @@ use std::fmt;
 use axum::{Json, extract::State};
 use chrono::DateTime;
 use ployz_core::{
-    EmptyTrashRequest, RestoreTrashRequest, RpcError, SlotRole, TRASH_SWEEP_HOURS, TrashEmptied,
-    TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored,
-    UnreadableTrash, WriterEpoch,
+    EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError, SlotRole,
+    TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
+    TrashRestore, TrashRestored, UnreadableTrash, WriterEpoch,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -598,6 +598,7 @@ impl VolumeStorage {
         &self,
         id: TrashId,
         promote: bool,
+        replace: Option<Replace>,
     ) -> std::result::Result<TrashRestored, RpcError> {
         let _held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
@@ -610,7 +611,11 @@ impl VolumeStorage {
         // A promote that renamed the entry left its ID on the root, so a call run again
         // finishes it there before it looks for the entry.
         if let Some(root) = self.restored_root(&layout, &datasets, id).await? {
-            return self.finish_restore(&layout, &root, id).await;
+            let restored = self.finish_restore(&layout, &root, id).await?;
+            if replace.is_some() {
+                self.register_restored(&root).await?;
+            }
+            return Ok(restored);
         }
         let path = layout.trash_entry(&id);
         let Some(dataset) = datasets.iter().find(|dataset| dataset.name == path) else {
@@ -626,11 +631,101 @@ impl VolumeStorage {
         }
         match (entry.place, promote) {
             (TrashPlace::Root, false) => self.pin(&layout, &entry).await,
-            (TrashPlace::Root, true) => self.promote(&pool, &datasets, &entry).await,
+            (TrashPlace::Root, true) => match replace {
+                None => self.promote(&pool, &datasets, &entry, true).await,
+                Some(replace) => self.replace(&pool, &datasets, &entry, replace).await,
+            },
             (TrashPlace::Slot | TrashPlace::Copy, _) => {
                 self.land(&pool, &datasets, dataset, &entry).await
             }
         }
+    }
+
+    async fn replace(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        entry: &Entry<'_>,
+        replace: Replace,
+    ) -> std::result::Result<TrashRestored, RpcError> {
+        let name = &entry.name;
+        let Some(current) = Self::dataset(datasets, pool, name)? else {
+            let restored = self.promote(pool, datasets, entry, false).await?;
+            self.register_restored(&DatasetLayout::of(pool).root(name))
+                .await?;
+            return Ok(restored);
+        };
+        let origin = self.entry_origin(entry).await?;
+        if self.local_origin(&current.name, Mark::Origin).await? != origin {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} on this Server holds other data than Trash entry {}, so it isn't replaced. Restore the entry once that Volume is gone.",
+                entry.id
+            )));
+        }
+        let running = self
+            .mount_busy(&name.wire())
+            .await
+            .map_err(|unheld| match unheld {
+                Unheld::Foreign => RpcError::conflict(copy_held_for_other_data(&name.wire())),
+                Unheld::Unlisted(cause) => {
+                    RpcError::unavailable(copy_unlisted(&name.wire(), &cause))
+                }
+            })?;
+        if running {
+            return Err(RpcError::conflict(format!(
+                "A running container mounts Volume {name}. Stop its service, then run this again."
+            )));
+        }
+        if replace == Replace::Empty && current.referenced_bytes > REPLACE_EMPTY_BYTES {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} holds {} of its own, and Trash entry {} holds {} from before. Nothing changed. To keep the Trash entry's data, run this again with --even-with-data: the current data goes to this Server's Trash for 7 days.",
+                bytes(current.referenced_bytes),
+                entry.id,
+                bytes(entry.dataset.referenced_bytes),
+            )));
+        }
+        let within = format!("{}/", current.name);
+        let without: Vec<Dataset> = datasets
+            .iter()
+            .filter(|dataset| dataset.name != current.name && !dataset.name.starts_with(&within))
+            .cloned()
+            .collect();
+        self.admit_promote(pool, &without, entry).await?;
+        let replaced = self.discard(&current.name, TrashPlace::Root, name).await?;
+        let kept = |mut error: RpcError| {
+            error.message = format!(
+                "{} The copy it was to replace is in this Server's Trash as {replaced}.",
+                error.message
+            );
+            error
+        };
+        let datasets = self
+            .complete_datasets(pool)
+            .await
+            .map_err(|error| kept(error.into()))?;
+        let path = entry.dataset.name.clone();
+        let dataset = datasets
+            .iter()
+            .find(|dataset| dataset.name == path)
+            .ok_or_else(|| {
+                kept(PluginError::from(format!("Trash entry {} went missing.", entry.id)).into())
+            })?;
+        let moved = Entry {
+            dataset,
+            name: entry.name.clone(),
+            was: entry.was.clone(),
+            ..*entry
+        };
+        let restored = self
+            .promote(pool, &datasets, &moved, false)
+            .await
+            .map_err(kept)?;
+        self.register_restored(&DatasetLayout::of(pool).root(name))
+            .await?;
+        Ok(TrashRestored {
+            replaced: Some(replaced),
+            ..restored
+        })
     }
 
     /// The root carrying `id`'s restore, when a promote of it renamed it into place.
@@ -680,26 +775,7 @@ impl VolumeStorage {
                 entry.id
             )));
         }
-        let epoch = match entry.pinned() {
-            Some(epoch) => epoch,
-            None => {
-                let held = self.marks(&entry.dataset.name).local(Mark::Epoch).await?;
-                let next = match held.as_deref() {
-                    None => Some(1),
-                    Some(held) => held
-                        .parse::<u32>()
-                        .ok()
-                        .and_then(|held| held.checked_add(1)),
-                };
-                let Some(next) = next else {
-                    return Err(RpcError::conflict(format!(
-                        "{name}'s deleted copy shows epoch {}, the highest there is.",
-                        held.unwrap_or_default()
-                    )));
-                };
-                WriterEpoch::new(next)
-            }
-        };
+        let epoch = self.restore_epoch(entry).await?;
         let hours = self.sweep_hours(&layout.trash_parent()).await?;
         let pin = Pin {
             id: entry.id,
@@ -717,7 +793,111 @@ impl VolumeStorage {
             name: name.wire(),
             place: entry.place,
             state: TrashRestore::Pinned { epoch },
+            replaced: None,
         })
+    }
+
+    async fn restore_epoch(&self, entry: &Entry<'_>) -> std::result::Result<WriterEpoch, RpcError> {
+        if let Some(epoch) = entry.pinned() {
+            return Ok(epoch);
+        }
+        let held = self.marks(&entry.dataset.name).local(Mark::Epoch).await?;
+        let next = match held.as_deref() {
+            None => Some(1),
+            Some(held) => held
+                .parse::<u32>()
+                .ok()
+                .and_then(|held| held.checked_add(1)),
+        };
+        next.map(WriterEpoch::new).ok_or_else(|| {
+            RpcError::conflict(format!(
+                "{}'s deleted copy shows epoch {}, the highest there is.",
+                entry.name,
+                held.unwrap_or_default()
+            ))
+        })
+    }
+
+    async fn deleted_roots<'datasets>(
+        &self,
+        pool: &MachinePool,
+        datasets: &'datasets [Dataset],
+        name: &VolumeName,
+        origin: Option<ployz_core::VolumeOrigin>,
+    ) -> Result<Vec<Entry<'datasets>>> {
+        let mut found = Vec::new();
+        for entry in self.entries(pool, datasets).await?.into_iter().flatten() {
+            if entry.place == TrashPlace::Root
+                && entry.name == *name
+                && (origin.is_none() || self.entry_origin(&entry).await? == origin)
+            {
+                found.push(entry);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The bytes the Trash holds in deleted roots of `name`, which a Create takes back
+    /// into its bound rather than beside it.
+    pub(super) async fn deleted_root_bytes(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        name: &VolumeName,
+    ) -> Result<u64> {
+        Ok(self
+            .deleted_roots(pool, datasets, name, None)
+            .await?
+            .iter()
+            .map(|entry| entry.dataset.used_bytes)
+            .fold(0, u64::saturating_add))
+    }
+
+    pub(super) async fn take_back(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        name: &VolumeName,
+        origin: ployz_core::VolumeOrigin,
+        requested: u64,
+    ) -> Result<bool> {
+        let mut found = self
+            .deleted_roots(pool, datasets, name, Some(origin))
+            .await?;
+        let entry = match found.len() {
+            0 => return Ok(false),
+            1 => found.remove(0),
+            _ => {
+                let ids: Vec<String> = found.iter().map(|entry| entry.id.to_string()).collect();
+                return Err(format!(
+                    "Volume {name}'s data waits in this Server's Trash as {}, so a Deploy doesn't start it empty. Restore the one to keep with `ployz volume trash restore ID`, then deploy again",
+                    ids.join(" and ")
+                )
+                .into());
+            }
+        };
+        let refused = |error: RpcError| PluginError::from(error.message);
+        if entry.dataset.refquota < requested {
+            let grown = Dataset {
+                refquota: requested,
+                ..entry.dataset.clone()
+            };
+            self.admit_restore(pool, datasets, &grown, false).await?;
+            self.set_verified(&entry.dataset.name, "refquota", &requested.to_string())
+                .await?;
+        }
+        let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
+        let entry = Entry {
+            pin: Some(Pin {
+                id: entry.id,
+                epoch,
+            }),
+            ..entry
+        };
+        self.promote(pool, datasets, &entry, true)
+            .await
+            .map_err(refused)?;
+        Ok(true)
     }
 
     /// Makes the pinned root entry the Volume's root; see the module doc.
@@ -726,6 +906,7 @@ impl VolumeStorage {
         pool: &MachinePool,
         datasets: &[Dataset],
         entry: &Entry<'_>,
+        hidden: bool,
     ) -> std::result::Result<TrashRestored, RpcError> {
         let id = entry.id;
         let name = &entry.name;
@@ -736,9 +917,47 @@ impl VolumeStorage {
                 "Trash entry {id} isn't being restored any more."
             )));
         };
-        if Self::dataset(datasets, pool, name)?.is_some()
-            || Self::slot(datasets, pool, name).is_some()
-        {
+        if Self::dataset(datasets, pool, name)?.is_some() {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} already has a copy on this Server; delete it, then run this again."
+            )));
+        }
+        self.admit_promote(pool, datasets, entry).await?;
+        // A delete stopped before it settled the entry left it mountable.
+        self.settle_entry(path).await?;
+        let mut marks = vec![
+            Write::Set(Mark::Epoch, epoch.to_string()),
+            Write::Set(Mark::TrashRestored, id.to_string()),
+            Write::Inherit(Mark::Cut),
+            Write::Inherit(Mark::Promote),
+            Write::Inherit(Mark::Seed),
+        ];
+        if hidden {
+            marks.push(Write::Set(Mark::Restored, "on".to_owned()));
+        }
+        self.marks(path).apply(&marks).await?;
+        self.zfs(&["set", "readonly=off", path]).await?;
+        if !hidden {
+            entry.was.put_back(self, path).await?;
+        }
+        self.ensure_root(datasets, &layout.root_parent()).await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"), None);
+        let root = layout.root(name);
+        self.zfs(&["rename", path, &root]).await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"), None);
+        self.finish_restore(&layout, &root, id).await
+    }
+
+    /// Refuses a promote of `entry` beside a slot of its Volume, another restore of it, a
+    /// Container expecting other data, or a Pool without room for it.
+    async fn admit_promote(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        entry: &Entry<'_>,
+    ) -> std::result::Result<(), RpcError> {
+        let name = &entry.name;
+        if Self::slot(datasets, pool, name).is_some() {
             return Err(RpcError::conflict(format!(
                 "Volume {name} already has a copy on this Server; delete it, then run this again."
             )));
@@ -747,7 +966,7 @@ impl VolumeStorage {
             .pinned_entries(pool, datasets, name)
             .await?
             .into_iter()
-            .find(|other| *other != id)
+            .find(|other| *other != entry.id)
         {
             return Err(RpcError::conflict(format!(
                 "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`, or stop restoring it and it expires in 7 days."
@@ -764,25 +983,7 @@ impl VolumeStorage {
             })?;
         self.admit_restore(pool, datasets, entry.dataset, false)
             .await?;
-        // A delete stopped before it settled the entry left it mountable.
-        self.settle_entry(path).await?;
-        self.marks(path)
-            .apply(&[
-                Write::Set(Mark::Epoch, epoch.to_string()),
-                Write::Set(Mark::Restored, "on".to_owned()),
-                Write::Set(Mark::TrashRestored, id.to_string()),
-                Write::Inherit(Mark::Cut),
-                Write::Inherit(Mark::Promote),
-                Write::Inherit(Mark::Seed),
-            ])
-            .await?;
-        self.zfs(&["set", "readonly=off", path]).await?;
-        self.ensure_root(datasets, &layout.root_parent()).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"), None);
-        let root = layout.root(name);
-        self.zfs(&["rename", path, &root]).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"), None);
-        self.finish_restore(&layout, &root, id).await
+        Ok(())
     }
 
     /// The last steps of a promote, which a call run again repeats; it answers that the
@@ -808,6 +1009,7 @@ impl VolumeStorage {
             state: TrashRestore::Restored {
                 epoch: marks.epoch().await?,
             },
+            replaced: None,
         })
     }
 
@@ -977,6 +1179,7 @@ impl VolumeStorage {
             name: name.wire(),
             place: entry.place,
             state: TrashRestore::Landed,
+            replaced: None,
         })
     }
 
@@ -1179,7 +1382,11 @@ pub(super) async fn restore(
     State(storage): State<VolumeStorage>,
     Json(request): Json<RestoreTrashRequest>,
 ) -> Json<std::result::Result<TrashRestored, RpcError>> {
-    Json(storage.restore_trash(request.id, request.promote).await)
+    Json(
+        storage
+            .restore_trash(request.id, request.promote, request.replace)
+            .await,
+    )
 }
 
 pub(super) async fn empty(
@@ -1198,6 +1405,14 @@ pub(super) async fn sweep(
     State(storage): State<VolumeStorage>,
 ) -> Json<std::result::Result<TrashSwept, RpcError>> {
     Json(storage.sweep_trash().await.map_err(RpcError::from))
+}
+
+fn bytes(held: u64) -> String {
+    match held {
+        0..1_000_000 => format!("{} KB", held.div_ceil(1_000)),
+        1_000_000..100_000_000 => format!("{} MB", held.div_ceil(1_000_000)),
+        _ => format!("{:.1} GB", held as f64 / 1e9),
+    }
 }
 
 /// Refuses unless the Pool a restore writes to is the one a proof reads, `ONLINE` and the

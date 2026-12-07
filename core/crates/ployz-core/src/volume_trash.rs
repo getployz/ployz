@@ -195,11 +195,29 @@ pub struct RestoreTrashRequest {
     /// Make the pinned root the Volume's data, at the epoch its pin holds.
     #[serde(default)]
     pub promote: bool,
+    /// Whether the promote puts a copy this Server holds of the same data into the Trash
+    /// first, and which.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replace: Option<Replace>,
     /// A person's approval of restoring `id` on this Machine, which an Operator's restore
     /// needs and a Full caller's doesn't.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub approval: Option<Signed<TrashApproval>>,
 }
+
+/// Which copy of the same data a promote moves to the Trash to make room for the entry.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum Replace {
+    /// Only one that holds no more than [`REPLACE_EMPTY_BYTES`].
+    Empty,
+    /// One that holds data of its own too.
+    Any,
+}
+
+/// The most a copy holds and still counts as holding nothing of its own for
+/// [`Replace::Empty`]: a new Volume an app has only opened.
+pub const REPLACE_EMPTY_BYTES: u64 = 1024 * 1024;
 
 /// Where a restore of `id` stands, under the entry's Docker Volume name.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -208,6 +226,9 @@ pub struct TrashRestored {
     pub name: DockerVolumeName,
     pub place: TrashPlace,
     pub state: TrashRestore,
+    /// The entry the copy it replaced went to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaced: Option<TrashId>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
