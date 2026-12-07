@@ -812,9 +812,6 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     );
 }
 
-/// A copy put back in place of the one a stateful Service ran on is not the data its
-/// Baton last stopped on, so the Baton keeps its number and forgets only that point:
-/// otherwise every later start, a deploy's included, refuses the data put back.
 #[tokio::test]
 async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() {
     use ployz_core::baton::{Held, MachineIds, Mount, Number, Record, ServiceBirth};

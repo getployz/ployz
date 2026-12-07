@@ -511,12 +511,6 @@ impl LocalMachine {
         }
     }
 
-    /// Before a Trash restore puts other data in place of the root that carries `origin`,
-    /// the Held record naming it forgets the point it fixed there: the first start under
-    /// it then takes that data as it stands, as after a genesis.
-    ///
-    /// # Errors
-    /// The error of a read or a write of the record.
     pub(super) async fn unfix_point(&self, origin: VolumeOrigin) -> Result<(), Error> {
         let Some(containers) = self.containers.as_ref() else {
             return Ok(());
