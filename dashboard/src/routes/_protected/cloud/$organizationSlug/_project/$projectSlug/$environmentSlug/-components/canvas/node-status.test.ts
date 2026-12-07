@@ -175,13 +175,14 @@ describe("nodeIssues", () => {
   it("sends a domain needing attention to Settings, amber, and skips domains still setting up", () => {
     expect(read(nodeIssues(healthy, [domain("needs_attention"), domain("setting_up")])))
       .toEqual({ text: "Domain", label: "Domain, 1 issue", tone: "warn", tabs: ["Domain:settings"] });
+    expect(nodeIssues(healthy, [domain("needs_attention", null), domain("needs_attention", null)])).toHaveLength(2);
   });
 
-  it("counts one amber warning for a failing healthcheck, however many replicas fail it, on Monitoring", () => {
+  it("counts one amber warning for a failing healthcheck, however many replicas fail it, on Settings", () => {
     const failing = runtime(container("running", "failing"), container("running", "failing"));
     expect(read(nodeIssues(runtimeLine(service, failing, seen), [])))
-      .toEqual({ text: "Check failing", label: "Check failing, 1 issue", tone: "warn", tabs: ["Check failing:monitoring"] });
-    expect(read(nodeIssues(runtimeLine(service, failing, seen), [domain("needs_attention")])).tabs).toEqual(["Check failing:monitoring", "Domain:settings"]);
+      .toEqual({ text: "Check failing", label: "Check failing, 1 issue", tone: "warn", tabs: ["Check failing:settings"] });
+    expect(read(nodeIssues(runtimeLine(service, failing, seen), [domain("needs_attention")])).tabs).toEqual(["Check failing:settings", "Domain:settings"]);
     expect(nodeIssues(runtimeLine(service, failing, watch({ status: "unavailable" })), [])).toEqual([]);
   });
 
@@ -197,7 +198,7 @@ describe("nodeIssues", () => {
       expect(read(nodeIssues(healthy, [], { unreachable: "acme.com" })))
         .toEqual({ text: "Unreachable", label: "Unreachable, 1 issue", tone: "bad", tabs: ["Unreachable:monitoring"] });
       expect(read(nodeIssues(runtimeLine(service, runtime(container("running", "failing")), seen), [], { unreachable: "acme.com" })))
-        .toEqual({ text: "Unreachable +1", label: "Unreachable, 2 issues", tone: "bad", tabs: ["Unreachable:monitoring", "Check failing:monitoring"] });
+        .toEqual({ text: "Unreachable +1", label: "Unreachable, 2 issues", tone: "bad", tabs: ["Unreachable:monitoring", "Check failing:settings"] });
     });
 
     it("adds nothing when the Service is already down", () => {

@@ -172,9 +172,9 @@ export function nodeIssues(status: RuntimeLine, domains: readonly Pick<DomainRow
   else if (status.tone === "warn") issues.push({ kind: "degraded", tone: "warn", label: status.word, detail: null, tab: "logs" });
   if (trouble) issues.push({ kind: "trouble", tone: "warn", label: trouble, detail: null, tab: "monitoring" });
   if (uptime !== null) issues.push({ kind: shared ? "domain" : "unreachable", tone: "bad", label: "Unreachable", detail: uptime, tab: shared ? "settings" : "monitoring" });
-  if (status.checkFailing) issues.push({ kind: "check", tone: "warn", label: "Check failing", detail: null, tab: "monitoring" });
+  if (status.checkFailing) issues.push({ kind: "check", tone: "warn", label: "Check failing", detail: null, tab: "settings" });
   for (const domain of attention) {
-    if (domain.hostname !== uptime) issues.push({ kind: "domain", tone: "warn", label: "Domain", detail: domain.hostname, tab: "settings" });
+    if (!shared || domain.hostname !== uptime) issues.push({ kind: "domain", tone: "warn", label: "Domain", detail: domain.hostname, tab: "settings" });
   }
   return issues;
 }

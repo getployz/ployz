@@ -1,4 +1,4 @@
-import { type ComponentProps, type MouseEvent, type ReactNode, useState } from "react";
+import { type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, useState } from "react";
 import type { ReviewLifecycleKind } from "@ployz/sdk";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CloudOffIcon, TriangleAlertIcon } from "lucide-react";
@@ -75,7 +75,7 @@ export function StatusLine({ status, children, className }: {
   );
 }
 
-const stop = (event: MouseEvent) => {
+const stop = (event: MouseEvent | KeyboardEvent) => {
   event.preventDefault();
   event.stopPropagation();
 };
@@ -84,13 +84,16 @@ export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIss
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
+  // A list that dropped to one issue and grew again would otherwise reopen on its own.
+  if (open && issues.length < 2) setOpen(false);
   const [first] = issues;
   if (first === undefined) return null;
   const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
   const content = <><TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}</>;
   const destination = (tab: ServicePage) => ({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId }, search: { tab } });
   if (issues.length === 1) {
-    return <Badge {...badge} role="link" onClick={(event) => { stop(event); void navigate(destination(first.tab)); }}>{content}</Badge>;
+    return <Badge {...badge} role="link" tabIndex={0} onClick={(event) => { stop(event); void navigate(destination(first.tab)); }}
+      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { stop(event); void navigate(destination(first.tab)); } }}>{content}</Badge>;
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -98,8 +101,8 @@ export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIss
       {/* The list portals out of the card, but its clicks still bubble to the card's link in React. */}
       <PopoverContent align="end" padding="none" onClick={(event) => event.stopPropagation()}>
         <PopoverTitle className="sr-only">Issues</PopoverTitle>
-        {issues.map((issue) => (
-          <Item key={`${issue.kind}-${issue.detail ?? issue.label}`} size="xs" render={<Link {...destination(issue.tab)} onClick={() => setOpen(false)} />}>
+        {issues.map((issue, index) => (
+          <Item key={index} size="xs" render={<Link {...destination(issue.tab)} onClick={() => setOpen(false)} />}>
             <ItemMedia><span className={cn("size-2 rounded-full", DOTS[issue.tone])} /></ItemMedia>
             <ItemContent>
               <ItemTitle>{issue.label}</ItemTitle>

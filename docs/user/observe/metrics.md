@@ -81,8 +81,8 @@ the app exits non-zero on the stop signal, as with SIGTERM (143), SIGINT (130) o
 When other issues share the card, the badge adds their count, as in **⚠ OOM +1**. The badge is
 red when the service is down or unreachable, otherwise amber. Click the ⚠ to open the tab where you fix it:
 **Logs** for a crash or a degraded service, **Deployments** for a service that isn't running,
-**Monitoring** for OOM, restarts, uptime and healthchecks, and **Settings** for a domain, including an
-unreachable one that needs attention. With more than one issue, the ⚠ lists them; pick one to open its tab. A server that doesn't answer adds nothing to the card. With Production, a failing
+**Monitoring** for OOM, restarts and uptime, and **Settings** for a failing healthcheck or a domain,
+including an unreachable one that needs attention. With more than one issue, the ⚠ lists them; pick one to open its tab. A server that doesn't answer adds nothing to the card. With Production, a failing
 uptime check shows **⚠ Unreachable**, and a failing healthcheck **⚠ Check failing**.
 
 A crash or OOM kill also emails the organization, as
