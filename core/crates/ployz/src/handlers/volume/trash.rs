@@ -187,7 +187,7 @@ pub(in crate::handlers) fn restore(
         &json!({ "server": server.name, "restored": restored, "next": next }),
         || {
             crate::ui::stream(match restored.place {
-                TrashPlace::Root if replace.is_some() => format!(
+                TrashPlace::Root if restored.replaced.is_some() => format!(
                     "Restored {} on {} in place of its copy there.",
                     restored.name, server.name
                 ),
