@@ -228,8 +228,6 @@ async fn restore_on(
     }
 }
 
-/// Restores `id` in place of the Volume's copy on `server`: the Containers there that run on
-/// it stop first and start again after, whether or not the restore happened.
 async fn restore_replacing(
     root: &ArgMatches,
     server: &Server,
@@ -264,8 +262,6 @@ async fn restore_replacing(
     Ok(restored)
 }
 
-/// Each Service with a Container on `machine` that runs on Docker Volume `name`, narrowed to
-/// those Containers.
 async fn running_on(
     client: &mut Client,
     machine: MachineId,
@@ -325,7 +321,9 @@ async fn change(
             "{} {} on {}.",
             match action {
                 ContainerAction::Stop => "Stopped",
-                _ => "Started",
+                ContainerAction::Start => "Started",
+                ContainerAction::Restart => "Restarted",
+                ContainerAction::Remove => "Removed",
             },
             service.identity,
             server.name

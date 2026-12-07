@@ -210,7 +210,11 @@ impl VolumeStorage {
                     name: name.to_string(),
                 });
             }
-            return self.take_up(&existing.name, restored).await;
+            return if restored {
+                self.register_restored(&existing.name).await
+            } else {
+                self.register(&existing.name).await
+            };
         }
 
         let slot = layout.slot_parent(name);
@@ -270,26 +274,24 @@ impl VolumeStorage {
         Ok(())
     }
 
-    /// Registers `root` with Docker's view: a promoted root shows to Get and List, and one
-    /// `restored` from the Trash mounts.
-    pub(super) async fn take_up(&self, root: &str, restored: bool) -> Result<()> {
+    async fn register(&self, root: &str) -> Result<()> {
         let marks = self.marks(root);
         if marks.unregistered().await? {
             marks.clear_promote().await?;
             crate::faults::kill_inside(crate::faults::Point::Verb("Create"), None);
         }
-        if restored {
-            // A promote stopped after its rename left the root unmountable; it finishes
-            // before the root loses the ID a restore run again would find it by.
-            self.finish_promote(root).await?;
-            marks
-                .apply(&[
-                    super::marks::Write::Inherit(Mark::Restored),
-                    super::marks::Write::Inherit(Mark::TrashRestored),
-                ])
-                .await?;
-        }
         Ok(())
+    }
+
+    pub(super) async fn register_restored(&self, root: &str) -> Result<()> {
+        self.register(root).await?;
+        self.finish_promote(root).await?;
+        self.marks(root)
+            .apply(&[
+                super::marks::Write::Inherit(Mark::Restored),
+                super::marks::Write::Inherit(Mark::TrashRestored),
+            ])
+            .await
     }
 
     /// Grows the Pool, when it can, for `requested` more committed bytes.

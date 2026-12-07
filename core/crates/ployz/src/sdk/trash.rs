@@ -82,11 +82,12 @@ impl Session {
         let body = approval
             .open()
             .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
-        let Some(replace) = body.action.restores() else {
+        if body.action == TrashAction::Empty {
             return Err(RpcError::invalid_argument(
                 "This approval is for deleting, not restoring.",
             ));
-        };
+        }
+        let replace = body.action.replace();
         let mut client = self.client()?;
         self.until_closed(async {
             let here = visible_machine_id(&mut client, &target).await?;

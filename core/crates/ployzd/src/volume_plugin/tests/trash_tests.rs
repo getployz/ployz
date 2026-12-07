@@ -193,8 +193,6 @@ async fn a_restore_refuses_a_name_that_has_a_copy_again() {
     assert_eq!(property(&test, ROOT, "ployz:origin"), Some(fresh));
 }
 
-/// A Deploy of a Volume whose delete was undone, as an Environment restored from Trash,
-/// gets back the data that went to the Trash instead of starting empty.
 #[tokio::test]
 async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
     let test = test_dir();
@@ -231,8 +229,6 @@ async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
     assert_eq!(get.pointer("/Volume/Name"), Some(&json!("data")), "{get}");
 }
 
-/// Two deleted roots of the same data leave the pick to a person, and nothing empty
-/// starts in their place.
 #[tokio::test]
 async fn a_create_refuses_to_pick_between_two_trashed_roots_of_its_data() {
     let test = test_dir();
@@ -254,8 +250,6 @@ async fn a_create_refuses_to_pick_between_two_trashed_roots_of_its_data() {
     assert_eq!(trashed(&test).len(), 2);
 }
 
-/// A Server where a Deploy started `data` empty while its earlier data waited in the
-/// Trash; returns the plugin and that entry.
 fn emptied_beside_its_trash(test: &TestDir, holders: Vec<Holder>) -> (Plugin, String) {
     let plugin = Plugin::start(test, &["root", "volume"], Ok(holders));
     set_property(test, ROOT, "ployz:origin", BORN);
@@ -317,7 +311,7 @@ async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
     let reply = plugin.replace(&entry, "empty").await;
 
     assert!(refusal(&reply).contains("53 MB of its own"), "{reply}");
-    assert_eq!(trashed(&test), [entry.clone()]);
+    assert_eq!(trashed(&test), std::slice::from_ref(&entry));
     assert_eq!(property(&test, ROOT, "test:rows"), None);
 
     let reply = plugin.replace(&entry, "any").await;
@@ -335,7 +329,7 @@ async fn a_replace_refuses_under_a_running_container_or_beside_other_data() {
     let (plugin, entry) = emptied_beside_its_trash(
         &test,
         vec![Holder {
-            running: true,
+            busy: true,
             origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
         }],
     );
@@ -360,7 +354,7 @@ async fn a_restore_refuses_under_a_container_expecting_other_data_or_when_docker
     for (holders, refused) in [
         (
             Ok(vec![Holder {
-                running: false,
+                busy: false,
                 origins: Some(format!(r#"{{"data":"{}"}}"#, "1".repeat(64))),
             }]),
             "data",
@@ -422,7 +416,7 @@ async fn an_old_copy_of_a_seed_born_volume_restores_as_an_old_copy() {
         &test,
         &["root"],
         Ok(vec![Holder {
-            running: false,
+            busy: false,
             origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
         }]),
     );

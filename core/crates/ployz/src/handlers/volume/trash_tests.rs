@@ -123,8 +123,6 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_n
     );
 }
 
-/// A replace puts the entry back in place of this Server's own copy, never beside a copy
-/// on another Server.
 #[test]
 fn a_replace_takes_the_place_of_a_copy_here_only() {
     let mut here = seen("web-1", Ok(Some(old_copy())));

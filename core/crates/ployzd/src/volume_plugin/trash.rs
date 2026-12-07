@@ -613,7 +613,7 @@ impl VolumeStorage {
         if let Some(root) = self.restored_root(&layout, &datasets, id).await? {
             let restored = self.finish_restore(&layout, &root, id).await?;
             if replace.is_some() {
-                self.take_up(&root, true).await?;
+                self.register_restored(&root).await?;
             }
             return Ok(restored);
         }
@@ -641,10 +641,6 @@ impl VolumeStorage {
         }
     }
 
-    /// Promotes the pinned root entry in place of the copy of the same data this Server
-    /// holds, which goes to the Trash first. Docker already holds that copy's name with the
-    /// same data's origin, so the restored root mounts at once. Run again after the copy went,
-    /// it promotes as [`Self::promote`] does.
     async fn replace(
         &self,
         pool: &MachinePool,
@@ -655,7 +651,7 @@ impl VolumeStorage {
         let name = &entry.name;
         let Some(current) = Self::dataset(datasets, pool, name)? else {
             let restored = self.promote(pool, datasets, entry).await?;
-            self.take_up(&DatasetLayout::of(pool).root(name), true)
+            self.register_restored(&DatasetLayout::of(pool).root(name))
                 .await?;
             return Ok(restored);
         };
@@ -667,7 +663,7 @@ impl VolumeStorage {
             )));
         }
         let running = self
-            .runs_on(&name.wire())
+            .mount_busy(&name.wire())
             .await
             .map_err(|unheld| match unheld {
                 Unheld::Foreign => RpcError::conflict(copy_held_for_other_data(&name.wire())),
@@ -702,7 +698,7 @@ impl VolumeStorage {
             ..*entry
         };
         let restored = self.promote(pool, &datasets, &moved).await?;
-        self.take_up(&DatasetLayout::of(pool).root(name), true)
+        self.register_restored(&DatasetLayout::of(pool).root(name))
             .await?;
         Ok(TrashRestored {
             replaced: Some(replaced),
@@ -779,8 +775,6 @@ impl VolumeStorage {
         })
     }
 
-    /// The epoch a root entry becomes the Volume's data at: the one its pin holds, or the
-    /// one after the epoch it was deleted at.
     async fn restore_epoch(&self, entry: &Entry<'_>) -> std::result::Result<WriterEpoch, RpcError> {
         if let Some(epoch) = entry.pinned() {
             return Ok(epoch);
@@ -802,10 +796,6 @@ impl VolumeStorage {
         })
     }
 
-    /// Brings back the root `name` was deleted from, when a Create asks for its data and this
-    /// Server holds no copy: the Volume keeps its data across a delete that was undone, such
-    /// as an Environment restored from Trash, instead of starting empty beside it. Answers
-    /// whether a root came back.
     pub(super) async fn take_back(
         &self,
         pool: &MachinePool,

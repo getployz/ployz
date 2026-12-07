@@ -41,7 +41,7 @@ fn start_listing(test: &TestDir, markers: &[&str], holders: Holders) -> PathBuf 
 /// A Container whose label says `name` expects `origin`; `None` is one from before labels.
 fn holder(name: &str, origin: Option<&str>) -> Holder {
     Holder {
-        running: false,
+        busy: false,
         origins: origin.map(|origin| format!(r#"{{"{name}":"{origin}"}}"#)),
     }
 }
@@ -163,7 +163,7 @@ async fn a_promote_under_holders_expecting_its_data_lands() {
             Ok(vec![
                 holder("data", Some(&label)),
                 Holder {
-                    running: false,
+                    busy: false,
                     origins: Some(format!(r#"{{"data":"{label}","logs":"{BORN}"}}"#)),
                 },
             ]),

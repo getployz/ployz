@@ -41,8 +41,7 @@ pub(super) enum Holders {
 pub(super) struct Holder {
     /// Its `ployz.origins` label, absent on a Container from before origins.
     pub(super) origins: Option<String>,
-    /// Docker runs it, or is about to: its mount is busy.
-    pub(super) running: bool,
+    pub(super) busy: bool,
 }
 
 /// Why a root may not go under a name.
@@ -97,7 +96,7 @@ async fn mounting(
     Ok(listed
         .into_iter()
         .map(|container| Holder {
-            running: matches!(
+            busy: matches!(
                 container.state,
                 Some(
                     ContainerSummaryStateEnum::RUNNING
@@ -153,13 +152,12 @@ impl VolumeStorage {
         Ok(())
     }
 
-    /// Whether a Container Docker runs mounts `name`.
-    pub(super) async fn runs_on(
+    pub(super) async fn mount_busy(
         &self,
         name: &DockerVolumeName,
     ) -> std::result::Result<bool, Unheld> {
         let holders = self.holders.list(name).await.map_err(Unheld::Unlisted)?;
-        Ok(holders.iter().any(|holder| holder.running))
+        Ok(holders.iter().any(|holder| holder.busy))
     }
 }
 

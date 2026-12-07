@@ -41,7 +41,6 @@ pub enum TrashAction {
 }
 
 impl TrashAction {
-    /// The action a restore asks for, in place of a copy as `replace` says.
     #[must_use]
     pub const fn of(replace: Option<Replace>) -> Self {
         match replace {
@@ -51,14 +50,12 @@ impl TrashAction {
         }
     }
 
-    /// What a restore approved as this action replaces, or `None` for an empty.
     #[must_use]
-    pub const fn restores(self) -> Option<Option<Replace>> {
+    pub const fn replace(self) -> Option<Replace> {
         match self {
-            Self::Restore => Some(None),
-            Self::Replace => Some(Some(Replace::Empty)),
-            Self::ReplaceAny => Some(Some(Replace::Any)),
-            Self::Empty => None,
+            Self::Replace => Some(Replace::Empty),
+            Self::ReplaceAny => Some(Replace::Any),
+            Self::Restore | Self::Empty => None,
         }
     }
 }
@@ -129,7 +126,7 @@ pub struct TrashFacts<'a> {
 /// What an Operator's Trash request asks of an approval.
 #[derive(Clone, Copy, Debug)]
 pub enum TrashAsk<'a> {
-    /// One entry restored, in either of its calls, in place of a copy when `replace`.
+    /// One entry restored, in either of its calls.
     Restore {
         id: TrashId,
         replace: Option<Replace>,
