@@ -1,5 +1,4 @@
 import "@tanstack/react-start/server-only";
-import { createHash } from "node:crypto";
 import type { BatchCommand, ConfigCommand, EnvironmentRef, FailoverChoice, FailoverTermsQuery, MachineId, PlacedMirror, RestoreStaged, ServerRef, Signed, SnapshotsAnswer } from "@ployz/sdk";
 import { Effect, Option, Schedule, Schema } from "effect";
 import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
@@ -308,40 +307,37 @@ export const planRollback = Effect.fn("Volumes.planRollback")(function* (organiz
 
 type RollbackPlan = Effect.Success<ReturnType<typeof planRollback>>;
 
-/** The new Volume a proposal's rollback restores into: one per proposal, so approving again lands the same restore. */
-export const rollbackVolumeId = (proposalId: string) => {
-  const hex = createHash("sha256").update(`rollback:${proposalId}`).digest("hex");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-8${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
-};
-
-export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: Access, environment: EnvironmentRef, plan: RollbackPlan, into: string) {
+export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: Access, environment: EnvironmentRef, plan: RollbackPlan) {
   const organizationId = by.organization.id;
-  const staged = (yield* storeVolumes(organizationId, environment)).volumes.some((volume) => volume.id === into);
-  if (!staged) {
-    const command: ConfigCommand = { command: "restore_volume", id: into, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
+  let id = (yield* storeVolumes(organizationId, environment)).volumes.find((volume) =>
+    volume.restore?.state === "pending" && !volume.restore.moved && volume.restore.from === plan.volume.name && volume.restore.at === plan.point.takenAtSeconds
+    && (volume.mounts.length > 0 || plan.volume.services.length === 0))?.id;
+  if (id === undefined) {
+    id = crypto.randomUUID();
+    const command: ConfigCommand = { command: "restore_volume", id, environment, volume: plan.volume.name, at: plan.point.takenAtSeconds, keep_as_new: false };
     const written = yield* callStoreBy(organizationId, by, { operation: "write", command });
     if (!written.ok) return yield* refuse(written.refusal.message);
   }
   const { namespace, volumes } = yield* storeVolumes(organizationId, environment);
-  const restore = volumes.find((volume) => volume.id === into)?.restore;
+  const restore = volumes.find((volume) => volume.id === id)?.restore;
   if (namespace === null || restore?.state !== "pending" || restore.source === undefined || restore.into === undefined || restore.birth === undefined) {
-    return yield* refuse(`${plan.volume.name} was already rolled back to this snapshot. Deploy to start on it.`);
+    return yield* refuse(`${plan.volume.name}'s restore can't be read. Discard the restored volume, then approve again.`);
   }
   return {
     namespace, machine: plan.server.machine, source: restore.source, sourceBirth: restore.source_birth ?? null, into: restore.into, birth: restore.birth, point: plan.point,
   } satisfies RestoreTerms;
 });
 
-export const unstageRollback = Effect.fn("Volumes.unstageRollback")(function* (by: Access, environment: EnvironmentRef, into: string) {
-  const { volumes } = yield* storeVolumes(by.organization.id, environment);
-  const restored = volumes.find((volume) => volume.id === into);
-  if (restored?.restore?.state !== "pending") return;
-  const source = volumes.find((volume) => volume.name === restored.restore?.from);
+export const unstageRollback = Effect.fn("Volumes.unstageRollback")(function* (by: Access, environment: EnvironmentRef, from: string, into: string) {
+  const { namespace, volumes } = yield* storeVolumes(by.organization.id, environment);
+  const restored = volumes.find((volume) => namespace !== null && dockerVolumeName(namespace, volume.id) === into);
+  const source = volumes.find((volume) => volume.id === from);
+  if (restored?.restore?.state !== "pending" || source === undefined || restored.restore.from !== source.name) return;
   const commands: BatchCommand[] = [
     { command: "discard", environment, path: volumeNodePath(restored.name), version: null },
     ...restored.mounts
-      .filter((mount) => source !== undefined && !source.mounts.some((held) => held.service === mount.service))
-      .map((mount): BatchCommand => ({ command: "discard", environment, path: mountPath(mount.service, source?.name ?? restored.name), version: null })),
+      .filter((mount) => !source.mounts.some((held) => held.service === mount.service))
+      .map((mount): BatchCommand => ({ command: "discard", environment, path: mountPath(mount.service, source.name), version: null })),
   ];
   yield* callStoreBy(by.organization.id, by, { operation: "write", command: { command: "batch", environment, commands } });
 });

@@ -151,7 +151,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
       return removal === null ? signProposal(proposal) : { removal };
     });
     if (signed.ok) return decide({ approve: signed.value });
-    if (restore !== null) await unstageRollback(organizationSlug, proposal.id).catch(() => undefined);
+    if (restore !== null) await unstageRollback(organizationSlug, proposal.id, restore.terms.into).catch(() => undefined);
     setSending(false);
     setRefused(signed.problem);
   };

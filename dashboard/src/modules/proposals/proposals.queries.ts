@@ -48,7 +48,7 @@ export const decideProposal = proposals.decide;
 
 export const stageRollback = (organizationSlug: string, id: string) => stageRollbackServerFn({ data: { organizationSlug, id } });
 
-export const unstageRollback = (organizationSlug: string, id: string) => unstageRollbackServerFn({ data: { organizationSlug, id } });
+export const unstageRollback = (organizationSlug: string, id: string, into: string) => unstageRollbackServerFn({ data: { organizationSlug, id, into } });
 
 export const landProposal = proposals.land;
 
