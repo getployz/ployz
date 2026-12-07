@@ -568,6 +568,19 @@ impl Refused {
         again: Rerun,
         environment: Option<&EnvironmentSummary>,
     ) -> Error {
+        let imaged = typed(matches).is_ok_and(|typed| !typed.is_empty());
+        let staged = || match imaged {
+            true => RpcErrorCode::Conflict,
+            false => RpcErrorCode::ConfirmationRequired,
+        };
+        let discard = |path: &str| match environment {
+            Some(environment) => super::super::store::next_in(
+                &environment.project,
+                &environment.name,
+                &["discard", path],
+            ),
+            None => super::super::store::next(matches, &["discard", path]),
+        };
         let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
                 matches,
@@ -583,15 +596,21 @@ impl Refused {
                 ),
                 json!({ "service": service }),
             ),
-            Self::Unnamed { service, image } => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
-                format!(
-                    "{service}'s saved image isn't in its last approved version. Name it with \
-                     --image. Nothing signed or deployed."
-                ),
-                json!({ "service": service, "image": image }),
-            )
-            .hint(again.add("image", &format!("{service}={image}"))),
+            Self::Unnamed { service, image } => {
+                let error = Error::detailed(
+                    staged(),
+                    format!(
+                        "{service}'s saved image isn't in its last approved version. Name it with \
+                         --image. Nothing signed or deployed."
+                    ),
+                    json!({ "service": service, "image": image }),
+                )
+                .hint(again.add("image", &format!("{service}={image}")));
+                match imaged {
+                    true => error.hint(Hint::Next(discard(&format!("{service}.image")))),
+                    false => error,
+                }
+            }
             Self::Pending { node, field } => {
                 let at = field
                     .as_deref()
@@ -605,16 +624,8 @@ impl Refused {
                     Some(_) => "discard it".to_owned(),
                     None => format!("discard every staged change to {node}"),
                 };
-                let discard = match environment {
-                    Some(environment) => super::super::store::next_in(
-                        &environment.project,
-                        &environment.name,
-                        &["discard", path],
-                    ),
-                    None => super::super::store::next(matches, &["discard", path]),
-                };
                 Error::detailed(
-                    RpcErrorCode::ConfirmationRequired,
+                    staged(),
                     format!(
                         "{node} has a staged change{at}. CI and agent keys ship only the \
                          images --image names, so deploy it from a Device or {discarded} first. \
@@ -622,7 +633,7 @@ impl Refused {
                     ),
                     json!({ "node": node, "field": field }),
                 )
-                .hint(Hint::Next(discard))
+                .hint(Hint::Next(discard(path)))
             }
             Self::NoParent {
                 service,
