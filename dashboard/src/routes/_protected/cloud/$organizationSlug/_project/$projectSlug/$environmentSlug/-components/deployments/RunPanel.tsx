@@ -1,11 +1,10 @@
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import Anser from "anser";
-import { escapeCarriageReturn } from "escape-carriage";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams } from "@tanstack/react-router";
 import type { DeploymentView, ServerRow } from "@ployz/sdk";
 import { ContainerLogs } from "../logs/container-logs";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { LatestButton, LogEmpty } from "../logs/log-scroll";
+import { TerminalText } from "../logs/terminal-text";
 import { Skeleton } from "#/components/ui/skeleton";
 import { cn } from "#/lib/utils";
 import { buildInterrupted, missingDeployLogs, nodeStatusLabels, outcomeReason, shownNodeStatus, unstartedServices } from "#/modules/config-store/store-deployments";
@@ -108,28 +107,6 @@ function StoreBuildLog({ deploymentId, service }: { deploymentId: string; servic
       {following ? null : <LatestButton onClick={() => setFollowing(true)} />}
     </div>
   );
-}
-
-const ansiTones = new Map(Object.entries({
-  "ansi-red": "text-destructive", "ansi-bright-red": "text-destructive",
-  "ansi-green": "text-success", "ansi-bright-green": "text-success",
-  "ansi-yellow": "text-warning", "ansi-bright-yellow": "text-warning",
-  "ansi-blue": "text-info", "ansi-bright-blue": "text-info",
-  "ansi-magenta": "text-chart-6", "ansi-bright-magenta": "text-chart-6",
-  "ansi-cyan": "text-chart-2", "ansi-bright-cyan": "text-chart-2",
-  "ansi-black": "text-muted-foreground", "ansi-bright-black": "text-muted-foreground",
-}));
-const ansiDecorations = {
-  bold: "font-semibold", dim: "text-muted-foreground", italic: "italic", underline: "underline", strikethrough: "line-through",
-  blink: null, reverse: null, hidden: "invisible",
-} satisfies Record<Anser.DecorationName, string | null>;
-
-/** Output as a terminal leaves it: a line rewritten with a carriage return shows its last state, colours in the theme's tones. */
-function TerminalText({ text }: { text: string }) {
-  const parts = useMemo(() => Anser.ansiToJson(escapeCarriageReturn(text), { use_classes: true, remove_empty: true }), [text]);
-  return parts.map((part, index) => (
-    <span key={index} className={cn(ansiTones.get(part.fg), part.decorations.map((decoration) => ansiDecorations[decoration]))}>{part.content}</span>
-  ));
 }
 
 function Rows({ rows, className }: { rows: ServerRow[]; className: string }) {
