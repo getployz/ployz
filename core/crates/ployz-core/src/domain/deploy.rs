@@ -1285,6 +1285,11 @@ pub enum DeployWarning {
         /// The Baton number it holds, or the last one seen there when it isn't answering.
         #[ts(type = "number")]
         number: u64,
+        /// The line that number is on, `None` for the one no confirmation began or when it
+        /// isn't answering.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        branch: Option<crate::authority::StepDigest>,
         /// It didn't answer this plan, so what it holds now is unknown.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]

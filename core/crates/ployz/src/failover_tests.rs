@@ -71,7 +71,9 @@ fn kept(record: Record<MachineIds>) -> Option<BatonStatus> {
     })
 }
 
-fn found(seen: Vec<(char, Option<BatonStatus>)>) -> Vec<(MachineId, u64, bool)> {
+fn found(
+    seen: Vec<(char, Option<BatonStatus>)>,
+) -> Vec<(MachineId, u64, Option<StepDigest>, bool)> {
     let seen = seen
         .into_iter()
         .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
@@ -82,11 +84,12 @@ fn found(seen: Vec<(char, Option<BatonStatus>)>) -> Vec<(MachineId, u64, bool)> 
             if let DeployWarning::OldCopy {
                 machine_id,
                 number,
+                branch,
                 unanswered,
                 ..
             } = warning
             {
-                Some((machine_id, number, unanswered))
+                Some((machine_id, number, branch, unanswered))
             } else {
                 None
             }
@@ -102,7 +105,7 @@ fn a_plan_follows_the_old_line_to_the_server_that_holds_it_now() {
         ('b', kept(held(3, None, &[]))),
         ('c', kept(held(3, branch, &[('a', 2)]))),
     ]);
-    assert_eq!(copies, vec![(machine('b'), 3, false)]);
+    assert_eq!(copies, vec![(machine('b'), 3, None, false)]);
 }
 
 #[test]
@@ -113,7 +116,7 @@ fn a_plan_offers_only_the_server_left_behind_after_a_retired_server_took_the_lin
         ('a', kept(held(3, back, &[('a', 1), ('b', 2)]))),
         ('b', kept(held(2, first, &[('a', 1)]))),
     ]);
-    assert_eq!(copies, vec![(machine('b'), 2, false)]);
+    assert_eq!(copies, vec![(machine('b'), 2, first, false)]);
 }
 
 #[test]
@@ -121,7 +124,7 @@ fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
     let branch = Some(StepDigest::of("confirmation"));
     assert_eq!(
         found(vec![('a', None), ('c', kept(held(3, branch, &[('a', 2)])))]),
-        vec![(machine('a'), 2, true)]
+        vec![(machine('a'), 2, None, true)]
     );
     assert!(
         found(vec![

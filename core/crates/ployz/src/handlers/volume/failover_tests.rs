@@ -75,6 +75,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         machine_id: machine(on),
         birth: birth(fill),
         number,
+        branch: Some(ployz_core::authority::StepDigest::of(service)),
         unanswered: false,
         held_back: false,
     };
@@ -88,6 +89,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         Some(OldCopy {
             birth: birth(4),
             number: 7,
+            branch: Some(ployz_core::authority::StepDigest::of("db")),
             unanswered: false,
         })
     );

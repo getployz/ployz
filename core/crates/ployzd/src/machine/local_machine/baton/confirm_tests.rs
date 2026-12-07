@@ -293,6 +293,45 @@ fn a_retired_baton_still_names_its_volumes_so_nothing_new_starts_on_them() {
 }
 
 #[test]
+fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_is_refused() {
+    let step = RetireStep {
+        cluster: ployz_core::SealingPublicKey::from_bytes([5; 32]),
+        namespace: app(),
+        proposal: ProposalRef {
+            operation: OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+            index: 0,
+        },
+        signer: SignerKey::Passkey(OwnPrompt::Passkey),
+        machine: machine('a'),
+        birth: birth(),
+        number: 3,
+        branch: None,
+    };
+    let at_three = |branch| {
+        Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+            number: Number(3),
+            branch,
+            owner: DeploymentLogId::parse("r3").unwrap(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        })
+    };
+    assert!(retire_on_line(&at_three(None), &step).is_ok());
+    let mut retired = passed_to(machine('b'), 3);
+    if let Record::Passed(passed) = &mut retired {
+        passed.successor = None;
+    }
+    assert!(retire_on_line(&retired, &step).is_ok());
+    let back = Some(ployz_core::authority::StepDigest::of("back to a"));
+    assert!(retire_on_line(&at_three(back), &step).is_err());
+}
+
+#[test]
 fn a_stamp_names_only_the_point_and_data_it_was_made_for() {
     let key = SealingKey::generate();
     let ahead = mirrored(

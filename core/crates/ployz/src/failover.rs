@@ -7,7 +7,7 @@ use ployz_core::{
     SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
     authority::{
         ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
-        RetireTerms, Signed, SkippedHolder, Timestamp,
+        RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp,
     },
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
@@ -435,7 +435,7 @@ pub async fn retire_terms(
     client: &Client,
     server: MachineId,
     birth: ServiceBirth,
-    number: u64,
+    (number, branch): (u64, Option<StepDigest>),
 ) -> Result<RetireTerms, RpcError> {
     let cluster = cluster_key(client, server, "This Server").await?;
     let issued_at = Timestamp::now();
@@ -445,6 +445,7 @@ pub async fn retire_terms(
         machine: server,
         birth,
         number,
+        branch,
         operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(|error| RpcError::internal(error.to_string()))?,
         issued_at,
@@ -617,17 +618,19 @@ pub(crate) fn old_copies_in(
                 let Some((name, batons)) = seen.get(&at) else {
                     break;
                 };
-                let warning = |number: Number, unanswered, held_back| DeployWarning::OldCopy {
-                    service: service.name.clone(),
-                    on: name.clone(),
-                    machine_id: at,
-                    birth: kept.birth.clone(),
-                    number: number.0,
-                    unanswered,
-                    held_back,
-                };
+                let warning =
+                    |number: Number, branch, unanswered, held_back| DeployWarning::OldCopy {
+                        service: service.name.clone(),
+                        on: name.clone(),
+                        machine_id: at,
+                        birth: kept.birth.clone(),
+                        number: number.0,
+                        branch,
+                        unanswered,
+                        held_back,
+                    };
                 let Some(status) = batons else {
-                    found.push(warning(number, true, false));
+                    found.push(warning(number, None, true, false));
                     break;
                 };
                 let held_back = status.held_back.contains(&kept.birth);
@@ -641,9 +644,16 @@ pub(crate) fn old_copies_in(
                     break;
                 }
                 match &there.record {
-                    Record::Held(old) => found.push(warning(old.number, false, held_back)),
+                    Record::Held(old) => {
+                        found.push(warning(old.number, old.branch, false, held_back));
+                    }
                     Record::Passing(passing) => {
-                        found.push(warning(passing.held.number, false, held_back));
+                        found.push(warning(
+                            passing.held.number,
+                            passing.held.branch,
+                            false,
+                            held_back,
+                        ));
                     }
                     Record::Passed(passed) => {
                         if let Some(next) = passed.successor {

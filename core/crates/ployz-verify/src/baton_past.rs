@@ -28,7 +28,7 @@ enum Run {
     R0,
     Deploy(u8),
     Confirm(u8),
-    Retire,
+    Retire(Number),
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
@@ -81,6 +81,7 @@ enum Event {
     GateRefusedRetired,
     NewCopyRestartedPastListing,
     NewCopyRestartedPastHold,
+    LateRetireRefused,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -88,6 +89,8 @@ struct State {
     hosts: [Host; 3],
     retired: Vec<Container>,
     ran_listed: bool,
+    signed_retire: Option<(Server, Option<u8>, Number)>,
+    retired_live: bool,
     passes: u8,
     confirmations: u8,
     aways: u8,
@@ -166,6 +169,7 @@ enum Change {
     ListingIgnoresOwnRecord,
     HoldForBirth,
     HoldIgnoresBranch,
+    RetireIgnoresBranch,
     RefuseAnyListedTarget,
 }
 
@@ -181,6 +185,7 @@ enum Action {
     StartAnyway(Server),
     Deploy(Server),
     Retire(Server),
+    LateRetire,
     HandOver(Server),
 }
 
@@ -362,11 +367,22 @@ impl BatonPast {
     }
 
     fn pass(state: &State, server: Server, to: To<Past>, run: Run) -> Option<Record<Past>> {
+        let number = state.record(server)?.number();
+        Self::pass_at(state, server, number, to, run)
+    }
+
+    fn pass_at(
+        state: &State,
+        server: Server,
+        number: Number,
+        to: To<Past>,
+        run: Run,
+    ) -> Option<Record<Past>> {
         let record = state.record(server)?;
         let Ok(Begin::Passing(passing)) = begin_pass(
             Some(record),
             &Pass {
-                number: record.number(),
+                number,
                 to,
                 run,
                 volumes: Vec::new(),
@@ -434,6 +450,8 @@ impl Model for BatonPast {
             hosts: [x, idle.clone(), idle],
             retired: Vec::new(),
             ran_listed: false,
+            signed_retire: None,
+            retired_live: false,
             passes: 0,
             confirmations: 0,
             aways: 0,
@@ -445,6 +463,12 @@ impl Model for BatonPast {
 
     fn actions(&self, state: &State, actions: &mut Vec<Action>) {
         let holder = state.newest_holder();
+        if state
+            .signed_retire
+            .is_some_and(|(server, _, _)| !state.host(server).away)
+        {
+            actions.push(Action::LateRetire);
+        }
         for server in SERVERS {
             let host = state.host(server);
             if host.away {
@@ -579,8 +603,38 @@ impl Model for BatonPast {
                 state.host_mut(server).stamp = stamp;
             }
             Action::Retire(server) => {
-                let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire)?;
+                let old = state.record(server)?;
+                let (branch, number) = (old.branch().copied(), old.number());
+                let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire(number))?;
                 state.passes += 1;
+                state.signed_retire = Some((server, branch, number));
+                let host = state.host_mut(server);
+                host.record = Some(record);
+                host.running = None;
+                if let Some(kept) = host.kept {
+                    state.retired.push(kept);
+                }
+            }
+            Action::LateRetire => {
+                let (server, branch, number) = state.signed_retire.take()?;
+                let Some(Record::Held(held)) = state.record(server) else {
+                    return Some(state);
+                };
+                if held.branch != branch && !self.has(Change::RetireIgnoresBranch) {
+                    state.event = Some(Event::LateRetireRefused);
+                    return Some(state);
+                }
+                let live = !state.gone_past(Container {
+                    server,
+                    number: held.number,
+                    branch: held.branch,
+                });
+                let Some(record) =
+                    BatonPast::pass_at(&state, server, number, To::Nobody, Run::Retire(number))
+                else {
+                    return Some(state);
+                };
+                state.retired_live |= live;
                 let host = state.host_mut(server);
                 host.record = Some(record);
                 host.running = None;
@@ -633,6 +687,9 @@ impl Model for BatonPast {
                 })
             }),
             Property::always(LISTED_STAYS_DOWN, |_, state: &State| !state.ran_listed),
+            Property::always(RETIRES_ONLY_GONE_PAST, |_, state: &State| {
+                !state.retired_live
+            }),
             Property::always(HOLDS_ONLY_GONE_PAST, |model: &Self, state: &State| {
                 SERVERS.into_iter().all(|server| {
                     let host = state.host(server);
@@ -664,6 +721,7 @@ fn one_live(state: &State) -> bool {
 
 const ONE_LIVE: &str = "two copies run only where a newer branch went past one of them";
 const RETIRED_STAYS_DOWN: &str = "a copy Retire stopped never runs again";
+const RETIRES_ONLY_GONE_PAST: &str = "a Retire stops only a copy a newer branch went past";
 const HOLDS_ONLY_GONE_PAST: &str = "the supervisor holds back only a copy a newer branch went past";
 const LISTED_STAYS_DOWN: &str = "after a daemon start, the supervisor never restarts a copy an answering holder on a newer branch lists at its number or an older one";
 
@@ -701,6 +759,12 @@ const COVERAGE: &[Coverage<BatonPast, Change>] = &[
         on: shipped_or,
         omit: None,
         reached: |_, state| state.event == Some(Event::GateRefusedRetired),
+    },
+    Coverage {
+        name: "a Retire arriving after this Server took the line back is refused",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::LateRetireRefused),
     },
     Coverage {
         name: "a new copy restarts while a holder still lists the old one",
@@ -804,6 +868,11 @@ mod tests {
     #[test]
     fn a_listed_copy_stays_down_while_its_record_leaves_the_listing_open() {
         breaks(changed(Change::IgnoreListings), LISTED_STAYS_DOWN);
+    }
+
+    #[test]
+    fn a_late_retire_names_the_line_it_was_signed_for() {
+        breaks(changed(Change::RetireIgnoresBranch), RETIRES_ONLY_GONE_PAST);
     }
 
     #[test]

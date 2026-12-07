@@ -759,6 +759,7 @@ fn may_have_landed(error: &ployz_core::RpcError) -> bool {
 struct OldCopy {
     birth: ployz_core::baton::ServiceBirth,
     number: u64,
+    branch: Option<ployz_core::authority::StepDigest>,
     unanswered: bool,
 }
 
@@ -773,6 +774,7 @@ fn old_copy(
             machine_id,
             birth,
             number,
+            branch,
             unanswered,
             ..
         } = warning
@@ -782,6 +784,7 @@ fn old_copy(
         (machine_id == server && named == *service).then_some(OldCopy {
             birth,
             number,
+            branch,
             unanswered,
         })
     })
@@ -799,7 +802,7 @@ pub(in crate::handlers) fn retire(
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let (service, volume) = (&at.service, &at.volume);
     let runtime = crate::handlers::runtime()?;
-    let (client, server, birth, number) = runtime.block_on(async {
+    let (client, server, birth, number, branch) = runtime.block_on(async {
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
@@ -807,6 +810,7 @@ pub(in crate::handlers) fn retire(
         let Some(OldCopy {
             birth,
             number,
+            branch,
             unanswered,
         }) = old_copy(warnings, server, service)
         else {
@@ -820,7 +824,7 @@ pub(in crate::handlers) fn retire(
                 format!("{on} isn't answering. Retire its old {service} once it answers."),
             ));
         }
-        Ok::<_, Error>((client, server, birth, number))
+        Ok::<_, Error>((client, server, birth, number, branch))
     })?;
     asked(
         root,
@@ -831,7 +835,7 @@ pub(in crate::handlers) fn retire(
     )?;
     let signer = device_signer(root)?;
     runtime.block_on(async {
-        let terms = crate::failover::retire_terms(&client, server, birth, number).await?;
+        let terms = crate::failover::retire_terms(&client, server, birth, (number, branch)).await?;
         let (body, bundle) = RetireStep::drafted(&terms, SignerKey::Device(signer.public().into()))
             .map_err(Error::command)?;
         let step = Signed::proposed(

@@ -279,6 +279,7 @@ impl LocalMachine {
                 "this Server keeps no Baton of that Service".to_owned(),
             ));
         };
+        retire_on_line(record, &body)?;
         let pass = Pass {
             number,
             to: To::Nobody,
@@ -550,6 +551,19 @@ fn gave_to_skipped(
     {
         return Err(refused(
             "this Server handed the service to another Server or on other volumes than the confirmation names; confirm again"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn retire_on_line(
+    kept: &Record<ployz_core::baton::MachineIds>,
+    body: &RetireStep,
+) -> Result<(), Error> {
+    if kept.branch() != body.branch.as_ref() {
+        return Err(refused(
+            "this Server has taken the line again since that Retire was signed; retire again"
                 .to_owned(),
         ));
     }
