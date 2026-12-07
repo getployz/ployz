@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, useState } from "react";
+import { type ComponentProps, type MouseEvent, type ReactNode, useState } from "react";
 import type { ReviewLifecycleKind } from "@ployz/sdk";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CloudOffIcon, TriangleAlertIcon } from "lucide-react";
@@ -80,21 +80,17 @@ const stop = (event: MouseEvent) => {
   event.stopPropagation();
 };
 
-/**
- * A Service card's ⚠, a link inside a card that is one. One issue opens the drawer tab that fixes it; more open a list
- * of them, each linking to its own tab.
- */
 export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIssue[]; serviceId: string }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [only, ...rest] = issues;
-  if (only === undefined) return null;
-  const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } as const;
+  const [first] = issues;
+  if (first === undefined) return null;
+  const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
   const content = <><TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}</>;
   const destination = (tab: ServicePage) => ({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId }, search: { tab } });
-  if (rest.length === 0) {
-    return <Badge {...badge} role="link" onClick={(event) => { stop(event); void navigate(destination(only.tab)); }}>{content}</Badge>;
+  if (issues.length === 1) {
+    return <Badge {...badge} role="link" onClick={(event) => { stop(event); void navigate(destination(first.tab)); }}>{content}</Badge>;
   }
   return (
     <Popover open={open} onOpenChange={setOpen}>

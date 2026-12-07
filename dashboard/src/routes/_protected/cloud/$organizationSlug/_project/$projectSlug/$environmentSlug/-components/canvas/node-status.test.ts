@@ -161,7 +161,6 @@ describe("runtimeLine", () => {
 describe("nodeIssues", () => {
   const domain = (status: DomainRow["status"], hostname: string | null = "acme.com") => ({ status, hostname });
   const healthy = runtimeLine(service, runtime(container("running", "healthy")), seen);
-  // What the ⚠ shows, what a screen reader hears, and where each issue opens.
   const read = (issues: readonly ServiceIssue[]) => ({ text: issuesText(issues), label: issuesLabel(issues), tone: issuesTone(issues), tabs: issues.map((issue) => `${issue.label}:${issue.tab}`) });
 
   it("sends a Service that's down to the tab that says why, red", () => {

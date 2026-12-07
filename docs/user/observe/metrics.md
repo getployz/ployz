@@ -79,9 +79,10 @@ card shows **⚠ Restarting** until that replica stays up for 10 minutes. An exi
 as `ployz service restart`, a Deploy or a rollback, shows nothing, even when
 the app exits non-zero on the stop signal, as with SIGTERM (143), SIGINT (130) or SIGKILL (137).
 When other issues share the card, the badge adds their count, as in **⚠ OOM +1**. The badge is
-amber, or red when the service is down. Click the ⚠ to open the tab where you fix it: **Logs** for a crash, **Monitoring** for
-OOM, restarts, uptime and healthchecks, **Settings** for a domain. With more than one issue, the ⚠
-lists them, and each opens its own tab. A server that doesn't answer adds nothing to the card. With Production, a failing
+red when the service is down or unreachable, otherwise amber. Click the ⚠ to open the tab where you fix it:
+**Logs** for a crash or a degraded service, **Deployments** for a service that isn't running,
+**Monitoring** for OOM, restarts, uptime and healthchecks, and **Settings** for a domain, including an
+unreachable one that needs attention. With more than one issue, the ⚠ lists them; pick one to open its tab. A server that doesn't answer adds nothing to the card. With Production, a failing
 uptime check shows **⚠ Unreachable**, and a failing healthcheck **⚠ Check failing**.
 
 A crash or OOM kill also emails the organization, as

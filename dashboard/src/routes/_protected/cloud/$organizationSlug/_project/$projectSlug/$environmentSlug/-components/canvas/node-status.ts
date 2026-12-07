@@ -159,10 +159,8 @@ export type ServiceIssue = {
 };
 
 /**
- * What on a node the user can fix, in the order its ⚠ names them: the Service down or Degraded, an OOM kill in the last
- * hour or a crash loop (`trouble`), the hostname of an open uptime incident (`unreachable`), a failing healthcheck, and
- * domains that need them. Uptime adds nothing when the Service is already down. On a hostname whose domain needs
- * attention it is that domain's issue, red, since the fix is in the domain's settings.
+ * What on a node the user can fix. A down Service already accounts for the outage, so uptime adds nothing. An uptime
+ * incident on a domain that needs attention is that domain's issue, on Settings, where the fix is.
  */
 export function nodeIssues(status: RuntimeLine, domains: readonly Pick<DomainRow, "status" | "hostname">[],
   { unreachable = null, trouble = null }: { unreachable?: string | null; trouble?: ContainerTrouble | null } = {}): readonly ServiceIssue[] {
@@ -176,7 +174,7 @@ export function nodeIssues(status: RuntimeLine, domains: readonly Pick<DomainRow
   if (uptime !== null) issues.push({ kind: shared ? "domain" : "unreachable", tone: "bad", label: "Unreachable", detail: uptime, tab: shared ? "settings" : "monitoring" });
   if (status.checkFailing) issues.push({ kind: "check", tone: "warn", label: "Check failing", detail: null, tab: "monitoring" });
   for (const domain of attention) {
-    if (!shared || domain.hostname !== uptime) issues.push({ kind: "domain", tone: "warn", label: "Domain", detail: domain.hostname, tab: "settings" });
+    if (domain.hostname !== uptime) issues.push({ kind: "domain", tone: "warn", label: "Domain", detail: domain.hostname, tab: "settings" });
   }
   return issues;
 }
@@ -184,7 +182,6 @@ export function nodeIssues(status: RuntimeLine, domains: readonly Pick<DomainRow
 /** The first issue the status word doesn't already say, which the ⚠ names ahead of the count. */
 export const leadIssue = (issues: readonly ServiceIssue[]) => issues.find((issue) => issue.kind !== "down" && issue.kind !== "degraded");
 
-/** The ⚠ is red when any issue is. */
 export const issuesTone = (issues: readonly ServiceIssue[]) => issues.some((issue) => issue.tone === "bad") ? "bad" : "warn";
 
 /** The public domain a Service's card shows, of its domains: the first custom one, else the generated one; `live` once it's set up. */
@@ -236,7 +233,8 @@ export function chipWord(chip: DeployChipState | null) {
 /** The ⚠ as a screen reader hears it: "OOM, 1 issue". */
 export function issuesLabel(issues: readonly ServiceIssue[]) {
   const lead = leadIssue(issues);
-  return lead ? `${lead.label}, ${plural(issues.length, "issue")}` : plural(issues.length, "issue");
+  const count = plural(issues.length, "issue");
+  return lead ? `${lead.label}, ${count}` : count;
 }
 
 /**
