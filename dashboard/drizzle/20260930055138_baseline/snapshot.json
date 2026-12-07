@@ -1,150 +1,1660 @@
 {
-  "version": "8",
+  "type": "base",
+  "version": "10",
   "dialect": "postgres",
   "id": "04f6a0eb-b88d-4493-baca-31ba126acc35",
   "prevIds": [
     "00000000-0000-0000-0000-000000000000"
   ],
+  "footprints": [
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization"
+      ],
+      "writes": [
+        "s|tbl|public.organization",
+        "n|tbl|public.organization",
+        "e|tbl|public.organization",
+        "n|rel|public.organization",
+        "n|type|public.organization",
+        "n|rel|public.organization_pkey",
+        "n|rel|public.organization_slug_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_change"
+      ],
+      "writes": [
+        "s|tbl|public.organization_change",
+        "n|tbl|public.organization_change",
+        "e|tbl|public.organization_change",
+        "n|rel|public.organization_change",
+        "n|type|public.organization_change",
+        "n|rel|public.organization_change_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "account"
+      ],
+      "writes": [
+        "s|tbl|public.account",
+        "n|tbl|public.account",
+        "e|tbl|public.account",
+        "n|rel|public.account",
+        "n|type|public.account",
+        "n|rel|public.account_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "device_code"
+      ],
+      "writes": [
+        "s|tbl|public.device_code",
+        "n|tbl|public.device_code",
+        "e|tbl|public.device_code",
+        "n|rel|public.device_code",
+        "n|type|public.device_code",
+        "n|rel|public.device_code_pkey",
+        "n|rel|public.device_code_device_code_unique",
+        "n|rel|public.device_code_user_code_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "invitation"
+      ],
+      "writes": [
+        "s|tbl|public.invitation",
+        "n|tbl|public.invitation",
+        "e|tbl|public.invitation",
+        "n|rel|public.invitation",
+        "n|type|public.invitation",
+        "n|rel|public.invitation_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "member"
+      ],
+      "writes": [
+        "s|tbl|public.member",
+        "n|tbl|public.member",
+        "e|tbl|public.member",
+        "n|rel|public.member",
+        "n|type|public.member",
+        "n|rel|public.member_pkey",
+        "n|rel|public.member_user_id_organization_id_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_token"
+      ],
+      "writes": [
+        "s|tbl|public.organization_token",
+        "n|tbl|public.organization_token",
+        "e|tbl|public.organization_token",
+        "n|rel|public.organization_token",
+        "n|type|public.organization_token",
+        "n|rel|public.organization_token_pkey",
+        "n|rel|public.organization_token_secret_hash_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "session"
+      ],
+      "writes": [
+        "s|tbl|public.session",
+        "n|tbl|public.session",
+        "e|tbl|public.session",
+        "n|rel|public.session",
+        "n|type|public.session",
+        "n|rel|public.session_pkey",
+        "n|rel|public.session_token_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "user"
+      ],
+      "writes": [
+        "s|tbl|public.user",
+        "n|tbl|public.user",
+        "e|tbl|public.user",
+        "n|rel|public.user",
+        "n|type|public.user",
+        "n|rel|public.user_pkey",
+        "n|rel|public.user_email_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "verification"
+      ],
+      "writes": [
+        "s|tbl|public.verification",
+        "n|tbl|public.verification",
+        "e|tbl|public.verification",
+        "n|rel|public.verification",
+        "n|type|public.verification",
+        "n|rel|public.verification_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_pairing"
+      ],
+      "writes": [
+        "s|tbl|public.organization_pairing",
+        "n|tbl|public.organization_pairing",
+        "e|tbl|public.organization_pairing",
+        "n|rel|public.organization_pairing",
+        "n|type|public.organization_pairing",
+        "n|rel|public.organization_pairing_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "enrollment_allocation"
+      ],
+      "writes": [
+        "s|tbl|public.enrollment_allocation",
+        "n|tbl|public.enrollment_allocation",
+        "e|tbl|public.enrollment_allocation",
+        "n|rel|public.enrollment_allocation",
+        "n|type|public.enrollment_allocation",
+        "n|rel|public.enrollment_allocation_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_enrollment_token"
+      ],
+      "writes": [
+        "s|tbl|public.machine_enrollment_token",
+        "n|tbl|public.machine_enrollment_token",
+        "e|tbl|public.machine_enrollment_token",
+        "n|rel|public.machine_enrollment_token",
+        "n|type|public.machine_enrollment_token",
+        "n|rel|public.machine_enrollment_token_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_remove_attempt"
+      ],
+      "writes": [
+        "s|tbl|public.machine_remove_attempt",
+        "n|tbl|public.machine_remove_attempt",
+        "e|tbl|public.machine_remove_attempt",
+        "n|rel|public.machine_remove_attempt",
+        "n|type|public.machine_remove_attempt",
+        "n|rel|public.machine_remove_attempt_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_machine"
+      ],
+      "writes": [
+        "s|tbl|public.organization_machine",
+        "n|tbl|public.organization_machine",
+        "e|tbl|public.organization_machine",
+        "n|rel|public.organization_machine",
+        "n|type|public.organization_machine",
+        "n|rel|public.organization_machine_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_access"
+      ],
+      "writes": [
+        "s|tbl|public.server_access",
+        "n|tbl|public.server_access",
+        "e|tbl|public.server_access",
+        "n|rel|public.server_access",
+        "n|type|public.server_access",
+        "n|rel|public.server_access_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_installation"
+      ],
+      "writes": [
+        "s|tbl|public.github_installation",
+        "n|tbl|public.github_installation",
+        "e|tbl|public.github_installation",
+        "n|rel|public.github_installation",
+        "n|type|public.github_installation",
+        "n|rel|public.github_installation_pkey",
+        "n|rel|public.github_installation_user_id_installation_id_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_repository_cache"
+      ],
+      "writes": [
+        "s|tbl|public.github_repository_cache",
+        "n|tbl|public.github_repository_cache",
+        "e|tbl|public.github_repository_cache",
+        "n|rel|public.github_repository_cache",
+        "n|type|public.github_repository_cache",
+        "n|rel|public.github_repository_cache_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_billing_state"
+      ],
+      "writes": [
+        "s|tbl|public.organization_billing_state",
+        "n|tbl|public.organization_billing_state",
+        "e|tbl|public.organization_billing_state",
+        "n|rel|public.organization_billing_state",
+        "n|type|public.organization_billing_state",
+        "n|rel|public.organization_billing_state_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_cluster_domain"
+      ],
+      "writes": [
+        "s|tbl|public.organization_cluster_domain",
+        "n|tbl|public.organization_cluster_domain",
+        "e|tbl|public.organization_cluster_domain",
+        "n|rel|public.organization_cluster_domain",
+        "n|type|public.organization_cluster_domain",
+        "n|rel|public.organization_cluster_domain_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "deployment_run"
+      ],
+      "writes": [
+        "s|tbl|public.deployment_run",
+        "n|tbl|public.deployment_run",
+        "e|tbl|public.deployment_run",
+        "n|rel|public.deployment_run",
+        "n|type|public.deployment_run",
+        "n|rel|public.deployment_run_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "upload_chunk"
+      ],
+      "writes": [
+        "s|tbl|public.upload_chunk",
+        "n|tbl|public.upload_chunk",
+        "e|tbl|public.upload_chunk",
+        "n|rel|public.upload_chunk",
+        "n|type|public.upload_chunk",
+        "n|rel|public.upload_chunk_pkey"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_table",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_canvas_node_position"
+      ],
+      "writes": [
+        "s|tbl|public.environment_canvas_node_position",
+        "n|tbl|public.environment_canvas_node_position",
+        "e|tbl|public.environment_canvas_node_position",
+        "n|rel|public.environment_canvas_node_position",
+        "n|type|public.environment_canvas_node_position",
+        "n|rel|public.environment_canvas_node_position_pkey",
+        "n|rel|public.environment_canvas_node_position_environment_id_resource_type_resource_id_unique"
+      ],
+      "reads": [
+        "n|sch|public"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_change",
+        "organization_change_organization_id_xid_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_change_organization_id_xid_idx",
+        "n|idx|public.organization_change_organization_id_xid_idx",
+        "e|idx|public.organization_change_organization_id_xid_idx",
+        "n|rel|public.organization_change_organization_id_xid_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_change",
+        "n|sch|public",
+        "n|col|public.organization_change.organization_id",
+        "n|col|public.organization_change.xid"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_change",
+        "organization_change_xid_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_change_xid_idx",
+        "n|idx|public.organization_change_xid_idx",
+        "e|idx|public.organization_change_xid_idx",
+        "n|rel|public.organization_change_xid_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_change",
+        "n|sch|public",
+        "n|col|public.organization_change.xid"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "account",
+        "account_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.account_user_id_idx",
+        "n|idx|public.account_user_id_idx",
+        "e|idx|public.account_user_id_idx",
+        "n|rel|public.account_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.account",
+        "n|sch|public",
+        "n|col|public.account.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "account",
+        "account_provider_account_idx"
+      ],
+      "writes": [
+        "s|idx|public.account_provider_account_idx",
+        "n|idx|public.account_provider_account_idx",
+        "e|idx|public.account_provider_account_idx",
+        "n|rel|public.account_provider_account_idx"
+      ],
+      "reads": [
+        "n|tbl|public.account",
+        "n|sch|public",
+        "n|col|public.account.provider_id",
+        "n|col|public.account.account_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "invitation",
+        "invitation_organization_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.invitation_organization_id_idx",
+        "n|idx|public.invitation_organization_id_idx",
+        "e|idx|public.invitation_organization_id_idx",
+        "n|rel|public.invitation_organization_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.invitation",
+        "n|sch|public",
+        "n|col|public.invitation.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "invitation",
+        "invitation_email_idx"
+      ],
+      "writes": [
+        "s|idx|public.invitation_email_idx",
+        "n|idx|public.invitation_email_idx",
+        "e|idx|public.invitation_email_idx",
+        "n|rel|public.invitation_email_idx"
+      ],
+      "reads": [
+        "n|tbl|public.invitation",
+        "n|sch|public",
+        "n|col|public.invitation.email"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_token",
+        "organization_token_organization_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_token_organization_id_idx",
+        "n|idx|public.organization_token_organization_id_idx",
+        "e|idx|public.organization_token_organization_id_idx",
+        "n|rel|public.organization_token_organization_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_token",
+        "n|sch|public",
+        "n|col|public.organization_token.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "session",
+        "session_user_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.session_user_id_idx",
+        "n|idx|public.session_user_id_idx",
+        "e|idx|public.session_user_id_idx",
+        "n|rel|public.session_user_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.session",
+        "n|sch|public",
+        "n|col|public.session.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "verification",
+        "verification_identifier_idx"
+      ],
+      "writes": [
+        "s|idx|public.verification_identifier_idx",
+        "n|idx|public.verification_identifier_idx",
+        "e|idx|public.verification_identifier_idx",
+        "n|rel|public.verification_identifier_idx"
+      ],
+      "reads": [
+        "n|tbl|public.verification",
+        "n|sch|public",
+        "n|col|public.verification.identifier"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "machine_enrollment_token",
+        "machine_enrollment_token_hash_idx"
+      ],
+      "writes": [
+        "s|idx|public.machine_enrollment_token_hash_idx",
+        "n|idx|public.machine_enrollment_token_hash_idx",
+        "e|idx|public.machine_enrollment_token_hash_idx",
+        "n|rel|public.machine_enrollment_token_hash_idx"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public",
+        "n|col|public.machine_enrollment_token.token_hash"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "machine_enrollment_token",
+        "machine_enrollment_token_organization_idx"
+      ],
+      "writes": [
+        "s|idx|public.machine_enrollment_token_organization_idx",
+        "n|idx|public.machine_enrollment_token_organization_idx",
+        "e|idx|public.machine_enrollment_token_organization_idx",
+        "n|rel|public.machine_enrollment_token_organization_idx"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public",
+        "n|col|public.machine_enrollment_token.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "machine_remove_attempt",
+        "machine_remove_attempt_inngest_run_uidx"
+      ],
+      "writes": [
+        "s|idx|public.machine_remove_attempt_inngest_run_uidx",
+        "n|idx|public.machine_remove_attempt_inngest_run_uidx",
+        "e|idx|public.machine_remove_attempt_inngest_run_uidx",
+        "n|rel|public.machine_remove_attempt_inngest_run_uidx"
+      ],
+      "reads": [
+        "n|tbl|public.machine_remove_attempt",
+        "n|sch|public",
+        "n|col|public.machine_remove_attempt.inngest_run_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "machine_remove_attempt",
+        "machine_remove_attempt_one_active_org_machine_idx"
+      ],
+      "writes": [
+        "s|idx|public.machine_remove_attempt_one_active_org_machine_idx",
+        "n|idx|public.machine_remove_attempt_one_active_org_machine_idx",
+        "e|idx|public.machine_remove_attempt_one_active_org_machine_idx",
+        "n|rel|public.machine_remove_attempt_one_active_org_machine_idx"
+      ],
+      "reads": [
+        "n|tbl|public.machine_remove_attempt",
+        "n|sch|public",
+        "n|col|public.machine_remove_attempt.organization_id",
+        "n|col|public.machine_remove_attempt.machine_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_machine",
+        "organization_machine_machine_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_machine_machine_idx",
+        "n|idx|public.organization_machine_machine_idx",
+        "e|idx|public.organization_machine_machine_idx",
+        "n|rel|public.organization_machine_machine_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_machine",
+        "n|sch|public",
+        "n|col|public.organization_machine.machine_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "organization_machine",
+        "organization_machine_one_dial_entry_idx"
+      ],
+      "writes": [
+        "s|idx|public.organization_machine_one_dial_entry_idx",
+        "n|idx|public.organization_machine_one_dial_entry_idx",
+        "e|idx|public.organization_machine_one_dial_entry_idx",
+        "n|rel|public.organization_machine_one_dial_entry_idx"
+      ],
+      "reads": [
+        "n|tbl|public.organization_machine",
+        "n|sch|public",
+        "n|col|public.organization_machine.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "server_access",
+        "server_access_credential_idx"
+      ],
+      "writes": [
+        "s|idx|public.server_access_credential_idx",
+        "n|idx|public.server_access_credential_idx",
+        "e|idx|public.server_access_credential_idx",
+        "n|rel|public.server_access_credential_idx"
+      ],
+      "reads": [
+        "n|tbl|public.server_access",
+        "n|sch|public",
+        "n|col|public.server_access.credential_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_installation",
+        "github_installation_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_installation_user_idx",
+        "n|idx|public.github_installation_user_idx",
+        "e|idx|public.github_installation_user_idx",
+        "n|rel|public.github_installation_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_installation",
+        "n|sch|public",
+        "n|col|public.github_installation.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_installation",
+        "github_installation_installation_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_installation_installation_id_idx",
+        "n|idx|public.github_installation_installation_id_idx",
+        "e|idx|public.github_installation_installation_id_idx",
+        "n|rel|public.github_installation_installation_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_installation",
+        "n|sch|public",
+        "n|col|public.github_installation.installation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_repository_cache",
+        "github_repository_cache_installation_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_repository_cache_installation_idx",
+        "n|idx|public.github_repository_cache_installation_idx",
+        "e|idx|public.github_repository_cache_installation_idx",
+        "n|rel|public.github_repository_cache_installation_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_repository_cache",
+        "n|sch|public",
+        "n|col|public.github_repository_cache.installation_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_repository_cache",
+        "github_repository_cache_user_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_repository_cache_user_idx",
+        "n|idx|public.github_repository_cache_user_idx",
+        "e|idx|public.github_repository_cache_user_idx",
+        "n|rel|public.github_repository_cache_user_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_repository_cache",
+        "n|sch|public",
+        "n|col|public.github_repository_cache.user_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "github_repository_cache",
+        "github_repository_cache_full_name_idx"
+      ],
+      "writes": [
+        "s|idx|public.github_repository_cache_full_name_idx",
+        "n|idx|public.github_repository_cache_full_name_idx",
+        "e|idx|public.github_repository_cache_full_name_idx",
+        "n|rel|public.github_repository_cache_full_name_idx"
+      ],
+      "reads": [
+        "n|tbl|public.github_repository_cache",
+        "n|sch|public",
+        "n|col|public.github_repository_cache.full_name"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "upload_chunk",
+        "upload_chunk_created_at_idx"
+      ],
+      "writes": [
+        "s|idx|public.upload_chunk_created_at_idx",
+        "n|idx|public.upload_chunk_created_at_idx",
+        "e|idx|public.upload_chunk_created_at_idx",
+        "n|rel|public.upload_chunk_created_at_idx"
+      ],
+      "reads": [
+        "n|tbl|public.upload_chunk",
+        "n|sch|public",
+        "n|col|public.upload_chunk.created_at"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_node_position",
+        "environment_canvas_node_position_environment_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_node_position_environment_id_idx",
+        "n|idx|public.environment_canvas_node_position_environment_id_idx",
+        "e|idx|public.environment_canvas_node_position_environment_id_idx",
+        "n|rel|public.environment_canvas_node_position_environment_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.environment_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_node_position",
+        "environment_canvas_node_position_organization_id_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_node_position_organization_id_idx",
+        "n|idx|public.environment_canvas_node_position_organization_id_idx",
+        "e|idx|public.environment_canvas_node_position_organization_id_idx",
+        "n|rel|public.environment_canvas_node_position_organization_id_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_index",
+      "statementTarget": [
+        "index",
+        "public",
+        "environment_canvas_node_position",
+        "environment_canvas_node_position_resource_lookup_idx"
+      ],
+      "writes": [
+        "s|idx|public.environment_canvas_node_position_resource_lookup_idx",
+        "n|idx|public.environment_canvas_node_position_resource_lookup_idx",
+        "e|idx|public.environment_canvas_node_position_resource_lookup_idx",
+        "n|rel|public.environment_canvas_node_position_resource_lookup_idx"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.resource_type",
+        "n|col|public.environment_canvas_node_position.resource_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "account"
+      ],
+      "writes": [
+        "s|fk|public.account.account_user_id_user_id_fkey",
+        "n|fk|public.account.account_user_id_user_id_fkey",
+        "e|fk|public.account.account_user_id_user_id_fkey",
+        "n|con|public.account.account_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.account",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.account.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "device_code"
+      ],
+      "writes": [
+        "s|fk|public.device_code.device_code_user_id_user_id_fkey",
+        "n|fk|public.device_code.device_code_user_id_user_id_fkey",
+        "e|fk|public.device_code.device_code_user_id_user_id_fkey",
+        "n|con|public.device_code.device_code_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.device_code",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.device_code.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "invitation"
+      ],
+      "writes": [
+        "s|fk|public.invitation.invitation_organization_id_organization_id_fkey",
+        "n|fk|public.invitation.invitation_organization_id_organization_id_fkey",
+        "e|fk|public.invitation.invitation_organization_id_organization_id_fkey",
+        "n|con|public.invitation.invitation_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.invitation",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.invitation.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "invitation"
+      ],
+      "writes": [
+        "s|fk|public.invitation.invitation_inviter_id_user_id_fkey",
+        "n|fk|public.invitation.invitation_inviter_id_user_id_fkey",
+        "e|fk|public.invitation.invitation_inviter_id_user_id_fkey",
+        "n|con|public.invitation.invitation_inviter_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.invitation",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.invitation.inviter_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "member"
+      ],
+      "writes": [
+        "s|fk|public.member.member_user_id_user_id_fkey",
+        "n|fk|public.member.member_user_id_user_id_fkey",
+        "e|fk|public.member.member_user_id_user_id_fkey",
+        "n|con|public.member.member_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.member",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.member.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "member"
+      ],
+      "writes": [
+        "s|fk|public.member.member_organization_id_organization_id_fkey",
+        "n|fk|public.member.member_organization_id_organization_id_fkey",
+        "e|fk|public.member.member_organization_id_organization_id_fkey",
+        "n|con|public.member.member_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.member",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.member.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_token"
+      ],
+      "writes": [
+        "s|fk|public.organization_token.organization_token_organization_id_organization_id_fkey",
+        "n|fk|public.organization_token.organization_token_organization_id_organization_id_fkey",
+        "e|fk|public.organization_token.organization_token_organization_id_organization_id_fkey",
+        "n|con|public.organization_token.organization_token_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_token",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_token.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_token"
+      ],
+      "writes": [
+        "s|fk|public.organization_token.organization_token_user_id_user_id_fkey",
+        "n|fk|public.organization_token.organization_token_user_id_user_id_fkey",
+        "e|fk|public.organization_token.organization_token_user_id_user_id_fkey",
+        "n|con|public.organization_token.organization_token_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_token",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.organization_token.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "session"
+      ],
+      "writes": [
+        "s|fk|public.session.session_user_id_user_id_fkey",
+        "n|fk|public.session.session_user_id_user_id_fkey",
+        "e|fk|public.session.session_user_id_user_id_fkey",
+        "n|con|public.session.session_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.session",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.session.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_pairing"
+      ],
+      "writes": [
+        "s|fk|public.organization_pairing.organization_pairing_organization_id_organization_id_fkey",
+        "n|fk|public.organization_pairing.organization_pairing_organization_id_organization_id_fkey",
+        "e|fk|public.organization_pairing.organization_pairing_organization_id_organization_id_fkey",
+        "n|con|public.organization_pairing.organization_pairing_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_pairing",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_pairing.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "enrollment_allocation"
+      ],
+      "writes": [
+        "s|fk|public.enrollment_allocation.enrollment_allocation_organization_id_organization_id_fkey",
+        "n|fk|public.enrollment_allocation.enrollment_allocation_organization_id_organization_id_fkey",
+        "e|fk|public.enrollment_allocation.enrollment_allocation_organization_id_organization_id_fkey",
+        "n|con|public.enrollment_allocation.enrollment_allocation_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.enrollment_allocation",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.enrollment_allocation.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_enrollment_token"
+      ],
+      "writes": [
+        "s|fk|public.machine_enrollment_token.machine_enrollment_token_organization_id_organization_id_fkey",
+        "n|fk|public.machine_enrollment_token.machine_enrollment_token_organization_id_organization_id_fkey",
+        "e|fk|public.machine_enrollment_token.machine_enrollment_token_organization_id_organization_id_fkey",
+        "n|con|public.machine_enrollment_token.machine_enrollment_token_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.machine_enrollment_token.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_enrollment_token"
+      ],
+      "writes": [
+        "s|fk|public.machine_enrollment_token.machine_enrollment_token_created_by_user_id_user_id_fkey",
+        "n|fk|public.machine_enrollment_token.machine_enrollment_token_created_by_user_id_user_id_fkey",
+        "e|fk|public.machine_enrollment_token.machine_enrollment_token_created_by_user_id_user_id_fkey",
+        "n|con|public.machine_enrollment_token.machine_enrollment_token_created_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.machine_enrollment_token",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.machine_enrollment_token.created_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_remove_attempt"
+      ],
+      "writes": [
+        "s|fk|public.machine_remove_attempt.machine_remove_attempt_organization_id_organization_id_fkey",
+        "n|fk|public.machine_remove_attempt.machine_remove_attempt_organization_id_organization_id_fkey",
+        "e|fk|public.machine_remove_attempt.machine_remove_attempt_organization_id_organization_id_fkey",
+        "n|con|public.machine_remove_attempt.machine_remove_attempt_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.machine_remove_attempt",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.machine_remove_attempt.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "machine_remove_attempt"
+      ],
+      "writes": [
+        "s|fk|public.machine_remove_attempt.machine_remove_attempt_requested_by_user_id_user_id_fkey",
+        "n|fk|public.machine_remove_attempt.machine_remove_attempt_requested_by_user_id_user_id_fkey",
+        "e|fk|public.machine_remove_attempt.machine_remove_attempt_requested_by_user_id_user_id_fkey",
+        "n|con|public.machine_remove_attempt.machine_remove_attempt_requested_by_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.machine_remove_attempt",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.machine_remove_attempt.requested_by_user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_machine"
+      ],
+      "writes": [
+        "s|fk|public.organization_machine.organization_machine_organization_id_organization_id_fkey",
+        "n|fk|public.organization_machine.organization_machine_organization_id_organization_id_fkey",
+        "e|fk|public.organization_machine.organization_machine_organization_id_organization_id_fkey",
+        "n|con|public.organization_machine.organization_machine_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_machine",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_machine.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "server_access"
+      ],
+      "writes": [
+        "s|fk|public.server_access.server_access_organization_machine_fkey",
+        "n|fk|public.server_access.server_access_organization_machine_fkey",
+        "e|fk|public.server_access.server_access_organization_machine_fkey",
+        "n|con|public.server_access.server_access_organization_machine_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.server_access",
+        "n|sch|public",
+        "n|tbl|public.organization_machine",
+        "n|sch|public",
+        "n|col|public.server_access.organization_id",
+        "n|col|public.server_access.machine_id",
+        "n|col|public.organization_machine.organization_id",
+        "n|col|public.organization_machine.machine_id",
+        "e|uniqueness|public.organization_machine.machine_id.organization_id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_installation"
+      ],
+      "writes": [
+        "s|fk|public.github_installation.github_installation_user_id_user_id_fkey",
+        "n|fk|public.github_installation.github_installation_user_id_user_id_fkey",
+        "e|fk|public.github_installation.github_installation_user_id_user_id_fkey",
+        "n|con|public.github_installation.github_installation_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.github_installation",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.github_installation.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "github_repository_cache"
+      ],
+      "writes": [
+        "s|fk|public.github_repository_cache.github_repository_cache_user_id_user_id_fkey",
+        "n|fk|public.github_repository_cache.github_repository_cache_user_id_user_id_fkey",
+        "e|fk|public.github_repository_cache.github_repository_cache_user_id_user_id_fkey",
+        "n|con|public.github_repository_cache.github_repository_cache_user_id_user_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.github_repository_cache",
+        "n|sch|public",
+        "n|tbl|public.user",
+        "n|sch|public",
+        "n|col|public.github_repository_cache.user_id",
+        "n|col|public.user.id",
+        "e|uniqueness|public.user.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_billing_state"
+      ],
+      "writes": [
+        "s|fk|public.organization_billing_state.organization_billing_state_organization_id_organization_id_fkey",
+        "n|fk|public.organization_billing_state.organization_billing_state_organization_id_organization_id_fkey",
+        "e|fk|public.organization_billing_state.organization_billing_state_organization_id_organization_id_fkey",
+        "n|con|public.organization_billing_state.organization_billing_state_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_billing_state",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_billing_state.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "organization_cluster_domain"
+      ],
+      "writes": [
+        "s|fk|public.organization_cluster_domain.organization_cluster_domain_eJqKfNjJBhUj_fkey",
+        "n|fk|public.organization_cluster_domain.organization_cluster_domain_eJqKfNjJBhUj_fkey",
+        "e|fk|public.organization_cluster_domain.organization_cluster_domain_eJqKfNjJBhUj_fkey",
+        "n|con|public.organization_cluster_domain.organization_cluster_domain_eJqKfNjJBhUj_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.organization_cluster_domain",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.organization_cluster_domain.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "deployment_run"
+      ],
+      "writes": [
+        "s|fk|public.deployment_run.deployment_run_organization_id_organization_id_fkey",
+        "n|fk|public.deployment_run.deployment_run_organization_id_organization_id_fkey",
+        "e|fk|public.deployment_run.deployment_run_organization_id_organization_id_fkey",
+        "n|con|public.deployment_run.deployment_run_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.deployment_run",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.deployment_run.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "upload_chunk"
+      ],
+      "writes": [
+        "s|fk|public.upload_chunk.upload_chunk_organization_id_organization_id_fkey",
+        "n|fk|public.upload_chunk.upload_chunk_organization_id_organization_id_fkey",
+        "e|fk|public.upload_chunk.upload_chunk_organization_id_organization_id_fkey",
+        "n|con|public.upload_chunk.upload_chunk_organization_id_organization_id_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.upload_chunk",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.upload_chunk.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    },
+    {
+      "statementType": "create_fk",
+      "statementTarget": [
+        "table",
+        "public",
+        "environment_canvas_node_position"
+      ],
+      "writes": [
+        "s|fk|public.environment_canvas_node_position.environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
+        "n|fk|public.environment_canvas_node_position.environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
+        "e|fk|public.environment_canvas_node_position.environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
+        "n|con|public.environment_canvas_node_position.environment_canvas_node_position_4ir4xbHMhQ0b_fkey"
+      ],
+      "reads": [
+        "n|tbl|public.environment_canvas_node_position",
+        "n|sch|public",
+        "n|tbl|public.organization",
+        "n|sch|public",
+        "n|col|public.environment_canvas_node_position.organization_id",
+        "n|col|public.organization.id",
+        "e|uniqueness|public.organization.id"
+      ]
+    }
+  ],
   "ddl": [
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_change",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "account",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "device_code",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "invitation",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "member",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_token",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "session",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "user",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "verification",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_pairing",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "enrollment_allocation",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "machine_enrollment_token",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "machine_remove_attempt",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_machine",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "server_access",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "github_installation",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "github_repository_cache",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_billing_state",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "organization_cluster_domain",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "deployment_run",
-      "entityType": "tables",
-      "schema": "public"
+      "isRlsEnabled": false,
+      "entityType": "tables"
     },
     {
-      "isRlsEnabled": false,
+      "schema": "public",
       "name": "upload_chunk",
-      "entityType": "tables",
-      "schema": "public"
-    },
-    {
       "isRlsEnabled": false,
-      "name": "environment_canvas_node_position",
-      "entityType": "tables",
-      "schema": "public"
+      "entityType": "tables"
     },
     {
+      "schema": "public",
+      "name": "environment_canvas_node_position",
+      "isRlsEnabled": false,
+      "entityType": "tables"
+    },
+    {
+      "schema": "public",
+      "table": "organization",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -152,25 +1662,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization",
       "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -178,25 +1675,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization",
       "name": "slug",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
-    },
-    {
       "type": "text",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization",
       "name": "logo",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -204,12 +1701,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "metadata",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization",
+      "name": "metadata",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -217,12 +1727,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "seq",
       "type": "bigint",
       "typeSchema": null,
       "notNull": true,
@@ -239,12 +1749,12 @@
         "cache": 1,
         "cycle": false
       },
-      "name": "seq",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "xid",
       "type": "xid8",
       "typeSchema": null,
       "notNull": true,
@@ -252,12 +1762,12 @@
       "default": "pg_current_xact_id()",
       "generated": null,
       "identity": null,
-      "name": "xid",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -265,12 +1775,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "source_table",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -278,25 +1788,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "source_table",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 1,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_change",
       "name": "changed_ids",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -304,12 +1801,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "deleted_ids",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "deleted_ids",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 1,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "all_rows",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -317,12 +1827,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "all_rows",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -330,12 +1840,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "account",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -343,25 +1853,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "account",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -369,25 +1866,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
+      "entityType": "columns"
     },
     {
-      "type": "text",
+      "schema": "public",
+      "table": "account",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "account_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -395,12 +1892,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "provider_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "account",
+      "name": "provider_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
+      "name": "user_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -408,25 +1918,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "account",
       "name": "access_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -434,12 +1931,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "refresh_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -447,25 +1944,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "id_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "access_token_expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -473,25 +1970,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "refresh_token_expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
-      "type": "text",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "account",
       "name": "scope",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -499,12 +1996,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "password",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "account"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "account",
+      "name": "password",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "device_code",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -512,25 +2022,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "device_code",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -538,25 +2035,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "device_code",
       "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
-      "type": "text",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "device_code",
       "name": "device_code",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -564,12 +2061,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_code",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "user_code",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "device_code",
+      "name": "user_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -577,12 +2087,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -590,12 +2100,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "status",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -603,12 +2113,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "status",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "last_polled_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -616,12 +2126,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "last_polled_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "polling_interval",
       "type": "integer",
       "typeSchema": null,
       "notNull": false,
@@ -629,25 +2139,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "polling_interval",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "device_code",
       "name": "client_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -655,12 +2152,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "scope",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "scope",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "invitation",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -668,12 +2178,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -681,12 +2191,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "email",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -694,12 +2204,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "email",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "role",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -707,12 +2217,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "role",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "status",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -720,12 +2230,12 @@
       "default": "'pending'",
       "generated": null,
       "identity": null,
-      "name": "status",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -733,12 +2243,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "inviter_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -746,12 +2256,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "inviter_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -759,12 +2269,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "member",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -772,25 +2282,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "member"
+      "entityType": "columns"
     },
     {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "member",
       "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "member"
-    },
-    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -798,12 +2295,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "member"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "member",
+      "name": "organization_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "member",
+      "name": "role",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -811,12 +2321,12 @@
       "default": "'member'",
       "generated": null,
       "identity": null,
-      "name": "role",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "member"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "member",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -824,12 +2334,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "member"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_token",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -837,12 +2347,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_token",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -850,25 +2360,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "columns"
     },
     {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_token",
       "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
-    },
-    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -876,25 +2373,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "columns"
     },
     {
-      "type": "text",
+      "schema": "public",
+      "table": "organization_token",
+      "name": "user_id",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_token",
       "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -902,12 +2399,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_token",
       "name": "secret_hash",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_token",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -915,12 +2425,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -928,25 +2438,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "session",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -954,25 +2451,38 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
-      "type": "uuid",
+      "schema": "public",
+      "table": "session",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "session",
       "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -980,12 +2490,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "token",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -993,12 +2503,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "active_organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": false,
@@ -1006,25 +2516,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "active_organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "session",
       "name": "active_organization_slug",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1032,12 +2529,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "session",
       "name": "ip_address",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1045,12 +2542,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_agent",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "session"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "user_agent",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "user",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1058,25 +2568,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "user",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1084,12 +2581,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "user",
+      "name": "email",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1097,12 +2607,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "email",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "email_verified",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -1110,12 +2620,12 @@
       "default": "false",
       "generated": null,
       "identity": null,
-      "name": "email_verified",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "name",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1123,12 +2633,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "image",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1136,12 +2646,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "image",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "open_started_deployments",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -1149,12 +2659,12 @@
       "default": "true",
       "generated": null,
       "identity": null,
-      "name": "open_started_deployments",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "user"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "verification",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1162,25 +2672,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "verification",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1188,25 +2685,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
+      "entityType": "columns"
     },
     {
-      "type": "text",
+      "schema": "public",
+      "table": "verification",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "verification",
       "name": "identifier",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1214,12 +2711,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "verification",
       "name": "value",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "verification",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1227,12 +2737,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "verification"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_pairing",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1240,77 +2750,51 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
+      "entityType": "columns"
     },
     {
-      "type": "jsonb",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "encrypted_pairing_secret",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "jsonb",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "removal_started_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
-      "type": "jsonb",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "removal_endpoints",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
-      "type": "text",
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "founder_public_key",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "founder_claim_machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1318,25 +2802,38 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
+      "name": "founder_claim_machine_id",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "founder_machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "text",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1344,12 +2841,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_pairing"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_pairing",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "enrollment_allocation",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1357,12 +2867,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "enrollment_allocation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "enrollment_allocation",
+      "name": "cluster_key",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1370,12 +2880,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "cluster_key",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "enrollment_allocation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "enrollment_allocation",
+      "name": "assignments",
       "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
@@ -1383,12 +2893,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "assignments",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "enrollment_allocation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1396,12 +2906,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1409,12 +2919,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "token_hash",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1422,12 +2932,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "token_hash",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "created_by_user_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1435,12 +2945,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "created_by_user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "expires_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1448,12 +2958,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "expires_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "joined_machine_id",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1461,25 +2971,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "joined_machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "machine_enrollment_token",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1487,12 +2984,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1500,25 +3010,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1526,12 +3023,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "requested_by_user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "requested_by_user_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_id",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1539,12 +3049,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "no_reset",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -1552,12 +3062,12 @@
       "default": "false",
       "generated": null,
       "identity": null,
-      "name": "no_reset",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "confirm_data_loss",
       "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
@@ -1565,12 +3075,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "confirm_data_loss",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "state",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1578,64 +3088,25 @@
       "default": "'pending'",
       "generated": null,
       "identity": null,
-      "name": "state",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "inngest_run_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "type": "jsonb",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "missing_identities",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "failure_code",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "failure_message",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
@@ -1643,25 +3114,51 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "failure_code",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "failure_message",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "result",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "started_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -1669,25 +3166,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "terminal_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1695,12 +3192,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1708,25 +3218,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_machine",
       "name": "machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1734,12 +3231,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "cluster_key",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "cluster_key",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "encrypted_capability",
       "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
@@ -1747,12 +3257,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "encrypted_capability",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "is_dial_entry",
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -1760,25 +3270,12 @@
       "default": "false",
       "generated": null,
       "identity": null,
-      "name": "is_dial_entry",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_machine",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1786,51 +3283,38 @@
       "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_machine",
       "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_machine"
-    },
-    {
-      "type": "uuid",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "server_access",
       "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
-    },
-    {
-      "type": "text",
+      "type": "uuid",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "server_access",
       "name": "machine_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
-    },
-    {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "credential_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1838,12 +3322,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "credential_kind",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "credential_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1851,12 +3335,38 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "credential_kind",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "server_access",
+      "name": "user_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "server_access",
+      "name": "encrypted_capability",
       "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
@@ -1864,12 +3374,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "encrypted_capability",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "revoked_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -1877,25 +3387,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "revoked_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "server_access",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -1903,12 +3400,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1916,12 +3426,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "user_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -1929,12 +3439,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "installation_id",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -1942,25 +3452,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "installation_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "github_installation",
       "name": "account_login",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -1968,12 +3465,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "account_type",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "account_type",
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "account_avatar_url",
       "type": "text",
       "typeSchema": null,
       "notNull": false,
@@ -1981,25 +3491,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "account_avatar_url",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "github_installation",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2007,12 +3504,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "user_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2020,12 +3530,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "user_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "installation_id",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -2033,12 +3543,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "installation_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "repository_id",
       "type": "bigint",
       "typeSchema": null,
       "notNull": true,
@@ -2046,25 +3556,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "repository_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2072,12 +3569,12 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "full_name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2085,51 +3582,64 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "default_branch",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
-      "type": "boolean",
+      "type": "text",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "private",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
-      "type": "text",
+      "type": "boolean",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "html_url",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "text",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "repo_updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "synced_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2137,12 +3647,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "synced_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_billing_state",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2150,51 +3660,38 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "active_subscription_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "text",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "current_period_end",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
-      "type": "boolean",
+      "type": "timestamp with time zone",
       "typeSchema": null,
-      "notNull": true,
+      "notNull": false,
       "dimensions": 0,
-      "default": "false",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "cancel_at_period_end",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
       "type": "boolean",
       "typeSchema": null,
       "notNull": true,
@@ -2202,38 +3699,51 @@
       "default": "false",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "has_active_subscription",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "boolean",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": "false",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "synced_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
-      "default": null,
+      "default": "now()",
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "source_updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_billing_state"
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_cluster_domain",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2241,25 +3751,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "entityType": "columns"
     },
     {
-      "type": "text",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "endpoint",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2267,38 +3764,38 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "name",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
-      "type": "jsonb",
+      "type": "text",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "encrypted_token",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "reserved_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2306,51 +3803,38 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "lease_renewed_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
-      "notNull": false,
+      "notNull": true,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "records_synced_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
-      "type": "jsonb",
+      "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "traffic",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": false,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
-      "name": "checked_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
@@ -2358,25 +3842,51 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
+      "name": "checked_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "encrypted_certificate_private_key",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
-      "type": "text",
+      "type": "jsonb",
       "typeSchema": null,
       "notNull": false,
       "dimensions": 0,
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "certificate_chain",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "type": "text",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_cluster_domain",
+      "name": "certificate_not_after",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": false,
@@ -2384,25 +3894,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "certificate_not_after",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "entityType": "columns"
     },
     {
-      "type": "timestamp with time zone",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": "now()",
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2410,12 +3907,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "organization_cluster_domain",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "deployment_run",
+      "name": "run_id",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2423,12 +3933,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "run_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "deployment_run"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "deployment_run",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2436,12 +3946,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "deployment_run"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "deployment_run",
+      "name": "deployment_id",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2449,12 +3959,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "deployment_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "deployment_run"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "deployment_run",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2462,12 +3972,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "deployment_run"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "deployment_id",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2475,12 +3985,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "deployment_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "index",
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -2488,12 +3998,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "index",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "organization_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2501,12 +4011,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "data",
       "type": "bytea",
       "typeSchema": null,
       "notNull": true,
@@ -2514,12 +4024,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "data",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "created_at",
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2527,12 +4037,12 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2540,25 +4050,12 @@
       "default": "gen_random_uuid()",
       "generated": null,
       "identity": null,
-      "name": "id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "columns"
     },
     {
-      "type": "uuid",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "environment_canvas_node_position",
       "name": "organization_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
-    },
-    {
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2566,12 +4063,25 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "environment_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_id",
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "resource_type",
       "type": "text",
       "typeSchema": null,
       "notNull": true,
@@ -2579,12 +4089,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "resource_type",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "resource_id",
       "type": "uuid",
       "typeSchema": null,
       "notNull": true,
@@ -2592,25 +4102,12 @@
       "default": null,
       "generated": null,
       "identity": null,
-      "name": "resource_id",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "columns"
     },
     {
-      "type": "integer",
-      "typeSchema": null,
-      "notNull": true,
-      "dimensions": 0,
-      "default": null,
-      "generated": null,
-      "identity": null,
+      "schema": "public",
+      "table": "environment_canvas_node_position",
       "name": "x",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
-    },
-    {
       "type": "integer",
       "typeSchema": null,
       "notNull": true,
@@ -2618,25 +4115,25 @@
       "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
       "name": "y",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
-    },
-    {
-      "type": "timestamp with time zone",
+      "type": "integer",
       "typeSchema": null,
       "notNull": true,
       "dimensions": 0,
-      "default": "now()",
+      "default": null,
       "generated": null,
       "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
       "name": "created_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
-    },
-    {
       "type": "timestamp with time zone",
       "typeSchema": null,
       "notNull": true,
@@ -2644,12 +4141,25 @@
       "default": "now()",
       "generated": null,
       "identity": null,
-      "name": "updated_at",
-      "entityType": "columns",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "columns"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "updated_at",
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "entityType": "columns"
+    },
+    {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "organization_change_organization_id_xid_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2671,13 +4181,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "organization_change_organization_id_xid_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "organization_change_xid_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2692,13 +4201,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "organization_change_xid_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "organization_change"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "account",
+      "name": "account_user_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2713,13 +4221,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "account_user_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "account"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "account",
+      "name": "account_provider_account_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2741,13 +4248,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "account_provider_account_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "account"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "invitation_organization_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2762,13 +4268,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "invitation_organization_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "invitation_email_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2783,13 +4288,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "invitation_email_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "organization_token",
+      "name": "organization_token_organization_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2804,13 +4308,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "organization_token_organization_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "session_user_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2825,13 +4328,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "session_user_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "session"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "verification",
+      "name": "verification_identifier_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2846,13 +4348,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "verification_identifier_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "verification"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "machine_enrollment_token_hash_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2867,13 +4368,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "machine_enrollment_token_hash_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "machine_enrollment_token_organization_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2888,13 +4388,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "machine_enrollment_token_organization_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_inngest_run_uidx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2909,13 +4408,12 @@
       "where": "\"inngest_run_id\" is not null",
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "machine_remove_attempt_inngest_run_uidx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_one_active_org_machine_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2937,13 +4435,12 @@
       "where": "\"state\" in ('pending', 'running')",
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "machine_remove_attempt_one_active_org_machine_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "organization_machine_machine_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2958,13 +4455,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "organization_machine_machine_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "organization_machine_one_dial_entry_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -2979,13 +4475,12 @@
       "where": "\"is_dial_entry\"",
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "organization_machine_one_dial_entry_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "server_access_credential_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3000,76 +4495,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "server_access_credential_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "indexes"
     },
     {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "user_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
+      "schema": "public",
+      "table": "github_installation",
       "name": "github_installation_user_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "github_installation"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "installation_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "github_installation_installation_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "github_installation"
-    },
-    {
-      "nameExplicit": true,
-      "columns": [
-        {
-          "value": "installation_id",
-          "isExpression": false,
-          "asc": true,
-          "nullsFirst": false,
-          "opclass": null
-        }
-      ],
-      "isUnique": false,
-      "where": null,
-      "with": "",
-      "method": "btree",
-      "concurrently": false,
-      "name": "github_repository_cache_installation_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
       "nameExplicit": true,
       "columns": [
         {
@@ -3084,13 +4515,72 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "github_repository_cache_user_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "github_installation_installation_id_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "installation_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "github_repository_cache_installation_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "installation_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "github_repository_cache_user_idx",
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "user_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "entityType": "indexes"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "github_repository_cache_full_name_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3105,13 +4595,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "github_repository_cache_full_name_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "upload_chunk_created_at_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3126,13 +4615,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "upload_chunk_created_at_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_environment_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3147,13 +4635,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "environment_canvas_node_position_environment_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_organization_id_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3168,13 +4655,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "environment_canvas_node_position_organization_id_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "indexes"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_resource_lookup_idx",
       "nameExplicit": true,
       "columns": [
         {
@@ -3196,30 +4682,12 @@
       "where": null,
       "with": "",
       "method": "btree",
-      "concurrently": false,
-      "name": "environment_canvas_node_position_resource_lookup_idx",
-      "entityType": "indexes",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "indexes"
     },
     {
-      "nameExplicit": false,
-      "columns": [
-        "user_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
+      "schema": "public",
+      "table": "account",
       "name": "account_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "account"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "user_id"
@@ -3231,12 +4699,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "device_code_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "device_code_user_id_user_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "user_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "user",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "invitation",
+      "name": "invitation_organization_id_organization_id_fkey",
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3248,12 +4733,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "invitation_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "invitation",
+      "name": "invitation_inviter_id_user_id_fkey",
       "nameExplicit": false,
       "columns": [
         "inviter_id"
@@ -3265,46 +4750,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "invitation_inviter_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "invitation"
+      "entityType": "fks"
     },
     {
-      "nameExplicit": false,
-      "columns": [
-        "user_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
+      "schema": "public",
+      "table": "member",
       "name": "member_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "member"
-    },
-    {
       "nameExplicit": false,
       "columns": [
-        "organization_id"
+        "user_id"
       ],
       "schemaTo": "public",
-      "tableTo": "organization",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "member",
       "name": "member_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "member"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3316,29 +4784,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_token",
       "name": "organization_token_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_token"
-    },
-    {
       "nameExplicit": false,
       "columns": [
-        "user_id"
+        "organization_id"
       ],
       "schemaTo": "public",
-      "tableTo": "user",
+      "tableTo": "organization",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_token",
       "name": "organization_token_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_token"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "user_id"
@@ -3350,29 +4818,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "session",
       "name": "session_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "session"
-    },
-    {
       "nameExplicit": false,
       "columns": [
-        "organization_id"
+        "user_id"
       ],
       "schemaTo": "public",
-      "tableTo": "organization",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "organization_pairing_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_pairing"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3384,12 +4852,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "enrollment_allocation",
       "name": "enrollment_allocation_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "enrollment_allocation"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3401,12 +4869,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "machine_enrollment_token_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "machine_enrollment_token_organization_id_organization_id_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "organization_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "machine_enrollment_token_created_by_user_id_user_id_fkey",
       "nameExplicit": false,
       "columns": [
         "created_by_user_id"
@@ -3418,12 +4903,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "RESTRICT",
-      "name": "machine_enrollment_token_created_by_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "machine_enrollment_token"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_organization_id_organization_id_fkey",
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3435,12 +4920,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "machine_remove_attempt_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_requested_by_user_id_user_id_fkey",
       "nameExplicit": false,
       "columns": [
         "requested_by_user_id"
@@ -3452,12 +4937,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "RESTRICT",
-      "name": "machine_remove_attempt_requested_by_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "organization_machine_organization_id_organization_id_fkey",
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3469,12 +4954,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "organization_machine_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "server_access_organization_machine_fkey",
       "nameExplicit": true,
       "columns": [
         "organization_id",
@@ -3488,29 +4973,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "server_access_organization_machine_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "fks"
     },
     {
-      "nameExplicit": false,
-      "columns": [
-        "user_id"
-      ],
-      "schemaTo": "public",
-      "tableTo": "user",
-      "columnsTo": [
-        "id"
-      ],
-      "onUpdate": "NO ACTION",
-      "onDelete": "CASCADE",
+      "schema": "public",
+      "table": "github_installation",
       "name": "github_installation_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "github_installation"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "user_id"
@@ -3522,29 +4990,29 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "github_repository_cache",
       "name": "github_repository_cache_user_id_user_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "github_repository_cache"
-    },
-    {
       "nameExplicit": false,
       "columns": [
-        "organization_id"
+        "user_id"
       ],
       "schemaTo": "public",
-      "tableTo": "organization",
+      "tableTo": "user",
       "columnsTo": [
         "id"
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "organization_billing_state_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_billing_state"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3556,12 +5024,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "organization_cluster_domain_eJqKfNjJBhUj_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "organization_cluster_domain"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3573,12 +5041,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "deployment_run",
       "name": "deployment_run_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "deployment_run"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3590,12 +5058,12 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "upload_chunk",
       "name": "upload_chunk_organization_id_organization_id_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "upload_chunk"
-    },
-    {
       "nameExplicit": false,
       "columns": [
         "organization_id"
@@ -3607,339 +5075,356 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
-      "name": "environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
-      "entityType": "fks",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "fks"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
+      "nameExplicit": false,
+      "columns": [
+        "organization_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
+      "entityType": "fks"
+    },
+    {
+      "schema": "public",
+      "table": "enrollment_allocation",
+      "name": "enrollment_allocation_pkey",
       "columns": [
         "organization_id",
         "cluster_key"
       ],
       "nameExplicit": false,
-      "name": "enrollment_allocation_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "enrollment_allocation"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "organization_machine",
+      "name": "organization_machine_pkey",
       "columns": [
         "organization_id",
         "machine_id"
       ],
       "nameExplicit": false,
-      "name": "organization_machine_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "organization_machine"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "server_access",
+      "name": "server_access_pkey",
       "columns": [
         "organization_id",
         "credential_id",
         "machine_id"
       ],
       "nameExplicit": false,
-      "name": "server_access_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "server_access"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "github_repository_cache",
+      "name": "github_repository_cache_pkey",
       "columns": [
         "user_id",
         "installation_id",
         "repository_id"
       ],
       "nameExplicit": false,
-      "name": "github_repository_cache_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "github_repository_cache"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "upload_chunk",
+      "name": "upload_chunk_pkey",
       "columns": [
         "deployment_id",
         "index"
       ],
       "nameExplicit": false,
-      "name": "upload_chunk_pkey",
-      "entityType": "pks",
-      "schema": "public",
-      "table": "upload_chunk"
+      "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "organization",
+      "name": "organization_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "organization_pkey",
-      "schema": "public",
-      "table": "organization",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "organization_change",
+      "name": "organization_change_pkey",
       "columns": [
         "seq"
       ],
       "nameExplicit": false,
-      "name": "organization_change_pkey",
-      "schema": "public",
-      "table": "organization_change",
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "name": "account_pkey",
       "schema": "public",
       "table": "account",
-      "entityType": "pks"
-    },
-    {
+      "name": "account_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "device_code_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "device_code",
-      "entityType": "pks"
-    },
-    {
+      "name": "device_code_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "invitation_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "invitation",
-      "entityType": "pks"
-    },
-    {
+      "name": "invitation_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "member_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "member",
-      "entityType": "pks"
-    },
-    {
+      "name": "member_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "organization_token_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "organization_token",
-      "entityType": "pks"
-    },
-    {
+      "name": "organization_token_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "session_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "session",
-      "entityType": "pks"
-    },
-    {
+      "name": "session_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "user_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "user",
-      "entityType": "pks"
-    },
-    {
+      "name": "user_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "verification_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "verification",
+      "name": "verification_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
       "entityType": "pks"
     },
     {
-      "columns": [
-        "organization_id"
-      ],
-      "nameExplicit": false,
-      "name": "organization_pairing_pkey",
       "schema": "public",
       "table": "organization_pairing",
+      "name": "organization_pairing_pkey",
+      "columns": [
+        "organization_id"
+      ],
+      "nameExplicit": false,
       "entityType": "pks"
     },
     {
-      "columns": [
-        "id"
-      ],
-      "nameExplicit": false,
-      "name": "machine_enrollment_token_pkey",
       "schema": "public",
       "table": "machine_enrollment_token",
-      "entityType": "pks"
-    },
-    {
+      "name": "machine_enrollment_token_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "machine_remove_attempt_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "machine_remove_attempt",
-      "entityType": "pks"
-    },
-    {
+      "name": "machine_remove_attempt_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "github_installation_pkey",
+      "entityType": "pks"
+    },
+    {
       "schema": "public",
       "table": "github_installation",
+      "name": "github_installation_pkey",
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
       "entityType": "pks"
     },
     {
-      "columns": [
-        "organization_id"
-      ],
-      "nameExplicit": false,
-      "name": "organization_billing_state_pkey",
       "schema": "public",
       "table": "organization_billing_state",
-      "entityType": "pks"
-    },
-    {
+      "name": "organization_billing_state_pkey",
       "columns": [
         "organization_id"
       ],
       "nameExplicit": false,
-      "name": "organization_cluster_domain_pkey",
-      "schema": "public",
-      "table": "organization_cluster_domain",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "organization_cluster_domain",
+      "name": "organization_cluster_domain_pkey",
+      "columns": [
+        "organization_id"
+      ],
+      "nameExplicit": false,
+      "entityType": "pks"
+    },
+    {
+      "schema": "public",
+      "table": "deployment_run",
+      "name": "deployment_run_pkey",
       "columns": [
         "run_id"
       ],
       "nameExplicit": false,
-      "name": "deployment_run_pkey",
-      "schema": "public",
-      "table": "deployment_run",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_pkey",
       "columns": [
         "id"
       ],
       "nameExplicit": false,
-      "name": "environment_canvas_node_position_pkey",
-      "schema": "public",
-      "table": "environment_canvas_node_position",
       "entityType": "pks"
     },
     {
+      "schema": "public",
+      "table": "organization",
+      "name": "organization_slug_unique",
       "nameExplicit": false,
       "columns": [
         "slug"
       ],
       "nullsNotDistinct": false,
-      "name": "organization_slug_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "organization"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "device_code_device_code_unique",
       "nameExplicit": false,
       "columns": [
         "device_code"
       ],
       "nullsNotDistinct": false,
-      "name": "device_code_device_code_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "device_code",
+      "name": "device_code_user_code_unique",
       "nameExplicit": false,
       "columns": [
         "user_code"
       ],
       "nullsNotDistinct": false,
-      "name": "device_code_user_code_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "device_code"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "member",
+      "name": "member_user_id_organization_id_unique",
       "nameExplicit": false,
       "columns": [
         "user_id",
         "organization_id"
       ],
       "nullsNotDistinct": false,
-      "name": "member_user_id_organization_id_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "member"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "organization_token",
+      "name": "organization_token_secret_hash_unique",
       "nameExplicit": false,
       "columns": [
         "secret_hash"
       ],
       "nullsNotDistinct": false,
-      "name": "organization_token_secret_hash_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "organization_token"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "session",
+      "name": "session_token_unique",
       "nameExplicit": false,
       "columns": [
         "token"
       ],
       "nullsNotDistinct": false,
-      "name": "session_token_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "session"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "user",
+      "name": "user_email_unique",
       "nameExplicit": false,
       "columns": [
         "email"
       ],
       "nullsNotDistinct": false,
-      "name": "user_email_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "user"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "github_installation",
+      "name": "github_installation_user_id_installation_id_unique",
       "nameExplicit": false,
       "columns": [
         "user_id",
         "installation_id"
       ],
       "nullsNotDistinct": false,
-      "name": "github_installation_user_id_installation_id_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "github_installation"
+      "entityType": "uniques"
     },
     {
+      "schema": "public",
+      "table": "environment_canvas_node_position",
+      "name": "environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
       "nameExplicit": false,
       "columns": [
         "environment_id",
@@ -3947,151 +5432,147 @@
         "resource_id"
       ],
       "nullsNotDistinct": false,
-      "name": "environment_canvas_node_position_environment_id_resource_type_resource_id_unique",
-      "entityType": "uniques",
-      "schema": "public",
-      "table": "environment_canvas_node_position"
+      "entityType": "uniques"
     },
     {
-      "value": "\n      (\"removal_started_at\" is null and \"removal_endpoints\" is null)\n      or (\"removal_started_at\" is not null and \"removal_endpoints\" is not null and jsonb_typeof(\"removal_endpoints\") = 'array')\n    ",
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "organization_pairing_removal_shape_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_pairing"
+      "value": "\n      (\"removal_started_at\" is null and \"removal_endpoints\" is null)\n      or (\"removal_started_at\" is not null and \"removal_endpoints\" is not null and jsonb_typeof(\"removal_endpoints\") = 'array')\n    ",
+      "entityType": "checks"
     },
     {
-      "value": "\"founder_public_key\" is not null or \"founder_machine_id\" is not null",
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "organization_pairing_state_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_pairing"
+      "value": "\"founder_public_key\" is not null or \"founder_machine_id\" is not null",
+      "entityType": "checks"
     },
     {
-      "value": "\"founder_claim_machine_id\" ~ '^[0-9a-f]{32}$'",
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "organization_pairing_founder_claim_machine_id_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_pairing"
+      "value": "\"founder_claim_machine_id\" ~ '^[0-9a-f]{32}$'",
+      "entityType": "checks"
     },
     {
-      "value": "\"founder_machine_id\" is null or \"founder_machine_id\" ~ '^[0-9a-f]{32}$'",
+      "schema": "public",
+      "table": "organization_pairing",
       "name": "organization_pairing_founder_machine_id_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_pairing"
+      "value": "\"founder_machine_id\" is null or \"founder_machine_id\" ~ '^[0-9a-f]{32}$'",
+      "entityType": "checks"
     },
     {
-      "value": "\"cluster_key\" ~ '^[0-9a-f]{64}$'",
+      "schema": "public",
+      "table": "enrollment_allocation",
       "name": "enrollment_allocation_cluster_key_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "enrollment_allocation"
-    },
-    {
-      "value": "jsonb_typeof(\"assignments\") = 'array'",
-      "name": "enrollment_allocation_assignments_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "enrollment_allocation"
-    },
-    {
-      "value": "\"token_hash\" ~ '^[0-9a-f]{64}$'",
-      "name": "machine_enrollment_token_hash_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_enrollment_token"
-    },
-    {
-      "value": "length(\"machine_id\") between 1 and 64 and \"machine_id\" !~ '[[:cntrl:]]'",
-      "name": "machine_remove_attempt_machine_id_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "value": "\"result\" is null or \"state\" = 'succeeded'",
-      "name": "machine_remove_attempt_result_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "value": "jsonb_typeof(\"confirm_data_loss\") = 'array'",
-      "name": "machine_remove_attempt_confirm_data_loss_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "value": "\"state\" in ('pending','running','succeeded','failed','cancelled','missing_identities')",
-      "name": "machine_remove_attempt_state_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
-      "value": "(\n        (\"state\" = 'pending' and \"inngest_run_id\" is null\n          and \"started_at\" is null and \"terminal_at\" is null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" = 'running' and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" = 'succeeded' and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" in ('failed','cancelled')\n          and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is not null and \"failure_message\" is not null\n          and \"failure_code\" ~ '^[a-z][a-z0-9_]{0,63}$'\n          and length(\"failure_message\") between 1 and 1024\n          and \"missing_identities\" is null)\n        or (\"state\" = 'missing_identities'\n          and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and jsonb_typeof(\"missing_identities\") = 'array'\n          and jsonb_array_length(\"missing_identities\") > 0)\n      )",
-      "name": "machine_remove_attempt_state_shape_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "machine_remove_attempt"
-    },
-    {
       "value": "\"cluster_key\" ~ '^[0-9a-f]{64}$'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "enrollment_allocation",
+      "name": "enrollment_allocation_assignments_check",
+      "value": "jsonb_typeof(\"assignments\") = 'array'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_enrollment_token",
+      "name": "machine_enrollment_token_hash_check",
+      "value": "\"token_hash\" ~ '^[0-9a-f]{64}$'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_machine_id_check",
+      "value": "length(\"machine_id\") between 1 and 64 and \"machine_id\" !~ '[[:cntrl:]]'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_result_check",
+      "value": "\"result\" is null or \"state\" = 'succeeded'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_confirm_data_loss_check",
+      "value": "jsonb_typeof(\"confirm_data_loss\") = 'array'",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_state_check",
+      "value": "\"state\" in ('pending','running','succeeded','failed','cancelled','missing_identities')",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "machine_remove_attempt",
+      "name": "machine_remove_attempt_state_shape_check",
+      "value": "(\n        (\"state\" = 'pending' and \"inngest_run_id\" is null\n          and \"started_at\" is null and \"terminal_at\" is null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" = 'running' and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" = 'succeeded' and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and \"missing_identities\" is null)\n        or (\"state\" in ('failed','cancelled')\n          and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is not null and \"failure_message\" is not null\n          and \"failure_code\" ~ '^[a-z][a-z0-9_]{0,63}$'\n          and length(\"failure_message\") between 1 and 1024\n          and \"missing_identities\" is null)\n        or (\"state\" = 'missing_identities'\n          and \"inngest_run_id\" is not null\n          and length(\"inngest_run_id\") between 1 and 255\n          and \"started_at\" is not null and \"terminal_at\" is not null\n          and \"failure_code\" is null and \"failure_message\" is null\n          and jsonb_typeof(\"missing_identities\") = 'array'\n          and jsonb_array_length(\"missing_identities\") > 0)\n      )",
+      "entityType": "checks"
+    },
+    {
+      "schema": "public",
+      "table": "organization_machine",
       "name": "organization_machine_cluster_key_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_machine"
+      "value": "\"cluster_key\" ~ '^[0-9a-f]{64}$'",
+      "entityType": "checks"
     },
     {
-      "value": "\"machine_id\" ~ '^[0-9a-f]{32}$'",
+      "schema": "public",
+      "table": "organization_machine",
       "name": "organization_machine_id_format_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_machine"
+      "value": "\"machine_id\" ~ '^[0-9a-f]{32}$'",
+      "entityType": "checks"
     },
     {
-      "value": "\"credential_kind\" in ('session', 'token')",
+      "schema": "public",
+      "table": "server_access",
       "name": "server_access_credential_kind_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "server_access"
+      "value": "\"credential_kind\" in ('session', 'token')",
+      "entityType": "checks"
     },
     {
-      "value": "(\"revoked_at\" is null) = (\"encrypted_capability\" is not null)",
+      "schema": "public",
+      "table": "server_access",
       "name": "server_access_revoked_shape_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "server_access"
+      "value": "(\"revoked_at\" is null) = (\"encrypted_capability\" is not null)",
+      "entityType": "checks"
     },
     {
-      "value": "(\n        \"has_active_subscription\" = false\n        OR (\n          \"active_subscription_id\" IS NOT NULL\n          AND \"current_period_end\" IS NOT NULL\n        )\n      )",
+      "schema": "public",
+      "table": "organization_billing_state",
       "name": "organization_billing_state_active_fields_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_billing_state"
+      "value": "(\n        \"has_active_subscription\" = false\n        OR (\n          \"active_subscription_id\" IS NOT NULL\n          AND \"current_period_end\" IS NOT NULL\n        )\n      )",
+      "entityType": "checks"
     },
     {
-      "value": "\"traffic\" is null or \"traffic\"->>'kind' in ('no_servers', 'no_public_ip', 'probed')",
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "organization_cluster_domain_traffic_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "value": "\"traffic\" is null or \"traffic\"->>'kind' in ('no_servers', 'no_public_ip', 'probed')",
+      "entityType": "checks"
     },
     {
-      "value": "num_nulls(\"encrypted_certificate_private_key\", \"certificate_chain\", \"certificate_not_after\") in (0, 3)",
+      "schema": "public",
+      "table": "organization_cluster_domain",
       "name": "organization_cluster_domain_certificate_check",
-      "entityType": "checks",
-      "schema": "public",
-      "table": "organization_cluster_domain"
+      "value": "num_nulls(\"encrypted_certificate_private_key\", \"certificate_chain\", \"certificate_not_after\") in (0, 3)",
+      "entityType": "checks"
     },
     {
-      "value": "\"index\" >= 0",
-      "name": "upload_chunk_index_check",
-      "entityType": "checks",
       "schema": "public",
-      "table": "upload_chunk"
+      "table": "upload_chunk",
+      "name": "upload_chunk_index_check",
+      "value": "\"index\" >= 0",
+      "entityType": "checks"
     }
-  ],
-  "renames": []
+  ]
 }

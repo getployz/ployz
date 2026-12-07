@@ -2,17 +2,12 @@ import { defineConfig } from 'drizzle-kit'
 
 const url = process.env["DATABASE_URL"]
 
-if (!url) {
-  throw new Error('DATABASE_URL is required to run Drizzle Kit')
-}
-
-export default defineConfig({
+const files = {
   dialect: 'postgresql',
   schema: './src/db/schema.ts',
   out: './drizzle',
-  dbCredentials: {
-    url,
-  },
   verbose: true,
-  strict: true,
-})
+} as const
+
+// migrate and studio require DATABASE_URL; generate, check and up do not.
+export default defineConfig(url ? { ...files, dbCredentials: { url } } : files)
