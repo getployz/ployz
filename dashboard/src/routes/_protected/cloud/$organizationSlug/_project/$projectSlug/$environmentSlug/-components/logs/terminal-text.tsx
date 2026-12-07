@@ -16,14 +16,19 @@ const ansiDecorations = {
   blink: null, reverse: null, hidden: "invisible",
 } satisfies Record<Anser.DecorationName, string | null>;
 const escapeCodes = new RegExp(String.raw`\x1b\[[0-9;?]*[A-Za-z]`, "g");
+const eraseLine = new RegExp(String.raw`\x1b\[[0-2]?K`);
 const toColumnOne = new RegExp(String.raw`\x1b\[1?G`, "g");
 
-function lastStates(text: string) {
-  return text.split("\n").map((line) => line.replace(toColumnOne, "\r").split("\r").filter((state) => state.replace(escapeCodes, "")).at(-1) ?? "").join("\n");
+function lastState(line: string) {
+  const states = line.replace(toColumnOne, "\r").split("\r");
+  let shown = states.length - 1;
+  while (shown > 0 && !states[shown]?.replace(escapeCodes, "") && !eraseLine.test(states[shown] ?? "")) shown--;
+  const codes = (state: string) => state.match(escapeCodes)?.join("") ?? "";
+  return states.slice(0, shown).map(codes).join("") + (states[shown] ?? "") + states.slice(shown + 1).map(codes).join("");
 }
 
 export function TerminalText({ text }: { text: string }) {
-  const parts = useMemo(() => Anser.ansiToJson(lastStates(text), { use_classes: true, remove_empty: true }), [text]);
+  const parts = useMemo(() => Anser.ansiToJson(text.split("\n").map(lastState).join("\n"), { use_classes: true, remove_empty: true }), [text]);
   return parts.map((part, index) => (
     <span key={index} className={cn(ansiTones.get(part.fg), part.decorations.map((decoration) => ansiDecorations[decoration]))}>{part.content}</span>
   ));

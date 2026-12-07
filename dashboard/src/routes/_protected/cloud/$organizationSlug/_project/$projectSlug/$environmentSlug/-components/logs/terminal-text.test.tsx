@@ -17,3 +17,9 @@ it("replaces a coloured line with a shorter rewrite on the same line", () => {
   const { container } = render(<pre><TerminalText text={"\x1b[33m100% downloading\x1b[0m\r\x1b[2K\x1b[32mDONE\x1b[0m\n"} /></pre>);
   expect(container.textContent).toBe("DONE\n");
 });
+
+it("keeps a line that was erased and colour resets from rewritten segments", () => {
+  const { container } = render(<pre><TerminalText text={"Downloading…\r\x1b[2K\nnext\n\x1b[32mDONE\r\x1b[0m\nplain"} /></pre>);
+  expect(container.textContent).toBe("\nnext\nDONE\nplain");
+  expect(container.querySelector(".text-success")?.textContent).toBe("DONE");
+});
