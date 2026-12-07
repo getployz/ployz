@@ -264,7 +264,7 @@ fn takes_over(offered: &[FailoverChoice], machine: MachineId, slot: SlotId) -> b
 
 fn within_a_pull() -> String {
     format!(
-        "ready within {} min",
+        "next pull within {} min",
         ployz_core::baton::MIRROR_PULL_EVERY.as_secs() / 60
     )
 }
@@ -326,21 +326,7 @@ pub(super) fn add(
                     if takes_over(offer.as_slice(), target, slot) {
                         shown
                     } else {
-                        let running = matches!(
-                            servers.ask(&servers.home.0, &docker, MirrorAsk::List).await,
-                            Ok(VolumeMirrors::Mirrors {
-                                usage: Some(VolumeUsage {
-                                    running: Some(_),
-                                    ..
-                                }),
-                                ..
-                            })
-                        );
-                        if running {
-                            format!("{} · {}", not_ready().0, within_a_pull())
-                        } else {
-                            not_ready().0
-                        }
+                        not_ready().0
                     }
                 }
             }
@@ -533,11 +519,11 @@ pub(in crate::handlers) fn list(
             Cell::from(mirror.size_bytes.map(size).unwrap_or_default()),
         ]);
     }
-    let next = places.pull_now(&volume);
+    let next = places.pull_now(root, &volume);
     out.reply(&json!({ "volume": volume, "places": places }), || {
         crate::ui::rows(&table);
-        for next in next {
-            crate::ui::hint(&Hint::Next(next));
+        for next in &next {
+            crate::ui::hint(next);
         }
     })
 }
@@ -581,14 +567,13 @@ pub struct Placed {
     pub(in crate::handlers) tone: Tone,
     pub(in crate::handlers) kind: Kind,
     pub(in crate::handlers) size_bytes: Option<u64>,
-    /// When a Mirror that isn't ready to take over becomes ready, as far as anyone can say.
-    pub(in crate::handlers) ready: Option<String>,
+    pub(in crate::handlers) ready_when: Option<String>,
 }
 
 impl Placed {
     pub(in crate::handlers) fn shown(&self) -> String {
-        match &self.ready {
-            Some(ready) => format!("{} · {ready}", self.state),
+        match &self.ready_when {
+            Some(when) => format!("{} · {when}", self.state),
             None => self.state.clone(),
         }
     }
@@ -623,22 +608,13 @@ impl Places {
     }
 
     fn say_when_ready(&mut self) {
-        let away = match self.silent.as_slice() {
-            [away] if self.server.is_none() => Some(away.server.clone()),
-            _ => None,
-        };
-        let pulls = self.pulls();
+        if !self.pulls() {
+            return;
+        }
         for placed in &mut self.mirrors {
-            if placed.kind != Kind::NotReady {
-                continue;
+            if placed.kind == Kind::NotReady {
+                placed.ready_when = Some(within_a_pull());
             }
-            placed.ready = if pulls {
-                Some(within_a_pull())
-            } else {
-                away.as_ref()
-                    .filter(|away| **away != placed.server)
-                    .map(|away| format!("ready once {away} answers"))
-            };
         }
     }
 
@@ -646,14 +622,27 @@ impl Places {
         self.server.is_some() && self.in_use.is_some()
     }
 
-    pub(in crate::handlers) fn pull_now(&self, volume: &impl std::fmt::Display) -> Vec<String> {
+    pub(in crate::handlers) fn pull_now(
+        &self,
+        matches: &ArgMatches,
+        volume: &ployz_store::VolumeName,
+    ) -> Vec<Hint> {
         if !self.pulls() {
             return Vec::new();
         }
         self.mirrors
             .iter()
             .filter(|placed| placed.kind == Kind::NotReady)
-            .map(|placed| format!("ployz volume mirror {volume} --to {} --wait", placed.server))
+            .map(|placed| {
+                Hint::Next(
+                    Rerun::then(
+                        matches,
+                        &["volume", "mirror", volume.as_str(), "--to", &placed.server],
+                    )
+                    .carrying(matches, &["project", "env"])
+                    .line(),
+                )
+            })
             .collect()
     }
 
@@ -873,7 +862,7 @@ fn sort(
                     tone,
                     kind,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
-                    ready: None,
+                    ready_when: None,
                 });
             }
         }
@@ -910,7 +899,7 @@ fn sort(
             tone,
             kind,
             size_bytes: mirror.size_bytes,
-            ready: None,
+            ready_when: None,
         });
     }
 }

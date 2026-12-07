@@ -10,9 +10,9 @@ const GB = 1e9;
 const id = (hex: string) => Schema.decodeUnknownSync(rustMachineIdSchema)(hex);
 const MACHINES = { "fra-1": id(NORMAL), "fra-2": id(ONES), "syd-1": id(TWOS), "ams-1": id(FOURS) };
 
-const mirror = (server: keyof typeof MACHINES, kind: Placed["kind"], state: string, tone: Placed["tone"], size: number | null, ready: string | null = null): Placed => ({
+const mirror = (server: keyof typeof MACHINES, kind: Placed["kind"], state: string, tone: Placed["tone"], size: number | null, readyWhen: string | null = null): Placed => ({
   mirror: `pg-data-${server}`, server, machine: MACHINES[server], slot: String(8_000_000_000 + Object.keys(MACHINES).indexOf(server)),
-  newest_unix_seconds: Math.floor(Date.now() / 1000) - 360, state, tone, kind, size_bytes: size, ready,
+  newest_unix_seconds: Math.floor(Date.now() / 1000) - 360, state, tone, kind, size_bytes: size, ready_when: readyWhen,
 });
 
 const LIVE = mirror("syd-1", "live", "Live · 6 min old", "good", 4.4 * GB);
@@ -40,7 +40,7 @@ export function verifyPlaces(scenario: string): Places {
     case "silent":
       return { ...base, mirrors: [LIVE, mirror("fra-2", "not_answering", "Not answering", "bad", null)], silent: [{ server: "fra-2", why: "is down or hasn't joined yet" }] };
     case "not-ready":
-      return { ...base, mirrors: [mirror("syd-1", "not_ready", "Not ready to take over", "change", 4.4 * GB, "ready within 15 min")] };
+      return { ...base, mirrors: [mirror("syd-1", "not_ready", "Not ready to take over", "change", 4.4 * GB, "next pull within 15 min")] };
     case "unprotected":
       return { ...base, mirrors: [] };
     case "full":
