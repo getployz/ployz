@@ -12,8 +12,11 @@ import { useRunHeldCloudflareOnFounding } from "#/modules/ingress/cloudflare-set
 import { setPostHogOrganization } from "#/modules/analytics/posthog";
 import { usePasskeyCopySetup } from "#/modules/sealing/use-passkey-copy";
 
-/** `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put. */
-const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String) });
+/**
+ * `chat` names the open agent thread; it rides along every Organization page so the sidebar stays put.
+ * `inbox=needs-you` opens the Inbox, the page an agent's approval link sends a person to.
+ */
+const OrganizationSearch = Schema.Struct({ chat: Schema.optional(Schema.String), inbox: Schema.optional(Schema.String) });
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug")({
   validateSearch: Schema.toStandardSchemaV1(OrganizationSearch),

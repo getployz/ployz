@@ -16,7 +16,7 @@ export default function NeedsYouList({ organizationSlug, needs }: { organization
   }
   return (
     <div className="flex flex-col gap-3">
-      {needs.proposals.map((proposal) => <ProposalCard key={proposal.id} organizationSlug={organizationSlug} id={proposal.id} seed={proposal} />)}
+      {needs.proposals.map((proposal) => <ProposalCard key={proposal.id} organizationSlug={organizationSlug} id={proposal.id} seed={proposal} listed />)}
       {needs.joins.length > 0 && (
         <section aria-labelledby="inbox-joins-heading" className="flex flex-col gap-2">
           <h2 id="inbox-joins-heading" className="text-sm font-semibold">Servers waiting to join</h2>

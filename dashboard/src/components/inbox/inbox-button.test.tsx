@@ -22,7 +22,7 @@ const proposal: ProposalView = {
 const join = (name: string, rest: Pick<PendingJoin, "expected" | "credentialId" | "cliApproving">) =>
   asTestDouble<PendingJoin>()({ join: { machine: { id: name, name } }, code: `code-${name}`, ...rest });
 
-function show(proposals: ProposalView[], joins: PendingJoin[], liveUntil: Date | null = new Date(Date.now() + 60_000)) {
+function show(proposals: ProposalView[], joins: PendingJoin[], liveUntil: Date | null = new Date(Date.now() + 60_000), at = "/a") {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   client.setQueryData(pendingProposalsOptions("acme").queryKey, proposals);
   for (const each of proposals) client.setQueryData(proposalOptions("acme", each.id).queryKey, each);
@@ -30,7 +30,7 @@ function show(proposals: ProposalView[], joins: PendingJoin[], liveUntil: Date |
   client.setQueryData(pendingJoinsQueryOptions("acme", liveUntil).queryKey, joins);
   const root = createRootRoute({ component: () => <InboxButton organizationSlug="acme" /> });
   const routeTree = root.addChildren(["/a", "/b"].map((path) => createRoute({ getParentRoute: () => root, path })));
-  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ["/a"] }) });
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: [at] }) });
   render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
   return router;
 }
@@ -67,4 +67,13 @@ it("closes when a link inside leaves the page it opened on", async () => {
   await act(async () => { router.history.push("/b"); await router.load(); });
   await act(async () => { router.history.push("/a"); await router.load(); });
   expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
+});
+
+it("opens on Needs you from an agent's approval link, and stays shut once closed", async () => {
+  const router = show([proposal], [], undefined, "/a?inbox=needs-you");
+  const sheet = await screen.findByRole("dialog", { name: "Inbox" });
+  expect(await within(sheet).findByLabelText("1 step in shop/production need approval")).toBeTruthy();
+  fireEvent.keyDown(sheet, { key: "Escape" });
+  await vi.waitFor(() => expect(router.state.location.search).toEqual({}));
+  await vi.waitFor(() => expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull());
 });

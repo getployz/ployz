@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { useLocation } from "@tanstack/react-router";
+import { useEffect, useState } from "react";
+import { useLocation, useNavigate, useSearch } from "@tanstack/react-router";
 import { BellIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
@@ -21,10 +21,21 @@ export function InboxButton({ organizationSlug }: { organizationSlug: string }) 
   // A failed download leaves this empty, so the next hover or open tries again.
   const [NeedsYouList, setNeedsYouList] = useState<List | null>(null);
   const load = () => void loadList().then((list) => setNeedsYouList(() => list), () => {});
+  // An agent's approval link opens the Inbox with `inbox=needs-you`; any other page leaves the param behind.
+  const linked = useSearch({ strict: false, select: (search) => search.inbox === "needs-you" });
+  const navigate = useNavigate();
+  useEffect(() => {
+    if (linked) load();
+  }, [linked]);
   // A link inside, like a deploy's review page, leaves the page the Inbox opened on, and the Inbox closes.
   if (openOn !== null && openOn !== pathname) setOpenOn(null);
+  const onOpenChange = (open: boolean) => {
+    if (open) load();
+    setOpenOn(open ? pathname : null);
+    if (!open && linked) void navigate({ to: ".", search: ({ inbox: _, ...rest }) => rest, replace: true });
+  };
   return (
-    <Sheet open={openOn !== null} onOpenChange={(open) => { if (open) load(); setOpenOn(open ? pathname : null); }}>
+    <Sheet open={linked || openOn !== null} onOpenChange={onOpenChange}>
       {/* Polling can add an approval while focus is elsewhere, and a changed button name isn't announced. */}
       <span role="status" className="sr-only">{count > 0 ? waiting : ""}</span>
       <SheetTrigger render={<Button variant="outline" size="sm" aria-label={count > 0 ? `Inbox, ${waiting}` : "Inbox"} onPointerEnter={load} />}>

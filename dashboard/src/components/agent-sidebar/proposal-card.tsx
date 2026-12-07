@@ -35,17 +35,19 @@ const titleOf = (proposal: ProposalView) => {
   return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
 };
 
-export function ProposalCard({ organizationSlug, id, seed }: {
+/** `listed` is a card among others on one surface, so its approve isn't the surface's one solid button. */
+export function ProposalCard({ organizationSlug, id, seed, listed = false }: {
   organizationSlug: string;
   id: string;
   seed?: ProposalView;
+  listed?: boolean;
 }) {
   const { data: proposal } = useQuery({ ...proposalOptions(organizationSlug, id), initialData: seed });
 
   if (proposal === undefined || proposal === null) return null;
   switch (proposal.status) {
     case "draft": return null;
-    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} />;
+    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} listed={listed} />;
     case "approved":
     case "denied": return <DecidedProposal proposal={proposal} />;
   }
@@ -99,7 +101,7 @@ function DecidedProposal({ proposal }: { proposal: ProposalView }) {
 
 type Approval = Extract<Parameters<typeof decideProposal>[2], { approve: unknown }>["approve"];
 
-function PendingProposal({ organizationSlug, proposal }: { organizationSlug: string; proposal: ProposalView }) {
+function PendingProposal({ organizationSlug, proposal, listed }: { organizationSlug: string; proposal: ProposalView; listed: boolean }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -200,13 +202,13 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         )}
         {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
-      <CardFooter className="gap-1.5">
+      <CardFooter className="flex-wrap gap-1.5">
         {proposal.steps.some(isDeploy) ? (
-          <Button size="sm" disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
+          <Button size="sm" variant={listed ? "outline" : "default"} disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
             Review and approve
           </Button>
         ) : (
-          <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
+          <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
             {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
             {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
           </Button>

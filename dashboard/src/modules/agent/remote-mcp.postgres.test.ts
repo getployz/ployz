@@ -549,7 +549,7 @@ it.live("a remote agent's restart runs at once, a stop it stages waits in the pr
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(created.body).value.proposal_id;
     expect(yield* call("service_action", { ...SHOP, service: "web", action: "stop", proposal })).toMatchObject({ isError: false, body: { ok: true } });
     const presented = yield* call("proposal_present", { proposal });
-    expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\?chat=/) } } });
+    expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: "http://localhost:3000/cloud/shop?inbox=needs-you", message: expect.stringContaining("open http://localhost:3000/cloud/shop?inbox=needs-you and approve it under Needs you in the Inbox.") } } });
     expect(JSON.stringify(presented.body)).toContain("A human must approve it");
     expect(yield* call("approvals", { proposal })).toMatchObject({ isError: false, body: { ok: true, value: { id: proposal, status: "presented" } } });
 
