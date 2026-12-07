@@ -17,6 +17,7 @@ import { githubMembers } from "#/modules/config-store/store-sources.server";
 import { freshImages } from "#/modules/config-store/store-images.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
+import { resolveByResource, resolveNotificationsByPrefix } from "#/modules/notifications/notifications.server";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { answerForSupport } from "#/modules/support-access/support-view";
@@ -199,6 +200,17 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
   // and an approved pull request's.
   if (ADMITS.has(command.command)) {
     yield* dispatchAdmitted(organizationId, written, command.command === "start");
+  }
+  if (written.written === "deployment" && written.remove && written.status === "applied") {
+    yield* resolveByResource(organizationId, "environment", written.environment_id);
+    yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${written.environment_id}`);
+  } else if (written.written === "removal" && written.removal === "removing") {
+    for (const left of written.left) {
+      if (left.deployment?.status === "applied") {
+        yield* resolveByResource(organizationId, "environment", left.deployment.environment_id);
+        yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${left.deployment.environment_id}`);
+      }
+    }
   }
   const sweepOwed = written.written === "deployment" ? written.remove && written.status === "applied"
     : written.written === "removal" ? written.removal === "removing" && written.left.some((left) => left.deployment?.status === "applied")

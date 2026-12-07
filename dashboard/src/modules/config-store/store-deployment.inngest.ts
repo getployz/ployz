@@ -3,7 +3,7 @@ import {
   beginStoreDeploymentRun, deployToFirstServer, failStoreDeploymentUnrun, forgetStoreDeploymentRun, publishedEnvironments, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
   staleStoreDeploymentRuns, storeDeploymentRunner, storeDeploymentRunOf, unclaimedStoreDeployments,
 } from "#/modules/config-store/store-deployment.server";
-import { mailGithubDeployTrouble } from "#/modules/config-store/deploy-failed-mail.server";
+import { mailGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { deploymentTrouble } from "#/modules/config-store/store-deployments";
 import { inngestRunStatus, type PloyzInngest } from "#/modules/inngest/client";
 import { decodeInngestEnvelope } from "#/modules/inngest/envelope";
@@ -127,6 +127,8 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
         await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+      } else if (applied) {
+        await step.run("resolve-deploy-notifications", () => runEffect(resolveCleanDeployNotifications(organizationId, environmentId, deploymentId)));
       }
       return ran;
     },

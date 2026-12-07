@@ -3,10 +3,12 @@ import { sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
 import { environmentPlace } from "#/modules/config-store/store-places.server";
 import { includesMonitoring } from "#/modules/billing/billing.server";
+import { instantEdge } from "#/lib/time-range";
+import { emitNotification, resolveNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
-import { uptimeAlertMail, type UptimeAlert } from "./alert-mail";
+import { failedWith, uptimeAlertMail, type UptimeAlert } from "./alert-mail";
 import { IncidentEvidence } from "./uptime-status";
 
 /** Older than this, an alert tells of an incident too late to act on, so it never sends. */
@@ -75,10 +77,34 @@ const sendOne = Effect.fn("Uptime.sendAlert")(function* (row: Claimed, now: Date
   if (row.kind === "resolved") {
     const opened = yield* openedState(row.incidentId);
     if (opened === "pending" || opened === "sending") return yield* settle(row.id, "pending", now);
+    yield* resolveNotification(row.organizationId, `uptime:${row.incidentId}`, now);
     if (opened !== "sent") return yield* settle(row.id, "expired", now);
   }
   const alert = yield* loadAlert(row);
   if (Option.isNone(alert)) return yield* settle(row.id, "failed", now);
+  if (alert.value.kind === "opened") {
+    yield* emitNotification({
+      organizationId: row.organizationId,
+      kind: "uptime",
+      dedupeKey: `uptime:${row.incidentId}`,
+      severity: "destructive",
+      title: `${alert.value.service.name} is down`,
+      body: `${alert.value.project} / ${alert.value.environment} · ${failedWith(alert.value.observations)}`,
+      target: {
+        kind: "service",
+        organizationSlug: alert.value.organization.slug,
+        project: alert.value.project,
+        environment: alert.value.environment,
+        serviceId: alert.value.service.id,
+        tab: "monitoring",
+        from: instantEdge(alert.value.openedAt.getTime() - 3_600_000),
+      },
+      resourceKind: "service",
+      resourceId: alert.value.service.id,
+      countMode: "keep",
+      now,
+    });
+  }
   const config = yield* AppConfig;
   yield* queueOrganizationMail({
     organizationId: row.organizationId,

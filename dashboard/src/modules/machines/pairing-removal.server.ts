@@ -4,6 +4,7 @@ import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { Data, Effect, Schema } from "effect";
 import { sha256Hex } from "#/lib/hash.server";
 import { endClusterIngress } from "#/modules/ingress/cloudflare.cluster-gone.server";
+import { resolveByResourceKind } from "#/modules/notifications/notifications.server";
 import { storeSystem } from "#/modules/config-store/config-store.server";
 import { releasingExpectation } from "#/modules/runtime/connections.server";
 import { rustMachineIdSchema } from "#/lib/schema";
@@ -241,6 +242,7 @@ export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function*
     yield* drizzle.delete(enrollmentAllocation).where(eq(enrollmentAllocation.organizationId, organizationId));
     yield* drizzle.delete(machineRemoveAttempt).where(eq(machineRemoveAttempt.organizationId, organizationId));
     yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
+    yield* resolveByResourceKind(organizationId, "server");
     yield* endClusterIngress(organizationId);
     return { kind: "forgotten" as const, cancelled: written.written === "automated" ? written.cancelled : [] };
   }));
@@ -325,6 +327,7 @@ export const revokeOrganizationPairing = Effect.fn("PairingRemoval.revoke")(
       const confirmed = current.removalEndpoints.every((endpoint) => endpoint.status === "confirmed");
       if (confirmed) {
         yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
+        yield* resolveByResourceKind(organizationId, "server");
         yield* endClusterIngress(organizationId);
       }
       return { confirmed, endpoints: current.removalEndpoints.map((endpoint) => ({

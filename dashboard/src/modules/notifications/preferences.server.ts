@@ -6,6 +6,7 @@ import type { Actor } from "#/modules/identity/actor";
 import { user } from "#/modules/identity/tables";
 import {
   DEFAULT_NOTIFICATION_CHANNEL,
+  DEFAULT_NOTIFICATION_IN_APP,
   NOTIFICATION_TYPES,
   type NotificationChannel,
   type NotificationSettings,
@@ -20,12 +21,23 @@ export const getNotificationSettings = Effect.fn("Notifications.getSettings")(fu
   const config = yield* AppConfig;
   const { drizzle } = yield* Database;
   const rows = yield* drizzle
-    .select({ type: notificationPreference.type, channel: notificationPreference.channel })
+    .select({
+      type: notificationPreference.type,
+      channel: notificationPreference.channel,
+      inApp: notificationPreference.inApp,
+    })
     .from(notificationPreference)
     .where(eq(notificationPreference.userId, actor.userId));
-  const chosen = new Map(rows.map((row) => [row.type, row.channel]));
-  const channels = EffectRecord.map(NOTIFICATION_TYPES, (_, type) => chosen.get(type) ?? DEFAULT_NOTIFICATION_CHANNEL);
-  return { mailOn: config.mail !== null, shippingOn: config.observeCollectorUrl !== undefined, channels } satisfies NotificationSettings;
+  const chosenChannel = new Map(rows.map((row) => [row.type, row.channel]));
+  const chosenInApp = new Map(rows.map((row) => [row.type, row.inApp]));
+  const channels = EffectRecord.map(NOTIFICATION_TYPES, (_, type) => chosenChannel.get(type) ?? DEFAULT_NOTIFICATION_CHANNEL);
+  const inApp = EffectRecord.map(NOTIFICATION_TYPES, (_, type) => chosenInApp.get(type) ?? DEFAULT_NOTIFICATION_IN_APP);
+  return {
+    mailOn: config.mail !== null,
+    shippingOn: config.observeCollectorUrl !== undefined,
+    channels,
+    inApp,
+  } satisfies NotificationSettings;
 });
 
 export const setNotificationChannel = Effect.fn("Notifications.setChannel")(function* (
@@ -43,7 +55,22 @@ export const setNotificationChannel = Effect.fn("Notifications.setChannel")(func
     });
 });
 
-/** A deleted user's old link still answers, and writes nothing. */
+export const setNotificationInApp = Effect.fn("Notifications.setInApp")(function* (
+  userId: string,
+  type: NotificationType,
+  inApp: boolean,
+) {
+  const { drizzle } = yield* Database;
+  yield* drizzle
+    .insert(notificationPreference)
+    .values({ userId, type, channel: DEFAULT_NOTIFICATION_CHANNEL, inApp })
+    .onConflictDoUpdate({
+      target: [notificationPreference.userId, notificationPreference.type],
+      set: { inApp, updatedAt: sql`now()` },
+    });
+});
+
+/** A deleted user's old link still answers, and writes nothing. Email unsubscribe leaves in-app notifications enabled. */
 export const unsubscribe = Effect.fn("Notifications.unsubscribe")(function* (target: UnsubscribeTarget) {
   const { drizzle } = yield* Database;
   const known = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.id, target.userId)).limit(1);

@@ -4,6 +4,7 @@ import { Effect } from "effect";
 import { placeService } from "#/modules/config-store/store-places.server";
 import { namespaceOf, runtimeName } from "#/modules/config-store/store-deployments";
 import { crashMail, type CrashPlace } from "#/modules/observe-ingest/crash-mail";
+import { emitNotification, findActiveNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { PRUNE_BATCH_ROWS } from "#/modules/inngest/prune";
 import { AppConfig } from "#/server/config.server";
@@ -28,6 +29,9 @@ const loadContext = Effect.fn("CrashMail.context")(function* (organizationId: st
   return row ?? null;
 });
 
+const crashEnded = (exitCode: number | null, oom: boolean) =>
+  oom ? "ran out of memory" : exitCode === null ? "exited" : `exited with code ${exitCode}`;
+
 export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
   organizationId: string,
   serviceId: string,
@@ -48,6 +52,60 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
     if (first === undefined) return { kind: "none" } satisfies CrashClaim;
     const last = unmailed.reduce((latest, row) => row.occurredMs >= latest.occurredMs ? row : latest, first);
 
+    const context = yield* loadContext(organizationId);
+    const placed = context === null ? null : yield* placeService(organizationId, namespaceOf(last.serviceName), serviceId);
+    const serviceName = placed?.slug ?? runtimeName(last.serviceName);
+    const serverName = serverNames.get(last.machineId) ?? last.machineId.slice(0, 12);
+
+    if (context !== null) {
+      const dedupeKey = `crash:${serviceId}`;
+      const active = yield* findActiveNotification(organizationId, dedupeKey, now);
+      let episodeCount = unmailed.length;
+      if (active !== null) {
+        const [counted] = yield* drizzle.execute<{ total: number }>(sql`
+          select count(*)::int as total from crash_event
+          where organization_id = ${organizationId}
+            and service_id = ${serviceId}
+            and (mailed_at is null or mailed_at >= ${active.createdAt.toISOString()}::timestamptz)
+        `, "objects");
+        episodeCount = Math.max(counted?.total ?? unmailed.length, unmailed.length);
+      }
+      const ended = crashEnded(last.exitCode, last.oom);
+      const title = episodeCount === 1 ? `${serviceName} crashed` : `${serviceName} crashed ${episodeCount} times`;
+      const body = placed !== null
+        ? `${placed.project} / ${placed.environment} · Replica on ${serverName} ${ended}.`
+        : `Replica on ${serverName} ${ended}.`;
+      const target = placed !== null
+        ? {
+            kind: "service" as const,
+            organizationSlug: context.organizationSlug,
+            project: placed.project,
+            environment: placed.environment,
+            serviceId,
+            tab: "logs" as const,
+          }
+        : {
+            kind: "server" as const,
+            organizationSlug: context.organizationSlug,
+            machineId: last.machineId,
+          };
+      yield* emitNotification({
+        organizationId,
+        kind: "crash",
+        dedupeKey,
+        severity: "destructive",
+        title,
+        body,
+        target,
+        resourceKind: "service",
+        resourceId: serviceId,
+        count: episodeCount,
+        countMode: "replace",
+        autoResolveAt: new Date(last.occurredMs + MAIL_GAP_MS),
+        now,
+      });
+    }
+
     const [mailed] = yield* drizzle.execute<{ ms: number | null }>(sql`
       select (extract(epoch from max(mailed_at)) * 1000)::float8 as ms from crash_event
       where organization_id = ${organizationId} and service_id = ${serviceId}`, "objects");
@@ -56,9 +114,7 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
       return { kind: "wait", until: new Date(lastMailed + MAIL_GAP_MS).toISOString() } satisfies CrashClaim;
     }
 
-    const context = yield* loadContext(organizationId);
     if (context !== null) {
-      const placed = yield* placeService(organizationId, namespaceOf(last.serviceName), serviceId);
       const place: CrashPlace | null = placed === null ? null : { project: placed.project, environment: placed.environment, serviceId };
       const config = yield* AppConfig;
       yield* queueOrganizationMail({
@@ -67,12 +123,13 @@ export const claimCrashMail = Effect.fn("CrashMail.claim")(function* (
         key: `crash:${first.id}`,
         content: crashMail({
           organization: { name: context.organizationName, slug: context.organizationSlug },
-          service: placed?.slug ?? runtimeName(last.serviceName),
+          service: serviceName,
           place,
           count: unmailed.length,
           last: {
-            server: { machineId: last.machineId, name: serverNames.get(last.machineId) ?? last.machineId.slice(0, 12) },
-            exitCode: last.exitCode, oom: last.oom, at: new Date(last.occurredMs) },
+            server: { machineId: last.machineId, name: serverName },
+            exitCode: last.exitCode, oom: last.oom, at: new Date(last.occurredMs),
+          },
           origin: config.app.url.origin,
         }),
       });

@@ -9,6 +9,7 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
   mailOn,
   shippingOn,
   channels: { uptime: "none", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" },
+  inApp: { uptime: true, "deploy-failed": true, "upgrade-failed": true, crash: true },
 });
 
 const row = (name: string) => screen.getByRole<HTMLButtonElement>("combobox", { name });

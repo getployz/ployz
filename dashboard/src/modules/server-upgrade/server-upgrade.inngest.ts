@@ -4,7 +4,8 @@ import { attemptLifecycle } from "#/modules/inngest/attempt-lifecycle";
 import type { StepTools } from "#/modules/inngest/client";
 import { sealingKeyEnsureRequested } from "#/modules/sealing/sealing.events";
 import { serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
-import { upgradeFailedMail } from "#/modules/server-upgrade/upgrade-failed-mail";
+import { upgradeFailedMail, whereLeft } from "#/modules/server-upgrade/upgrade-failed-mail";
+import { emitNotification } from "#/modules/notifications/notifications.server";
 import { queueOrganizationMail } from "#/modules/notifications/recipients.server";
 import { machineUpgradeAttemptId } from "#/modules/runtime/ployz.server";
 import { type FinalOutcome, type ReleaseChannel } from "#/modules/server-upgrade/server-upgrade";
@@ -96,6 +97,23 @@ const mailUpgradeFailures = Effect.fn("ServerUpgrade.mailFailures")(function* (
     name: names.get(failure.machineId) ?? watched.get(failure.machineId) ?? failure.machineId.slice(0, 12),
   }));
   if (first === undefined) return 0;
+  for (const failure of [first, ...rest]) {
+    const ended = failure.outcome === "unknown" ? "may not have upgraded" : "didn't upgrade";
+    const title = failure.targetVersion === null
+      ? `${failure.name} ${ended}`
+      : `${failure.name} ${ended} to ${failure.targetVersion}`;
+    yield* emitNotification({
+      organizationId,
+      kind: "upgrade-failed",
+      dedupeKey: `upgrade-failed:${failure.machineId}`,
+      severity: "destructive",
+      title,
+      body: `${whereLeft(failure)}.`,
+      target: { kind: "server", organizationSlug: organization.slug, machineId: failure.machineId },
+      resourceKind: "server",
+      resourceId: failure.machineId,
+    });
+  }
   const config = yield* AppConfig;
   return yield* queueOrganizationMail({
     organizationId,
