@@ -87,6 +87,7 @@ type ServiceCommandProps = {
     x: number;
     y: number;
   };
+  canvasGroupId?: string | null;
   initialPanel?: CreatePanel;
   /** `stillHere` is false once the user moved on: close up, but don't take them anywhere. */
   onCreated: (created: CreatedService, stillHere: boolean) => void | Promise<void>;
@@ -180,6 +181,7 @@ type CreationTarget = {
   environmentSlug: string;
   environmentId: string;
   canvasPosition: { x: number; y: number };
+  canvasGroupId?: string | null;
 };
 
 function useServiceCreateActions({
@@ -239,7 +241,7 @@ function useServiceCreateActions({
     const environment = listed.environments.find((row) => row.name === props.environmentSlug);
     if (!environment) throw new Error("Environment not found");
     return { projectSlug: props.projectSlug, environmentSlug: environment.name, environmentId: environment.id,
-      canvasPosition: props.canvasPosition };
+      canvasPosition: props.canvasPosition, canvasGroupId: props.canvasGroupId ?? null };
   }
 
   /**
@@ -287,6 +289,7 @@ function useServiceCreateActions({
         store: { project: target.projectSlug, environment: target.environmentSlug },
         environmentId: target.environmentId,
         position: target.canvasPosition,
+        groupId: target.canvasGroupId ?? null,
       });
       if (props.mode === "service") {
         // Someone who navigated away while it saved stays there; the service still lands on the canvas.

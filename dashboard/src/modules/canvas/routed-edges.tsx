@@ -39,10 +39,15 @@ export function RoutedStepEdge(props: EdgeProps<Edge<RoutedData>>) {
 
 type Measured = readonly [id: string, x: number, y: number, width: number, height: number];
 
-const measuredBoxes = (state: ReactFlowState): Measured[] => [...state.nodeLookup.values()].flatMap((node) => node.hidden ? [] : [[
-  node.id, node.internals.positionAbsolute.x, node.internals.positionAbsolute.y,
-  node.measured.width ?? node.width ?? 0, node.measured.height ?? node.height ?? 0,
-] as const]);
+const measuredBoxes = (state: ReactFlowState): Measured[] => [...state.nodeLookup.values()].flatMap((node) => {
+  if (node.hidden) return [];
+  // Expanded container frames wrap other nodes visually and do not block edge routes.
+  if (node.data?.["isFrame"] === true) return [];
+  return [[
+    node.id, node.internals.positionAbsolute.x, node.internals.positionAbsolute.y,
+    node.measured.width ?? node.width ?? 0, node.measured.height ?? node.height ?? 0,
+  ] as const];
+});
 
 const sameBoxes = (a: Measured[], b: Measured[]) => a.length === b.length && a.every((box, index) => {
   const other = b[index];

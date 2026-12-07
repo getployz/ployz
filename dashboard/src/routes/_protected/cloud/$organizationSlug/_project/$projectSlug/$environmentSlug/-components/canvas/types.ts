@@ -2,8 +2,35 @@ import type { ConfigListing, DiffView, JsonValue, ServiceListing, VolumeListing 
 import type { MountedConfig } from "#/modules/config-store/store-configs";
 import type { Edge, Node } from "@xyflow/react";
 import type { RoutedData } from "#/modules/canvas/routed-edges";
+import type { CanvasGroup, CanvasGroupColor } from "#/modules/canvas/canvas-groups";
 
 export type CanvasResourceType = "service" | "volume" | "config";
+export type CanvasPositionResourceType = CanvasResourceType | "group";
+
+export type CanvasRect = { x: number; y: number; width: number; height: number };
+
+export type CanvasGroupChildPreview =
+  | { kind: "service"; id: string; name: string; source: ServiceListing["source"] }
+  | { kind: "volume"; id: string; name: string }
+  | { kind: "config"; id: string; name: string }
+  | { kind: "group"; id: string; name: string; color: CanvasGroupColor };
+
+export type CanvasGroupNodeData = {
+  group: CanvasGroup;
+  resourceType: "group";
+  resourceId: string;
+  environmentId: string;
+  isFrame: boolean;
+  bounds: CanvasRect;
+  directChildren: CanvasGroupChildPreview[];
+  serviceCount: number;
+  resourceCount: number;
+  stagedCount: number;
+  isDropTarget: boolean;
+  isEditingName: boolean;
+};
+
+export type CanvasGroupFlowNode = Node<CanvasGroupNodeData, "canvasGroup">;
 
 export type StoreCanvasService = {
   service: ServiceListing;
@@ -72,6 +99,7 @@ export type CanvasResourceNode =
   | CanvasStoreServiceNode
   | CanvasStoreVolumeNode
   | CanvasStoreConfigNode
+  | CanvasGroupFlowNode
   | PendingNode;
 
 /** `reader` reads `keys` of `read`, by their names; `shown` while it is hovered or picked. */

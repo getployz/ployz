@@ -14,8 +14,8 @@ import { SERVICE_NODE_HEIGHT, SNAP_GRID } from "../../$projectSlug/$environmentS
 import type { FlowPosition } from "../../$projectSlug/$environmentSlug/-components/canvas/types";
 import { ENVIRONMENT_INDEX_ROUTE_TO, ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO, type EnvironmentRouteParams } from "#/lib/environment-routes";
 
-/** Where a new Service goes: its Environment, and where the canvas put it. */
-export type NewServicePlacement = { store: EnvironmentRef; environmentId: string; position: FlowPosition };
+/** Where a new Service goes: its Environment, canvas position, and optional active group. */
+export type NewServicePlacement = { store: EnvironmentRef; environmentId: string; position: FlowPosition; groupId?: string | null };
 
 /** A Service created on the canvas: its id at once, and the write that saves it. */
 export type CreatedService = { service: { id: string }; persisted: Promise<unknown> };
@@ -49,7 +49,7 @@ export function useCreateStoreService(organizationSlug: string) {
   const { writer, place, services } = useStoreCreate(organizationSlug);
   return (target: NewServicePlacement, source: NewServiceSource): CreatedService => {
     const id = crypto.randomUUID();
-    place({ environmentId: target.environmentId, resourceType: "service", resourceId: id, ...target.position });
+    place({ environmentId: target.environmentId, resourceType: "service", resourceId: id, ...target.position, groupId: target.groupId ?? null });
     const name = newServiceName(source, services(target.store));
     return { service: { id }, persisted: writer.commit(createServiceCommand(id, target.store, name, source)) };
   };
@@ -66,8 +66,9 @@ export function useCreateStoreDatabase(organizationSlug: string) {
     const service = crypto.randomUUID();
     const volume = crypto.randomUUID();
     const { x, y } = target.position;
-    place({ environmentId: target.environmentId, resourceType: "service", resourceId: service, x, y });
-    place({ environmentId: target.environmentId, resourceType: "volume", resourceId: volume, x, y: y + SERVICE_NODE_HEIGHT + SNAP_GRID[1] * 2 });
+    const groupId = target.groupId ?? null;
+    place({ environmentId: target.environmentId, resourceType: "service", resourceId: service, x, y, groupId });
+    place({ environmentId: target.environmentId, resourceType: "volume", resourceId: volume, x, y: y + SERVICE_NODE_HEIGHT + SNAP_GRID[1] * 2, groupId });
     const name = serviceName(preset.id, services(target.store));
     const ids = { service, volume, environment: target.store, name, volumeName: uniqueName(`${name}-data`, volumeNames(target.store)) };
     let sealed: Promise<ConfigCommand> | undefined;
@@ -105,13 +106,17 @@ export function useOpenCreatedService(params: EnvironmentRouteParams) {
 }
 
 /** Creates an empty Service at a canvas position and opens its panel; a failure shows as a toast. */
-export function useBlankServiceCreator(params: EnvironmentRouteParams, environmentId: string) {
+export function useBlankServiceCreator(
+  params: EnvironmentRouteParams,
+  environmentId: string,
+  groupId: string | null = null,
+) {
   const openCreated = useOpenCreatedService(params);
   const createStoreService = useCreateStoreService(params.organizationSlug);
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
 
   async function createBlankService(position: FlowPosition) {
-    await openCreated(createStoreService({ store, environmentId, position }, { type: "empty" }));
+    await openCreated(createStoreService({ store, environmentId, position, groupId }, { type: "empty" }));
   }
 
   return (position: FlowPosition) => {

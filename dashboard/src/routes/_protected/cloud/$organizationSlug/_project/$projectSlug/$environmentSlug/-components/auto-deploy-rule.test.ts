@@ -44,7 +44,7 @@ describe("answerRule", () => {
     });
     const challenge = get.mock.calls[0]?.[0].publicKey?.challenge;
     expect(hex(challenge as Uint8Array)).toBe(await sha256(`ployz-authority/v1\nrule\n${draft.body}`));
-    expect(get.mock.calls[0]?.[0].publicKey).toMatchObject({ rpId: "localhost", userVerification: "required" });
+    expect(get.mock.calls[0]?.[0].publicKey).toMatchObject({ rpId: "localhost", userVerification: "discouraged" });
   });
 
   it("shows a passkey that didn't answer", async () => {

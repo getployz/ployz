@@ -405,7 +405,8 @@ ployz approval wait 6f1c2b9e-4a7d-4c1e-9a55-0b8f1e2d3c4a
 ```
 
 `ployz approval wait` waits up to 10 minutes again, then follows the deployment and exits as the
-deploy would have. A denied link exits 4. For a link anything else printed, such as an agent's
+deploy would have. A denied link exits 4, as does a deploy whose staged changes moved since it was asked
+for: it reads as denied everywhere at once, and the one who asked asks again. For a link anything else printed, such as an agent's
 `ployz server rm`, it waits for the decision and exits 0 once a person approves; Ployz Cloud
 then runs it.
 
