@@ -893,9 +893,9 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
     use crate::connect::test_support::unix_daemon_describing;
     use ployz_core::first_key::{FirstKey, FirstKeyFile, LineKey};
     use ployz_core::{RpcRequestBody, RpcResponse};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
-    crate::ui::init(true, crate::ui::Color::Never);
+    let _mode = crate::ui::test_mode(true);
     let root = tempfile::tempdir().unwrap();
     let data_dir = root.path().join("data");
     std::fs::create_dir(&data_dir).unwrap();
@@ -933,7 +933,6 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         grants: Vec::new(),
     };
     let reset = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let enrolled_with = Arc::new(Mutex::new(None));
     let path = root.path().join("ployz.sock");
     let contract = ployz_core::ContractDescription {
         attest: None,
@@ -944,19 +943,9 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
         sealing: None,
     };
     let daemon = {
-        let (reset, enrolled_with, record, data_dir) = (
-            Arc::clone(&reset),
-            Arc::clone(&enrolled_with),
-            record.clone(),
-            data_dir.clone(),
-        );
+        let (reset, record) = (Arc::clone(&reset), record.clone());
         unix_daemon_describing(&path, contract, move |body| {
-            let (reset, enrolled_with, record, data_dir) = (
-                Arc::clone(&reset),
-                Arc::clone(&enrolled_with),
-                record.clone(),
-                data_dir.clone(),
-            );
+            let (reset, record) = (Arc::clone(&reset), record.clone());
             async move {
                 let ordering = std::sync::atomic::Ordering::SeqCst;
                 if matches!(body, RpcRequestBody::Inspect(_)) {
@@ -974,8 +963,6 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
                         reset_warning: None,
                     }));
                 }
-                *enrolled_with.lock().unwrap() =
-                    Some(FirstKeyFile::beside(&data_dir).peek().unwrap());
                 Err(tonic::Status::failed_precondition(format!(
                     "the line got past its key: {body:?}"
                 )))
@@ -1027,11 +1014,6 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
     assert!(
         reset.load(std::sync::atomic::Ordering::SeqCst),
         "the Server reset"
-    );
-    assert_eq!(
-        *enrolled_with.lock().unwrap(),
-        None,
-        "nothing enrolled while the disk still held its spent key"
     );
     assert!(
         refused.contains("already used its First Key") && refused.contains("confirm the new key"),
