@@ -148,7 +148,7 @@ const denyOvertaken = Effect.fn("Proposals.denyOvertaken")(function* (rows: read
       sql`${deploy}->'command'->>'version' = ${asked}`,
       sql`${deploy}->'filled' is not distinct from to_jsonb(${filled ?? null}::int)`,
       sql`${deploy}->'filling' is not distinct from to_jsonb(${filling ?? null}::int)`,
-      reaches(filling) ? sql`${operationProposals.updatedAt} < now() - interval '1 minute'` : undefined,
+      reaches(filling) ? sql`${operationProposals.updatedAt} < ${checkedNow()} - interval '1 minute'` : undefined,
     )).returning();
     return denied ?? (yield* readRow(row.organizationId, row.id)) ?? row;
   }));

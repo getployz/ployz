@@ -545,7 +545,7 @@ const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exe
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false, effect: true, afterEdit: undefined as (() => Promise<unknown>) | undefined, beforeDiff: undefined as (() => Promise<unknown>) | undefined };
+  const answers = { pending: true, loss: false, effect: true, afterEdit: undefined as (() => Promise<void>) | undefined, beforeDiff: undefined as (() => Promise<void>) | undefined };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
   vi.spyOn(store, "read").mockImplementation(async (organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
