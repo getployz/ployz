@@ -8287,6 +8287,51 @@ fn a_local_volume_restore_reaches_for_the_servers_instead_of_needing_cloud() {
 }
 
 #[test]
+fn a_cloud_volume_mirror_and_its_removal_reach_for_the_servers_instead_of_starting_cloud_runs() {
+    let (cloud, seen) = running();
+    ok(&cloud, &["project", "new", "shop"]);
+    ok(&cloud, &["service", "add", "db", "--image", "postgres:17"]);
+    ok(
+        &cloud,
+        &["volume", "add", "data", "--mount", "db:/var/lib/postgresql"],
+    );
+
+    for args in [
+        &["volume", "mirror", "data", "--to", "web-2"][..],
+        &["volume", "mirror", "data", "--to", "web-3"],
+        &["volume", "mirror", "rm", "data-web-2", "--yes"],
+        &[
+            "volume",
+            "mirror",
+            "data",
+            "--to",
+            "web-2",
+            "--connect",
+            "tcp://127.0.0.1:1",
+        ],
+        &[
+            "volume",
+            "mirror",
+            "rm",
+            "data-web-2",
+            "--yes",
+            "--connect",
+            "tcp://127.0.0.1:1",
+        ],
+    ] {
+        let (code, json) = ployz(Some(&cloud), args);
+
+        assert!(seen.runs().is_empty(), "{args:?}: {:?}", seen.runs());
+        assert_eq!(code, Some(1), "{args:?}: {json}");
+        assert_eq!(
+            json["error"]["message"],
+            "shop/production has no deployed Namespace, so no Server holds data",
+            "{args:?}: {json}"
+        );
+    }
+}
+
+#[test]
 fn set_seals_each_new_secret_in_the_cli_and_cloud_never_sees_its_plain_text() {
     let keypair = Keypair::generate();
     let state = SealingState::Ready(keypair.public().to_string());

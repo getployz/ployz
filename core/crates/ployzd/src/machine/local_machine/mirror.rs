@@ -711,4 +711,53 @@ mod tests {
         ));
         assert!(matches!(listing(here(None)), Some(Ok(_))));
     }
+
+    #[tokio::test]
+    async fn an_operator_scoped_stop_takes_only_a_trusted_device_signature() {
+        use ployz_core::{
+            Namespace, OperationId,
+            authority::{MirrorStopTerms, Signer, SignerKey},
+        };
+        let fixture = crate::machine::local_machine::rule_grant::tests::fixture().await;
+        let operator = fixture.machine.clone().at_operator_scope();
+        let docker = DockerVolumeName::parse("app_vol-data").unwrap();
+        let slot = SlotId::new(1);
+        let end = MirrorEnd::Stop {
+            volume: &docker,
+            slot,
+        };
+        let issued_at = Timestamp::now();
+        let terms = MirrorStopTerms {
+            cluster: fixture.cluster,
+            namespace: Namespace::parse("app").unwrap(),
+            volume_machine: MachineId::parse("a".repeat(32)).unwrap(),
+            volume: docker.clone(),
+            mirror_machine: fixture.machine.record().id(),
+            slot,
+            operation: OperationId::random(),
+            issued_at,
+            expires_at: issued_at.plus(600_000),
+        };
+        let signed = |signer: &Signer| {
+            let (body, bundle) =
+                MirrorStopStep::drafted(&terms, SignerKey::Device(signer.public().into())).unwrap();
+            Signed::proposed(&body, Signed::sign(&bundle, signer).unwrap()).unwrap()
+        };
+
+        assert!(matches!(
+            operator.admit_mirror_stop(None, end).await,
+            Err(Error::MirrorStopRefused(AuthorityRefusal::Unsigned { .. }))
+        ));
+        assert!(matches!(
+            operator
+                .admit_mirror_stop(Some(&signed(&Signer::from_seed(&[9; 32]))), end)
+                .await,
+            Err(Error::MirrorStopRefused(_))
+        ));
+        operator
+            .admit_mirror_stop(Some(&signed(&fixture.signer)), end)
+            .await
+            .unwrap();
+        fixture.machine.admit_mirror_stop(None, end).await.unwrap();
+    }
 }
