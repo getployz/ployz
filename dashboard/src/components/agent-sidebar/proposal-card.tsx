@@ -35,11 +35,6 @@ const titleOf = (proposal: ProposalView) => {
   return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
 };
 
-/**
- * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once with one
- * passkey prompt over every step the card shows; or decided, with where each step got. Drawn from its Cloud row and
- * reread while it waits or runs.
- */
 export function ProposalCard({ organizationSlug, id, seed }: {
   organizationSlug: string;
   id: string;

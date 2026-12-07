@@ -6,7 +6,6 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "#/co
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { NeedsYouList, needsYouCount, useNeedsYou } from "./needs-you";
 
-/** The top bar's Inbox: counts what waits on this person, and opens onto it. */
 export function InboxButton({ organizationSlug }: { organizationSlug: string }) {
   const needs = useNeedsYou(organizationSlug);
   const count = needsYouCount(needs);

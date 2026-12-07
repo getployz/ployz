@@ -7,14 +7,8 @@ import { pendingProposalsOptions, type ProposalView } from "#/modules/proposals/
 
 export type NeedsYou = { readonly proposals: readonly ProposalView[]; readonly joins: readonly PendingJoin[] };
 
-/** A join this person can approve here: one the CLI isn't already approving, under no key that isn't theirs. */
 export const approvable = (pending: PendingJoin) => !pending.cliApproving && cannotApprove(pending) === null;
 
-/**
- * What waits on this person in the Organization: proposals to decide and Servers to let in. Joins are read only while a
- * Server holds a live claim, so an idle shell polls nothing for them. Someone who can't add Servers is refused the read,
- * and sees no joins.
- */
 export function useNeedsYou(organizationSlug: string): NeedsYou {
   const proposals = useQuery(pendingProposalsOptions(organizationSlug)).data ?? [];
   const claimsLiveUntil = useQuery({ ...claimsLiveQueryOptions(organizationSlug), retry: false }).data ?? null;

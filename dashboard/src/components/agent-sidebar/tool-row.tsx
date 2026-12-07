@@ -59,7 +59,6 @@ const Refused = Schema.Struct({
     details: Schema.optional(Schema.NullOr(Schema.Struct({ approval: Schema.optional(Schema.Struct({ reason: Schema.NullOr(Schema.String) })) }))),
   }),
 });
-/** A call that waits on a person: a gated call answers the link to its proposal, and `proposal_present` the steps it handed over. */
 const Held = Schema.Struct({
   ok: Schema.Literal(true),
   value: Schema.Union([Schema.Struct({ proposal_id: Schema.String, url: Schema.String }), Schema.Struct({ proposal_id: Schema.String, steps: Schema.Number })]),
@@ -114,7 +113,6 @@ function refusalReason({ code, message, details }: typeof Refused.Type["refusal"
   return code === "approval_denied" ? `Denied${details?.approval?.reason ? `: ${details.approval.reason}` : "."}` : message;
 }
 
-/** The card a call leaves under the trace: a Deployment it started, a Cloud run it started, or the proposal it waits on. */
 export function ToolCard({ organizationSlug, scope, outcome }: { organizationSlug: string; scope: CollectionScope; outcome: Option.Option<Outcome> }) {
   const answer = Option.getOrUndefined(outcome);
   if (answer === undefined || !answer.ok) return null;

@@ -9,7 +9,6 @@ import { pendingJoinsKey } from "#/modules/machines/add-server/passkey-join.quer
 
 export type PendingJoin = Awaited<ReturnType<typeof pendingPasskeyJoinsServerFn>>[number];
 
-/** How long a passkey's approval stays open, at most: the join's own window may end sooner. */
 const APPROVAL_WINDOW_MS = 10 * 60_000;
 
 /**
@@ -25,10 +24,6 @@ async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = Date.now
   }
 }
 
-/**
- * Why this person can't approve `pending` here, or null when they can. A Server whose install command named a key takes
- * only that key's approval, and a join answered under any other is spent on a refusal.
- */
 export function cannotApprove({ expected, credentialId, code }: PendingJoin): string | null {
   if (expected === null || credentialId !== null) return null;
   return expected.kind === "passkey"
