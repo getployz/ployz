@@ -375,7 +375,7 @@ commands! {
     StageMove(StageMove) -> Volume(VolumeStaged)
         keyed [c.id.as_str()] if crate::replay::same_environment
         needs ChangesStage
-        agent none "A move is staged from the CLI or the dashboard."
+        agent [volume_move]
         => crate::volume::stage_move(tx, who, c, trusted);
     /// Stage a restore of a Volume's point into a new Volume on the Server that holds it,
     /// mounted where the old one was unless kept as new.

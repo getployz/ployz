@@ -5,14 +5,16 @@ use ployz_core::{ProvisionedVolumeMaximumBytes, ServiceName};
 use serde_json::{Value, json};
 
 use super::ToolId;
+use super::act::{Run, operate};
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool, effects_ask, written};
-use super::refusal::Refusal;
+use super::refusal::{Call, Refusal};
+use super::step::{Action, Subject, VolumeRun};
 use ployz_store::catalog::NODE_NAME;
 use ployz_store::{
     BatchCommand, CreateVolume, DestructiveKind, Mount, RemoveVolume, RenameVolume,
-    SetVolumeSharedWrites, SetVolumeStorage, VolumeName, VolumeStaged, VolumeSummary, VolumesQuery,
-    Written,
+    SetVolumeSharedWrites, SetVolumeStorage, VolumeName, VolumeQuery, VolumeStaged, VolumeSummary,
+    VolumesQuery, Written,
 };
 
 const SIZE: &str = "^[0-9]+(GB|GiB|TB|TiB)$";
@@ -159,7 +161,7 @@ tool_input! {
         /// The Volume's current name, e.g. `data`.
         #[schemars(with = "String", pattern(NODE_NAME))]
         volume: VolumeName,
-        /// New storage limit, e.g. `20GB`. Fails once a Deployment has fixed the Volume's storage.
+        /// New storage limit, e.g. `20GB`. A deployed Volume only grows, right away, as a run.
         #[serde(default)]
         #[schemars(pattern(SIZE), example = &"10GiB")]
         size: Option<String>,
@@ -179,7 +181,7 @@ impl Tool for VolumeUpdate {
     const NAME: &'static str = "volume_update";
     const STATUS: ToolId = ToolId::VolumeShow;
     const TITLE: &'static str = "Change a Volume";
-    const DESCRIPTION: &'static str = "Change one thing about a Volume per call: its size limit, its name, or whether several containers may write to it. A new size or name is staged until the next deploy.";
+    const DESCRIPTION: &'static str = "Change one thing about a Volume per call: its size limit, its name, or whether several containers may write to it. A new name, or a size before its first deploy, is staged until the next deploy.";
     // A size or shared writes set again changes nothing; a rename sent again
     // finds the new name taken and is refused.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -193,7 +195,16 @@ impl Tool for VolumeUpdate {
         let staged: VolumeStaged = match (self.size, self.to, self.shared_writes) {
             (Some(size), None, None) => {
                 let storage = bytes(&size, "size")?;
-                cx.expect(&scope, self.expect_revision)?;
+                let view = cx.one(&VolumeQuery {
+                    environment: scope.clone(),
+                    volume: self.volume.clone(),
+                })?;
+                cx.fresh(&view.environment, self.expect_revision)?;
+                if let (Some(held), VolumeKind::Provisioned { maximum_bytes }) =
+                    (view.volume.recorded_storage, &storage)
+                {
+                    return grow(cx, &view, held, *maximum_bytes);
+                }
                 cx.write(&SetVolumeStorage {
                     environment: scope,
                     volume: self.volume,
@@ -233,6 +244,38 @@ impl Tool for VolumeUpdate {
             "staged": !staged.staged.is_empty(),
         }))
     }
+}
+
+fn grow(
+    cx: &mut Cx<'_>,
+    view: &ployz_store::VolumeView,
+    held: ProvisionedVolumeMaximumBytes,
+    to: ProvisionedVolumeMaximumBytes,
+) -> Result<Value, Stop> {
+    let name = &view.volume.volume.name;
+    if to < held {
+        return Err(Refusal::invalid(
+            format!(
+                "{name} is deployed at {} and only grows here. A person shrinks it with ployz volume set {name} --size in their terminal.",
+                size(held)
+            ),
+            "size",
+        )
+        .into());
+    }
+    let mut shown = cx.place_args();
+    shown.insert("volume".into(), name.as_str().into());
+    let id = view.volume.volume.id.clone();
+    let run = Run {
+        at: view.environment.to_string(),
+        subject: Subject::Volume { volume: id.clone() },
+        action: Action::Volume {
+            volume: id,
+            run: VolumeRun::Resize { maximum_bytes: to },
+        },
+        read: Call::to(ToolId::VolumeShow, Value::Object(shown)),
+    };
+    operate(cx, run, (None, None), 0)
 }
 
 tool_input! {
