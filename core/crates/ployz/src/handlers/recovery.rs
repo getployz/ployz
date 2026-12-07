@@ -82,6 +82,15 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
                 );
             }
             Ok(None) => {}
+            Err(crate::recovery_copy::CopyError::Server(ConnectError::Remote(refused)))
+                if refused.gate().is_some() =>
+            {
+                ui::warn(format!(
+                    "This Server doesn't trust this computer yet, so it refused the recovery copy. Run {}, then {}. Or enter the recovery code now.",
+                    Rerun::then(root, &["device", "approve", "--this-device"]).line(),
+                    Rerun::again(root).line(),
+                ));
+            }
             Err(error) => ui::warn(format!("{error}. Enter the recovery code instead.")),
         }
     }

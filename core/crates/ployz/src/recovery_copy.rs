@@ -153,6 +153,15 @@ async fn make(
     Ok(true)
 }
 
+pub(crate) fn recover_line(public_ip: Option<std::net::IpAddr>) -> String {
+    let host = match public_ip {
+        Some(std::net::IpAddr::V6(ip)) => format!("[{ip}]"),
+        Some(ip) => ip.to_string(),
+        None => "HOST".to_owned(),
+    };
+    format!("ployz recover --connect ssh://root@{host}")
+}
+
 pub(crate) async fn recover(
     client: &mut Client,
     config: &Path,

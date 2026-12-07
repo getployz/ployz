@@ -182,6 +182,7 @@ pub(in crate::handlers) fn sign(
                  the deploy. Run ployz status, then deploy again.",
             ));
         }
+        Probe::AwaitsRecovery(waiting) => return Err(awaits_recovery(&waiting, "the deploy")),
         Probe::Signing(enforcing) => enforcing,
     };
     admit(matches, &enforcing.behind, SIGNED_VERSION_CAPABILITY)?;
@@ -1632,12 +1633,36 @@ pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
         })
 }
 
+#[derive(Debug, PartialEq)]
+pub(in crate::handlers) struct Awaiting {
+    name: String,
+    public_ip: Option<std::net::IpAddr>,
+}
+
+pub(in crate::handlers) fn awaits_recovery(waiting: &[Awaiting], what: &str) -> Error {
+    let names: Vec<_> = waiting.iter().map(|server| server.name.as_str()).collect();
+    Error::coded(
+        RpcErrorCode::Unavailable,
+        format!(
+            "{} {} waiting for the cluster's key, so this device can't sign {what}. Give it the key from this computer, then try again.",
+            names.join(", "),
+            if names.len() == 1 { "is" } else { "are" },
+        ),
+    )
+    .hint(Hint::Next(crate::recovery_copy::recover_line(
+        waiting.first().and_then(|server| server.public_ip),
+    )))
+}
+
 /// What the Servers say about checking what this device signs.
 #[derive(Debug, PartialEq)]
 pub(in crate::handlers) enum Probe {
     Signing(Enforcing),
     /// None reported the Cluster's Sealing key.
     NoClusterKey,
+    /// None holds the Cluster's Sealing key, and these wait for it to be recovered, as a
+    /// Server added back after Forget servers does.
+    AwaitsRecovery(Vec<Awaiting>),
     /// No Server answered in time.
     Unknown,
 }
@@ -1705,7 +1730,25 @@ async fn asked(client: &Client, machines: &BTreeSet<MachineId>) -> BTreeMap<Mach
 fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool>) -> Probe {
     let Some(cluster) = cluster_sealing_key(observed.iter().map(|observed| &observed.machine))
     else {
-        return Probe::NoClusterKey;
+        let waiting: Vec<_> = observed
+            .iter()
+            .map(|observed| &observed.machine)
+            .filter(|machine| {
+                matches!(
+                    machine.runtime.sealing,
+                    Some(ployz_core::Sealing::AwaitsRecovery { .. })
+                )
+            })
+            .map(|machine| Awaiting {
+                name: machine.name.to_string(),
+                public_ip: machine.public_ip,
+            })
+            .collect();
+        return if waiting.is_empty() {
+            Probe::NoClusterKey
+        } else {
+            Probe::AwaitsRecovery(waiting)
+        };
     };
     let mut machines: Vec<_> = observed
         .iter()
