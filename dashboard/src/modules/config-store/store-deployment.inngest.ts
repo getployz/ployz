@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import {
-  beginStoreDeploymentRun, deployToFirstServer, failStoreDeploymentUnrun, forgetStoreDeploymentRun, publishedEnvironments, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
+  beginStoreDeploymentRun, failStoreDeploymentUnrun, forgetStoreDeploymentRun, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
   staleStoreDeploymentRuns, storeDeploymentRunner, storeDeploymentRunOf, unclaimedStoreDeployments,
 } from "#/modules/config-store/store-deployment.server";
 import { notifyGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
@@ -9,7 +9,7 @@ import { inngestRunStatus, type PloyzInngest } from "#/modules/inngest/client";
 import { decodeInngestEnvelope } from "#/modules/inngest/envelope";
 import { githubBuildRunCompleted } from "#/modules/github/github.events";
 import { inngestFunctionCancelledEnvelopeSchema, inngestFunctionCancelledEventType, inngestFunctionFinishedEventType } from "#/modules/inngest/events";
-import { type ConfigDeploymentAdmittedEventData, configDeploymentAdmitted, configDeploymentStopRequested, configFirstServerJoined, createConfigDeploymentStartedEvent } from "#/modules/config-store/config-store.events";
+import { type ConfigDeploymentAdmittedEventData, configDeploymentAdmitted, configDeploymentStopRequested, createConfigDeploymentStartedEvent } from "#/modules/config-store/config-store.events";
 import { stopRun } from "#/modules/config-store/store-deployment-stop.inngest";
 import { clusterDomainSyncRequested } from "#/modules/cluster-domain/cluster-domain.events";
 import {
@@ -271,26 +271,3 @@ async function walkPlacement(data: ConfigDeploymentAdmittedEventData, step: Step
   }
   return { kind: "failed", message: "Its Volumes were still copying after a day. Deploy again once they finish." };
 }
-
-/**
- * The Organization's first Server joined: each Environment with published state deploys to it. Each admission's id is
- * minted in its own step, so a retry after an unrecorded commit replays that admission rather than admitting again.
- */
-export const createDeployToFirstServer = (inngest: PloyzInngest, runEffect: EffectRunner<StoreServices> = runInngestEffect) =>
-  inngest.createFunction(
-    {
-      id: "deploy-to-first-server", retries: 3, triggers: [{ event: configFirstServerJoined.eventType }],
-      concurrency: [{ key: "event.data.organizationId", limit: 1 }],
-    },
-    async ({ event, step }) => {
-      const { organizationId } = event.data;
-      const environments = await step.run("published", () => runEffect(publishedEnvironments(organizationId)));
-      const deployed = [];
-      for (const environment of environments) {
-        const name = `${environment.project}/${environment.environment}`;
-        const id = await step.run(`admission-${name}`, () => crypto.randomUUID());
-        deployed.push({ environment: name, ...await step.run(`deploy-${name}`, () => runEffect(deployToFirstServer(organizationId, environment, id))) });
-      }
-      return deployed;
-    },
-  );

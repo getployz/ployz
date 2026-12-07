@@ -556,6 +556,13 @@ impl Failure {
                     vec![error.message.clone()],
                 )
             }
+            ExecutionError::Machine { error, .. }
+                if error
+                    .gate()
+                    .is_some_and(|gate| gate.capability == crate::SIGNED_VERSION_CAPABILITY) =>
+            {
+                (error.message.clone(), Vec::new())
+            }
             ExecutionError::Machine { error, .. } if let Some(refusal) = error.refusal() => {
                 let name = operations
                     .iter()

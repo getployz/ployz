@@ -120,11 +120,8 @@ async fn signed_in_server_add_founds_the_cluster_over_ssh_with_a_minted_token() 
         result.pointer("/server/machine/public_key"),
         Some(&json!(founder.public_key.to_string()))
     );
-    assert_eq!(
-        result.pointer("/deploys_saved_environments"),
-        Some(&json!(true))
-    );
-    assert_eq!(result.pointer("/next"), Some(&json!("ployz deployment ls")));
+    assert_eq!(result.pointer("/deploys_saved_environments"), None);
+    assert_eq!(result.pointer("/next"), Some(&json!("ployz deploy")));
     assert_eq!(daemon.initialize_request().name.as_str(), "founder");
     // Which releases the Servers run comes first, so a CLI older than the Cluster mints nothing.
     assert_eq!(
