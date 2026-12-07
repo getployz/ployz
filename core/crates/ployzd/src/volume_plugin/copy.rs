@@ -585,6 +585,23 @@ impl VolumeStorage {
                 (self.enter(admitted, pool).await?, Some(bound))
             }
         };
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
+        let home = match scope.slot() {
+            Some(_) => self.marks(&parent).local(Mark::MirrorHome).await?,
+            None => None,
+        };
+        if home.as_deref() == Some(request.from.0.to_string().as_str()) {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::Followed,
+                    format!(
+                        "Volume {} is a Mirror its writer keeps current itself",
+                        scope.name
+                    ),
+                )
+                .await);
+        }
         self.pull_into(scope, request, fetched).await
     }
 

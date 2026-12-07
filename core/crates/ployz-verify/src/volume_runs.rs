@@ -1559,6 +1559,7 @@ fn refusal(reason: CopyRefusal) -> Refusal {
         | CopyRefusal::Held
         | CopyRefusal::Stopped
         | CopyRefusal::DockerUnavailable
+        | CopyRefusal::Followed
         | CopyRefusal::Unrecognized => Refusal::Other,
     }
 }
