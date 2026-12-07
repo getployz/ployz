@@ -1,0 +1,435 @@
+//! Browse and install application templates from the embedded catalog or a local JSON file.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use clap::{ArgAction, ArgMatches, Command};
+use ployz_core::Hint;
+use ployz_store::{
+    Hostname, TemplateDomainChoice, TemplateInput, TemplateInputKind, TemplatePlanQuery,
+    TemplateSpec, TemplatesView,
+};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::input::{self, InputError, Source};
+use super::store;
+use super::{Error, leaf_matches};
+use crate::cli::{base, positional, value};
+use crate::ui::{self, Cell, Fields, Table};
+
+pub(super) fn group(command: Command) -> Command {
+    base(command, "Browse and install application templates").arg_required_else_help(true)
+}
+
+pub(super) fn list_command(command: Command) -> Command {
+    command.about("List embedded application templates")
+}
+
+pub(super) fn show_command(command: Command) -> Command {
+    command
+        .about("Show a template's services, volumes, public routes, and inputs")
+        .arg(positional("template", true).help("Template ID, such as n8n or postgres"))
+}
+
+pub(super) fn install_command(command: Command) -> Command {
+    store::scoped(command.about("Stage an application template into an Environment"))
+        .arg(
+            positional("template", false)
+                .conflicts_with("file")
+                .help("Embedded template ID, such as n8n or postgres"),
+        )
+        .arg(
+            value("file", None)
+                .value_name("PATH")
+                .conflicts_with("template")
+                .help("Install a TemplateSpec JSON file from PATH, or - for stdin"),
+        )
+        .arg(
+            value("name", None)
+                .value_name("PREFIX")
+                .help("Prefix for staged Service, Volume, and Config names"),
+        )
+        .arg(
+            value("set", None)
+                .action(ArgAction::Append)
+                .value_name("KEY=VALUE")
+                .help("Set a non-secret template input; repeatable (refuses secret inputs)"),
+        )
+        .arg(
+            value("secret-file", None)
+                .action(ArgAction::Append)
+                .value_name("KEY=PATH")
+                .help("Read a secret template input from PATH (- for stdin); repeatable"),
+        )
+        .arg(
+            value("domain", None)
+                .action(ArgAction::Append)
+                .value_name("MEMBER=generated|HOST|none")
+                .help("Override a public member's domain; repeatable"),
+        )
+}
+
+pub(super) fn list(_root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let view = TemplatesView {
+        templates: ployz_store::template_catalog().to_vec(),
+    };
+    let mut table = Table::new(
+        ["TEMPLATE", "CATEGORY", "SERVICES", "VERSION", "DESCRIPTION"],
+        "No templates available.",
+    );
+    for spec in &view.templates {
+        let id = spec.id.as_deref().unwrap_or(spec.name.as_str());
+        let services = spec
+            .services
+            .iter()
+            .map(|s| s.key.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let version = spec.app_version.as_deref().unwrap_or("");
+        table.row([
+            Cell::from(id.to_owned()),
+            Cell::from(spec.category.clone()),
+            Cell::from(services),
+            Cell::from(version.to_owned()),
+            Cell::from(spec.description.clone()),
+        ]);
+    }
+    out.list(&view, &table)
+}
+
+#[derive(Serialize)]
+struct ShowView<'a> {
+    template: &'a TemplateSpec,
+}
+
+pub(super) fn show(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let id = matches
+        .get_one::<String>("template")
+        .map(String::as_str)
+        .unwrap_or_default();
+    let Some(spec) = ployz_store::find_template(id) else {
+        let valid: Vec<String> = ployz_store::template_catalog()
+            .iter()
+            .filter_map(|t| t.id.clone())
+            .collect();
+        return Err(
+            Error::not_found(format!("There is no {id} template.")).hint(Hint::Valid(valid))
+        );
+    };
+
+    let services = spec
+        .services
+        .iter()
+        .map(|s| {
+            let ployz_store::TemplateSource::Image { image } = &s.source;
+            format!("{} ({image})", s.key)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let volumes = spec
+        .volumes
+        .iter()
+        .map(|v| v.key.as_str())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let public_routes = spec
+        .services
+        .iter()
+        .filter_map(|s| {
+            let public = s.public.as_ref()?;
+            Some(match public.port {
+                Some(port) => format!("{}:{port}", s.key),
+                None => s.key.clone(),
+            })
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    let inputs = spec
+        .inputs
+        .iter()
+        .map(|i| {
+            let req = if i.required { "required" } else { "optional" };
+            format!("{} ({:?}, {req})", i.key, i.kind)
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    let mut fields = Fields::new()
+        .field("Template", spec.id.as_deref().unwrap_or(&spec.name))
+        .field("Name", &spec.name)
+        .field("Category", &spec.category);
+    if let Some(app_version) = &spec.app_version {
+        fields = fields.field("App version", app_version);
+    }
+    fields = fields
+        .field("Description", &spec.description)
+        .field("Services", services);
+    if !volumes.is_empty() {
+        fields = fields.field("Volumes", volumes);
+    }
+    if !public_routes.is_empty() {
+        fields = fields.field("Public routes", public_routes);
+    }
+    if !inputs.is_empty() {
+        fields = fields.field("Inputs", inputs);
+    }
+    out.fields(&ShowView { template: spec }, &fields)
+}
+
+#[derive(Serialize)]
+struct InstalledView {
+    template: String,
+    environment: String,
+    services: BTreeMap<String, String>,
+    volumes: BTreeMap<String, String>,
+    configs: BTreeMap<String, String>,
+    domains: Vec<String>,
+}
+
+pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
+    let matches = leaf_matches(root);
+    let environment = store::environment(matches)?;
+    let (template_id, inline_spec, spec) = load_spec(matches)?;
+    let input_defs: BTreeMap<&str, &TemplateInput> = spec
+        .inputs
+        .iter()
+        .map(|input| (input.key.as_str(), input))
+        .collect();
+
+    let mut inputs = BTreeMap::new();
+    for raw in matches.get_many::<String>("set").into_iter().flatten() {
+        let (key, val) = split_pair(raw, "--set")?;
+        let Some(def) = input_defs.get(key) else {
+            return Err(Error::usage(format!(
+                "Template {} has no input {key}.",
+                spec.id.as_deref().unwrap_or(&spec.name)
+            )));
+        };
+        if def.kind == TemplateInputKind::Secret {
+            return Err(Error::usage(format!(
+                "Input {key} is a secret and cannot be passed via --set on the command line."
+            ))
+            .hint(Hint::Next(format!("Use --secret-file {key}=PATH instead"))));
+        }
+        inputs.insert(key.to_owned(), parse_input_value(def, val)?);
+    }
+
+    let mut user_secrets = BTreeMap::new();
+    for raw in matches
+        .get_many::<String>("secret-file")
+        .into_iter()
+        .flatten()
+    {
+        let (key, path) = split_pair(raw, "--secret-file")?;
+        let Some(def) = input_defs.get(key) else {
+            return Err(Error::usage(format!(
+                "Template {} has no input {key}.",
+                spec.id.as_deref().unwrap_or(&spec.name)
+            )));
+        };
+        if def.kind != TemplateInputKind::Secret {
+            return Err(Error::usage(format!(
+                "Input {key} is not a secret input; pass it with --set {key}=VALUE."
+            )));
+        }
+        let mut text = input::read_text(Source::of(path), "a secret").map_err(|err| match err {
+            InputError::Unreadable { source, error } => {
+                Error::usage(format!("{}: {error}", source.name()))
+            }
+            other @ (InputError::TooLong { .. } | InputError::NotText { .. }) => other.into(),
+        })?;
+        trim_trailing_newline(&mut text);
+        user_secrets.insert(key.to_owned(), text);
+    }
+
+    for def in &spec.inputs {
+        if def.kind == TemplateInputKind::Secret
+            && def.required
+            && !user_secrets.contains_key(&def.key)
+        {
+            let value = ui::secret(
+                &format!("Secret value for {}", def.key),
+                |why| {
+                    Error::secret_required(format!(
+                        "{}: Ployz can't ask for the secret, as {why}. Pass --secret-file {}=PATH.",
+                        def.key, def.key
+                    ))
+                },
+                "Cancelled. Nothing was staged.",
+            )?;
+            user_secrets.insert(def.key.clone(), value);
+        }
+    }
+
+    let mut domains = BTreeMap::new();
+    for raw in matches.get_many::<String>("domain").into_iter().flatten() {
+        let (member, target) = split_pair(raw, "--domain")?;
+        let choice = match target {
+            "generated" => TemplateDomainChoice::Generated,
+            "none" => TemplateDomainChoice::None,
+            host => TemplateDomainChoice::Custom {
+                hostname: Hostname::parse(host.to_owned())
+                    .map_err(|err| Error::usage(format!("Invalid domain {host}: {err}")))?,
+            },
+        };
+        domains.insert(member.to_owned(), choice);
+    }
+
+    let secret_inputs_provided: BTreeSet<String> = user_secrets.keys().cloned().collect();
+    let store = store::store(root)?;
+    let mut plan = store.read(&TemplatePlanQuery {
+        environment,
+        template_id,
+        spec: inline_spec.map(Box::new),
+        name: matches.get_one::<String>("name").cloned(),
+        inputs,
+        secret_inputs_provided,
+        domains,
+    })?;
+
+    plan.apply_user_secrets(&user_secrets)?;
+    let sealed_batch = store.seal_batch(plan.batch, |err| store.fail(err))?;
+    store.write(&sealed_batch)?;
+
+    let mut added_domains = Vec::new();
+    for domain in &plan.post_batch_domains {
+        let added = store.write(domain)?;
+        added_domains.push(added.written.domain.shown().to_owned());
+    }
+
+    let view = InstalledView {
+        template: spec.id.clone().unwrap_or_else(|| spec.name.clone()),
+        environment: plan.environment.to_string(),
+        services: plan
+            .services
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_string()))
+            .collect(),
+        volumes: plan
+            .volumes
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_string()))
+            .collect(),
+        configs: plan
+            .configs
+            .iter()
+            .map(|(k, v)| (k.clone(), v.to_string()))
+            .collect(),
+        domains: added_domains,
+    };
+
+    let services_list = view
+        .services
+        .values()
+        .cloned()
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut fields = Fields::new()
+        .field("Template", &view.template)
+        .field("Environment", &view.environment)
+        .field("Services", services_list);
+    if !view.volumes.is_empty() {
+        fields = fields.field(
+            "Volumes",
+            view.volumes
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    if !view.configs.is_empty() {
+        fields = fields.field(
+            "Configs",
+            view.configs
+                .values()
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+    }
+    if !view.domains.is_empty() {
+        fields = fields.field("Custom domains", view.domains.join(", "));
+    }
+    let done = out.fields(&view, &fields)?;
+    ui::hint(&Hint::Next(store::next(matches, &["deploy"])));
+    Ok(done)
+}
+
+fn load_spec(
+    matches: &ArgMatches,
+) -> Result<(Option<String>, Option<TemplateSpec>, TemplateSpec), Error> {
+    if let Some(path) = matches.get_one::<String>("file") {
+        let text = input::read_text(Source::of(path), "a template").map_err(|err| match err {
+            InputError::Unreadable { source, error } => {
+                Error::usage(format!("{}: {error}", source.name()))
+            }
+            other @ (InputError::TooLong { .. } | InputError::NotText { .. }) => other.into(),
+        })?;
+        let spec: TemplateSpec = serde_json::from_str(&text)
+            .map_err(|err| Error::usage(format!("Invalid template JSON: {err}")))?;
+        return Ok((None, Some(spec.clone()), spec));
+    }
+    if let Some(id) = matches.get_one::<String>("template") {
+        let Some(spec) = ployz_store::find_template(id) else {
+            let valid: Vec<String> = ployz_store::template_catalog()
+                .iter()
+                .filter_map(|t| t.id.clone())
+                .collect();
+            return Err(
+                Error::not_found(format!("There is no {id} template.")).hint(Hint::Valid(valid))
+            );
+        };
+        return Ok((Some(id.clone()), None, spec.clone()));
+    }
+    Err(Error::usage(
+        "Give a template ID or --file PATH (use --file - for stdin).",
+    ))
+}
+
+fn split_pair<'a>(raw: &'a str, flag: &str) -> Result<(&'a str, &'a str), Error> {
+    raw.split_once('=')
+        .ok_or_else(|| Error::usage(format!("{flag} expects KEY=VALUE, got {raw}.")))
+}
+
+fn parse_input_value(def: &TemplateInput, raw: &str) -> Result<Value, Error> {
+    match def.kind {
+        TemplateInputKind::String | TemplateInputKind::Select => Ok(Value::String(raw.to_owned())),
+        TemplateInputKind::Number => {
+            if let Ok(int) = raw.parse::<i64>() {
+                Ok(Value::Number(int.into()))
+            } else if let Ok(float) = raw.parse::<f64>()
+                && let Some(num) = serde_json::Number::from_f64(float)
+            {
+                Ok(Value::Number(num))
+            } else {
+                Err(Error::usage(format!(
+                    "Input {} expects a number, got {raw}.",
+                    def.key
+                )))
+            }
+        }
+        TemplateInputKind::Boolean => match raw {
+            "true" => Ok(Value::Bool(true)),
+            "false" => Ok(Value::Bool(false)),
+            _ => Err(Error::usage(format!(
+                "Input {} expects true or false, got {raw}.",
+                def.key
+            ))),
+        },
+        TemplateInputKind::Secret => Err(Error::usage(format!(
+            "Input {} is a secret and cannot be passed via --set.",
+            def.key
+        ))),
+    }
+}
+
+fn trim_trailing_newline(text: &mut String) {
+    if text.ends_with('\n') {
+        text.pop();
+        if text.ends_with('\r') {
+            text.pop();
+        }
+    }
+}
