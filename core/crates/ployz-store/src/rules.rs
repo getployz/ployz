@@ -399,7 +399,10 @@ fn dangling(working: &SavedEnvironmentIntent) -> Vec<Dangling<'_>> {
                 }
             },
         };
-        let has = owner.variables.iter().any(|variable| variable.key == reads);
+        let has = owner
+            .variables
+            .iter()
+            .any(|variable| variable.key.eq_ignore_ascii_case(reads));
         if !has && !provides_built_in(owner, reads) {
             let wants = Wants::Variable {
                 owner: owner.lineage_id.clone(),

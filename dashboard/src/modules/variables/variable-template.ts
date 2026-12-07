@@ -1,6 +1,7 @@
 import type { EnvironmentView } from "@ployz/sdk";
 import { templateTokens } from "@ployz/sdk/config";
 import { Schema } from "effect";
+import { variableNameFold } from "./variables";
 
 /**
  * `${{ }}` references as the client (autocomplete, add form, display) and the server use them, so this must not import
@@ -126,7 +127,7 @@ export function renameReferences(text: string, owner: string, service: string, k
   const { parts } = parseDisplayToParts(text, () => true);
   let renamed = false;
   const switched = parts.map((part): ValuePart => {
-    if (part.kind !== "ref" || part.key !== key) return part;
+    if (part.kind !== "ref" || variableNameFold(part.key) !== variableNameFold(key)) return part;
     if ((part.owner ?? owner) !== service) return part;
     renamed = true;
     return { ...part, key: to };

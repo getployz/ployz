@@ -233,7 +233,7 @@ describe("VariableRow", () => {
     expect(screen.getByLabelText<HTMLInputElement>("Value of API_KEY").value).toBe("prod-key");
   });
 
-  it("renames from the menu: prefilled key, typed name saved uppercased", async () => {
+  it("renames from the menu: prefilled key, typed name saved as typed", async () => {
     const onRename = vi.fn();
     const variable = plainVariable();
     render(<Row variable={variable} collection={collection} onSealVariable={vi.fn()} onRename={onRename} />);
@@ -251,7 +251,7 @@ describe("VariableRow", () => {
 
     fireEvent.change(input, { target: { value: "stripe_key" } });
     fireEvent.click(save);
-    expect(onRename).toHaveBeenCalledExactlyOnceWith(variable, "STRIPE_KEY", false);
+    expect(onRename).toHaveBeenCalledExactlyOnceWith(variable, "stripe_key", false);
     await waitFor(() => expect(screen.queryByLabelText("Name")).toBeNull());
   });
 
