@@ -734,7 +734,7 @@ export function CanvasFlow({
           onCreateConfig={() => creator.switchTo("config")}
           onCreated={async (created, stillHere) => {
             creator.setOpen("service", false);
-            if (stillHere) await openCreated(created);
+            if (stillHere && !created.grouped) await openCreated(created);
           }}
         />
       </Suspense>}

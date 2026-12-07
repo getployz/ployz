@@ -2,18 +2,18 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
-import type { ConfigCommand, ConfigWritten } from "@ployz/sdk";
+import type { ConfigCommand, ConfigWritten, TemplateSpec } from "@ployz/sdk";
 import { toast } from "sonner";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import * as github from "#/modules/github/github.collection";
 import * as regionHooks from "#/modules/machines/server-regions.hooks";
-import { databaseCommand } from "#/modules/config-store/database-presets";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import type { StoreWriteResult } from "#/modules/config-store/store.contract";
 import * as functions from "#/modules/config-store/store.functions";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import * as creators from "./useServiceCreator";
+import * as installer from "./use-install-template";
 import { ServiceCreateCommand } from "./service-create-command";
 
 // SAFETY: the command reads only the names and the Environment id of a written project.
@@ -22,25 +22,81 @@ type Answer = () => Promise<StoreWriteResult>;
 const saved: Answer = async () => ({ ok: true, value: projectWritten });
 const refused: Answer = async () => ({ ok: false, refusal: { code: "conflict", message: "postgres is taken.", details: null } });
 
+const POSTGRES_TEMPLATE: TemplateSpec = {
+  schema: 1,
+  id: "postgres",
+  version: 1,
+  name: "PostgreSQL",
+  description: "PostgreSQL database with persistent volume.",
+  category: "database",
+  icon: "postgres",
+  services: [{ key: "postgres", source: { kind: "image", image: "postgres:18" }, env: {} }],
+};
+
+const N8N_TEMPLATE: TemplateSpec = {
+  schema: 1,
+  id: "n8n",
+  version: 1,
+  appVersion: "1.123",
+  name: "n8n",
+  description: "Workflow automation backed by PostgreSQL.",
+  category: "automation",
+  icon: "n8n",
+  inputs: [{ key: "TIMEZONE", label: "Timezone", kind: "string", required: false }],
+  services: [
+    { key: "n8n", source: { kind: "image", image: "docker.io/n8nio/n8n:1.123.32" }, public: { port: 5678 }, env: {} },
+    { key: "postgres", source: { kind: "image", image: "postgres:18" }, env: {} },
+  ],
+  groups: [{ name: "n8n", members: ["n8n", "postgres"] }],
+};
+
+const REQUIRED_SECRET_TEMPLATE: TemplateSpec = {
+  schema: 1,
+  id: "custom-app",
+  version: 1,
+  name: "Custom App",
+  description: "Requires an API token before staging.",
+  category: "app",
+  icon: "custom-app",
+  inputs: [{ key: "API_TOKEN", label: "API token", kind: "secret", required: true }],
+  services: [{ key: "app", source: { kind: "image", image: "nginx:alpine" }, public: { port: 80 }, env: {} }],
+};
+
 function deferred() {
   let settle!: (answer: Answer) => void;
   const answer = new Promise<Answer>((resolve) => { settle = resolve; });
   return { answer: () => answer.then((next) => next()), settle };
 }
 
-/** /new over the real Store writer, with the Store's answers to `create_project` and to the database's Batch. */
-function setup({ project, database, servers = { settled: true, region: null } }: {
+/** /new over the real Store writer, with the Store's answers to `create_project` and to the template's Batch. */
+function setup({
+  project,
+  database,
+  servers = { settled: true, region: null },
+  sealingState = "ready",
+  templates = [N8N_TEMPLATE, POSTGRES_TEMPLATE, REQUIRED_SECRET_TEMPLATE],
+}: {
   project: Answer;
   database: Answer;
-  /** What the Servers say a new Environment's region is: none pins one, unless a test says otherwise. */
   servers?: ReturnType<typeof regionHooks.useNewEnvironmentRegion>;
+  sealingState?: "ready" | "no_server";
+  templates?: TemplateSpec[];
 }) {
   const queryClient = new QueryClient();
-  // A Server holds the Cluster's key, so a database's password can be sealed.
-  queryClient.setQueryData(sealingQueryOptions("acme").queryKey, { organizationId: "org", sealing: { state: "ready", publicKey: "key" } });
-  vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
+  const scope = { queryClient, sessionId: "session", userId: "user" };
+  queryClient.setQueryData(
+    sealingQueryOptions("acme").queryKey,
+    sealingState === "ready"
+      ? { organizationId: "org", sealing: { state: "ready", publicKey: "key" } }
+      : { organizationId: "org", sealing: { state: "no_server" } },
+  );
+  vi.spyOn(scopes, "useCollectionScope").mockReturnValue(scope);
   vi.spyOn(github, "preloadGithubRepos").mockImplementation(() => {});
   vi.spyOn(regionHooks, "useNewEnvironmentRegion").mockReturnValue(servers);
+  vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({
+    ok: true,
+    value: { view: "templates", templates },
+  });
   const sent: ConfigCommand["command"][] = [];
   const commands: ConfigCommand[] = [];
   vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
@@ -49,13 +105,30 @@ function setup({ project, database, servers = { settled: true, region: null } }:
     return data.command.command === "create_project" ? project() : database();
   });
   vi.spyOn(creators, "useCreateStoreService").mockReturnValue(vi.fn());
-  vi.spyOn(creators, "useCreateStoreDatabase").mockImplementation((organizationSlug) => {
+  const installSpy = vi.fn();
+  vi.spyOn(installer, "useInstallTemplate").mockImplementation((organizationSlug) => {
     const writer = useStoreWriter(organizationSlug);
-    return (target, preset) => ({
-      service: { id: "0-0-0-0-db" },
-      persisted: writer.commit(databaseCommand(preset, { service: "0-0-0-0-db", volume: "0-0-0-0-vol", environment: target.store,
-        name: "postgres", volumeName: "postgres-data" }, { sealing: true })),
-    });
+    return async (options) => {
+      installSpy(options);
+      const batch: ConfigCommand = {
+        command: "batch",
+        environment: options.target.store,
+        commands: [
+          {
+            command: "create_service",
+            id: "0-0-0-0-db",
+            environment: options.target.store,
+            name: options.template.id ?? "svc",
+            image: "postgres:18",
+          },
+        ],
+      };
+      return {
+        service: { id: "0-0-0-0-db" },
+        grouped: (options.template.groups?.length ?? 0) > 0,
+        persisted: writer.commit(batch),
+      };
+    };
   });
   const toastError = vi.spyOn(toast, "error");
 
@@ -64,7 +137,7 @@ function setup({ project, database, servers = { settled: true, region: null } }:
     createRoute({ getParentRoute: () => root, path, component });
   const router = createRouter({
     routeTree: root.addChildren([
-      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="database" />),
+      page("/cloud/$organizationSlug/new", () => <ServiceCreateCommand organizationSlug="acme" initialPanel="template" />),
       page("/cloud/$organizationSlug/~/servers"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug"),
       page("/cloud/$organizationSlug/$projectSlug/$environmentSlug/services/$serviceId"),
@@ -72,8 +145,8 @@ function setup({ project, database, servers = { settled: true, region: null } }:
     history: createMemoryHistory({ initialEntries: ["/cloud/acme/new"] }),
   });
   render(<QueryClientProvider client={queryClient}><RouterProvider router={router} /></QueryClientProvider>);
-  const choosePostgres = async () => act(async () => fireEvent.click(await screen.findByRole("option", { name: "PostgreSQL" })));
-  return { router, sent, commands, toastError, choosePostgres };
+  const choosePostgres = async () => act(async () => fireEvent.click(await screen.findByRole("option", { name: /^PostgreSQL/ })));
+  return { router, sent, commands, toastError, choosePostgres, installSpy };
 }
 
 beforeEach(() => {
@@ -90,7 +163,7 @@ afterEach(() => {
 it.each([
   ["refused", refused, "postgres is taken."],
   ["unreachable", async () => { throw new TypeError("Failed to fetch"); }, "Couldn't reach Ployz Cloud. Check your connection and try again."],
-] satisfies [string, Answer, string][])("a new project whose database is %s opens the project with one toast saying only the database is missing", async (_, database, reason) => {
+] satisfies [string, Answer, string][])("a new project whose template is %s opens the project with one toast saying only the template is missing", async (_, database, reason) => {
   const { router, sent, toastError, choosePostgres } = setup({ project: saved, database });
 
   await choosePostgres();
@@ -98,13 +171,13 @@ it.each([
   await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/brave-otter/production"));
   await waitFor(() => expect(toastError).toHaveBeenCalled());
   expect(toastError.mock.calls).toEqual([
-    ["brave-otter was created, but its database wasn’t added. Add it from the canvas.", { description: reason }],
+    ["brave-otter was created, but its template wasn’t added. Add it from the canvas.", { description: reason }],
   ]);
   expect(screen.queryByText("Couldn’t create project")).toBeNull();
   expect(sent).toEqual(["create_project", "batch"]);
 });
 
-it("a new project whose database fails because the session ended leaves the writer's Sign in toast alone", async () => {
+it("a new project whose template fails because the session ended leaves the writer's Sign in toast alone", async () => {
   const { router, toastError, choosePostgres } = setup({
     project: saved,
     database: async () => { throw { _tag: "PublicError", code: "UNAUTHORIZED", message: "Signed out" }; },
@@ -117,7 +190,7 @@ it("a new project whose database fails because the session ended leaves the writ
   expect(toastError.mock.calls.map(([message]) => message)).toEqual(["You're signed out. Nothing was saved."]);
 });
 
-it("someone who left /new while the database saved stays where they went when it fails", async () => {
+it("someone who left /new while the template saved stays where they went when it fails", async () => {
   const database = deferred();
   const { router, sent, toastError, choosePostgres } = setup({ project: saved, database: database.answer });
 
@@ -127,11 +200,11 @@ it("someone who left /new while the database saved stays where they went when it
   await act(async () => database.settle(refused));
 
   await waitFor(() => expect(toastError).toHaveBeenCalledTimes(1));
-  expect(toastError.mock.calls[0]?.[0]).toBe("brave-otter was created, but its database wasn’t added. Add it from the canvas.");
+  expect(toastError.mock.calls[0]?.[0]).toBe("brave-otter was created, but its template wasn’t added. Add it from the canvas.");
   expect(router.state.location.pathname).toBe("/cloud/acme/~/servers");
 });
 
-it("someone who left /new while the database saved stays where they went when it saves", async () => {
+it("someone who left /new while the template saved stays where they went when it saves", async () => {
   const database = deferred();
   const { router, sent, toastError, choosePostgres } = setup({ project: saved, database: database.answer });
 
@@ -144,12 +217,21 @@ it("someone who left /new while the database saved stays where they went when it
   expect(toastError).not.toHaveBeenCalled();
 });
 
-it("a new project with its database opens the database", async () => {
+it("a new project with a single-service template opens the service", async () => {
   const { router, toastError, choosePostgres } = setup({ project: saved, database: saved });
 
   await choosePostgres();
 
   await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/brave-otter/production/services/0-0-0-0-db"));
+  expect(toastError).not.toHaveBeenCalled();
+});
+
+it("a new project with a grouped multi-service template opens the environment canvas", async () => {
+  const { router, toastError } = setup({ project: saved, database: saved });
+
+  await act(async () => fireEvent.click(await screen.findByRole("option", { name: /n8n/ })));
+
+  await waitFor(() => expect(router.state.location.pathname).toBe("/cloud/acme/brave-otter/production"));
   expect(toastError).not.toHaveBeenCalled();
 });
 
@@ -183,8 +265,49 @@ it("sends no region for a Cluster that pins none, rather than guess one", async 
 it("holds the picker until the Servers are read, so a new project isn't made without its region", async () => {
   const { sent } = setup({ project: saved, database: saved, servers: { settled: false, region: null } });
 
-  const postgres = await screen.findByRole("option", { name: "PostgreSQL" });
+  const postgres = await screen.findByRole("option", { name: /^PostgreSQL/ });
   expect(postgres.getAttribute("aria-disabled")).toBe("true");
   await act(async () => fireEvent.click(postgres));
   expect(sent).toEqual([]);
+});
+
+it("blocks template installs when the Organization has 0 enrolled Servers", async () => {
+  const { sent } = setup({ project: saved, database: saved, sealingState: "no_server" });
+
+  expect(await screen.findByText("Add a server first.")).toBeTruthy();
+  const n8n = await screen.findByRole("option", { name: /n8n/ });
+  expect(n8n.getAttribute("aria-disabled")).toBe("true");
+  await act(async () => fireEvent.click(n8n));
+  expect(sent).toEqual([]);
+});
+
+it("opens the Configure form when clicking Customize or selecting a template with a required un-defaulted input", async () => {
+  const { installSpy, sent } = setup({ project: saved, database: saved });
+
+  // Clicking Customize on n8n opens the Configure form instead of 1-click staging.
+  await act(async () => fireEvent.click(await screen.findByRole("button", { name: "Customize n8n" })));
+  expect(await screen.findByText("Configure n8n")).toBeTruthy();
+  expect(sent).toEqual([]);
+
+  // Back returns to the template list.
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Back to templates" })));
+
+  // Clicking a template with a required un-defaulted secret input opens the Configure form automatically.
+  await act(async () => fireEvent.click(await screen.findByRole("option", { name: /Custom App/ })));
+  expect(await screen.findByText("Configure Custom App")).toBeTruthy();
+
+  // Submitting without the required secret shows an inline error.
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stage template" })));
+  expect(await screen.findByText("API token is required.")).toBeTruthy();
+  expect(installSpy).not.toHaveBeenCalled();
+
+  // Filling the secret submits it under secretInputs (never plain inputs).
+  fireEvent.change(screen.getByLabelText(/API token/), { target: { value: "super-secret-token" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stage template" })));
+
+  await waitFor(() => expect(installSpy).toHaveBeenCalledTimes(1));
+  expect(installSpy.mock.calls[0]?.[0]).toMatchObject({
+    inputs: {},
+    secretInputs: { API_TOKEN: "super-secret-token" },
+  });
 });

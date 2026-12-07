@@ -1,35 +1,16 @@
-import type { ConfigCommand, DatabasePreset, EnvironmentRef, JsonValue } from "@ployz/sdk";
+import type { DatabasePreset } from "@ployz/sdk";
 import { DATABASE_PASSWORD, DATABASE_PRESETS } from "@ployz/sdk/database-presets";
-import { DEFAULT_VOLUME_GB } from "./store-volumes";
 
 export { DATABASE_PASSWORD, DATABASE_PRESETS, type DatabasePreset };
 
-/** A Service Template as people read it: its preset's label, else its id. */
-export const templateLabel = ({ id }: { id: string }) => DATABASE_PRESETS.find((preset) => preset.id === id)?.label ?? id;
+/** Whether `template` is one of Ployz's database presets (standalone or composed inside an app template). */
+export const isDatabaseTemplate = (template: { id: string } | null | undefined): boolean =>
+  template != null && DATABASE_PRESETS.some((preset) => preset.id === template.id);
 
-/**
- * One Batch that creates the preset's Service and its Volume (managed, at the default limit, like any new Volume)
- * mounted at its data path, then sets its start command, healthcheck (at the default timeout) and variables. All of it
- * saves, or none. `password` is what the password variable's `secret` holds: the value sealed in the browser.
- */
-export function databaseCommand(preset: DatabasePreset, target: {
-  service: string; volume: string; environment: EnvironmentRef; name: string; volumeName: string;
-}, password: JsonValue): ConfigCommand {
-  const { service, volume, environment, name, volumeName } = target;
-  const env = Object.fromEntries(Object.entries(preset.env)
-    .map(([key, value]) => [key, { value: key === preset.passwordKey ? { secret: password } : value, exported: true }]));
-  const settings = { healthcheck: { command: preset.healthcheck }, env };
-  return {
-    command: "batch",
-    environment,
-    commands: [
-      // The Store checks the ids are UUIDs.
-      { command: "create_service", id: service, environment, name, image: preset.image, template: { id: preset.id, version: preset.version } },
-      { command: "create_volume", id: volume, environment, name: volumeName,
-        storage: { kind: "provisioned", maximumBytes: Number(DEFAULT_VOLUME_GB) * 1_000_000_000 }, mounts: [{ service: name, path: preset.dataPath }],
-        shared_writes: false, storage_locked: false },
-      { command: "edit", environment, expect: null, changes: [{ op: "patch", path: name,
-        value: preset.startCommand === undefined ? settings : { startCommand: preset.startCommand, ...settings } }] },
-    ],
-  };
-}
+/** A Service Template as people read it: its catalog name or preset label, else its id. */
+export const templateLabel = (
+  { id }: { id: string },
+  catalog?: readonly { id?: string | null; name: string }[],
+) => catalog?.find((entry) => entry.id === id)?.name
+  ?? DATABASE_PRESETS.find((preset) => preset.id === id)?.label
+  ?? id;
