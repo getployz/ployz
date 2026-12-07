@@ -1,9 +1,13 @@
 import type { JoinApproval, Signed } from "@ployz/sdk";
 import { passkeyJoinStep } from "@ployz/sdk/authority";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useRef } from "react";
+import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
+import { Spinner } from "#/components/ui/spinner";
+import { ANSWER_KEPT_MS, keptAnswer, serverDistrust, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { type OnlyPasskey, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type OnlyPasskey, PasskeyDeclined, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { approvePasskeyJoinServerFn } from "#/modules/machines/add-server/passkey-join.functions";
 import { cannotApprove, type PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import { pendingJoinsKey } from "#/modules/machines/add-server/passkey-join.queries";
@@ -27,8 +31,17 @@ export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlu
   const { join, expected, credentialId, code } = pending;
   const queryClient = useQueryClient();
   const only = credentialId === null || expected === null ? undefined : { credentialId, code: expected.code };
+  const approved = useRef<Kept<string> | null>(null);
   const approve = useMutation({
-    mutationFn: async () => approvePasskeyJoinServerFn({ data: { organizationSlug, approval: JSON.stringify(await answerJoin(join, only)) } }),
+    mutationFn: async () => {
+      const now = Date.now();
+      approved.current = await keptAnswer(approved.current, JSON.stringify(join), async () => JSON.stringify(await answerJoin(join, only, now)),
+        Math.min(join.expires_at, now + ANSWER_KEPT_MS));
+      return approvePasskeyJoinServerFn({ data: { organizationSlug, approval: approved.current.answer } }).catch((error) => { throw serverDistrust(error); });
+    },
+    onError: (error) => {
+      if (error instanceof PasskeyDeclined) approved.current = null;
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: pendingJoinsKey(organizationSlug) }),
   });
   const refused = cannotApprove(pending);
@@ -39,10 +52,11 @@ export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlu
       <span className="ml-auto flex items-center gap-3">
         {refused === null ? null : <span className="text-muted-foreground">{refused}</span>}
         {approve.isSuccess ? <span className="text-muted-foreground">Approved. Enroll it again.</span> : null}
-        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => error.message)} organizationSlug={organizationSlug} from="join" /> : null}
+        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="join" /> : null}
         {approve.isSuccess || refused !== null ? null : (
           <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
-            {approve.isPending ? "Authenticating…" : "Approve"}
+            {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
+            Approve
           </Button>
         )}
       </span>
