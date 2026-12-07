@@ -19,7 +19,7 @@ async function migrate(databaseUrl: string, folder: string) {
     'import { defineConfig } from "drizzle-kit";',
     `export default defineConfig({ dialect: "postgresql", schema: "${resolve("src/db/schema.ts")}", out: "${folder}", dbCredentials: { url: "${databaseUrl}" } });`,
   ].join("\n"));
-  await execFile(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "migrate", "--config", config], { maxBuffer: 20 * 1024 * 1024 });
+  await execFile(process.execPath, ["node_modules/drizzle-kit/bin.js", "migrate", "--config", config], { maxBuffer: 20 * 1024 * 1024 });
 }
 
 function migrationsBefore(name: string) {
