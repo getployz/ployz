@@ -275,19 +275,30 @@ async fn captured(
             | SourceAuthority::Preview { rule: signed, .. },
             Some((rule, policy, authority)),
         ) => {
-            let derived = BuildPolicy::derive(
-                input.root_dir,
-                input.settings,
-                input.service,
-                policy.platforms.clone(),
-                policy.cache,
-            );
+            let derived = match rule.preview {
+                Some(_) => BuildPolicy::derive_preview(
+                    input.root_dir,
+                    input.settings,
+                    input.service,
+                    policy.platforms.clone(),
+                    policy.cache,
+                    &namespace,
+                )
+                .ok(),
+                None => Some(BuildPolicy::derive(
+                    input.root_dir,
+                    input.settings,
+                    input.service,
+                    policy.platforms.clone(),
+                    policy.cache,
+                )),
+            };
             let approved = rule.service(&service).map(|approved| approved.template);
             let template = match rule.preview {
                 Some(_) => preview_template(input.service, &namespace, false),
                 None => template(input.service, &namespace),
             };
-            if derived != policy || template.ok() != approved {
+            if derived.as_ref() != Some(&policy) || template.ok() != approved {
                 return Err(UNRULED.into());
             }
             Caller::Rule(Box::new(super::CheckedRuleBuild {

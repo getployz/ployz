@@ -2466,6 +2466,38 @@ fn an_agent_adds_checks_and_removes_domains() {
 }
 
 #[test]
+fn removing_the_last_domain_prints_the_broken_public_domain_reference() {
+    let store = Target::Local(tempfile::tempdir().unwrap());
+    ok(&store, &["project", "new", "shop"]);
+    ok(&store, &["service", "add", "web", "--image", "nginx"]);
+    ok(&store, &["service", "add", "worker", "--image", "redis:7"]);
+    ok(&store, &["domain", "add", "web", "app.example.com"]);
+    ok(
+        &store,
+        &[
+            "set",
+            "worker.env.WEB_URL=https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+        ],
+    );
+    ok(&store, &["deploy", "--skip-deploy"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let output = store
+        .command(home.path())
+        .env("AI_AGENT", "0")
+        .args(["domain", "rm", "app.example.com"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text =
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+    assert!(
+        text.contains("worker.env.WEB_URL references web.PLOYZ_PUBLIC_DOMAIN"),
+        "{text}"
+    );
+}
+
+#[test]
 fn domain_add_explains_invalid_custom_hostnames() {
     let long_label = format!("{}.example.com", "a".repeat(64));
     let long_name = format!(

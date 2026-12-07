@@ -1909,3 +1909,136 @@ fn the_preview_check_refuses_a_pick() {
         PICK_REFUSED
     );
 }
+
+#[test]
+fn build_policy_derive_preview_normalizes_namespace_and_refuses_placeholder() {
+    let first = preview("0000aaaa");
+    let second = preview("0000bbbb");
+    let settings = crate::config::ServiceBuildConfig {
+        build_method: crate::config::BuildMethod::Dockerfile,
+        dockerfile_path: Some("Dockerfile".into()),
+        command: None,
+    };
+    let spec = |ns: &Namespace, env: Value| {
+        let mut value = preview_json(ns, ns.as_str());
+        value["container"]["environment"] = env;
+        requested(value)
+    };
+    let platforms = BTreeSet::from(["linux/amd64".to_owned()]);
+
+    let one = BuildPolicy::derive_preview(
+        "/",
+        &settings,
+        &spec(
+            &first,
+            json!({
+                "APP_URL": format!("https://web-{first}.acme.ployz.app/"),
+                "PLAIN": "static",
+            }),
+        ),
+        platforms.clone(),
+        PolicyCache::Off,
+        &first,
+    )
+    .unwrap();
+    let two = BuildPolicy::derive_preview(
+        "/",
+        &settings,
+        &spec(
+            &second,
+            json!({
+                "APP_URL": format!("https://web-{second}.acme.ployz.app/"),
+                "PLAIN": "static",
+            }),
+        ),
+        platforms.clone(),
+        PolicyCache::Off,
+        &second,
+    )
+    .unwrap();
+    assert_eq!(one, two);
+    assert_eq!(
+        one.args.get("APP_URL").map(String::as_str),
+        Some("https://web-{preview-namespace}.acme.ployz.app/")
+    );
+
+    // Without the preview namespace, derive_preview matches derive bit-for-bit.
+    let plain_spec = spec(&first, json!({"PLAIN": "static"}));
+    let derived = BuildPolicy::derive(
+        "/",
+        &settings,
+        &plain_spec,
+        platforms.clone(),
+        PolicyCache::Off,
+    );
+    let derived_preview = BuildPolicy::derive_preview(
+        "/",
+        &settings,
+        &plain_spec,
+        platforms.clone(),
+        PolicyCache::Off,
+        &first,
+    )
+    .unwrap();
+    assert_eq!(derived_preview, derived);
+    assert_eq!(
+        PolicyDigest::of(&derived_preview).unwrap(),
+        PolicyDigest::of(&derived).unwrap()
+    );
+
+    // Literal placeholder in either arg value or arg key is rejected.
+    for bad in [
+        json!({"APP_URL": format!("https://web-{PREVIEW_NAMESPACE}.acme.ployz.app/")}),
+        json!({format!("FOR_{PREVIEW_NAMESPACE}"): "1"}),
+    ] {
+        assert!(
+            BuildPolicy::derive_preview(
+                "/",
+                &settings,
+                &spec(&first, bad),
+                platforms.clone(),
+                PolicyCache::Off,
+                &first,
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn preview_template_normalizes_mounted_config_file_bytes_and_refuses_placeholder() {
+    let first = preview("0000aaaa");
+    let second = preview("0000bbbb");
+    let with_config = |ns: &Namespace, content: &str| {
+        let mut value = preview_json(ns, ns.as_str());
+        value["configs"] = json!([{
+            "name": "app-cfg/public.txt",
+            "content": content.as_bytes(),
+        }]);
+        value["config_mounts"] = json!([{
+            "config_name": "app-cfg/public.txt",
+            "target": "/etc/app/public.txt",
+        }]);
+        requested(value)
+    };
+
+    let first_spec = with_config(&first, &format!("host=web-{first}.acme.ployz.app\n"));
+    let second_spec = with_config(&second, &format!("host=web-{second}.acme.ployz.app\n"));
+    let first_digest = preview_template(&first_spec, &first, true).unwrap();
+    let second_digest = preview_template(&second_spec, &second, true).unwrap();
+    assert_eq!(first_digest, second_digest);
+
+    // Changing any other byte in the Config file still changes the digest.
+    let tampered = with_config(&second, &format!("host=web-{second}.acme.ployz.app!\n"));
+    assert_ne!(
+        preview_template(&tampered, &second, true).unwrap(),
+        first_digest
+    );
+
+    // Literal placeholder in mounted Config file bytes is rejected.
+    let literal = with_config(
+        &first,
+        &format!("host=web-{PREVIEW_NAMESPACE}.acme.ployz.app\n"),
+    );
+    assert!(preview_template(&literal, &first, true).is_err());
+}

@@ -339,7 +339,7 @@ fn parse(key: &VariableKey, value: Value) -> Result<(Option<Input>, Option<bool>
 /// PORT is meant to be set. Only setting is refused, so an Environment that already
 /// holds one can still unset it.
 fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
-    if key.as_str() != "PORT" && ployz_core::config::BUILT_IN_VARIABLES.contains(&key.as_str()) {
+    if ployz_core::config::is_reserved_variable(key.as_str()) {
         return Err(error::invalid(
             format!("{key} is set by Ployz; pick another name"),
             json!({ "reserved": key.as_str() }),

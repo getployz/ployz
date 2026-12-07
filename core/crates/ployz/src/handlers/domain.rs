@@ -287,7 +287,11 @@ fn staged<'a, T: serde::Serialize>(
         Then::Deploy,
     )
     .shown(written)
-    .reply(out, || {})
+    .reply_changes(out, || {
+        for reference in &result.broken {
+            ui::stream(format_args!("  {}", store::broken_line(matches, reference)));
+        }
+    })
 }
 
 /// The command a domain's action names, when it names one.
