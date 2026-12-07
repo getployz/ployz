@@ -452,6 +452,7 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
     const envId = "00000000-0000-4000-8000-00000000c403";
     const svcId = "00000000-0000-4000-8000-00000000c404";
     const depId = "00000000-0000-4000-8000-00000000c405";
+    const engineId = "e".repeat(32);
 
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const testInngest = new Inngest({ id: "producer-e2e-test" });
@@ -507,21 +508,22 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
         const { drizzle } = yield* Database;
         yield* drizzle.execute(sql`insert into config_namespace (organization_id, namespace, environment_id) values (${prodOrg}, 'shop-prod', ${envId}) on conflict do nothing`);
         yield* drizzle.insert(crashEvent).values({
-          organizationId: prodOrg, machineId: enrolledMachine, eventId: "c-1", serviceId: svcId, serviceName: "shop-prod/web",
+          organizationId: prodOrg, machineId: enrolledMachine, eventId: "c-1", serviceId: engineId, serviceName: "shop-prod/web",
           replica: "1", containerId: "b".repeat(64), deploymentId: null, exitCode: 137, oom: true,
           occurredAt: new Date("2026-10-15T04:00:00Z"), receivedAt: new Date("2026-10-15T04:00:00Z"),
         });
       }));
-      yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T04:01:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      yield* Effect.promise(() => store.write(prodOrg, { command: "admit", admit: "deploy", id: depId, environment: { project: null, environment: null }, services: [], version: null, accept_volume_loss: [] }));
+      yield* provide(claimCrashMail(prodOrg, engineId, new Date("2026-10-15T04:01:00Z"), new Map([[enrolledMachine, "fra-1"]])));
       yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         yield* drizzle.insert(crashEvent).values({
-          organizationId: prodOrg, machineId: enrolledMachine, eventId: "c-2", serviceId: svcId, serviceName: "shop-prod/web",
+          organizationId: prodOrg, machineId: enrolledMachine, eventId: "c-2", serviceId: engineId, serviceName: "shop-prod/web",
           replica: "1", containerId: "c".repeat(64), deploymentId: null, exitCode: 137, oom: true,
           occurredAt: new Date("2026-10-15T04:20:00Z"), receivedAt: new Date("2026-10-15T04:20:00Z"),
         });
       }));
-      const waitResult = yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T04:21:00Z"), new Map([[enrolledMachine, "fra-1"]])));
+      const waitResult = yield* provide(claimCrashMail(prodOrg, engineId, new Date("2026-10-15T04:21:00Z"), new Map([[enrolledMachine, "fra-1"]])));
       expect(waitResult.kind).toBe("wait");
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T04:22:00Z")));
       expect(feed.active).toHaveLength(1);
@@ -532,7 +534,6 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T05:25:00Z")));
       expect(feed.active).toHaveLength(0);
 
-      yield* Effect.promise(() => store.write(prodOrg, { command: "admit", admit: "deploy", id: depId, environment: { project: null, environment: null }, services: [], version: null, accept_volume_loss: [] }));
       yield* Effect.promise(() => store.runDeployment(prodOrg, depId, "runner-1", [], { failure: "build failed" }));
       yield* provide(notifyGithubDeployTrouble({ organizationId: prodOrg, environmentId: envId, deploymentId: depId, trigger: "github" }));
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T05:30:00Z")));
