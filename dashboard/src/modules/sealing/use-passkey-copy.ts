@@ -4,8 +4,8 @@ import { readStored, writeStored } from "#/hooks/use-stored-state";
 import { passkeyAnswer, PasskeyDeclined, statementChallenge, type OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
-import { recoverWithPasskeyFn, wrapPasskeyCopyFn } from "#/modules/sealing/passkey-copy.functions";
-import { passkeyCopySetupQueryOptions, type PasskeyRecovery } from "#/modules/sealing/passkey-copy.queries";
+import { recoverWithPasskeyFn, wrapPasskeyCopyFn } from "#/modules/sealing/recovery-copy.functions";
+import { passkeyCopySetupQueryOptions, type Recovery } from "#/modules/sealing/recovery-copy.queries";
 
 type CopySetup = { readonly organizationId: string; readonly sealingKey: string; readonly passkeys: readonly OnlyPasskey[] };
 
@@ -56,7 +56,7 @@ export function usePasskeyCopySetup(organizationSlug: string, member: boolean) {
   }, [organizationSlug, setup, queryClient]);
 }
 
-export async function recoverWithPasskeyCopy(organizationSlug: string, recovery: PasskeyRecovery) {
+export async function recoverWithPasskeyCopy(organizationSlug: string, recovery: Recovery) {
   const { openCopy, recoverBody, recoveryKeyPair, recoverySalt, sealToServer } = await import("#/modules/sealing/passkey-copy-crypto");
   const body = recoverBody(recovery.machine, recovery.wireguardKey, recovery.sealingKey);
   const salt = await recoverySalt(recovery.organizationId, recovery.sealingKey);

@@ -131,7 +131,7 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
             label={<span className="font-mono">{device.shortCode}</span>}
             hint={<>Ployz CLI {cliVersionOf(device.userAgent)} · Active <RelativeTime date={new Date(device.lastActiveAt)} /></>}
             commit="none"
-            actions={<TrustBadge servers={servers} />}
+            actions={<>{device.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge servers={servers} /></>}
           >
             <UntrustedServers servers={servers} />
             {servers.some(({ trust }) => trust === "untrusted")
