@@ -6,6 +6,7 @@ use std::time::{Duration, SystemTime};
 use clap::ArgMatches;
 use futures_util::future::join_all;
 use ipnet::Ipv4Net;
+use ployz_core::baton::{BatonStatusRequest, Record};
 use ployz_core::{
     Asked, ContainerAddress, ContainerId, ContainerObservation, CopyRotation, LiveServices,
     MachineId, MachineName, MachineObservation, MachineTarget, MembershipObservation, Namespace,
@@ -201,8 +202,13 @@ enum Copies {
         reads: Vec<(ServiceObservation, Result<RoutesRead, RpcError>)>,
         /// Each routed-address read, taken before the listing from every Machine it asks.
         routed: BTreeMap<MachineId, Result<RoutedAddresses, RpcError>>,
+        handed: Handed,
     },
 }
+
+/// The Server each Server passed a stateful Service's data Volumes to, by the giver and
+/// the Service, as the givers that keep a copy a deploy stopped report it.
+type Handed = BTreeMap<(MachineId, QualifiedService), MachineId>;
 
 async fn observe(
     client: &crate::connect::Client,
@@ -267,6 +273,7 @@ async fn observe(
             )
     });
     let services: Vec<ServiceObservation> = services.collect();
+    let handed = handed(client, &live, namespace).await;
     let reads = match reader {
         Some(reader) => {
             let questions: Vec<RouteQuestion> = services
@@ -321,8 +328,51 @@ async fn observe(
             live,
             reads,
             routed,
+            handed,
         },
     })
+}
+
+async fn handed(
+    client: &crate::connect::Client,
+    live: &LiveServices<RpcError>,
+    namespace: &Namespace,
+) -> Handed {
+    let givers: BTreeSet<MachineId> = (live.containers.successes.iter())
+        .flat_map(|answered| &answered.value)
+        .filter(|copy| {
+            copy.namespace == *namespace
+                && copy.handed_off.is_some()
+                && copy
+                    .resolved_spec
+                    .volume_graph()
+                    .has_mounted_provisioned_volume()
+        })
+        .map(|copy| copy.machine_id)
+        .collect();
+    let read = join_all(givers.into_iter().map(|machine| async move {
+        let status = client
+            .call_shared::<op::BatonStatus>(
+                BatonStatusRequest::default(),
+                Call::once()
+                    .to(&MachineTarget::from(&machine))
+                    .within(Deadline::Target(ROUTED_READ_TIMEOUT)),
+            )
+            .await;
+        status.ok().map(|status| (machine, status.batons))
+    }))
+    .await;
+    read.into_iter()
+        .flatten()
+        .flat_map(|(machine, batons)| {
+            batons.into_iter().filter_map(move |kept| {
+                let Record::Passed(passed) = kept.record else {
+                    return None;
+                };
+                Some(((machine, passed.service?), passed.successor?))
+            })
+        })
+        .collect()
 }
 
 struct Check {
@@ -460,7 +510,7 @@ fn judge(
             .map(|observed| observed.machine.id)
             .collect(),
     };
-    let (live, reads, routed) = match copies {
+    let (live, reads, routed, handed) = match copies {
         Copies::RollingOut(deployment) => {
             check.unseen.push(Unseen::RollingOut(deployment));
             return check;
@@ -473,7 +523,8 @@ fn judge(
             live,
             reads,
             routed,
-        } => (live, reads, routed),
+            handed,
+        } => (live, reads, routed, handed),
     };
     let unanswered: Vec<MachineId> = live
         .containers
@@ -511,7 +562,7 @@ fn judge(
         }
     }
     for service in services {
-        let stopped = check.stopped_for_deploy(&service, &away, &next);
+        let stopped = check.stopped_for_deploy(&service, &away, &handed, &next);
         let left = check.left_pending(&service, &away, &next);
         check.attention.extend(stopped);
         if let Some(short) = check.not_serving(service, &away, complete, now, &next) {
@@ -1051,6 +1102,7 @@ impl Check {
         &self,
         service: &ServiceObservation,
         away: &BTreeSet<MachineId>,
+        handed: &Handed,
         next: impl Fn(&[&str]) -> String,
     ) -> Option<Attention> {
         let copies = || {
@@ -1068,16 +1120,42 @@ impl Check {
         }
         stopped.sort_by_key(|copy| (copy.machine_id, copy.container_id));
         let name = self.services.authored_of(&service.identity.name);
-        let hint = next(&["service", "start", name.as_str()]);
-        let machines = stopped
-            .iter()
-            .map(|copy| copy.machine_id)
-            .collect::<BTreeSet<_>>();
-        let message = format!(
-            "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
-            self.names(&machines),
-            crate::ui::pasteable(&hint)
-        );
+        let silent_successor = stopped.iter().find_map(|copy| {
+            let successor = handed.get(&(copy.machine_id, service.identity.clone()))?;
+            let volume = (copy
+                .resolved_spec
+                .volume_graph()
+                .mounted_provisioned_volumes())
+            .find_map(|volume| volume.source.docker_volume_name())
+            .and_then(Namespace::declared_volume_name)?;
+            away.contains(successor)
+                .then_some((copy.machine_id, *successor, volume))
+        });
+        let (hint, message) = match silent_successor {
+            Some((from, to, volume)) => {
+                let from = self.name(&from);
+                let hint = next(&["volume", "start-anyway", volume, "--on", &from]);
+                let message = format!(
+                    "It was handed to {}, which isn't answering, so it runs nowhere. Run `{}` to start it on {from} again.",
+                    self.name(&to),
+                    crate::ui::pasteable(&hint)
+                );
+                (hint, message)
+            }
+            None => {
+                let hint = next(&["service", "start", name.as_str()]);
+                let machines = stopped
+                    .iter()
+                    .map(|copy| copy.machine_id)
+                    .collect::<BTreeSet<_>>();
+                let message = format!(
+                    "A deploy is replacing it on {}, or stopped partway there. If no deploy is running, run `{}` to bring the old version back.",
+                    self.names(&machines),
+                    crate::ui::pasteable(&hint)
+                );
+                (hint, message)
+            }
+        };
         Some(
             Attention::new(
                 Some(Subject::StoppedForDeploy {

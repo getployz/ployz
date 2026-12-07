@@ -131,6 +131,7 @@ fn checked_routing(
                 .into_iter()
                 .map(|(machine, routed)| (machine, Ok(routed)))
                 .collect(),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -251,6 +252,7 @@ fn judged(machines: Vec<MachineObservation>, live: LiveServices<RpcError>) -> Ch
             live,
             reads: Vec::new(),
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -613,6 +615,7 @@ fn status_names_a_copy_a_failed_deploy_left_running_beside_the_serving_one() {
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web")],
@@ -678,6 +681,7 @@ fn judged_web(copies: Vec<ContainerObservation>) -> Check {
                 live: listed_copies(copies),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web")],
@@ -712,6 +716,72 @@ fn a_copy_a_deploy_stopped_to_replace_names_its_server_and_service_start() {
                 "runtime": {"state": "exited", "code": 0},
             }],
         }])
+    );
+}
+
+#[test]
+fn a_copy_handed_to_a_server_that_went_away_names_start_anyway() {
+    let [one, two, three] = machines();
+    let run = DeploymentLogId::parse("dead-run").unwrap();
+    let stopped = edited(stopped_by(&one, '1', &run, 1, '2'), |parts| {
+        let mut spec = serde_json::to_value(&parts.resolved_spec).unwrap();
+        let fields = spec.as_object_mut().unwrap();
+        fields.insert(
+            "volumes".into(),
+            json!([{"reference": "data", "source": {"kind": "provisioned",
+            "name": "app_db-data", "maximum_bytes": 1_073_741_824_u64,
+            "scope": {"namespace": "app", "logical_name": "db-data"}}}]),
+        );
+        fields.insert(
+            "mounts".into(),
+            json!([{"volume": "data", "target": "/data"}]),
+        );
+        parts.resolved_spec = serde_json::from_value(spec).unwrap();
+    });
+    let judged = |successor: &Machine, down: &[&Machine]| {
+        let up: Vec<&Machine> = [&one, &two, &three]
+            .into_iter()
+            .filter(|machine| !down.iter().any(|down| down.id == machine.id))
+            .collect();
+        judged_deploying(
+            Observed {
+                down_with_full_disk: BTreeSet::new(),
+                machines: listed(&up, down),
+                copies: Copies::Listed {
+                    live: listed_copies(vec![stopped.clone()]),
+                    reads: Vec::new(),
+                    routed: BTreeMap::new(),
+                    handed: BTreeMap::from([((one.id, qualified("app", "web")), successor.id)]),
+                },
+            },
+            &[("web", "web")],
+        )
+    };
+    let stopped_for_deploy = |check: &Check| {
+        check
+            .attention
+            .iter()
+            .find(|attention| attention.reason() == "stopped_for_deploy")
+            .map(|attention| serde_json::to_value(attention).unwrap())
+            .unwrap_or_else(|| panic!("{:?}", messages(check)))
+    };
+
+    let silent = stopped_for_deploy(&judged(&three, &[&three]));
+    assert_eq!(
+        silent.get("next"),
+        Some(&json!("ployz volume start-anyway db-data --on machine-1")),
+    );
+    assert_eq!(
+        silent.get("message"),
+        Some(&json!(
+            "It was handed to machine-3, which isn't answering, so it runs nowhere. Run `ployz volume start-anyway db-data --on machine-1` to start it on machine-1 again."
+        )),
+    );
+
+    let answering = stopped_for_deploy(&judged(&three, &[]));
+    assert_eq!(
+        answering.get("next"),
+        Some(&json!("ployz service start web"))
     );
 }
 
@@ -772,6 +842,7 @@ fn left_pending_hint(deployed: &[(&str, &str)], authored: &[&str]) -> Vec<Option
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         deployed,
@@ -820,6 +891,7 @@ fn a_left_pending_copy_when_the_store_does_not_say_what_is_authored_names_the_se
                 ]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &qualified("app", "web").namespace,
@@ -958,6 +1030,7 @@ fn web_running_beside_deployed(
                 live,
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         deployed,
@@ -1002,6 +1075,7 @@ fn a_service_removed_from_config_with_no_copies_points_at_a_plain_deploy() {
                 live: listed_copies(vec![web_copy(&one, '1', CopyRotation::In, healthy(), 1, 1)]),
                 reads: Vec::new(),
                 routed: BTreeMap::new(),
+                handed: BTreeMap::new(),
             },
         },
         &[("web", "web"), ("api", "api")],
@@ -1648,6 +1722,7 @@ fn status_names_a_crashing_copy_before_a_machine_that_lacks_a_route() {
             live,
             reads,
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -1801,6 +1876,7 @@ fn routing_a_removed_copy(
                 two.id,
                 Ok(web_routed_at(&[('1', [10, 210, 0, 1]), ('0', removed_at)])),
             )]),
+            handed: BTreeMap::new(),
         },
     })
 }
@@ -1900,6 +1976,7 @@ fn status_names_no_machine_for_a_removed_copy_whose_owner_the_reader_calls_down(
                     ('0', [10, 210, 12, 5]),
                 ])),
             )]),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -1996,6 +2073,7 @@ fn status_warns_that_it_skips_a_machine_whose_routed_addresses_it_could_not_read
                 (two.id, Err(unavailable("deadline exceeded"))),
                 (three.id, Err(unsupported)),
             ]),
+            handed: BTreeMap::new(),
         },
     });
 
@@ -2376,6 +2454,7 @@ fn status_says_the_check_is_partial_when_a_live_machine_did_not_list_its_copies(
             live: listing(&[&two, &three]),
             reads: Vec::new(),
             routed: BTreeMap::new(),
+            handed: BTreeMap::new(),
         },
     });
 
