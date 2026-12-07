@@ -51,15 +51,17 @@ each key, without asking. The copy opens only with this computer's device key, i
 `~/.config/ployz/device.key`. Signing in again or `ployz logout` drops the copy, and the next
 command makes a new one.
 
-When you forget every server and add one again with `ployz server add` from that computer, it
-recovers the key at once and prints "Recovered your Sealing Key." There's no code to type.
+When you forget every server and add one again with `ployz server add ssh://root@HOST` from that
+computer, it recovers the key at once and prints "Recovered your Sealing Key." There's no code to
+type. When you add it with a line run on the server (`--command` or an install code), it can't:
+run `ployz recover --connect` as below.
 `ployz recover` on that computer also uses the copy before it asks for the code.
 
 ## When sealed values are locked
 
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
-the new server doesn't have the key yet. Adding it says "This Server needs access to the
-Sealing Key; ployz recover restores it.", the server's page says **Sealed values are locked**,
+the new server doesn't have the key yet. Adding it says "This Server waits for your Sealing
+Key." and names the `ployz recover --connect` line, the server's page says **Sealed values are locked**,
 `ployz deploy` says the server "is waiting for the cluster's key" and names the
 `ployz recover --connect` line for it, and
 `ployz set --secret` says "Your server needs the Sealing Key back before it can take sealed

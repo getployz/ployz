@@ -1633,14 +1633,7 @@ pub(in crate::handlers) fn keyless(matches: &ArgMatches) -> bool {
         })
 }
 
-#[derive(Debug, PartialEq)]
-pub(in crate::handlers) struct Awaiting {
-    name: String,
-    public_ip: Option<std::net::IpAddr>,
-}
-
-pub(in crate::handlers) fn awaits_recovery(waiting: &[Awaiting], what: &str) -> Error {
-    let names: Vec<_> = waiting.iter().map(|server| server.name.as_str()).collect();
+pub(in crate::handlers) fn awaits_recovery(names: &[String], what: &str) -> Error {
     Error::coded(
         RpcErrorCode::Unavailable,
         format!(
@@ -1649,9 +1642,7 @@ pub(in crate::handlers) fn awaits_recovery(waiting: &[Awaiting], what: &str) -> 
             if names.len() == 1 { "is" } else { "are" },
         ),
     )
-    .hint(Hint::Next(crate::recovery_copy::recover_line(
-        waiting.first().and_then(|server| server.public_ip),
-    )))
+    .hint(Hint::Next(crate::recovery_copy::RECOVER_LINE.to_owned()))
 }
 
 /// What the Servers say about checking what this device signs.
@@ -1660,7 +1651,7 @@ pub(in crate::handlers) enum Probe {
     Signing(Enforcing),
     /// None reported the Cluster's Sealing key.
     NoClusterKey,
-    AwaitsRecovery(Vec<Awaiting>),
+    AwaitsRecovery(Vec<String>),
     /// No Server answered in time.
     Unknown,
 }
@@ -1737,10 +1728,7 @@ fn enforced(observed: &[MachineObservation], answered: &BTreeMap<MachineId, bool
                     Some(ployz_core::Sealing::AwaitsRecovery { .. })
                 )
             })
-            .map(|machine| Awaiting {
-                name: machine.name.to_string(),
-                public_ip: machine.public_ip,
-            })
+            .map(|machine| machine.name.to_string())
             .collect();
         return if waiting.is_empty() {
             Probe::NoClusterKey

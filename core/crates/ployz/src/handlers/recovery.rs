@@ -86,7 +86,7 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
                 if refused.gate().is_some() =>
             {
                 ui::warn(format!(
-                    "This Server doesn't trust this computer yet, so it refused the recovery copy. Run {}, then {}. Or enter the recovery code now.",
+                    "The Server refused the recovery copy. If it doesn't trust this computer yet, as after adding it back with an install code, run {}, then {}. Or enter the recovery code now.",
                     Rerun::then(root, &["device", "approve", "--this-device"]).line(),
                     Rerun::again(root).line(),
                 ));

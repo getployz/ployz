@@ -439,7 +439,6 @@ fn a_server_waiting_for_the_key_names_recover_over_ssh() {
     waiting.machine.runtime.sealing = Some(ployz_core::Sealing::AwaitsRecovery {
         public_key: ployz_core::SealingPublicKey::from_bytes([9; 32]),
     });
-    waiting.machine.public_ip = Some("2001:db8::7".parse().unwrap());
     let Probe::AwaitsRecovery(awaiting) = enforced(&[waiting], &BTreeMap::new()) else {
         panic!("expected a Server waiting for the key");
     };
@@ -451,9 +450,7 @@ fn a_server_waiting_for_the_key_names_recover_over_ssh() {
     );
     assert_eq!(
         refused.hints(),
-        [Hint::Next(
-            "ployz recover --connect ssh://root@[2001:db8::7]".into()
-        )]
+        [Hint::Next("ployz recover --connect ssh://root@HOST".into())]
     );
 }
 

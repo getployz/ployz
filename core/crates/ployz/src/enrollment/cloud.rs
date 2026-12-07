@@ -699,7 +699,7 @@ where
             Some(Recovery::Seed(_)) => {
                 let awaits = format!(
                     "This Server waits for your Sealing Key. Give it the key from the computer you signed in on: {}",
-                    crate::recovery_copy::recover_line(machine.public_ip)
+                    crate::recovery_copy::RECOVER_LINE
                 );
                 match crate::recovery_copy::recover(&mut ready, &plan.reach().config()).await {
                     Ok(Some(_)) => ui::note("Recovered your Sealing Key."),
