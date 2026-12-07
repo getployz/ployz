@@ -283,9 +283,7 @@ impl<'snapshot> VolumePlan<'snapshot> {
             }
             for machine in &self.snapshot.machines {
                 if let Err(error) = super::storage::capacity(self.snapshot, machine) {
-                    let away = machine.membership == ployz_core::MembershipObservation::Down
-                        || !machine.invites_rpc()
-                        || self.snapshot.silent(machine);
+                    let away = !machine.invites_rpc() || self.snapshot.silent(machine);
                     return Err(match managed_volume_name(volume) {
                         Some(_) if away => self.holder_unknown(volume, machine),
                         Some(_) | None => error,
