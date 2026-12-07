@@ -14,9 +14,10 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
-import { passkey } from "#/modules/passkeys/tables";
+import { organizationPasskeyCopy, passkey } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
+import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { checkedNow } from "#/db/tables";
@@ -70,6 +71,23 @@ export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) 
   }).from(passkey).where(eq(passkey.userId, userId)).orderBy(desc(passkey.createdAt));
 });
 
+const copiedPasskeyCodesOf = Effect.fn("Passkeys.copiedAny")(function* (organizationId: string, userId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
+  ));
+  return new Set(rows.map(({ code }) => code));
+});
+
+export const copiedPasskeyCodes = Effect.fn("Passkeys.copied")(function* (organizationId: string, userId: string, sealingPublicKey: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
+    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
+    eq(organizationPasskeyCopy.sealingPublicKey, sealingPublicKey),
+  ));
+  return new Set(rows.map(({ code }) => code));
+});
+
 /**
  * WebAuthn creation options for a new passkey that answers only to a verified user, kept on the device. The challenge
  * waits five minutes, one per user, so a second "Add passkey" replaces the first.
@@ -85,6 +103,8 @@ export const beginPasskeyRegistration = Effect.fn("Passkeys.begin")(function* (a
     attestationType: "none",
     authenticatorSelection: { residentKey: "required", userVerification: "required" },
     supportedAlgorithmIDs: [-8, -7],
+    // SAFETY: WebAuthn Level 3 defines `prf` at registration; the installed DOM types predate it.
+    extensions: { prf: {} } as AuthenticationExtensionsClientInputs,
   }));
   const { drizzle } = yield* Database;
   yield* drizzle.delete(verification).where(eq(verification.identifier, challengeKey(actor.userId)));
@@ -156,6 +176,8 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const answering = servers.flatMap(({ keys }) => keys === null ? [] : [keys.devices.map(deviceCode)]);
   const devices = (answering[0] ?? []).filter((device) => answering.every((held) => held.includes(device)));
   const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const sealingKey = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
+  const copied = sealingKey === undefined ? new Set<string>() : yield* copiedPasskeyCodes(organizationId, actor.userId, sealingKey);
   const ownDevices = yield* signedInDevices(actor.userId);
   const devicesOf = ownDevices.length === 0 ? [] : servers;
   return {
@@ -167,6 +189,7 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
       installLine: installKey(filedPasskey(row, rp)),
       account: row.account,
       createdAt: row.createdAt.toISOString(),
+      recovery: copied.has(row.code),
       servers: servers.map(({ server, passkeys }): ServerTrust =>
         ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
     })),
@@ -246,7 +269,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
 
 /**
  * The key a new Server's install line carries, which it trusts to found or join the Cluster: your passkey, when every
- * Server Cloud reads trusts it, or your newest one before there is a Cluster. Otherwise the line carries none, and
+ * Server Cloud reads trusts it, or before there is a Cluster your newest one holding a copy of the Sealing Key, else your newest. Otherwise the line carries none, and
  * names whose passkeys the Servers trust, with the key of yours they could be told to trust.
  */
 export type InstallKey =
@@ -262,7 +285,8 @@ export const readInstallKey = Effect.fn("Passkeys.installKey")(function* (actor:
   const filed = (row: (typeof rows)[number]) => filedPasskey(row, rp);
   const servers = yield* trustedPasskeys(organizationId);
   if (servers === null) return { kind: "unreachable" } satisfies InstallKey;
-  const newest = rows[0];
+  const copied = yield* copiedPasskeyCodesOf(organizationId, actor.userId);
+  const newest = rows.find(({ code }) => copied.has(code)) ?? rows[0];
   if (servers.length === 0) {
     return newest === undefined
       ? { kind: "no_passkey" } satisfies InstallKey

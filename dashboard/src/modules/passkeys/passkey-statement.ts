@@ -15,7 +15,7 @@ import type { Problem } from "./passkey-trouble";
  * What a signature is for, as `keys::Purpose` names it. Each purpose signs under its own prefix. `proposal` is Cloud's
  * own, for a Proposal's approval, which no Server takes.
  */
-export type Purpose = "workflow" | "rule" | "commit" | "proposal";
+export type Purpose = "workflow" | "rule" | "commit" | "proposal" | "recovery";
 
 const encoder = new TextEncoder();
 
@@ -49,12 +49,19 @@ const fromBase64url = (text: string) => {
 /** The one passkey a prompt may use: its credential, and its code to name it if another answers. */
 export type OnlyPasskey = { readonly credentialId: string; readonly code: string };
 
+export type PrfAnswer = { readonly assertion: PasskeyAssertion; readonly prf: Uint8Array<ArrayBuffer> | null };
+
 /** One user-verified passkey prompt answering `challenge`, as Servers check it, offering only `only` when given. */
-export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion> {
+export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only: readonly OnlyPasskey[] | undefined, prfSalt: Uint8Array<ArrayBuffer>): Promise<PrfAnswer>;
+export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
+export async function passkeyAnswer(
+  challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[], prfSalt?: Uint8Array<ArrayBuffer>,
+): Promise<PasskeyAssertion | PrfAnswer> {
   const allowCredentials = only?.map((passkey) => ({ type: "public-key" as const, id: fromBase64url(passkey.credentialId) }));
+  const extensions = prfSalt === undefined ? undefined : { prf: { eval: { first: prfSalt } } };
   // SAFETY: a `publicKey` get request answers with a public key credential, or null.
   const credential = await navigator.credentials.get({
-    publicKey: { challenge, rpId: location.hostname, userVerification: "required", timeout: 60_000, allowCredentials },
+    publicKey: { challenge, rpId: location.hostname, userVerification: "required", timeout: 60_000, allowCredentials, extensions },
   }) as PublicKeyCredential | null;
   if (credential === null) throw new PasskeyDeclined({ message: UNANSWERED, passkey: "unanswered" });
   if (only !== undefined && !only.some((passkey) => base64url(credential.rawId) === passkey.credentialId)) {
@@ -62,12 +69,15 @@ export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: r
   }
   // SAFETY: a `publicKey` get request answers with an assertion response.
   const response = credential.response as AuthenticatorAssertionResponse;
-  return {
+  const assertion = {
     credential_id: base64url(credential.rawId),
     authenticator_data: base64url(response.authenticatorData),
     client_data_json: base64url(response.clientDataJSON),
     signature: base64url(response.signature),
   };
+  if (prfSalt === undefined) return assertion;
+  const first = credential.getClientExtensionResults().prf?.results?.first;
+  return { assertion, prf: first === undefined ? null : new Uint8Array(first instanceof ArrayBuffer ? first : first.buffer.slice(first.byteOffset, first.byteOffset + first.byteLength)) };
 }
 
 /**

@@ -1782,6 +1782,48 @@ impl Session {
         .await
     }
 
+    pub async fn wrap_sealing_key_for_passkey(
+        &self,
+        machine: &str,
+        request: ployz_core::WrapSealingKeyForPasskeyRequest,
+    ) -> Result<ployz_core::WrapSealingKeyForPasskeyResponse, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::WrapSealingKeyForPasskey>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
+    pub async fn recover_sealing_key_with_passkey(
+        &self,
+        machine: &str,
+        request: ployz_core::RecoverSealingKeyWithPasskeyRequest,
+    ) -> Result<ployz_core::SealingKeyRecovered, RpcError> {
+        let target = resolve_target(machine)?;
+        let client = self.client()?;
+        self.until_closed(async {
+            client
+                .call_shared::<op::RecoverSealingKeyWithPasskey>(
+                    request,
+                    Call::once()
+                        .to(&target)
+                        .within(Deadline::Target(crate::connect::TARGET_RPC_TIMEOUT)),
+                )
+                .await
+                .map_err(crate::connect::rpc_error)
+        })
+        .await
+    }
+
     /// Ask `machine` to Upgrade to `request.release`. Repeating the request with the same attempt ID
     /// returns that attempt, so resending it is the poll; a different one while an Upgrade or
     /// mutation runs is refused as `conflict`. The daemon restarts during the Upgrade, so a caller

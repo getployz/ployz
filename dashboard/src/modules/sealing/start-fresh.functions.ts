@@ -2,16 +2,16 @@ import { setResponseHeader } from "@tanstack/react-start/server";
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
 import { authenticated, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
-import { readRecoveryBackupState, readStartFresh, startFresh } from "./start-fresh.server";
+import { readRecoveryAwaited, readStartFresh, startFresh } from "./start-fresh.server";
 
 const StartFreshInput = Schema.Struct({ organizationSlug: Schema.NonEmptyString, confirmation: Schema.String });
 
-export const readRecoveryBackupFn = createServerFn({ method: "GET" })
+export const readRecoveryAwaitedFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(OrganizationSlugInput))
   .handler(({ context, data }) => {
     setResponseHeader("cache-control", "private, no-store");
-    return runActor(context, readRecoveryBackupState(context.actor, data.organizationSlug));
+    return runActor(context, readRecoveryAwaited(context.actor, data.organizationSlug));
   });
 
 export const readStartFreshFn = createServerFn({ method: "POST" })

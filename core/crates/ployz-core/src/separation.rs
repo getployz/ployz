@@ -29,6 +29,10 @@ pub const SEALING_KEY: &[u8] = b"ployz-sealing-key-v1";
 /// HPKE `info` for a Sealing Key one Machine shares with another.
 pub const SEALING_KEY_SHARE: &[u8] = b"ployz-sealing-key-share-v1";
 
+pub const PASSKEY_COPY: &[u8] = b"ployz-passkey-copy/v1";
+
+pub const PASSKEY_RECOVER: &[u8] = b"ployz-passkey-recover/v1";
+
 /// HKDF label of the Cluster's build attest key, derived from its Sealing Key.
 pub const BUILD_SECRETS_ATTEST: &[u8] = b"ployz build-secrets attest v1";
 
@@ -104,13 +108,15 @@ pub const PREVIEW_BIRTH: &[u8] = b"ployz-preview-birth-v1\0";
 mod tests {
     use super::*;
 
-    const ALL: [(&str, &[u8]); 29] = [
+    const ALL: [(&str, &[u8]); 31] = [
         ("SEALED_VALUE", SEALED_VALUE),
         ("PLATFORM_SEALED", PLATFORM_SEALED),
         ("REGISTRY_LOGIN", REGISTRY_LOGIN),
         ("BUILD_SECRETS", BUILD_SECRETS),
         ("SEALING_KEY", SEALING_KEY),
         ("SEALING_KEY_SHARE", SEALING_KEY_SHARE),
+        ("PASSKEY_COPY", PASSKEY_COPY),
+        ("PASSKEY_RECOVER", PASSKEY_RECOVER),
         ("BUILD_SECRETS_ATTEST", BUILD_SECRETS_ATTEST),
         ("SEALING_KEY_BACKUP", SEALING_KEY_BACKUP),
         ("JOIN_CONFIRMATION", JOIN_CONFIRMATION),
@@ -150,13 +156,15 @@ mod tests {
 
     #[test]
     fn each_string_is_the_bytes_old_machines_and_stored_rows_know() {
-        let expected: [&[u8]; 28] = [
+        let expected: [&[u8]; 30] = [
             b"ployz-sealed-v1",
             b"ployz-platform-sealed-v1",
             b"ployz-registry-login-v1",
             b"ployz build secrets v1",
             b"ployz-sealing-key-v1",
             b"ployz-sealing-key-share-v1",
+            b"ployz-passkey-copy/v1",
+            b"ployz-passkey-recover/v1",
             b"ployz build-secrets attest v1",
             b"ployz-sealing-key-backup-v1",
             b"ployz-join-confirmation-v1",

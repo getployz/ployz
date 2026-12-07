@@ -57,7 +57,7 @@ impl Member {
                 public_key: details.public_key,
             },
             name: String::new(),
-            cluster: details.sealing.and_then(Sealing::held_key),
+            cluster: details.sealing.and_then(Sealing::public_key),
             trusted: TrustedKeys::new(details.devices, details.passkeys, details.grants),
         }
     }

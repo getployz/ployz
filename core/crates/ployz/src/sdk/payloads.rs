@@ -97,6 +97,12 @@ fn typescript_declarations() -> String {
     declarations.add::<ployz_core::authority::CommitApproval>();
     declarations.add::<ployz_core::authority::TrashApproval>();
     declarations.add::<ployz_core::authority::TrashTerms>();
+    declarations.add::<ployz_core::authority::RecoveryDeclaration>();
+    declarations.add::<ployz_core::authority::PasskeyRecover>();
+    declarations.add::<ployz_core::WrapSealingKeyForPasskeyRequest>();
+    declarations.add::<ployz_core::WrapSealingKeyForPasskeyResponse>();
+    declarations.add::<ployz_core::RecoverSealingKeyWithPasskeyRequest>();
+    declarations.add::<ployz_core::SealingKeyRecovered>();
     declarations.add::<ployz_core::authority::RemovalApproval>();
     declarations.add::<ployz_core::authority::RemovalTerms>();
     declarations.add::<ployz_core::authority::ConfirmationStep>();

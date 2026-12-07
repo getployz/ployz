@@ -9,7 +9,11 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::evidence::Evidence;
-use crate::{EnrollRequest, RecoveryCode, RecoverySeed, SealingKeyBackup, SealingPublicKey};
+use crate::{
+    EnrollRequest, PasskeyCopy, RecoveryCode, RecoverySeed, SealedSealingKey, SealingKeyBackup,
+    SealingPublicKey,
+    authority::{PasskeyRecover, RecoveryDeclaration, Signed},
+};
 
 /// Found a Cluster whose Sealing Key is recovered from a backup instead of generated.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -49,6 +53,22 @@ pub struct SealingKeyRecovered {
     pub public_key: SealingPublicKey,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct WrapSealingKeyForPasskeyRequest {
+    pub declaration: Signed<RecoveryDeclaration>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct WrapSealingKeyForPasskeyResponse {
+    pub copy: PasskeyCopy,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct RecoverSealingKeyWithPasskeyRequest {
+    pub statement: Signed<PasskeyRecover>,
+    pub sealed: SealedSealingKey,
+}
+
 /// Why a Machine refused to wrap or recover the Sealing Key. Carried in
 /// [`RpcError::details`](crate::RpcError) as `{"recovery": ...}`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -70,6 +90,10 @@ pub enum RecoveryRefusal {
     WrongCode,
     /// The Machine already holds a different Sealing Key.
     HeldAnother,
+    /// The passkey declared a newer recovery key for this Sealing Key.
+    Superseded,
+    /// The Sealing Key handed to the Machine does not open as the key it awaits.
+    Unopenable,
 }
 
 impl Evidence for RecoveryRefusal {

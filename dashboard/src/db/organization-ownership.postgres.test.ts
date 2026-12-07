@@ -86,6 +86,7 @@ const organizationOwnedWithoutChangeLog = {
   cluster_sealing_key: "Each pairing's Sealing public key, read only by enrollment completion to keep the first one; no view reads it, so it needs no change log.",
   cluster_sealing_key_generator: "The Machine each pairing chose to generate its Sealing Key, read only by the Sealing Key backfill; no view reads it, so it needs no change log.",
   organization_sealing_key: "The Organization's Sealing public key and its recovery backup, read only by enrollment, to check each Server's reported key and to seed and record a founder's recovery, by the Sealing Key backfill, and by the CLI's recover and rotate routes; no view reads it, so it needs no change log.",
+  organization_passkey_copy: "Each passkey's copy of the Organization's Sealing Key, read only by the passkey copy setup and Recover server functions; no view reads it, so it needs no change log.",
   sealing_key_owner: "The Organization each Sealing public key is recorded for, read only when a pairing records its key; no view reads it, so it needs no change log.",
   anonymous_teardown: "How long a lapsed agent sandbox has waited on its Servers, read only by its teardown; no view reads it, so it needs no change log.",
   analytics_site: "Each Environment's analytics switch and time zone, read by the Analytics page and the salts route as Remote Reads; no view reads it, so it needs no change log.",

@@ -1,11 +1,11 @@
-/** @data-source remote: whether a recovery backup holds the Organization's Sealing Key, cached a minute for the Servers page's banner */
+/** @data-source remote: whether the Organization's Servers wait for a replaced Sealing Key, cached a minute for the Servers page's locked alert */
 import { queryOptions } from "@tanstack/react-query";
-import { readRecoveryBackupFn } from "./start-fresh.functions";
+import { readRecoveryAwaitedFn } from "./start-fresh.functions";
 
-export function recoveryBackupQueryOptions(organizationSlug: string) {
+export function recoveryAwaitedQueryOptions(organizationSlug: string) {
   return queryOptions({
-    queryKey: ["sealing", organizationSlug, "recovery-backup"] as const,
-    queryFn: () => readRecoveryBackupFn({ data: { organizationSlug } }),
+    queryKey: ["sealing", organizationSlug, "recovery-awaited"] as const,
+    queryFn: () => readRecoveryAwaitedFn({ data: { organizationSlug } }),
     staleTime: 60_000,
   });
 }

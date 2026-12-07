@@ -15,7 +15,7 @@ use crate::corrosion::{AdminClient, ReplicatedStore, fake_cluster};
 use crate::machine_api::MachineApi;
 use crate::sealing_key::SealingKey;
 
-async fn awaiting(
+pub(super) async fn awaiting(
     expected: SealingPublicKey,
     backup: Option<SealingKeyBackup>,
 ) -> (

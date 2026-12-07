@@ -1,7 +1,8 @@
 import { sql } from "drizzle-orm";
-import { check, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
+import { check, foreignKey, index, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
 import { createdAt } from "#/db/tables";
 import { user } from "#/modules/identity/tables";
+import { organization } from "#/modules/organization/tables";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 
 /**
@@ -22,4 +23,23 @@ export const passkey = pgTable("passkey", {
   check("passkey_code_shape", sql`${table.code} ~ '^[a-z2-7]{10}$'`),
   check("passkey_algorithm", sql`${table.algorithm} in ('es256', 'eddsa')`),
   check("passkey_key_shape", sql`${table.publicKey} ~ '^[A-Za-z0-9_-]+$'`),
+]);
+
+export const organizationPasskeyCopy = pgTable("organization_passkey_copy", {
+  organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull(),
+  passkeyCode: text("passkey_code").notNull(),
+  sealingPublicKey: text("sealing_public_key").notNull(),
+  copy: text("copy").notNull(),
+  createdAt,
+}, (table) => [
+  primaryKey({ columns: [table.userId, table.passkeyCode, table.sealingPublicKey] }),
+  foreignKey({
+    name: "organization_passkey_copy_passkey_fkey",
+    columns: [table.userId, table.passkeyCode],
+    foreignColumns: [passkey.userId, passkey.code],
+  }).onDelete("cascade"),
+  index("organization_passkey_copy_organization_idx").on(table.organizationId, table.sealingPublicKey),
+  check("organization_passkey_copy_sealing_public_key_check", sql`${table.sealingPublicKey} ~ '^[A-Za-z0-9+/]{43}=$'`),
+  check("organization_passkey_copy_copy_check", sql`${table.copy} ~ '^[A-Za-z0-9+/]{107}=$'`),
 ]);

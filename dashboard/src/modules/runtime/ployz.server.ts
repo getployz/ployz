@@ -1,5 +1,9 @@
 import "@tanstack/react-start/server-only";
 import type {
+  RecoverSealingKeyWithPasskeyRequest,
+  SealingKeyRecovered,
+  WrapSealingKeyForPasskeyRequest,
+  WrapSealingKeyForPasskeyResponse,
   AccessChanged,
   ConfirmationTerms,
   MachineId,
@@ -166,6 +170,14 @@ export interface PloyzSession {
   readonly emptyTrash: (machine: MachineTarget, approval: Signed) => Effect.Effect<TrashEmptied, PloyzSdkError>;
   /** Bring every Machine of the Cluster to hold its Sealing Key, generating one only on `generator`. */
   readonly backfillSealingKey: (request: BackfillSealingKeyRequest) => Effect.Effect<BackfillSealingKeyReport, PloyzSdkError>;
+  readonly wrapSealingKeyForPasskey: (
+    machine: MachineTarget,
+    request: WrapSealingKeyForPasskeyRequest,
+  ) => Effect.Effect<WrapSealingKeyForPasskeyResponse, PloyzSdkError>;
+  readonly recoverSealingKeyWithPasskey: (
+    machine: MachineTarget,
+    request: RecoverSealingKeyWithPasskeyRequest,
+  ) => Effect.Effect<SealingKeyRecovered, PloyzSdkError>;
   /**
    * Ask one Server to Upgrade; resending it with the same attempt ID is the poll.
    */
@@ -468,6 +480,10 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     copyContainerImage: (source, container, dest) =>
       sdkPromise("copy container image", () => client.copyContainerImage(source, container, dest)),
     backfillSealingKey: (request) => sdkPromise("backfill sealing key", () => client.backfillSealingKey(request)),
+    wrapSealingKeyForPasskey: (machine, request) =>
+      sdkPromise("wrap sealing key for passkey", () => client.wrapSealingKeyForPasskey(machine, request)),
+    recoverSealingKeyWithPasskey: (machine, request) =>
+      sdkPromise("recover sealing key with passkey", () => client.recoverSealingKeyWithPasskey(machine, request)),
     requestMachineUpgrade: (machine, attemptId, release) =>
       sdkPromise("request machine upgrade", () => client.requestMachineUpgrade(machine, { attempt_id: attemptId, release })),
     publishCertificateMaterial: (request) =>

@@ -304,6 +304,14 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "gated: `ployz recover` reads the contract first and names a Server that lacks it",
     ),
     (
+        "ployz.sealing.passkey-wrap.v1",
+        "refused legibly: an older daemon refuses the unknown call, naming the capability, and Cloud keeps no copy from it",
+    ),
+    (
+        "ployz.sealing.passkey-recover.v1",
+        "refused legibly: an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.machine.set-device.v1",
         "gated: `ployz device` checks each Machine's contract first, names a Server whose daemon lacks it as missing and exits partial",
     ),

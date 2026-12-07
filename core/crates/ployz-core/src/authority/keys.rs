@@ -29,6 +29,7 @@ pub enum Purpose {
     Rule,
     /// One commit a person approves for one preview.
     Commit,
+    Recovery,
 }
 
 impl Purpose {
@@ -39,6 +40,7 @@ impl Purpose {
             Self::Join => "join",
             Self::Rule => "rule",
             Self::Commit => "commit",
+            Self::Recovery => "recovery",
         }
     }
 }
