@@ -331,7 +331,17 @@ pub fn failed_steps<I: Ids>(passing: &Passing<I>, stopped: bool) -> Steps<I> {
         })
         .collect();
     match points {
-        Some(newest) if stopped && held.started.is_empty() && passing.pass.to == To::Itself => {
+        Some(newest)
+            if stopped
+                && held.started.is_empty()
+                && passing.pass.to == To::Itself
+                && passing
+                    .pass
+                    .volumes
+                    .iter()
+                    .map(|mount| &mount.volume)
+                    .eq(held.volumes.iter().map(|mount| &mount.volume)) =>
+        {
             Steps::Done { newest }
         }
         _ => Steps::Failed { stopped },
@@ -666,24 +676,35 @@ mod tests {
             .map(|mount| kept_point(&held, mount, &[written]))
             .collect();
         assert_eq!(points, vec![None, Some(SnapshotGuid::new(9))]);
-        let passing = ployz_core::baton::Passing {
+        let pass_onto = |volumes: [VolumeOrigin; 2]| ployz_core::baton::Passing {
             pass: ployz_core::baton::Pass {
                 signed: false,
                 number: held.number,
                 to: ployz_core::baton::To::Itself,
                 run: held.owner.clone(),
-                volumes: Vec::new(),
+                volumes: volumes
+                    .into_iter()
+                    .map(|volume| Mount {
+                        volume,
+                        point: None,
+                    })
+                    .collect(),
             },
-            held,
+            held: held.clone(),
         };
         assert_eq!(
-            failed_steps(&passing, true),
+            failed_steps(&pass_onto([written, unlanded]), true),
             Steps::Done {
                 newest: vec![
                     (written, SnapshotGuid::new(7)),
                     (unlanded, SnapshotGuid::new(9))
                 ],
             }
+        );
+        let swapped = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
+        assert_eq!(
+            failed_steps(&pass_onto([written, swapped]), true),
+            Steps::Failed { stopped: true }
         );
     }
 
