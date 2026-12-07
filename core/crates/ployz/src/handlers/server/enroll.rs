@@ -259,6 +259,7 @@ fn enroll(
             &|_| async { Ok(()) },
         );
     }
+    let layout = ployz_core::MachineLayout::production();
     let first_key = leaf_matches(root)
         .get_one::<String>("key")
         .map(|line| crate::first_key_line::parse(line))
@@ -270,7 +271,12 @@ fn enroll(
         cloud_url,
         organization,
         passkeys,
-        first_key.as_ref(),
+        first_key
+            .as_ref()
+            .map(|line| crate::enrollment::cloud::LineFirstKey {
+                data_dir: layout.data_dir(),
+                line,
+            }),
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
@@ -335,7 +341,7 @@ fn enroll_as_add<Install, InstallFuture>(
     cloud_url: &str,
     organization: Option<&str>,
     passkeys: &[ployz_core::authority::Passkey],
-    first_key: Option<&ployz_core::first_key::LineKey>,
+    first_key: Option<crate::enrollment::cloud::LineFirstKey<'_>>,
     install: &Install,
 ) -> Result<crate::ui::Done, Error>
 where
