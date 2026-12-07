@@ -422,6 +422,12 @@ impl LocalMachine {
             return Steps::Failed { stopped: true };
         };
         let mut newest = Vec::new();
+        let failed = if passing.held.started.is_empty() && fixed.len() == passing.held.volumes.len()
+        {
+            Steps::Done { newest: fixed }
+        } else {
+            Steps::Failed { stopped: true }
+        };
         for mount in &passing.held.volumes {
             if let Some(point) = kept_point(&passing.held, mount, &written) {
                 newest.push((mount.volume, point));
@@ -441,10 +447,10 @@ impl LocalMachine {
                 Ok(crate::volume_copy::TakenSnapshot {
                     taken: Some(point), ..
                 }) => newest.push((mount.volume, point)),
-                Ok(_) => return Steps::Failed { stopped: true },
+                Ok(_) => return failed,
                 Err(error) => {
                     tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't fix its point");
-                    return Steps::Failed { stopped: true };
+                    return failed;
                 }
             }
         }
