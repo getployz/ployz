@@ -1,4 +1,4 @@
-import { canvasPositions } from "#/modules/canvas/canvas.collection";
+import { canvasGroups, canvasPositions } from "#/modules/canvas/canvas.collection";
 import { clusterDomain } from "#/modules/cluster-domain/cluster-domain.collection";
 import { clusterName } from "#/modules/cluster-name/cluster-name.collection";
 import { clusterIngressChange } from "#/modules/ingress/doors.queries";
@@ -21,7 +21,7 @@ import { volumeRunChange } from "#/modules/volume-run/volume-run.queries";
  * Every Org Store collection. Adding one is a declaration in its feature's `*.collection.ts`, a projection in its
  * `*.collection.server.ts` (listed in `registry.server.ts`), and a line here.
  */
-export const orgCollections = [canvasPositions, organizationEnrollment, clusterDomain, serverUpgradeSettings, supportAccess, clusterName, organizationSetupCollection] as const;
+export const orgCollections = [canvasPositions, canvasGroups, organizationEnrollment, clusterDomain, serverUpgradeSettings, supportAccess, clusterName, organizationSetupCollection] as const;
 
 /** Every other change name a feature owns. The Config Store's families are `storeViewNames`. */
 export const orgChanges = [

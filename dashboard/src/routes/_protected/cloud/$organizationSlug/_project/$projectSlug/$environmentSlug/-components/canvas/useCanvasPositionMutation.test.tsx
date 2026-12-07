@@ -79,7 +79,7 @@ it.each([false, true])("applies committed sibling writes and preserves the batch
   const queryClient = new QueryClient();
   let saved: (typeof environmentCanvasNodePosition.$inferSelect)[] = ["service", "volume"].map((resourceType) => ({
     id: resourceType, resourceType, resourceId: resourceType, organizationId: "org", environmentId: "env",
-    x: 0, y: 0, createdAt: new Date(0), updatedAt: new Date(0),
+    x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0),
   }));
   const read = vi.fn(async () => saved);
   const collection = createApiCollection({ queryClient, queryKey: ["canvas-batch"], queryFn: read,
@@ -123,7 +123,7 @@ it.each([false, true])("applies committed sibling writes and preserves the batch
 
 it("rolls a drag back and shows the server's sentence when its save is refused", async () => {
   const { collection, toastError, done } = await positions([{ id: "sentry", organizationId: "org", environmentId: "env", resourceType: "config",
-    resourceId: "sentry", x: 0, y: 0, createdAt: new Date(0), updatedAt: new Date(0) }]);
+    resourceId: "sentry", x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) }]);
   try {
     const { result } = renderHook(() => useCanvasPositionMutation({ organizationId: "org", organizationSlug: "acme",
       projectSlug: "shop", environmentSlug: "production" }));
@@ -173,7 +173,7 @@ it("shows the server's sentence when a new node's place is refused", async () =>
 it("keeps every place the canvas gave unplaced nodes in one write, once, and takes a place stored first", async () => {
   const { collection, done } = await positions([]);
   const stored = (resourceType: string, resourceId: string, x: number, y: number): PositionRow =>
-    ({ id: resourceId, organizationId: "org", environmentId: "env", resourceType, resourceId, x, y, createdAt: new Date(0), updatedAt: new Date(0) });
+    ({ id: resourceId, organizationId: "org", environmentId: "env", resourceType, resourceId, x, y, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) });
   // Another tab placed api first; the server keeps that place and answers with it.
   const placeNodes = vi.spyOn(positionFunctions, "placeCanvasNodesServerFn").mockResolvedValue(asTestDouble<never>()({
     data: [stored("service", "web", 0, 0), stored("service", "api", 960, 480)] }));

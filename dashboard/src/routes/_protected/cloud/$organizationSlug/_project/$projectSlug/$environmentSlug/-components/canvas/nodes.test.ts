@@ -15,6 +15,7 @@ function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPositi
     resourceId: "service-1",
     x: 400,
     y: 280,
+    groupId: null,
     createdAt: new Date("2026-03-26T00:00:00.000Z"),
     updatedAt: new Date("2026-03-26T00:00:00.000Z"),
     ...overrides,

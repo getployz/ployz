@@ -53,6 +53,7 @@ export function useCanvasPositionMutation(params: {
       resourceId: input.resourceId,
       x: nextX,
       y: nextY,
+      groupId: null,
       createdAt: now,
       updatedAt: now,
     });
@@ -147,7 +148,7 @@ export function usePlaceNewNode(organizationSlug: string) {
     onMutate: (input) => {
       const now = new Date();
       collection.insert({ ...input, id: crypto.randomUUID(), organizationId, x: Math.round(input.x), y: Math.round(input.y),
-        createdAt: now, updatedAt: now });
+        groupId: input.groupId ?? null, createdAt: now, updatedAt: now });
     },
     mutationFn: (input) => persistCanvasPositionBatch([updatePosition({ data: { ...input, organizationSlug,
       x: Math.round(input.x), y: Math.round(input.y) } })], collection),
@@ -174,7 +175,7 @@ export function useKeepPlacements(organizationSlug: string, environmentId: strin
       const now = new Date();
       for (const node of nodes) {
         collection.insert({ ...node, id: crypto.randomUUID(), organizationId, environmentId, x: Math.round(node.x), y: Math.round(node.y),
-          createdAt: now, updatedAt: now });
+          groupId: node.groupId ?? null, createdAt: now, updatedAt: now });
       }
     },
     mutationFn: async (nodes) => {
