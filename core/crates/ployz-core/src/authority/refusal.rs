@@ -145,7 +145,7 @@ pub enum MismatchField {
     /// A preview's Ingress hostname that doesn't name the preview.
     Hostname,
     PasskeySignature,
-    UserVerification,
+    UserPresence,
     RelyingParty,
     Assertion,
     Origin,
@@ -253,7 +253,7 @@ impl MismatchField {
             Self::ClaimActor => "actor_id",
             Self::Hostname => "a hostname",
             Self::PasskeySignature => "a passkey signature",
-            Self::UserVerification => "user verification",
+            Self::UserPresence => "user presence",
             Self::RelyingParty => "a relying party",
             Self::Assertion => "an assertion",
             Self::Origin => "an origin",
@@ -378,7 +378,7 @@ impl MismatchField {
             | Self::ClaimActor
             | Self::Hostname
             | Self::PasskeySignature
-            | Self::UserVerification
+            | Self::UserPresence
             | Self::RelyingParty
             | Self::Assertion
             | Self::Origin
@@ -502,7 +502,7 @@ impl MismatchField {
             | Self::ClaimRepositoryOwnerId
             | Self::ClaimRepositoryId
             | Self::PasskeySignature
-            | Self::UserVerification
+            | Self::UserPresence
             | Self::RelyingParty
             | Self::Assertion
             | Self::Origin

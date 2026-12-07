@@ -354,7 +354,7 @@ impl Passkey {
         self.public_key.code()
     }
 
-    /// Check `assertion` is this passkey's user-verified answer to `challenge`, made on
+    /// Check `assertion` is this passkey's answer to `challenge`, made on
     /// its relying party's origin.
     ///
     /// # Errors
@@ -391,8 +391,8 @@ impl Passkey {
         if rp_id_hash != Sha256::digest(self.relying_party.id.as_bytes()).as_slice() {
             return mismatch(MismatchField::RelyingParty);
         }
-        if flags & USER_PRESENT == 0 || flags & USER_VERIFIED == 0 {
-            return mismatch(MismatchField::UserVerification);
+        if flags & USER_PRESENT == 0 {
+            return mismatch(MismatchField::UserPresence);
         }
         let mut signed = data.to_vec();
         signed.extend_from_slice(&Sha256::digest(assertion.client_data_json.as_bytes()));
@@ -407,7 +407,6 @@ impl Passkey {
 }
 
 const USER_PRESENT: u8 = 0x01;
-const USER_VERIFIED: u8 = 0x04;
 
 /// The fields of `clientDataJSON` a Machine checks. Others, such as `topOrigin`, are ignored.
 #[derive(Deserialize)]
