@@ -14,7 +14,7 @@ import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
 import type { OperationId } from "@ployz/sdk";
-import { isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
+import { asksPasskey, isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLosses, stepTitle } from "#/modules/proposals/proposal";
 import { restoreSignedWithProposal } from "#/modules/volumes/restore";
 import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
@@ -137,6 +137,10 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
   };
   const approve = async () => {
     if (!begin("approve")) return;
+    if (!asksPasskey(proposal.steps)) {
+      const seen = await statementOperation(await proposalStatement(proposal));
+      return land(await decideProposal(organizationSlug, proposal.id, { approve: { seen } }));
+    }
     const removes = removedServer(proposal.steps);
     const restore = rolledBack(proposal.steps) === null ? null
       : await stageRollback(organizationSlug, proposal.id).catch(() => ({ ok: false as const, message: "Couldn't read this rollback. Try again." }));
