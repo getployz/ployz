@@ -164,6 +164,7 @@ pub(super) struct Facts {
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
     pub(super) asked: BTreeMap<ServiceName, Asked>,
+    pub(super) volume_names: BTreeMap<DockerVolumeName, String>,
 }
 
 #[derive(Clone, Debug)]
@@ -820,6 +821,7 @@ fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned)
     let mut plan = seal_plan(planned, snapshot, &intent.namespace);
     plan.registry_logins.clone_from(&intent.registry_logins);
     plan.facts.asked = asked_snapshots(intent, snapshot);
+    plan.facts.volume_names.clone_from(&intent.volume_names);
     for storage in &budgets {
         let budget = &storage.budget;
         let remaining_bytes = budget
@@ -1187,6 +1189,7 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
             image_hints: crate::image::ImageHints::Unread,
             chosen_ssh: BTreeMap::new(),
             asked: BTreeMap::new(),
+            volume_names: BTreeMap::new(),
         },
         unasked_weighed,
     }

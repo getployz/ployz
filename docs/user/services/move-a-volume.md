@@ -13,7 +13,10 @@ ployz deploy
 ```
 
 The service stops for about the time of one mirror pull, up to `--max-downtime` (20 s by default).
-If the new copy fails before it serves, the deploy starts the old one again.
+If the new copy fails before it serves, the deploy starts the old one again. If `web-2` stops
+answering once `web-1` has handed the service on, the deploy can't tell whether `web-2` has it, so
+`db` stays stopped and the deploy names the next step; see
+[When a deploy handed it to a server that stopped answering](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
 
 For such a service, `ployz volume move` is refused with
 `… is the writer here, and a stateful Service's data changes Server only with ployz service move SERVICE --to SERVER. Nothing changed.`

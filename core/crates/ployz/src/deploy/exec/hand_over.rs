@@ -375,13 +375,13 @@ pub(super) async fn replace<C: MachineOperations>(
     let held_old = match handed {
         None => held_old,
         Some(handed) => {
-            let (mut fenced, mut went_back) = (None, Err(String::new()));
+            let (mut fenced, mut went_back) = (None, Err(Unwent::refused(String::new())));
             for _ in 0..2 {
                 if fenced.is_none()
                     && let Err(error) =
                         super::stop_slot(client, &to, &new_slot, shared.plan.run()).await
                 {
-                    went_back = Err(ployz_core::error_chain::row(&error));
+                    went_back = Err(Unwent::from_destination(&error));
                     break;
                 }
                 let (passed, went) = go_back(client, operation, hand_over, &handed, shared).await;
@@ -405,14 +405,22 @@ pub(super) async fn replace<C: MachineOperations>(
                     });
                     held_old
                 }
-                Err(why) => {
+                Err(Unwent { why, silent }) => {
                     tracing::warn!(%service, %why, "a move couldn't go back");
                     let mut unstarted = unstarted;
+                    let from_name = name_of(shared, hand_over.from);
                     unstarted.error = failed(
                         &service,
-                        format!(
-                            "{service} is stopped: it was handed to {to_name}, and going back failed: {why}. Deploy again once {to_name} answers."
-                        ),
+                        if silent {
+                            format!(
+                                "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers, or start {service} on {from_name} with ployz volume start-anyway {} --on {from_name}.",
+                                shared.volume_name(&hand_over.new_volume)
+                            )
+                        } else {
+                            format!(
+                                "{service} is stopped: it was handed to {to_name}, and going back failed: {why}. Deploy again once {to_name} answers."
+                            )
+                        },
                     );
                     return Err(compensate(
                         client,
@@ -588,6 +596,26 @@ async fn written<C: MachineOperations>(
     }
 }
 
+struct Unwent {
+    why: String,
+    silent: bool,
+}
+
+impl Unwent {
+    fn refused(why: String) -> Self {
+        Self { why, silent: false }
+    }
+
+    fn from_destination(error: &RpcError) -> Self {
+        Self {
+            why: ployz_core::error_chain::row(error),
+            silent: error.code == ployz_core::RpcErrorCode::Unavailable
+                || error.target_unanswered()
+                || error.timed_out(),
+        }
+    }
+}
+
 /// The new Server passed the Baton back, so its gate refuses any start in the move's slot.
 struct PassedBack(());
 
@@ -603,19 +631,19 @@ async fn go_back<C: MachineOperations>(
     hand_over: &HandOver,
     handed: &Handed,
     shared: &Shared<'_>,
-) -> (Option<PassedBack>, Result<(), String>) {
+) -> (Option<PassedBack>, Result<(), Unwent>) {
     let mut fenced = None;
     let went = async {
         let to = operation.machine_id;
         let run = shared.plan.run().clone();
-        let why = |error: RpcError| ployz_core::error_chain::row(&error);
+        let why = |error: RpcError| Unwent::from_destination(&error);
         let number = match record_of(client, &to, handed.new).await.map_err(why)? {
             Some(Record::Held(held)) if held.owner == run && !held.served => held.number,
             Some(Record::Held(_)) => {
-                return Err(format!(
+                return Err(Unwent::refused(format!(
                     "it ran on {} since this deploy moved it",
                     name_of(shared, to)
-                ));
+                )));
             }
             Some(Record::Passing(_) | Record::Passed(_)) | None => {
                 if let Some(number) = passed_back(client, (hand_over, to), handed, &run)
@@ -624,8 +652,13 @@ async fn go_back<C: MachineOperations>(
                 {
                     number
                 } else {
-                    let Some(receipt) = given(client, (hand_over, to), handed, &run).await? else {
-                        return Err("the old Server lost its receipt".to_owned());
+                    let Some(receipt) = given(client, (hand_over, to), handed, &run)
+                        .await
+                        .map_err(Unwent::refused)?
+                    else {
+                        return Err(Unwent::refused(
+                            "the old Server lost its receipt".to_owned(),
+                        ));
                     };
                     match client
                         .baton_hand(
@@ -642,7 +675,7 @@ async fn go_back<C: MachineOperations>(
                     {
                         BatonHanded::Taken { number } => number,
                         BatonHanded::Passed { .. } | BatonHanded::Retired { .. } => {
-                            return Err("a take answered a pass".to_owned());
+                            return Err(Unwent::refused("a take answered a pass".to_owned()));
                         }
                     }
                 }
@@ -669,7 +702,7 @@ async fn go_back<C: MachineOperations>(
             .await
             .map_err(why)?;
         let BatonHanded::Passed { receipt } = back else {
-            return Err("a pass answered a take".to_owned());
+            return Err(Unwent::refused("a pass answered a take".to_owned()));
         };
         if receipt.receipt.successor != hand_over.from
             || receipt.receipt.volumes
@@ -678,7 +711,9 @@ async fn go_back<C: MachineOperations>(
                     point: Some(handed.point),
                 }]
         {
-            return Err("the new Server answered with another pass".to_owned());
+            return Err(Unwent::refused(
+                "the new Server answered with another pass".to_owned(),
+            ));
         }
         fenced = Some(PassedBack(()));
         client
@@ -692,7 +727,7 @@ async fn go_back<C: MachineOperations>(
                 },
             )
             .await
-            .map_err(why)?;
+            .map_err(|error| Unwent::refused(ployz_core::error_chain::row(&error)))?;
         Ok(())
     }
     .await;

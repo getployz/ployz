@@ -282,7 +282,15 @@ impl<'snapshot> VolumePlan<'snapshot> {
                 }
             }
             for machine in &self.snapshot.machines {
-                super::storage::capacity(self.snapshot, machine)?;
+                if let Err(error) = super::storage::capacity(self.snapshot, machine) {
+                    let away = machine.membership == ployz_core::MembershipObservation::Down
+                        || !machine.invites_rpc()
+                        || self.snapshot.silent(machine);
+                    return Err(match managed_volume_name(volume) {
+                        Some(_) if away => self.holder_unknown(volume, machine),
+                        Some(_) | None => error,
+                    });
+                }
             }
         } else if let Some(name) = managed_volume_name(volume)
             && let Some(away) = self.snapshot.machines.iter().find(|machine| {
