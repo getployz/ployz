@@ -27,7 +27,7 @@ import {
 } from "#/modules/config-store/store-configs";
 import { changedProps } from "#/modules/config-store/store-services";
 import { storeReferenceTargets } from "#/modules/config-store/store-variables";
-import { configQuery, configsQuery, diffQuery, environmentSettingsQuery, requireView, servicesQuery, useStoreViews } from "#/modules/config-store/store-view.queries";
+import { configQuery, configsQuery, diffQuery, domainsQuery, environmentSettingsQuery, requireView, servicesQuery, useStoreViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { useStorePendingName } from "#/modules/config-store/store-pending";
 import { useCommitHold } from "#/components/store-write/use-commit-hold";
@@ -55,11 +55,12 @@ export function StoreConfigDrawer({ params, config }: { params: ConfigRouteParam
   const { store } = useLoaderData({ from: ENVIRONMENT_ROUTE_FROM });
   const { organizationSlug } = params;
   const views = useStoreViews(organizationSlug,
-    [configsQuery(store), servicesQuery(store), diffQuery(store), environmentSettingsQuery(store), configQuery(store, `@${config.id}`)] as const);
+    [configsQuery(store), servicesQuery(store), diffQuery(store), environmentSettingsQuery(store), configQuery(store, `@${config.id}`), domainsQuery(store)] as const);
   const configs = requireView(views[0]).configs;
   const services = requireView(views[1]).services;
   const diff = requireView(views[2]);
   const settings = requireView(views[3]);
+  const domains = views[5].ok ? views[5].value.domains : [];
   const writer = useStoreWriter(organizationSlug);
   const shownName = useStorePendingName(organizationSlug, store, "config", config.name);
   if (!views[4].ok) return <CanvasInspectorNotFound noun="Config" />;
@@ -70,8 +71,8 @@ export function StoreConfigDrawer({ params, config }: { params: ConfigRouteParam
     ?.settings.find((row) => row.path === "name" || row.path.endsWith(".name"));
   const nameSchema = Schema.String.check(Schema.makeFilter<string>((name) =>
     configs.some((other) => other.id !== config.id && other.name === name) ? `A config here is already named ${name}.` : undefined));
-  const targets = storeReferenceTargets(settings, services, "");
-  const values = configReferenceValues(settings, services);
+  const targets = storeReferenceTargets(settings, services, "", domains);
+  const values = configReferenceValues(settings, services, domains);
   const serviceNames = services.map((service) => service.name);
 
   return (

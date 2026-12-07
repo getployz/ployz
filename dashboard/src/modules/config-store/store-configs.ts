@@ -1,6 +1,6 @@
 import { Schema, SchemaGetter } from "effect";
 import type {
-  AttachConfig, ConfigCommand, ConfigFileSummary, ConfigItemView, ConfigListing, CreateConfig, DiffView, EnvironmentRef, EnvironmentView,
+  AttachConfig, ConfigCommand, ConfigFileSummary, ConfigItemView, ConfigListing, CreateConfig, DiffView, DomainRow, EnvironmentRef, EnvironmentView,
   PutConfigFile, ServiceListing,
 } from "@ployz/sdk";
 import type { ReferenceValue } from "./config-references";
@@ -174,10 +174,14 @@ function sameFile(stored: FileAccess | undefined, a: FileDraft, b: FileDraft) {
 }
 
 /** Preview's values by `service.KEY`: each Service's built-in exports, then its own variables over them; secrets carry no value. */
-export function configReferenceValues(view: EnvironmentView, services: readonly ServiceListing[]) {
+export function configReferenceValues(
+  view: EnvironmentView,
+  services: readonly ServiceListing[],
+  domains: readonly Pick<DomainRow, "service" | "kind" | "hostname">[] = [],
+) {
   const values = new Map<string, ReferenceValue>();
   for (const service of services) {
-    for (const managed of storeManagedExports(service, view.environment)) {
+    for (const managed of storeManagedExports(service, view.environment, domains)) {
       values.set(`${service.name}.${managed.key}`, { secret: false, value: managed.value });
     }
     for (const variable of serviceVariables(serviceSettingRows(view, service.name), service.id)) {
