@@ -21,7 +21,6 @@ while [ "$#" -gt 0 ]; do
 done
 PLOYZ_VERSION=${PLOYZ_VERSION:-${VERSION_ARG:-stable}}
 INSTALL_BIN_DIR=${INSTALL_BIN_DIR:-/usr/local/bin}
-# RELEASE_PUBLIC_KEYS in crates/ployz-core, separated by spaces; one of them signs checksums.txt.
 PLOYZ_RELEASE_PUBLIC_KEYS=${PLOYZ_RELEASE_PUBLIC_KEYS:-RWTNGOGCZ4e3WGAYER3C3IPgx1GyuYNe1zMivQNzjvDmN23dZ6gYmyGt}
 # Same grammar as scripts/release-tag.sh; this file is fetched alone, so it cannot source it.
 RELEASE_NUMBER='(0|[1-9][0-9]{0,18})'

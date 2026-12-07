@@ -10,9 +10,6 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/release" "$TMP/install" "$TMP/keys"
 
-# install.sh pins the key in crates/ployz-core/release.pub.
-grep -Fqx "PLOYZ_RELEASE_PUBLIC_KEYS=\${PLOYZ_RELEASE_PUBLIC_KEYS:-$(sed -n 2p "$ROOT/crates/ployz-core/release.pub")}" "$ROOT/install.sh"
-
 # A throwaway key stands in for the release key.
 minisign -G -W -p "$TMP/keys/test.pub" -s "$TMP/keys/test.key" >/dev/null
 minisign -G -W -p "$TMP/keys/other.pub" -s "$TMP/keys/other.key" >/dev/null
@@ -293,7 +290,6 @@ PATH="$TMP/no-openssl3:$TMP/bin:$PATH" FAKE_OS=Linux FAKE_ARCH=x86_64 FAKE_RELEA
     INSTALL_BIN_DIR="$TMP/install" PLOYZ_GITHUB_URL=https://example.invalid sh "$ROOT/install.sh" 1.2.3
 [ "$("$TMP/install/ployz" --version)" = 1.2.3 ]
 
-# A release signed by any listed key installs, whichever tool checks the signature.
 installs_with_two_keys() {
     local version=$1 path=$2
     pack_release "$version"

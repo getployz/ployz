@@ -110,7 +110,6 @@ impl ReleaseSource {
         }
     }
 
-    /// The minisign keys a release from this source may be signed with.
     fn public_keys(&self) -> Vec<String> {
         #[cfg(test)]
         if matches!(self, Self::Local(_)) {

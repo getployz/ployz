@@ -309,7 +309,6 @@ async fn download_if_present(
     Ok(Some(response.error_for_status()?.bytes().await?.to_vec()))
 }
 
-/// The signature as text, once it checks against one of `public_keys`.
 fn verify_signature<'signature>(
     public_keys: &[&str],
     checksums: &[u8],
