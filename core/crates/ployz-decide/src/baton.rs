@@ -295,6 +295,59 @@ pub const fn fixes_point<I: Ids>(passing: &Passing<I>) -> bool {
     !matches!(passing.pass.to, To::Machine(_))
 }
 
+#[must_use]
+pub fn point_written_before_start<I: Ids>(held: &Held<I>, written: &[I::Volume]) -> bool {
+    held.started.is_empty()
+        && held
+            .volumes
+            .iter()
+            .any(|mount| mount.point.is_some() && written.contains(&mount.volume))
+}
+
+#[must_use]
+pub fn kept_point<I: Ids>(
+    held: &Held<I>,
+    mount: &Mount<I>,
+    written: &[I::Volume],
+) -> Option<I::Point> {
+    if held.started.is_empty() && !written.contains(&mount.volume) {
+        mount.point.clone()
+    } else {
+        None
+    }
+}
+
+#[must_use]
+pub fn failed_steps<I: Ids>(passing: &Passing<I>, stopped: bool) -> Steps<I> {
+    let held = &passing.held;
+    let points: Option<Vec<_>> = held
+        .volumes
+        .iter()
+        .map(|mount| {
+            mount
+                .point
+                .clone()
+                .map(|point| (mount.volume.clone(), point))
+        })
+        .collect();
+    match points {
+        Some(newest)
+            if stopped
+                && held.started.is_empty()
+                && passing.pass.to == To::Itself
+                && passing
+                    .pass
+                    .volumes
+                    .iter()
+                    .map(|mount| &mount.volume)
+                    .eq(held.volumes.iter().map(|mount| &mount.volume)) =>
+        {
+            Steps::Done { newest }
+        }
+        _ => Steps::Failed { stopped },
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Steps<I: Ids> {
     /// Every Container stopped, every leaving Volume is read-only, and each Volume the
@@ -587,7 +640,73 @@ mod tests {
         baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
     };
 
-    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, take};
+    use super::{
+        Start, StartRefused, Starter, Steps, Take, TakeRefused, admit_start, failed_steps,
+        kept_point, take,
+    };
+
+    #[test]
+    fn a_pass_keeps_the_point_of_a_volume_not_written_beside_one_that_was() {
+        let written = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let unlanded = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let held = ployz_core::baton::Held::<MachineIds> {
+            number: Number::FIRST,
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: vec![
+                Mount {
+                    volume: written,
+                    point: Some(SnapshotGuid::new(7)),
+                },
+                Mount {
+                    volume: unlanded,
+                    point: Some(SnapshotGuid::new(9)),
+                },
+            ],
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: false,
+            service: None,
+            moved: false,
+        };
+        let points: Vec<_> = held
+            .volumes
+            .iter()
+            .map(|mount| kept_point(&held, mount, &[written]))
+            .collect();
+        assert_eq!(points, vec![None, Some(SnapshotGuid::new(9))]);
+        let pass_onto = |volumes: [VolumeOrigin; 2]| ployz_core::baton::Passing {
+            pass: ployz_core::baton::Pass {
+                signed: false,
+                number: held.number,
+                to: ployz_core::baton::To::Itself,
+                run: held.owner.clone(),
+                volumes: volumes
+                    .into_iter()
+                    .map(|volume| Mount {
+                        volume,
+                        point: None,
+                    })
+                    .collect(),
+            },
+            held: held.clone(),
+        };
+        assert_eq!(
+            failed_steps(&pass_onto([written, unlanded]), true),
+            Steps::Done {
+                newest: vec![
+                    (written, SnapshotGuid::new(7)),
+                    (unlanded, SnapshotGuid::new(9))
+                ],
+            }
+        );
+        let swapped = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
+        assert_eq!(
+            failed_steps(&pass_onto([written, swapped]), true),
+            Steps::Failed { stopped: true }
+        );
+    }
 
     #[test]
     fn data_moved_in_for_one_service_starts_no_other_service() {

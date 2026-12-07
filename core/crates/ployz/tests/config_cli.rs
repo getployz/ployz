@@ -1200,7 +1200,7 @@ fn cloud_with_a_server() -> Target {
         ..evidence()
     };
     Target::Cloud {
-        url: cloud(dispatch, std::sync::Arc::default(), observe, None),
+        url: cloud(dispatch, std::sync::Arc::default(), observe, ready()),
         who: "alice",
     }
 }
@@ -1241,10 +1241,22 @@ fn service_add_creates_a_database_from_its_template_with_a_sealed_password() {
     let writes = requests_to(cloud, "/api/config/write");
     let batch = writes.last().unwrap();
     assert_eq!(batch["command"], "batch", "{batch}");
-    assert_eq!(
-        batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"],
-        json!({ "value": { "secret": { "generate": true } }, "exported": true })
+    let password = &batch["commands"][2]["changes"][0]["value"]["env"]["POSTGRES_PASSWORD"];
+    assert_eq!(password["exported"], json!(true), "{password}");
+    assert!(
+        password["value"]["secret"].get("generate").is_none(),
+        "CLI must seal generated passwords client-side: {password}"
     );
+    assert_eq!(
+        password["value"]["secret"]["generated"],
+        json!(ployz_store::DATABASE_PASSWORD),
+        "{password}"
+    );
+    assert!(
+        password["value"]["secret"]["sealedFor"].is_string(),
+        "{password}"
+    );
+    assert_eq!(requests_to(cloud, "/api/config/sealing").len(), 1);
 }
 
 fn shop_with_web(store: &Target) {
@@ -2463,6 +2475,38 @@ fn an_agent_adds_checks_and_removes_domains() {
         assert_eq!(removed["domain"]["port"], json!(8080));
         assert_eq!(removed["next"], json!("ployz deploy"));
     }
+}
+
+#[test]
+fn removing_the_last_domain_prints_the_broken_public_domain_reference() {
+    let store = Target::Local(tempfile::tempdir().unwrap());
+    ok(&store, &["project", "new", "shop"]);
+    ok(&store, &["service", "add", "web", "--image", "nginx"]);
+    ok(&store, &["service", "add", "worker", "--image", "redis:7"]);
+    ok(&store, &["domain", "add", "web", "app.example.com"]);
+    ok(
+        &store,
+        &[
+            "set",
+            "worker.env.WEB_URL=https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+        ],
+    );
+    ok(&store, &["deploy", "--skip-deploy"]);
+
+    let home = tempfile::tempdir().unwrap();
+    let output = store
+        .command(home.path())
+        .env("AI_AGENT", "0")
+        .args(["domain", "rm", "app.example.com"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let text =
+        String::from_utf8(output.stdout).unwrap() + &String::from_utf8(output.stderr).unwrap();
+    assert!(
+        text.contains("worker.env.WEB_URL references web.PLOYZ_PUBLIC_DOMAIN"),
+        "{text}"
+    );
 }
 
 #[test]

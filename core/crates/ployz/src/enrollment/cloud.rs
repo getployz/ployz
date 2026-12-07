@@ -45,6 +45,13 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
+    pub(crate) first_key: Option<LineFirstKey<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LineFirstKey<'a> {
+    pub(crate) data_dir: &'a std::path::Path,
+    pub(crate) line: &'a ployz_core::first_key::LineKey,
 }
 
 const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
@@ -123,6 +130,9 @@ where
         }
         if plan.shaping().reset() {
             client = ensure_uninitialized(plan, client).await?;
+        }
+        if let Some(first_key) = self.first_key {
+            crate::first_key_line::arm(first_key.data_dir, first_key.line)?;
         }
         report.step(Step::Enroll);
         let (identified, outcome) = self

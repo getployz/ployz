@@ -233,7 +233,7 @@ impl DatabasePreset {
             .iter()
             .map(|(key, value)| {
                 let value = match *key == self.password_key {
-                    true => SecretInput::Generate.to_value(),
+                    true => SecretInput::Generate(None).to_value(),
                     false => json!(value),
                 };
                 (key.clone(), json!({ "value": value, "exported": true }))

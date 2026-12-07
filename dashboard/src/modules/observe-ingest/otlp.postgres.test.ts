@@ -133,17 +133,16 @@ it.live("a verified Machine's batch reaches the Collector stamped with its Organ
   });
 }), 60_000);
 
-it.live("records when a Machine's batch was last accepted, and not for one Cloud refused", () => Effect.gen(function* () {
+it.live("records when a verified Machine last sent a batch, whether or not Cloud kept it, and never for an unverified one", () => Effect.gen(function* () {
   const { post, collector, seenAt } = yield* setup();
   // Each answer is read once, so each batch gets its own.
   collector.mockImplementation(async () => new Response("{}", { status: 200, headers: { "content-type": "application/json" } }));
   expect(yield* seenAt).toBeNull();
   expect((yield* post("Bearer nonsense")).status).toBe(401);
-  collector.mockResolvedValueOnce(new Response("bad", { status: 400 }));
-  expect((yield* post(mint())).status).toBe(400);
   expect(yield* seenAt).toBeNull();
   const before = Date.now();
-  expect((yield* post(mint())).status).toBe(200);
+  collector.mockResolvedValueOnce(new Response("bad", { status: 400 }));
+  expect((yield* post(mint())).status).toBe(400);
   const first = yield* seenAt;
   expect(first?.getTime()).toBeGreaterThanOrEqual(before - 1_000);
   expect((yield* post(mint())).status).toBe(200);
@@ -190,6 +189,7 @@ it.live("a Machine still enrolling under a live token it claimed gets 503 until 
 it.live("a Cloud with no Collector, one that is down, one with no pipeline for the signal, and one that refuses the body answer 503, 503, 503 and 400", () => Effect.gen(function* () {
   const none = yield* setup({});
   expect((yield* none.post(mint())).status).toBe(503);
+  expect(yield* none.seenAt).not.toBeNull();
   const { post, collector } = yield* setup();
   collector.mockRejectedValueOnce(new TypeError("fetch failed"));
   expect((yield* post(mint())).status).toBe(503);

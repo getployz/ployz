@@ -190,6 +190,12 @@ pub fn prepare(mut input: PreparationInput) -> Result<Prepared, RpcError> {
 }
 
 impl Prepared {
+    /// The Namespace of the frozen deployment.
+    #[must_use]
+    pub fn namespace(&self) -> &ployz_core::Namespace {
+        &self.frozen.intent.namespace
+    }
+
     /// What `service` builds from, when it builds from a checkout.
     #[must_use]
     pub fn input_of(&self, service: &ServiceName) -> Option<BuildInput<'_>> {

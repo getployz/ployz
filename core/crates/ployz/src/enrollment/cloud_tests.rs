@@ -404,6 +404,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         passkeys: &[],
         install: &install,
         progress: &|_, _| {},
+        first_key: None,
     };
     let identified = identified(&machine, details, policy);
     let enrolling = async {
@@ -551,6 +552,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             passkeys: &[],
             install: &install,
             progress: &progress,
+            first_key: None,
         };
         let identified = identified(&machine, details, policy);
         let enrolling = async {
@@ -771,6 +773,7 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             passkeys: &[],
             install: &|_| async { Ok(()) },
             progress: &|_, _| {},
+            first_key: None,
         }
         .join(
             ui::Follow::granted(),
@@ -883,4 +886,138 @@ async fn an_approval_past_its_window_stops_and_names_the_person_command() {
         .await
         .unwrap()
     );
+}
+
+#[tokio::test]
+async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
+    use crate::connect::test_support::unix_daemon_describing;
+    use ployz_core::first_key::{FirstKey, FirstKeyFile, LineKey};
+    use ployz_core::{RpcRequestBody, RpcResponse};
+    use std::sync::Arc;
+
+    let _mode = crate::ui::test_mode(true);
+    let root = tempfile::tempdir().unwrap();
+    let data_dir = root.path().join("data");
+    std::fs::create_dir(&data_dir).unwrap();
+    let record = data_dir.join("machine.json");
+    std::fs::write(&record, r#"{"enrollment":{}}"#).unwrap();
+    let file = FirstKeyFile::beside(&data_dir);
+    let held = file.lock().unwrap();
+    held.arm(&LineKey::Device {
+        key: ployz_core::DeviceKey::from_bytes([1; 32]),
+    })
+    .unwrap();
+    held.spend(ployz_core::authority::Timestamp::now()).unwrap();
+    drop(held);
+
+    let machine = crate::global_fixtures::machine('a', "web-3");
+    let details = move |phase| MachineDetails {
+        devices: Vec::new(),
+        removed_keys: Vec::new(),
+        removed_grants: Vec::new(),
+        id: machine.id,
+        phase,
+        public_key: machine.public_key,
+        advertised_endpoints: Vec::new(),
+        machine: None,
+        store_version: Default::default(),
+        rtts: Vec::new(),
+        passkeys: Vec::new(),
+        management_clients: Vec::new(),
+        telemetry: None,
+        storage: None,
+        upgrade: None,
+        token: None,
+        sealing: None,
+        founding: Default::default(),
+        grants: Vec::new(),
+    };
+    let reset = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let path = root.path().join("ployz.sock");
+    let contract = ployz_core::ContractDescription {
+        attest: None,
+        machine_id: ployz_core::MachineId::random(),
+        protocol_major: ployz_core::PROTOCOL_MAJOR,
+        daemon_version: env!("CARGO_PKG_VERSION").into(),
+        capabilities: Default::default(),
+        sealing: None,
+    };
+    let daemon = {
+        let (reset, record) = (Arc::clone(&reset), record.clone());
+        unix_daemon_describing(&path, contract, move |body| {
+            let (reset, record) = (Arc::clone(&reset), record.clone());
+            async move {
+                let ordering = std::sync::atomic::Ordering::SeqCst;
+                if matches!(body, RpcRequestBody::Inspect(_)) {
+                    return Ok(RpcResponse::from(details(if reset.load(ordering) {
+                        LocalMachinePhase::Uninitialized
+                    } else {
+                        LocalMachinePhase::Participating
+                    })));
+                }
+                if matches!(body, RpcRequestBody::Leave(_)) {
+                    std::fs::remove_file(&record).unwrap();
+                    reset.store(true, ordering);
+                    return Ok(RpcResponse::from(ployz_core::Left::Left {
+                        phase: ployz_core::LeftPhase::Uninitialized,
+                        reset_warning: None,
+                    }));
+                }
+                Err(tonic::Status::failed_precondition(format!(
+                    "the line got past its key: {body:?}"
+                )))
+            }
+        })
+    };
+
+    let config = root.path().join("config.yaml");
+    let connection = format!("unix://{}", path.display());
+    let matches = crate::cli::command()
+        .try_get_matches_from([
+            "ployz",
+            "--ployz-config",
+            config.to_str().unwrap(),
+            "--connect",
+            &connection,
+            "server",
+            "add",
+            "--reset",
+            "--yes",
+        ])
+        .unwrap();
+    let plan = &EnrollPlan::from_matches(&matches);
+    let token = CloudEnrollToken::parse("pmet_reset_line").unwrap();
+    let line = LineKey::Device {
+        key: ployz_core::DeviceKey::from_bytes([2; 32]),
+    };
+    let install = |_| async { Ok(()) };
+    let enrollment = Enrollment {
+        plan,
+        token: &token,
+        cloud_url: "http://unused.invalid",
+        organization: None,
+        passkeys: &[],
+        install: &install,
+        progress: &|_, _| {},
+        first_key: Some(LineFirstKey {
+            data_dir: &data_dir,
+            line: &line,
+        }),
+    };
+    let refused = enrollment
+        .steps(ui::Follow::granted(), &mut SetupReport::start())
+        .await
+        .unwrap_err()
+        .to_string();
+    daemon.shutdown_background();
+
+    assert!(
+        reset.load(std::sync::atomic::Ordering::SeqCst),
+        "the Server reset"
+    );
+    assert!(
+        refused.contains("already used its First Key") && refused.contains("confirm the new key"),
+        "the reset Server asks to replace its spent key with the line's: {refused}"
+    );
+    assert!(matches!(file.peek().unwrap(), Some(FirstKey::Spent { .. })));
 }
