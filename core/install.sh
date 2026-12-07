@@ -21,8 +21,7 @@ while [ "$#" -gt 0 ]; do
 done
 PLOYZ_VERSION=${PLOYZ_VERSION:-${VERSION_ARG:-stable}}
 INSTALL_BIN_DIR=${INSTALL_BIN_DIR:-/usr/local/bin}
-# crates/ployz-core/release.pub; checksums.txt is signed with its secret key.
-PLOYZ_RELEASE_PUBLIC_KEY=${PLOYZ_RELEASE_PUBLIC_KEY:-RWTNGOGCZ4e3WGAYER3C3IPgx1GyuYNe1zMivQNzjvDmN23dZ6gYmyGt}
+PLOYZ_RELEASE_PUBLIC_KEYS=${PLOYZ_RELEASE_PUBLIC_KEYS:-RWTNGOGCZ4e3WGAYER3C3IPgx1GyuYNe1zMivQNzjvDmN23dZ6gYmyGt}
 # Same grammar as scripts/release-tag.sh; this file is fetched alone, so it cannot source it.
 RELEASE_NUMBER='(0|[1-9][0-9]{0,18})'
 STABLE_VERSION="$RELEASE_NUMBER\.$RELEASE_NUMBER\.$RELEASE_NUMBER"
@@ -61,11 +60,12 @@ verify_checksum() {
 # line 2 holds "Ed", the key id and the signature over checksums.txt; line 4 signs that
 # signature followed by the trusted comment.
 verify_signature_openssl() {
-    checksums=$1
-    signature=$2
-    comment=$3
-    directory=$4
-    printf '%s' "$PLOYZ_RELEASE_PUBLIC_KEY" | openssl base64 -d -A > "$directory/key.bin" || return 1
+    public_key=$1
+    checksums=$2
+    signature=$3
+    comment=$4
+    directory=$5
+    printf '%s' "$public_key" | openssl base64 -d -A > "$directory/key.bin" || return 1
     sed -n 2p "$signature" | tr -d '\r\n' | openssl base64 -d -A > "$directory/sig.bin" || return 1
     sed -n 4p "$signature" | tr -d '\r\n' | openssl base64 -d -A > "$directory/global.bin" || return 1
     [ "$(wc -c < "$directory/key.bin")" -eq 42 ] || return 1
@@ -101,13 +101,22 @@ verify_signature() {
     directory=$4
     comment="ployz v$version"
     if has_openssl3; then
-        verify_signature_openssl "$checksums" "$signature" "$comment" "$directory"
+        for public_key in $PLOYZ_RELEASE_PUBLIC_KEYS; do
+            if verify_signature_openssl "$public_key" "$checksums" "$signature" "$comment" "$directory"; then
+                return 0
+            fi
+        done
     elif command -v minisign >/dev/null 2>&1; then
-        trusted=$(minisign -V -Q -P "$PLOYZ_RELEASE_PUBLIC_KEY" -m "$checksums" -x "$signature" 2>/dev/null) || return 1
-        [ "$trusted" = "$comment" ]
+        for public_key in $PLOYZ_RELEASE_PUBLIC_KEYS; do
+            if trusted=$(minisign -V -Q -P "$public_key" -m "$checksums" -x "$signature" 2>/dev/null) &&
+                [ "$trusted" = "$comment" ]; then
+                return 0
+            fi
+        done
     else
         return 2
     fi
+    return 1
 }
 
 # grep matches per line, so a value holding any whitespace never matches.

@@ -55,7 +55,7 @@ mod tests {
         let version = MachineVersion::parse("1.2.3").unwrap();
         let signature = sign_release(b"checksums", &version);
         ployz_core::verify_release_checksums(
-            &release_public_key(),
+            &[release_public_key()],
             b"checksums",
             &signature,
             &version,
@@ -63,7 +63,7 @@ mod tests {
         .unwrap();
         assert!(
             ployz_core::verify_release_checksums(
-                ployz_core::RELEASE_PUBLIC_KEY,
+                &ployz_core::RELEASE_PUBLIC_KEYS,
                 b"checksums",
                 &signature,
                 &version,
