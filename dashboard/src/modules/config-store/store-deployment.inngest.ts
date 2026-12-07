@@ -3,7 +3,7 @@ import {
   beginStoreDeploymentRun, deployToFirstServer, failStoreDeploymentUnrun, forgetStoreDeploymentRun, publishedEnvironments, recordStoreDeploymentRun, runStoreDeployment, type StoreServices,
   staleStoreDeploymentRuns, storeDeploymentRunner, storeDeploymentRunOf, unclaimedStoreDeployments,
 } from "#/modules/config-store/store-deployment.server";
-import { mailGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
+import { notifyGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { deploymentTrouble } from "#/modules/config-store/store-deployments";
 import { inngestRunStatus, type PloyzInngest } from "#/modules/inngest/client";
 import { decodeInngestEnvelope } from "#/modules/inngest/envelope";
@@ -53,7 +53,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         const { organizationId, deploymentId } = event.data.event.data;
         await runEffect(finishDeployVolumes(event.data.run_id, "failed"));
         const stopped = await stopRun(step, runEffect, { organizationId, deploymentId, runId: event.data.run_id, round: 0 });
-        await runEffect(mailGithubDeployTrouble(event.data.event.data));
+        await runEffect(notifyGithubDeployTrouble(event.data.event.data));
         return stopped;
       },
     },
@@ -73,7 +73,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       if (!servers.checked || servers.lacking.length > 0) {
         const failure = servers.checked ? upgradeFirst(servers.lacking) : SERVERS_UNCHECKED;
         const failed = await step.run("servers-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, failure)));
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
         return failed;
       }
       const github = await step.run("plan-builds", () => runEffect(planStoreGithubBuilds(event.data, runner)));
@@ -92,7 +92,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
       const storage = await walkPlacement(event.data, step, runEffect);
       if (storage.kind === "failed") {
         const failed = await step.run("storage-failed", () => runEffect(failStoreDeploymentUnrun(event.data.organizationId, event.data.environmentId, event.data.deploymentId, runId, storage.message, storage.restore)));
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
         return failed;
       }
       if (storage.kind === "done") {
@@ -126,7 +126,7 @@ export const createRunStoreDeployment = (inngest: PloyzInngest, runEffect: Effec
         })));
       }
       if ("ran" in ran && deploymentTrouble(ran.ran) !== null) {
-        await step.run("mail-failure", () => runEffect(mailGithubDeployTrouble(event.data)));
+        await step.run("mail-failure", () => runEffect(notifyGithubDeployTrouble(event.data)));
       } else if (applied) {
         await step.run("resolve-deploy-notifications", () => runEffect(resolveCleanDeployNotifications(organizationId, environmentId, deploymentId)));
       }

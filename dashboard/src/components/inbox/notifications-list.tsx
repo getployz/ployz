@@ -26,7 +26,6 @@ const SEVERITY_DOT = {
   info: "bg-info",
 } satisfies Record<NotificationSeverity, string>;
 
-/** The Inbox's Notifications tab: what is going wrong now, then what recently stopped. */
 export function NotificationsList({ organizationSlug, onNavigate }: { organizationSlug: string; onNavigate: () => void }) {
   const [scope, setScope] = useState<NotificationScope>("organization");
   const feed = useQuery(inboxNotificationsOptions(scope, organizationSlug)).data;

@@ -18,7 +18,6 @@ import {
   type NotificationType,
 } from "#/modules/notifications/notification-types";
 
-/** A user's choice for one notification type, across every Organization they belong to. No row means Email and In-app are both on. */
 export const notificationPreference = pgTable(
   "notification_preference",
   {
@@ -37,7 +36,6 @@ export const notificationPreference = pgTable(
   ],
 );
 
-/** An organization-scoped operational notification surfaced in the Inbox, deduplicated while active. */
 export const notification = pgTable(
   "notification",
   {
@@ -83,7 +81,6 @@ export const notification = pgTable(
   ],
 );
 
-/** Per-user read and dismiss state for a notification. */
 export const notificationReceipt = pgTable(
   "notification_receipt",
   {

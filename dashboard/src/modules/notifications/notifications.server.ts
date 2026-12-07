@@ -179,7 +179,6 @@ export const resolveNotificationsByPrefix = Effect.fn("Notifications.resolveByPr
   return rows.length;
 });
 
-/** Auto-resolve all active notifications attached to a deleted resource. */
 export const resolveByResource = Effect.fn("Notifications.resolveByResource")(function* (
   organizationId: string,
   resourceKind: NotificationResourceKind,
@@ -204,7 +203,6 @@ export const resolveByResource = Effect.fn("Notifications.resolveByResource")(fu
   return rows.length;
 });
 
-/** Auto-resolve all active notifications for a resource kind in an Organization (e.g. cluster forgotten). */
 export const resolveByResourceKind = Effect.fn("Notifications.resolveByResourceKind")(function* (
   organizationId: string,
   resourceKind: NotificationResourceKind,
@@ -256,7 +254,6 @@ export const manualResolveNotification = Effect.fn("Notifications.manualResolve"
   return { id: found.id, status: "resolved" as const };
 });
 
-/** Periodic sweep: mark active notifications whose `auto_resolve_at` has passed as resolved. */
 export const sweepExpiredNotifications = Effect.fn("Notifications.sweepExpired")(function* (now = new Date()) {
   const { drizzle } = yield* Database;
   const at = now.toISOString();
@@ -362,7 +359,6 @@ const mapRow = (
   };
 };
 
-/** Build the indexed SQL query for listing notifications of one status with per-user receipt join. */
 export function buildInboxQuery(
   userId: string,
   orgIds: readonly string[],

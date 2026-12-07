@@ -34,7 +34,7 @@ import { controlPlaneStatements } from "#/modules/uptime/incident-fence.test-fix
 import { claimCrashMail } from "#/modules/observe-ingest/crash-mail.server";
 import { crashEvent } from "#/modules/observe-ingest/tables";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
-import { mailGithubDeployTrouble } from "#/modules/config-store/deploy-failed-mail.server";
+import { notifyGithubDeployTrouble, resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { testConfigEnvironment } from "#/test/config-environment";
@@ -173,7 +173,6 @@ describe("notification store core operations", () => {
     expect(feedBefore.resolved).toHaveLength(0);
     expect(feedBefore.unreadActiveCount).toBe(1);
 
-    // Query-time expiry treats the row as resolved even before the Inngest sweep runs.
     const feedAfter = await run(listInboxNotifications({ userId: ada }, { scope: "organization", organizationSlug: "acme" }, afterExpiry));
     expect(feedAfter.active).toHaveLength(0);
     expect(feedAfter.resolved).toHaveLength(1);
@@ -181,7 +180,6 @@ describe("notification store core operations", () => {
     expect(feedAfter.resolved[0]?.resolvedAt).toBe(expiresAt.toISOString());
     expect(feedAfter.unreadActiveCount).toBe(0);
 
-    // Emitting a new crash after expiry settles the old one and opens a new row.
     const fresh = await run(emitNotification({
       organizationId: ORG_A,
       kind: "crash",
@@ -198,7 +196,6 @@ describe("notification store core operations", () => {
     expect(fresh.id).not.toBe(first.id);
     expect(fresh.count).toBe(1);
 
-    // Periodic sweep resolves rows whose auto_resolve_at passed.
     expect(await run(sweepExpiredNotifications(new Date("2026-10-15T12:06:00Z")))).toBe(1);
     expect(await run(sweepExpiredNotifications(new Date("2026-10-15T12:07:00Z")))).toBe(0);
   });
@@ -291,7 +288,6 @@ describe("notification store core operations", () => {
       target: null,
     }));
 
-    // Ada sees 1 in acme scope, 2 in all scope.
     const adaAcme = await run(listInboxNotifications({ userId: ada }, { scope: "organization", organizationSlug: "acme" }));
     expect(adaAcme.active.map((n) => n.id)).toEqual([nA.id]);
     expect(adaAcme.unreadActiveCount).toBe(1);
@@ -302,7 +298,6 @@ describe("notification store core operations", () => {
     expect(adaAll.unreadActiveCount).toBe(2);
     expect(adaAll.highestUnreadSeverity).toBe("destructive");
 
-    // Ada marks nA read; Bob still sees nA unread.
     await run(markRead({ userId: ada }, nA.id));
     await expect(run(markRead({ userId: outsider }, nA.id))).rejects.toThrow("Notification not found.");
 
@@ -316,7 +311,23 @@ describe("notification store core operations", () => {
     expect(bobAcme.unreadActiveCount).toBe(1);
     expect(bobAcme.active[0]?.isRead).toBe(false);
 
-    // Mark all read in organization scope only marks acme, leaving globex unread.
+    const nA2 = await run(emitNotification({
+      organizationId: ORG_A,
+      kind: "crash",
+      dedupeKey: "crash:a2",
+      severity: "warning",
+      title: "acme worker crashed",
+      body: "exit 1",
+      target: null,
+    }));
+    await run(markAllRead({ userId: ada }, { scope: "organization", organizationSlug: "acme" }));
+    const adaAcmeAfterOrgRead = await run(listInboxNotifications({ userId: ada }, { scope: "organization", organizationSlug: "acme" }));
+    expect(adaAcmeAfterOrgRead.unreadActiveCount).toBe(0);
+    expect(adaAcmeAfterOrgRead.active.find((n) => n.id === nA2.id)?.isRead).toBe(true);
+    const adaAllAfterOrgRead = await run(listInboxNotifications({ userId: ada }, { scope: "all" }));
+    expect(adaAllAfterOrgRead.unreadActiveCount).toBe(1);
+    expect(adaAllAfterOrgRead.active.find((n) => n.id === nB.id)?.isRead).toBe(false);
+
     await run(markAllRead({ userId: ada }, { scope: "all" }));
     const adaAllDone = await run(listInboxNotifications({ userId: ada }, { scope: "all" }));
     expect(adaAllDone.unreadActiveCount).toBe(0);
@@ -343,7 +354,6 @@ describe("notification store core operations", () => {
       target: null,
     }));
 
-    // Mute crash in-app for Ada; email unsubscribe uptime for Ada.
     await run(setNotificationInApp(ada, "crash", false));
     await run(unsubscribe({ userId: ada, type: "uptime" }));
 
@@ -353,20 +363,22 @@ describe("notification store core operations", () => {
     expect(settings.channels.uptime).toBe("none");
     expect(settings.channels.crash).toBe("email");
 
-    // Ada sees uptime (email off, in-app still on) and does NOT see crash (in-app off).
     const adaFeed = await run(listInboxNotifications({ userId: ada }, { scope: "organization", organizationSlug: "acme" }));
     expect(adaFeed.active.map((n) => n.kind)).toEqual(["uptime"]);
     expect(adaFeed.unreadActiveCount).toBe(1);
 
-    // Bob still sees both.
     const bobFeed = await run(listInboxNotifications({ userId: bob }, { scope: "organization", organizationSlug: "acme" }));
     expect(bobFeed.active).toHaveLength(2);
 
-    // Toggling email channel back on preserves in_app = false on crash.
     await run(setNotificationChannel(ada, "crash", "none"));
-    const updated = await run(getNotificationSettings({ userId: ada }));
-    expect(updated.inApp.crash).toBe(false);
-    expect(updated.channels.crash).toBe("none");
+    const mutedBoth = await run(getNotificationSettings({ userId: ada }));
+    expect(mutedBoth.inApp.crash).toBe(false);
+    expect(mutedBoth.channels.crash).toBe("none");
+
+    await run(setNotificationChannel(ada, "crash", "email"));
+    const reenabledEmail = await run(getNotificationSettings({ userId: ada }));
+    expect(reenabledEmail.inApp.crash).toBe(false);
+    expect(reenabledEmail.channels.crash).toBe("email");
   });
 
   it("resolves upgrade-failed notifications on the next succeeded upgrade of that server", async () => {
@@ -449,7 +461,6 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       const ownerId = yield* provide(seedStoreOrganization(prodOrg, { name: "ProdOrg", slug: "prodorg" }));
       yield* provide(enrollStoreServer(prodOrg));
       const enrolledMachine = machineId("0");
-      // Turn OFF all email preferences for the org owner to prove in-app works regardless.
       for (const type of NOTIFICATION_TYPE_IDS) {
         yield* provide(setNotificationChannel(ownerId, type, "none"));
       }
@@ -457,7 +468,6 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       yield* Effect.promise(() => store.write(prodOrg, { command: "create_project", id: projectId, name: "shop", default_environment: envId }));
       yield* Effect.promise(() => store.write(prodOrg, { command: "create_service", id: svcId, environment: { project: null, environment: null }, name: "web", image: "nginx:1" }));
 
-      // 1. Uptime open -> active notification; uptime close -> auto-resolved.
       const [check] = yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         return yield* drizzle.execute<{ id: string }>(sql`
@@ -492,7 +502,6 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       expect(feed.active).toHaveLength(0);
       expect(feed.resolved.some((n) => n.kind === "uptime")).toBe(true);
 
-      // 2. Crash producer -> active with 1h auto_resolve_at, bumps count in place during mail wait, resolves after quiet window.
       yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         yield* drizzle.execute(sql`insert into config_namespace (organization_id, namespace, environment_id) values (${prodOrg}, 'shop-prod', ${envId}) on conflict do nothing`);
@@ -503,7 +512,6 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
         });
       }));
       yield* provide(claimCrashMail(prodOrg, svcId, new Date("2026-10-15T04:01:00Z"), new Map([[enrolledMachine, "fra-1"]])));
-      // Second crash during 1h mail gap still bumps in-app count to 2 and extends auto_resolve_at.
       yield* provide(Effect.gen(function* () {
         const { drizzle } = yield* Database;
         yield* drizzle.insert(crashEvent).values({
@@ -520,22 +528,41 @@ describe("producer end-to-end integration (uptime, crash, deploy-failed)", () =>
       expect(feed.active[0]?.count).toBe(2);
       expect(feed.active[0]?.target).toMatchObject({ kind: "service", serviceId: svcId, tab: "logs" });
 
-      // After 1h quiet window past 04:20 -> resolved at query time.
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T05:25:00Z")));
       expect(feed.active).toHaveLength(0);
 
-      // 3. Failed GitHub deploy -> emits deploy-failed; clean deploy resolves it.
       yield* Effect.promise(() => store.write(prodOrg, { command: "admit", admit: "deploy", id: depId, environment: { project: null, environment: null }, services: [], version: null, accept_volume_loss: [] }));
       yield* Effect.promise(() => store.runDeployment(prodOrg, depId, "runner-1", [], { failure: "build failed" }));
-      yield* provide(mailGithubDeployTrouble({ organizationId: prodOrg, environmentId: envId, deploymentId: depId, trigger: "github" }));
+      yield* provide(notifyGithubDeployTrouble({ organizationId: prodOrg, environmentId: envId, deploymentId: depId, trigger: "github" }));
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T05:30:00Z")));
       expect(feed.active.map((n) => n.kind)).toEqual(["deploy-failed"]);
       expect(feed.active[0]?.target).toMatchObject({ kind: "deployment", deploymentId: depId });
 
-      // Simulate clean deploy resolution.
-      yield* provide(resolveNotificationsByPrefix(prodOrg, `deploy-failed:${envId}`));
+      const cleanDepId = "00000000-0000-4000-8000-00000000c406";
+      yield* Effect.promise(() => store.write(prodOrg, { command: "admit", admit: "deploy", id: cleanDepId, environment: { project: null, environment: null }, services: [], version: null, accept_volume_loss: [] }));
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`
+          update config_deployment
+          set status = 'applied', started = admitted, ended = admitted
+          where id = ${cleanDepId}
+        `);
+      }));
+      yield* provide(emitNotification({
+        organizationId: prodOrg,
+        kind: "crash",
+        dedupeKey: `crash:${svcId}`,
+        severity: "destructive",
+        title: "web crashed",
+        body: "shop / production · exit 1",
+        target: null,
+        resourceKind: "service",
+        resourceId: svcId,
+        now: new Date("2026-10-15T05:30:30Z"),
+      }));
+      yield* provide(resolveCleanDeployNotifications(prodOrg, envId, cleanDepId));
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "prodorg" }, new Date("2026-10-15T05:31:00Z")));
-      expect(feed.active).toHaveLength(0);
+      expect(feed.active.filter((n) => n.kind === "deploy-failed")).toHaveLength(0);
     })));
   }, 60_000);
 });
@@ -599,7 +626,6 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
       };
     });
     const inserted = await harness.db.insert(notification).values(rows).returning({ id: notification.id });
-    // Seed per-user receipts across multiple users so notification_receipt has realistic multi-user selectivity.
     const receiptValues = [
       ...inserted.slice(0, 250).map(({ id }) => ({ notificationId: id, userId, readAt: new Date(baseTime) })),
       ...otherUsers.flatMap((other) => inserted.map(({ id }) => ({ notificationId: id, userId: other.id, readAt: new Date(baseTime) }))),
@@ -633,12 +659,10 @@ describe("listInboxNotifications performance (EXPLAIN ANALYZE)", () => {
       }
     }
 
-    // Verify end-to-end listInboxNotifications works across all 5 orgs.
     const allFeed = await run(listInboxNotifications({ userId }, { scope: "all" }));
     expect(allFeed.active.length).toBeGreaterThan(0);
     expect(allFeed.resolved.length).toBeGreaterThan(0);
 
-    // Cleanup perf orgs/users so we leave DB tidy.
     for (const orgId of perfOrgs) {
       await harness.db.delete(organization).where(eq(organization.id, orgId));
     }

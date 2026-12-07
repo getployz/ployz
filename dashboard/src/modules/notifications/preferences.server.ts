@@ -70,7 +70,7 @@ export const setNotificationInApp = Effect.fn("Notifications.setInApp")(function
     });
 });
 
-/** A deleted user's old link still answers, and writes nothing. Email unsubscribe leaves in-app notifications enabled. */
+/** A deleted user's old link still answers, and writes nothing. */
 export const unsubscribe = Effect.fn("Notifications.unsubscribe")(function* (target: UnsubscribeTarget) {
   const { drizzle } = yield* Database;
   const known = yield* drizzle.select({ id: user.id }).from(user).where(eq(user.id, target.userId)).limit(1);

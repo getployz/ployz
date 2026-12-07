@@ -14,7 +14,6 @@ export const LOG_SHIPPING_DOCS = docsUrl("/docs/self-hosting#keep-logs-and-metri
 
 const LINK = "underline underline-offset-4 hover:text-foreground";
 
-/** One row per type, with In-app and Email switches. With no Mailer the Email switches show their choice and can't be changed. */
 export function NotificationsSection({ settings, onInAppChange, onChannelChange }: {
   settings: NotificationSettings;
   onInAppChange: (change: SetNotificationInApp) => void;

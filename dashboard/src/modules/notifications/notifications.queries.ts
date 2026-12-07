@@ -29,7 +29,6 @@ const INBOX_POLL_MS = 30_000;
 export const inboxNotificationsKey = (scope: NotificationScope, organizationSlug?: string) =>
   [...inboxRootKey, scope, scope === "organization" ? (organizationSlug ?? "") : "all"] as const;
 
-/** The signed-in user's email and in-app notification choices. */
 export const notificationSettingsQueryOptions = () =>
   queryOptions({
     queryKey: settingsKey,
@@ -37,7 +36,6 @@ export const notificationSettingsQueryOptions = () =>
     staleTime: 60_000,
   });
 
-/** Active and recently resolved notifications for the Inbox Bell badge and feed. */
 export function inboxNotificationsOptions(scope: NotificationScope, organizationSlug?: string) {
   return queryOptions({
     queryKey: inboxNotificationsKey(scope, organizationSlug),

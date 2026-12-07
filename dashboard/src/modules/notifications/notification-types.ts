@@ -1,6 +1,5 @@
 import { Schema } from "effect";
 
-/** The notification types Cloud tracks. Each has per-user Email (`email` | `none`) and In-app (`boolean`) preferences. */
 export const NOTIFICATION_TYPES = {
   uptime: {
     label: "Uptime incidents",
@@ -38,7 +37,6 @@ export const NOTIFICATION_CHANNELS = ["email", "none"] as const;
 
 export type NotificationChannel = (typeof NOTIFICATION_CHANNELS)[number];
 
-/** No stored preference means Email and In-app are both on. */
 export const DEFAULT_NOTIFICATION_CHANNEL: NotificationChannel = "email";
 export const DEFAULT_NOTIFICATION_IN_APP = true;
 

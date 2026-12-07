@@ -45,11 +45,7 @@ function waitingServiceTarget(deployment: DeploymentView) {
   return { singleNode: serviceNode, waiting };
 }
 
-/**
- * Emits an in-app notification and queues email for a GitHub-triggered deploy that failed or left services waiting.
- * Emits the notification before queueing email so in-app alerts work even when email is off or unconfigured.
- */
-export const mailGithubDeployTrouble = Effect.fn("StoreDeployment.mailTrouble")(function* (data: ConfigDeploymentAdmittedEventData) {
+export const notifyGithubDeployTrouble = Effect.fn("StoreDeployment.notifyTrouble")(function* (data: ConfigDeploymentAdmittedEventData) {
   if (data.trigger !== "github") return { skipped: "not started by GitHub" };
   const store = yield* cloudStore;
   const deployment = yield* storeTry(() => store.read(data.organizationId, { query: "deployment", id: data.deploymentId }));
@@ -121,7 +117,18 @@ export const mailGithubDeployTrouble = Effect.fn("StoreDeployment.mailTrouble")(
   return { mailed };
 });
 
-/** Auto-resolve active deploy-failed and crash notifications covered by a clean deployment, plus deleted services/environments. */
+const resolveRemovedDeploymentNotifications = Effect.fn("StoreDeployment.resolveRemovedNotifications")(function* (
+  organizationId: string,
+  environmentId: string,
+  nodes: DeploymentView["nodes"],
+) {
+  yield* resolveByResource(organizationId, "environment", environmentId);
+  yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${environmentId}`);
+  for (const node of nodes) {
+    if (node.type === "service") yield* resolveByResource(organizationId, "service", node.id);
+  }
+});
+
 export const resolveCleanDeployNotifications = Effect.fn("StoreDeployment.resolveCleanNotifications")(function* (
   organizationId: string,
   environmentId: string,
@@ -131,11 +138,7 @@ export const resolveCleanDeployNotifications = Effect.fn("StoreDeployment.resolv
   const deployment = yield* storeTry(() => store.read(organizationId, { query: "deployment", id: deploymentId }));
   if (deployment.status !== "applied" || deploymentTrouble(deployment) !== null) return;
   if (deployment.remove) {
-    yield* resolveByResource(organizationId, "environment", environmentId);
-    yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${environmentId}`);
-    for (const node of deployment.nodes) {
-      if (node.type === "service") yield* resolveByResource(organizationId, "service", node.id);
-    }
+    yield* resolveRemovedDeploymentNotifications(organizationId, environmentId, deployment.nodes);
     return;
   }
   for (const node of deployment.nodes) {

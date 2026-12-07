@@ -13,7 +13,6 @@ import { inboxNotificationsOptions, notificationSettingsQueryOptions } from "#/m
 import { pendingProposalsOptions, proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
 import { InboxButton } from "./inbox-button";
 
-// Cloud never answers, so each test sees what a click changes on screen before it does.
 const unanswered = () => new Promise<never>(() => {});
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(unanswered));
