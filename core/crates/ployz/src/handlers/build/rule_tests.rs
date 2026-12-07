@@ -609,3 +609,74 @@ fn a_picked_commits_build_reads_and_writes_no_cache() {
         "the grant's audience binds the cache off"
     );
 }
+
+#[test]
+fn a_preview_build_normalizes_its_policy_and_passes_the_real_hostname_to_docker() {
+    let normalized = lab_policy(&[("APP_URL", "https://web-{preview-namespace}.acme.ployz.app/")]);
+    let mut preview_rule = rule(normalized.clone());
+    preview_rule.preview = Some(ployz_core::authority::PreviewTerms {
+        parent: uuid::Uuid::from_bytes([1; 16]),
+        pinned: Vec::new(),
+        pushers: Vec::new(),
+    });
+    let opened = opened(&preview_rule);
+
+    let preview_ns = ployz_core::PreviewNamespace::mint(
+        &preview_rule.rule,
+        &ployz_core::MachineId::parse("11111111111111111111111111111111").unwrap(),
+        [0xab; 4],
+    )
+    .namespace()
+    .clone();
+    let real_url = format!("https://web-{preview_ns}.acme.ployz.app/");
+    let source = tempfile::tempdir().unwrap();
+    std::fs::write(
+        source.path().join("Dockerfile"),
+        "FROM scratch\nARG APP_URL\n",
+    )
+    .unwrap();
+    let preview_deployment = |namespace: &str, app_url: &str| {
+        json!({
+            "namespace": namespace,
+            "snapshots": [snapshot(
+                json!({"APP_URL": app_url}),
+                json!({"buildMethod": "dockerfile", "dockerfilePath": "Dockerfile", "command": null}),
+            )]
+        })
+    };
+    let prepared_preview =
+        ployz_build::preparation::prepare(ployz_build::preparation::PreparationInput {
+            deployment: preview_deployment(preview_ns.as_str(), &real_url),
+            sources: BTreeMap::from([(web(), source.path().to_path_buf())]),
+            source_commits: BTreeMap::from([(web(), "a".repeat(40))]),
+            ..Default::default()
+        })
+        .unwrap();
+    // Policy verification succeeds and returns the signed normalized policy.
+    assert_eq!(
+        policy(&opened, &web(), &prepared_preview).unwrap(),
+        &normalized
+    );
+
+    // Capturing the build passes the real preview hostname to Docker, never the placeholder.
+    let captured = prepared_preview.capture(None).unwrap().build;
+    let target = captured.into_targets().into_iter().next().unwrap();
+    let compose = std::fs::read_to_string(target.root().join("compose.yaml")).unwrap();
+    assert!(compose.contains(&real_url), "{compose}");
+    assert!(
+        !compose.contains(ployz_core::authority::PREVIEW_NAMESPACE),
+        "{compose}"
+    );
+
+    // Non-preview namespace and literal placeholder are both refused.
+    let non_preview =
+        prepared(preview_deployment("app", "https://web-app.acme.ployz.app/")).unwrap();
+    assert!(policy(&opened, &web(), &non_preview).is_err());
+
+    let literal = prepared(preview_deployment(
+        preview_ns.as_str(),
+        "https://web-{preview-namespace}.acme.ployz.app/",
+    ))
+    .unwrap();
+    assert!(policy(&opened, &web(), &literal).is_err());
+}

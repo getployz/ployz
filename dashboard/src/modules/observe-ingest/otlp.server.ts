@@ -37,6 +37,10 @@ export const authenticateMachineToken = Effect.fn("ObserveIngest.otlpToken")(fun
 const SEEN_GRANULARITY_SECONDS = 30;
 
 export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function* (sender: OtlpSender) {
+  yield* seen(sender).pipe(Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })));
+});
+
+const seen = Effect.fn("ObserveIngest.seen")(function* (sender: OtlpSender) {
   const { drizzle } = yield* Database;
   yield* drizzle.update(organizationMachine).set({ observeSeenAt: sql`now()` }).where(and(
     eq(organizationMachine.organizationId, sender.organizationId),
@@ -92,7 +96,6 @@ export const forwardOtlp = Effect.fn("ObserveIngest.otlpForward")(function* (
       try: () => upstream.arrayBuffer(),
       catch: (cause) => new Unavailable({ message: "Cloud's observe Collector is not answering.", userFacing: true, cause }),
     });
-    yield* recordMachineSeen(sender).pipe(Effect.catchCause((cause) => Effect.logWarning("Cannot record a Machine's last report.", { cause })));
     return new Response(reply, {
       status: 200,
       headers: { "content-type": upstream.headers.get("content-type") ?? contentType, "cache-control": "no-store" },

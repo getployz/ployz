@@ -167,4 +167,4 @@ The repository holds two projects. [core/](core/README.md) is the engine, CLI an
 
 ## License
 
-The engine in `core/` is [Apache-2.0](core/LICENSE). The dashboard in `dashboard/` is [AGPL-3.0](dashboard/LICENSE).
+Ployz is licensed under [Apache-2.0](LICENSE).

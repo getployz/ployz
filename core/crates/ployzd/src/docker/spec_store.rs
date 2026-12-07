@@ -1048,7 +1048,7 @@ impl MachineSpecStore {
                     params![restored.slot, restored.new.as_str()],
                 )?;
                 if let Ok(old) = ContainerId::parse(&restored.old) {
-                    Self::restore_in_batons(transaction, &old, &restored.new)?;
+                    restore_in_batons(transaction, &old, &restored.new)?;
                 }
                 moved.push((restored.old.clone(), restored.new));
                 Ok(())
@@ -1619,6 +1619,30 @@ fn creation_change(
         return Ok(None);
     }
     Ok(Some(CreationChange::Restored(old)))
+}
+
+fn restore_in_batons(
+    connection: &Connection,
+    old: &ContainerId,
+    new: &ContainerId,
+) -> Result<(), Error> {
+    let mut statement = connection.prepare("SELECT birth, record FROM batons")?;
+    let rows = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    for (birth, record) in rows {
+        let record: ployz_core::baton::Record<ployz_core::baton::MachineIds> =
+            serde_json::from_str(&record)?;
+        if let Some(record) = ployz_decide::baton::restored(&record, old, new) {
+            connection.execute(
+                "UPDATE batons SET record = ?2 WHERE birth = ?1",
+                params![birth, serde_json::to_string(&record)?],
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Point each listed slot that has no holder with a spec at the listed Container
@@ -2473,6 +2497,78 @@ mod tests {
                 .await
                 .unwrap(),
             vec![(live.to_string(), restored)]
+        );
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[tokio::test]
+    async fn a_restored_copy_takes_its_old_id_s_place_in_the_baton_record() {
+        use ployz_core::baton::{Held, Kind, Mount, Number, Record, ServiceBirth, Started};
+
+        let root = std::env::temp_dir().join(format!(
+            "ployzd-machine-db-{}",
+            ployz_core::MachineId::random()
+        ));
+        let store = MachineSpecStore::open(root.join("machine.db"))
+            .await
+            .unwrap();
+        let spec = crate::docker::test_support::spec_with_sources(Vec::new());
+        let slot = super::CreationSlot::new(
+            &ployz_core::Namespace::parse("app").unwrap(),
+            ployz_core::ContainerKind::ServiceContainer,
+            "restore-1",
+        );
+        let old = ContainerId::parse("a".repeat(64)).unwrap();
+        let other = ContainerId::parse("b".repeat(64)).unwrap();
+        let restored = ContainerId::parse("c".repeat(64)).unwrap();
+        store.put(&old, Some(&slot), &spec, None).await.unwrap();
+        let held = |nonce: char, container: ContainerId| {
+            (
+                ServiceBirth {
+                    namespace: ployz_core::Namespace::parse("app").unwrap(),
+                    made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
+                    nonce: ployz_core::BirthNonce::parse(&nonce.to_string().repeat(32)).unwrap(),
+                },
+                Record::Held(Held {
+                    number: Number::FIRST,
+                    branch: None,
+                    owner: ployz_core::DeploymentLogId::parse("run-1").unwrap(),
+                    volumes: vec![Mount {
+                        volume: ployz_core::VolumeOrigin::parse(&"d".repeat(64)).unwrap(),
+                        point: None,
+                    }],
+                    started: vec![Started {
+                        container,
+                        kind: Kind::Service,
+                    }],
+                    skipped: Vec::new(),
+                    fault: None,
+                    served: false,
+                    service: None,
+                    moved: false,
+                }),
+            )
+        };
+        let (named, record) = held('0', old);
+        let (beside, untouched) = held('1', other);
+        store.keep_baton(&named, &record).await.unwrap();
+        store.keep_baton(&beside, &untouched).await.unwrap();
+
+        store
+            .adopt_restored(vec![(restored, Some(slot))])
+            .await
+            .unwrap();
+
+        let records: Vec<_> = store
+            .batons()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|kept| (kept.birth, kept.record))
+            .collect();
+        assert_eq!(
+            records,
+            vec![(named, held('0', restored).1), (beside, untouched),]
         );
         let _ = fs::remove_dir_all(root);
     }

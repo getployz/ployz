@@ -82,6 +82,7 @@ pub(super) struct Opened {
     pub(super) rule: RuleId,
     pub(super) generation: u64,
     namespace: ployz_core::Namespace,
+    preview: bool,
     secrets: Option<ployz_core::authority::SealedDigest>,
     /// The policy a build of the Service runs under; `None` when it names no such Service.
     policy: Option<BuildPolicy>,
@@ -103,6 +104,7 @@ pub(super) fn open(
         rule: rule.rule,
         generation: rule.generation,
         namespace: rule.namespace.clone(),
+        preview: rule.preview.is_some(),
         secrets: rule.service(service).and_then(|named| named.secrets),
         policy: rule.build_policy(service, authority),
     })
@@ -146,7 +148,26 @@ pub(super) fn policy<'rule>(
     let input = prepared.input_of(service).ok_or(BuildCommandError::Rule(
         "the deployment does not build the Service from Git",
     ))?;
-    if derived(&input, policy) != *policy {
+    let derived = if rule.preview {
+        if ployz_core::PreviewNamespace::of(prepared.namespace()).is_none() {
+            return Err(BuildCommandError::Rule(
+                "the deployment Cloud sent does not build with the rule's policy; refusing to build",
+            )
+            .into());
+        }
+        BuildPolicy::derive_preview(
+            input.root_dir,
+            input.settings,
+            input.service,
+            policy.platforms.clone(),
+            policy.cache,
+            prepared.namespace(),
+        )
+        .ok()
+    } else {
+        Some(derived(&input, policy))
+    };
+    if derived.as_ref() != Some(policy) {
         return Err(BuildCommandError::Rule(
             "the deployment Cloud sent does not build with the rule's policy; refusing to build",
         )

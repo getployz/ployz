@@ -203,6 +203,9 @@ fn env_value(variable: &SavedVariableIntent, slugs: &BTreeMap<String, String>) -
 /// The built-in variable that holds a Service's [`private_dns::short`](crate::domain::private_dns::short).
 pub const PRIVATE_DOMAIN_KEY: &str = "PLOYZ_PRIVATE_DOMAIN";
 
+/// The conditional built-in variable that holds a public Service's primary public hostname.
+pub const PUBLIC_DOMAIN_KEY: &str = "PLOYZ_PUBLIC_DOMAIN";
+
 /// The built-in variable that holds a Service's Private DNS name.
 pub const SERVICE_NAME_KEY: &str = "PLOYZ_SERVICE_NAME";
 
@@ -216,6 +219,38 @@ pub const BUILT_IN_VARIABLES: [&str; 6] = [
     "PLOYZ_ENVIRONMENT_ID",
     "PLOYZ_SERVICE_ID",
 ];
+
+/// Whether `service` has a public domain (a custom route or a generated domain)
+/// and therefore provides [`PUBLIC_DOMAIN_KEY`].
+#[must_use]
+pub fn provides_public_domain(service: &SavedServiceIntent) -> bool {
+    !service.config.routes.is_empty() || !service.config.managed_hostnames.is_empty()
+}
+
+/// The primary public hostname for `service` once routes are expanded: the first custom
+/// route hostname, else the first expanded generated route hostname.
+#[must_use]
+pub fn public_domain(service: &SavedServiceIntent) -> Option<&str> {
+    service
+        .config
+        .routes
+        .first()
+        .map(|route| route.hostname.as_str())
+}
+
+/// Whether `service` provides built-in variable `key` without declaring it.
+#[must_use]
+pub fn provides_built_in(service: &SavedServiceIntent, key: &str) -> bool {
+    BUILT_IN_VARIABLES.contains(&key)
+        || (key == PUBLIC_DOMAIN_KEY && provides_public_domain(service))
+}
+
+/// Whether `key` is reserved by Ployz and cannot be set by a user.
+/// `PORT` is a built-in with a default that users are meant to override.
+#[must_use]
+pub fn is_reserved_variable(key: &str) -> bool {
+    key == PUBLIC_DOMAIN_KEY || (key != "PORT" && BUILT_IN_VARIABLES.contains(&key))
+}
 
 /// Compile a validated authored document into node snapshots and variable producers.
 ///
@@ -294,6 +329,19 @@ pub fn compile_environment_intent(
                 owner_lineage_id: service.lineage_id.clone(),
                 key: key.into(),
                 value: SavedVariableValue::Literal { value },
+            });
+        }
+        if !service.variables.iter().any(|v| v.key == PUBLIC_DOMAIN_KEY)
+            && let Some(hostname) = public_domain(service)
+        {
+            variable_producers.push(SavedVariableProducer {
+                owner_scope: "service".into(),
+                owner_id: service.id.clone(),
+                owner_lineage_id: service.lineage_id.clone(),
+                key: PUBLIC_DOMAIN_KEY.into(),
+                value: SavedVariableValue::Literal {
+                    value: hostname.to_owned(),
+                },
             });
         }
         variable_producers.extend(service.variables.iter().map(|v| SavedVariableProducer {

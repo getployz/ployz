@@ -252,6 +252,12 @@ token won't work after a reset. Add it again with `--reset` and a new token. Sig
 removes every container Ployz runs on that server, so its apps go down, and it can delete its
 mirrors, so don't use it while a mirror there may be the last copy of a volume.
 
+When the server would start your organization's cluster again, as the first server after
+[Forget servers](../servers/manage-servers.md#forget-servers-you-deleted), only the line works.
+Over SSH it says `This Server already used its First Key`. Run
+`ployz server add --command --reset`, run the line it prints at a terminal on the server, and type
+the code it asks for after the reset.
+
 ## The first server is already in a Cluster
 
 You'll see `This Server is already in a Cluster with other Servers, or something other than Ployz
@@ -984,9 +990,9 @@ while `ployz service ls` shows the target running.
 Your organization has no server, so nothing can deploy.
 
 [Add a server](../servers/add-a-server.md): run `ployz server add --command`, or click **Add
-server** and run its line. Your projects and settings are kept. Once it joins,
-**Deploy** is back and Ployz deploys your environments to it. Staged changes stay in the bottom
-bar.
+server** and run its line. Your projects and settings are kept. Once it joins, **Deploy** is
+back: press it, or run `ployz deploy`, to deploy your environments to it. Staged changes stay in
+the bottom bar.
 
 ## The server's disk is filling up
 

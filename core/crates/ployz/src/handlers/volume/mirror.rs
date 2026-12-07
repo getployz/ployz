@@ -20,6 +20,7 @@ use super::snapshot::{context, located};
 use crate::cli::{Rerun, positional};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::failover::{FailoverChoice, offered};
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table, Tone};
@@ -193,6 +194,7 @@ pub enum Kind {
     NotAnswering,
     Lagging,
     Copying,
+    NotReady,
     Live,
     Unprotected,
 }
@@ -254,6 +256,27 @@ fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (Stri
     }
 }
 
+fn takes_over(offered: &[FailoverChoice], machine: MachineId, slot: SlotId) -> bool {
+    offered
+        .iter()
+        .any(|choice| choice.server == machine && choice.slot == slot && choice.blocked.is_none())
+}
+
+fn within_a_pull() -> String {
+    format!(
+        "next pull within {} min",
+        ployz_core::baton::MIRROR_PULL_EVERY.as_secs() / 60
+    )
+}
+
+fn not_ready() -> (String, Tone, Kind) {
+    (
+        "Not ready to take over".to_owned(),
+        Tone::Change,
+        Kind::NotReady,
+    )
+}
+
 pub(super) fn add(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -263,7 +286,7 @@ pub(super) fn add(
     let (volume, docker) = located(root)?;
     let wait = matches.get_flag("wait");
     let runtime = crate::handlers::runtime()?;
-    let (mirror, server) = runtime.block_on(async {
+    let (mirror, server, shown) = runtime.block_on(async {
         let servers = servers(matches, &volume, &docker).await?;
         let Started {
             target,
@@ -292,12 +315,24 @@ pub(super) fn add(
                 .find(|listed| listed.to == target && listed.slot == slot);
             }
         }
-        Ok::<_, Error>((mirror, servers.home.1))
+        let shown = match &mirror {
+            None => "Not protected yet".to_owned(),
+            Some(mirror) => {
+                let (shown, _, kind) = state(mirror, to.as_str());
+                if kind != Kind::Live {
+                    shown
+                } else {
+                    let offer = offered(&servers.client, target, to.to_string(), &docker).await;
+                    if takes_over(offer.as_slice(), target, slot) {
+                        shown
+                    } else {
+                        not_ready().0
+                    }
+                }
+            }
+        };
+        Ok::<_, Error>((mirror, servers.home.1, shown))
     })?;
-    let shown = mirror.as_ref().map_or_else(
-        || "Not protected yet".to_owned(),
-        |mirror| state(mirror, to.as_str()).0,
-    );
     out.reply(
         &json!({ "volume": volume, "server": to, "from": server, "mirror": mirror }),
         || {
@@ -480,11 +515,17 @@ pub(in crate::handlers) fn list(
         table.row([
             Cell::from(mirror.mirror.clone()),
             Cell::from(mirror.server.clone()),
-            Cell::status(mirror.state.clone(), mirror.tone),
+            Cell::status(mirror.shown(), mirror.tone),
             Cell::from(mirror.size_bytes.map(size).unwrap_or_default()),
         ]);
     }
-    out.list(&json!({ "volume": volume, "places": places }), &table)
+    let next = places.pull_now(root, &volume);
+    out.reply(&json!({ "volume": volume, "places": places }), || {
+        crate::ui::rows(&table);
+        for next in &next {
+            crate::ui::hint(next);
+        }
+    })
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -526,6 +567,16 @@ pub struct Placed {
     pub(in crate::handlers) tone: Tone,
     pub(in crate::handlers) kind: Kind,
     pub(in crate::handlers) size_bytes: Option<u64>,
+    pub(in crate::handlers) ready_when: Option<String>,
+}
+
+impl Placed {
+    pub(in crate::handlers) fn shown(&self) -> String {
+        match &self.ready_when {
+            Some(when) => format!("{} · {when}", self.state),
+            None => self.state.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -548,6 +599,60 @@ fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, 
 }
 
 impl Places {
+    fn demote_unoffered(&mut self, offered: &[FailoverChoice]) {
+        for placed in &mut self.mirrors {
+            if placed.kind == Kind::Live && !takes_over(offered, placed.machine, placed.slot) {
+                (placed.state, placed.tone, placed.kind) = not_ready();
+            }
+        }
+    }
+
+    fn say_when_ready(&mut self) {
+        if !self.pulls() {
+            return;
+        }
+        for placed in &mut self.mirrors {
+            if placed.kind == Kind::NotReady {
+                placed.ready_when = Some(within_a_pull());
+            }
+        }
+    }
+
+    fn pulls(&self) -> bool {
+        self.server.is_some() && self.in_use.is_some()
+    }
+
+    pub(in crate::handlers) fn pull_now(
+        &self,
+        matches: &ArgMatches,
+        volume: &ployz_store::VolumeName,
+    ) -> Vec<Hint> {
+        if !self.pulls() {
+            return Vec::new();
+        }
+        self.mirrors
+            .iter()
+            .filter(|placed| placed.kind == Kind::NotReady)
+            .map(|placed| {
+                Hint::Next(
+                    Rerun::then(
+                        matches,
+                        &[
+                            "volume",
+                            "mirror",
+                            "--to",
+                            &placed.server,
+                            "--",
+                            volume.as_str(),
+                        ],
+                    )
+                    .carrying(matches, &["project", "env"])
+                    .line(),
+                )
+            })
+            .collect()
+    }
+
     pub(in crate::handlers) fn used(&self) -> Option<String> {
         let usage = self.usage.as_ref()?;
         let of = usage
@@ -574,8 +679,8 @@ impl Places {
             .find(|mirror| matches!(mirror.tone, Tone::Bad))
             .or_else(|| self.mirrors.first());
         match (worst, self.mirrors.len()) {
-            (Some(mirror), 1) => (mirror.state.clone(), mirror.tone),
-            (Some(mirror), count) => (format!("{count} · {}", mirror.state), mirror.tone),
+            (Some(mirror), 1) => (mirror.shown(), mirror.tone),
+            (Some(mirror), count) => (format!("{count} · {}", mirror.shown()), mirror.tone),
             (None, _) => ("Not protected yet".to_owned(), Tone::Change),
         }
     }
@@ -642,6 +747,17 @@ pub(crate) async fn places(
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);
+    let live = places
+        .mirrors
+        .iter()
+        .filter(|placed| placed.kind == Kind::Live)
+        .map(|placed| offered(client, placed.machine, placed.server.clone(), docker));
+    let offered: Vec<_> = futures_util::future::join_all(live)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    places.demote_unoffered(&offered);
     if places.server.is_none() {
         let left = match moved_from {
             Some(from) => copies(client, rows, from, false)
@@ -668,6 +784,7 @@ pub(crate) async fn places(
             }
         });
     }
+    places.say_when_ready();
     places
 }
 
@@ -752,6 +869,7 @@ fn sort(
                     tone,
                     kind,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
+                    ready_when: None,
                 });
             }
         }
@@ -788,6 +906,7 @@ fn sort(
             tone,
             kind,
             size_bytes: mirror.size_bytes,
+            ready_when: None,
         });
     }
 }

@@ -48,7 +48,7 @@ export function VolumeMirrors({ organizationSlug, volumeName, places, servers, a
           <Dot dot={look.dot} />
           <ItemContent>
             <ItemTitle>{mirror.server}</ItemTitle>
-            <ItemDescription>Mirror</ItemDescription>
+            <ItemDescription>{mirror.ready_when === null ? "Mirror" : `Mirror · ${mirror.ready_when}`}</ItemDescription>
           </ItemContent>
           <ItemActions>
             <span className={cn("inline-flex items-center gap-1.5 text-sm", look.dot === "destructive" ? "text-destructive" : "text-muted-foreground")}>

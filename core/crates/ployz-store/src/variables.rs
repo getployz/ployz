@@ -26,6 +26,7 @@ use crate::EnvironmentId;
 use crate::followup::{FollowUp, Place};
 use crate::scope::Environment;
 use crate::sealing::plain_fingerprint;
+use crate::settings::SecretInput;
 use crate::typed_address::{self, Typed};
 use crate::{client_sealed, error};
 
@@ -63,17 +64,36 @@ impl fmt::Display for VariableKey {
     }
 }
 
+/// How a client-sealed generated secret treats an existing value.
+enum GeneratedWrite {
+    /// Dashboard fill (`generated` without `replace`): fills only a new or `Pending` value
+    /// so a delayed fill never overwrites a value set since.
+    FillPending(Generator),
+    /// Explicit generated write (`generated` with `replace: true`, from CLI sealing `generate`):
+    /// replaces plaintext and `Pending` values while keeping an existing `Sealed` value on retry.
+    ReplaceUnsealed(Generator),
+}
+
+impl GeneratedWrite {
+    fn into_generator(self) -> Generator {
+        match self {
+            Self::FillPending(generator) | Self::ReplaceUnsealed(generator) => generator,
+        }
+    }
+}
+
 /// What a new value asks for.
 enum Input {
     Text(String),
     /// `{"secret": true}` or `{"secret": false}`: keep the stored secret.
     Keep,
     Seal(String),
-    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ...}}`: a value the
-    /// browser sealed for this Environment, stored as it came, with how it made it.
-    ClientSealed(ClientSealedValue, Option<Generator>),
-    /// `{"secret": {"generate": true}}`: a random secret, unless one is stored already.
-    Generate,
+    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ..., "replace"?: true}}`:
+    /// a value sealed on the client for this Environment, with optional generator metadata.
+    ClientSealed(ClientSealedValue, Option<GeneratedWrite>),
+    /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
+    /// sealed one is stored already.
+    Generate(Generator),
     /// `${{ secret(…) }}`: a plain value the Store makes, unless one is stored already.
     Generated(Generator),
 }
@@ -182,7 +202,7 @@ pub(crate) fn set(
         (Some(Input::Keep), Some(current)) if secret(current) => kept(current),
         (Some(Input::Keep), _) => return Err(invalid(key, "it holds no secret to keep")),
         // Only a person's browser makes a Pending value, so Cloud never sees it.
-        (Some(Input::Generate), Some(current))
+        (Some(Input::Generate(_)), Some(current))
             if matches!(current.value, VariableValue::Pending { .. }) =>
         {
             let variable = format!("{service}.{key}");
@@ -192,24 +212,23 @@ pub(crate) fn set(
             ));
         }
         // A retried edit must not rotate a secret its referrers and a database already use.
-        (Some(Input::Generate), Some(current))
+        (Some(Input::Generate(_)), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::Generate), _) => {
-            let letters = crate::password_generator();
+        (Some(Input::Generate(generator)), _) => {
             let sealed = sealer.seal(
                 &environment.summary.id,
                 &environment.service(service)?.id,
                 key.as_str(),
-                &generate(&letters)?,
+                &generate(&generator)?,
             )?;
             (
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
                     fingerprint: made_fingerprint(sealed.fingerprint),
-                    generator: Some(letters),
+                    generator: Some(generator),
                 },
                 None,
             )
@@ -261,13 +280,20 @@ pub(crate) fn set(
             return Err(sealer.refuse(key.as_str(), invalid(key, client_sealed::PLAINTEXT_REFUSED)));
         }
         // A made value fills only a new or Pending one: two browsers filling it, or a
-        // stale fill over a value set since, keeps what a database may already use.
-        (Some(Input::ClientSealed(_, Some(_))), Some(current))
+        // stale fill over a value set since, keeps what is already stored.
+        (Some(Input::ClientSealed(_, Some(GeneratedWrite::FillPending(_)))), Some(current))
             if !matches!(current.value, VariableValue::Pending { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::ClientSealed(value, generator)), _) => {
+        // An explicit client-sealed generate never rotates a sealed secret that referrers
+        // or a database already use, while replacing plain text and Pending values.
+        (Some(Input::ClientSealed(_, Some(GeneratedWrite::ReplaceUnsealed(_)))), Some(current))
+            if matches!(current.value, VariableValue::Sealed { .. }) =>
+        {
+            kept(current)
+        }
+        (Some(Input::ClientSealed(value, generated)), _) => {
             let receiver = client_sealed::Receiver {
                 environment: &environment.summary.id,
                 service: environment.service(service)?,
@@ -278,7 +304,7 @@ pub(crate) fn set(
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
                     fingerprint: made_fingerprint(sealed.fingerprint),
-                    generator,
+                    generator: generated.map(GeneratedWrite::into_generator),
                 },
                 None,
             )
@@ -339,7 +365,7 @@ fn parse(key: &VariableKey, value: Value) -> Result<(Option<Input>, Option<bool>
 /// PORT is meant to be set. Only setting is refused, so an Environment that already
 /// holds one can still unset it.
 fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
-    if key.as_str() != "PORT" && ployz_core::config::BUILT_IN_VARIABLES.contains(&key.as_str()) {
+    if ployz_core::config::is_reserved_variable(key.as_str()) {
         return Err(error::invalid(
             format!("{key} is set by Ployz; pick another name"),
             json!({ "reserved": key.as_str() }),
@@ -789,6 +815,74 @@ fn holds_text(value: &Value) -> bool {
     }
 }
 
+/// Whether `value` holds a generated secret request (`{"secret": {"generate": true}}`),
+/// anywhere in the JSON value.
+pub(crate) fn holds_generated_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(field, value)| {
+            (field == "secret" && matches!(SecretInput::of(value), Some(SecretInput::Generate(_))))
+                || holds_generated_secret(value)
+        }),
+        Value::Array(items) => items.iter().any(holds_generated_secret),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
+/// A generated secret request, as [`set`] reads it from a value, and the exported
+/// flag asked beside it.
+pub(crate) struct NewGeneratedSecret {
+    generator: Generator,
+    exported: Option<bool>,
+}
+
+impl NewGeneratedSecret {
+    pub(crate) const fn generator(&self) -> &Generator {
+        &self.generator
+    }
+
+    /// The value that asks [`set`] for `sealed` in place of `{"generate": ...}`,
+    /// preserving the generator metadata, overwrite semantics, and exported flag.
+    pub(crate) fn sealed(&self, sealed: &ClientSealedValue) -> Value {
+        let mut sealed = serde_json::to_value(sealed).expect("a client-sealed value is JSON");
+        if let Some(fields) = sealed.as_object_mut() {
+            fields.insert("generated".into(), json!(self.generator.to_string()));
+            fields.insert("replace".into(), json!(true));
+        }
+        match self.exported {
+            Some(exported) => json!({ "value": { "secret": sealed }, "exported": exported }),
+            None => json!({ "secret": sealed }),
+        }
+    }
+}
+
+/// The generated secret `value` asks [`set`] to generate and seal as `key`, read as
+/// [`set`] reads it.
+///
+/// # Errors
+/// What [`set`] refuses in `value` before it reads Working State.
+pub(crate) fn new_generated_secret(
+    key: &VariableKey,
+    value: &Value,
+) -> Result<Option<NewGeneratedSecret>, RpcError> {
+    match parse(key, value.clone())? {
+        (Some(Input::Generate(generator)), exported) => Ok(Some(NewGeneratedSecret {
+            generator,
+            exported,
+        })),
+        (
+            Some(
+                Input::Text(_)
+                | Input::Keep
+                | Input::Seal(_)
+                | Input::ClientSealed(..)
+                | Input::Generated(_),
+            )
+            | None,
+            _,
+        ) => Ok(None),
+    }
+}
+
 /// A new secret's plain text, as [`set`] reads it from a value, and the exported
 /// flag asked beside it.
 pub(crate) struct NewSecret {
@@ -824,7 +918,7 @@ pub(crate) fn new_secret(key: &VariableKey, value: &Value) -> Result<Option<NewS
                 Input::Text(_)
                 | Input::Keep
                 | Input::ClientSealed(..)
-                | Input::Generate
+                | Input::Generate(_)
                 | Input::Generated(_),
             )
             | None,
@@ -861,10 +955,22 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
         },
         Value::Object(fields) if fields.len() == 1 => match fields.get("secret") {
             Some(Value::Bool(_)) => Ok(Input::Keep),
-            Some(Value::Object(asked))
-                if asked.len() == 1 && asked.get("generate") == Some(&Value::Bool(true)) =>
-            {
-                Ok(Input::Generate)
+            Some(Value::Object(asked)) if asked.len() == 1 && asked.contains_key("generate") => {
+                match asked.get("generate") {
+                    Some(Value::Bool(true)) => Ok(Input::Generate(crate::password_generator())),
+                    Some(Value::String(spec)) => match Generator::parse(spec) {
+                        Ok(Some(generator)) => Ok(Input::Generate(generator)),
+                        Ok(None) => Err(invalid(
+                            key,
+                            "generate takes true or a secret(…) call, such as ${{ secret(32) }}",
+                        )),
+                        Err(refused) => Err(invalid(key, &refused.to_string())),
+                    },
+                    _ => Err(invalid(
+                        key,
+                        "generate takes true or a secret(…) call, such as ${{ secret(32) }}",
+                    )),
+                }
             }
             // A fixed message: a serde error would echo the value.
             Some(Value::Object(asked)) if asked.contains_key("sealedFor") => {
@@ -883,8 +989,25 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
                             })
                     })
                     .transpose()?;
+                let replace = sealed
+                    .remove("replace")
+                    .map(|replace| {
+                        replace
+                            .as_bool()
+                            .ok_or_else(|| invalid(key, "replace takes a boolean"))
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
+                let generated = match (generator, replace) {
+                    (Some(generator), true) => Some(GeneratedWrite::ReplaceUnsealed(generator)),
+                    (Some(generator), false) => Some(GeneratedWrite::FillPending(generator)),
+                    (None, true) => {
+                        return Err(invalid(key, "replace requires generated"));
+                    }
+                    (None, false) => None,
+                };
                 serde_json::from_value(Value::Object(sealed))
-                    .map(|value| Input::ClientSealed(value, generator))
+                    .map(|value| Input::ClientSealed(value, generated))
                     .map_err(|_| {
                         invalid(key, "expected sealedFor and a value sealed in the browser")
                     })

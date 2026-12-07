@@ -15,7 +15,7 @@ use ployz_core::{
 use ployz_decide::{
     baton::{
         Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        restart_after, take,
+        failed_steps, kept_point, point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -123,7 +123,9 @@ impl LocalMachine {
                 record = self
                     .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
-            } else if held.owner != run {
+            } else if held.owner != run
+                || point_written_before_start(held, &self.written_points(&governed, held).await?)
+            {
                 record = self
                     .pass_itself(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
@@ -393,7 +395,19 @@ impl LocalMachine {
             .iter()
             .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
             .collect();
-        if passing.held.started.is_empty() && fixed.len() == passing.held.volumes.len() {
+        let written = match self.written_points(governed, &passing.held).await {
+            Ok(written) => written,
+            Err(error) => {
+                tracing::warn!(service = %governed.service, error = %inline(&error), "a pass couldn't tell whether its Volumes were written since their points");
+                Vec::new()
+            }
+        };
+        if passing
+            .held
+            .volumes
+            .iter()
+            .all(|mount| kept_point(&passing.held, mount, &written).is_some())
+        {
             return Steps::Done { newest: fixed };
         }
         let keep: Vec<SnapshotGuid> = fixed.iter().map(|(_, point)| *point).collect();
@@ -408,7 +422,12 @@ impl LocalMachine {
             return Steps::Failed { stopped: true };
         };
         let mut newest = Vec::new();
+        let failed = failed_steps(passing, true);
         for mount in &passing.held.volumes {
+            if let Some(point) = kept_point(&passing.held, mount, &written) {
+                newest.push((mount.volume, point));
+                continue;
+            }
             let Some((_, name)) = governed
                 .volumes
                 .iter()
@@ -423,14 +442,50 @@ impl LocalMachine {
                 Ok(crate::volume_copy::TakenSnapshot {
                     taken: Some(point), ..
                 }) => newest.push((mount.volume, point)),
-                Ok(_) => return Steps::Failed { stopped: true },
+                Ok(_) => return failed,
                 Err(error) => {
                     tracing::warn!(volume = %name, error = %inline(&error), "a pass couldn't fix its point");
-                    return Steps::Failed { stopped: true };
+                    return failed;
                 }
             }
         }
         Steps::Done { newest }
+    }
+
+    async fn written_points(
+        &self,
+        governed: &Governed,
+        held: &Held<MachineIds>,
+    ) -> Result<Vec<VolumeOrigin>, Error> {
+        let keep: Vec<SnapshotGuid> = held
+            .volumes
+            .iter()
+            .filter_map(|mount| mount.point)
+            .collect();
+        let mut written = Vec::new();
+        if !held.started.is_empty() {
+            return Ok(written);
+        }
+        for mount in &held.volumes {
+            let (Some(point), Some((_, name))) = (
+                mount.point,
+                governed
+                    .volumes
+                    .iter()
+                    .find(|(origin, _)| *origin == mount.volume),
+            ) else {
+                continue;
+            };
+            if self
+                .take_and_prune(name, None, keep.clone())
+                .await?
+                .written_after_kept
+                .contains(&point)
+            {
+                written.push(mount.volume);
+            }
+        }
+        Ok(written)
     }
 
     async fn take_and_prune(
@@ -804,6 +859,7 @@ impl LocalMachine {
     async fn stop_if_stray(&self, id: &ContainerId) {
         let stray = async {
             let containers = self.docker()?;
+            containers.observation().adopt_if_restored(id).await?;
             let lifecycle = containers.lifecycle();
             let Some(governed) = lifecycle.governed(id).await? else {
                 return Ok(false);
@@ -1035,6 +1091,7 @@ impl LocalMachine {
         containers: &ContainerRuntime,
         gate: &held_back::BootGate,
     ) -> Result<(), Error> {
+        containers.observation().managed_inventory().await?;
         let lifecycle = containers.lifecycle();
         let every = lifecycle.every_governed().await?;
         let named: Vec<(Governed, ServiceBirth)> = {
@@ -1057,7 +1114,7 @@ impl LocalMachine {
                             .iter()
                             .any(|origin| origins.contains(origin))
                 });
-                let ended = end_pass(passing, &Steps::Failed { stopped });
+                let ended = end_pass(passing, &failed_steps(passing, stopped));
                 lifecycle.keep_baton(birth, &ended).await?;
                 tracing::warn!(?birth, stopped, "ended a pass a daemon stop interrupted");
             }

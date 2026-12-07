@@ -101,12 +101,12 @@ struct Progress {
     stopped: bool,
     listed: bool,
     fixed: bool,
+    kept: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 struct Restore {
     of: Container,
-    named: bool,
     adopted: bool,
     unchecked: bool,
 }
@@ -118,6 +118,7 @@ struct State {
     boxes: [Box; 4],
     restore: Option<Restore>,
     stopped_named_restore: bool,
+    misadopted: bool,
     data: u8,
     newest: Option<Point>,
     readonly: bool,
@@ -127,6 +128,7 @@ struct State {
     crashed: bool,
     started_unnamed: bool,
     stale_started: bool,
+    stray: bool,
     seen: Seen,
 }
 
@@ -141,7 +143,7 @@ struct Seen {
     retried: bool,
     may_run: bool,
     stray_stopped: bool,
-    restore_kept: bool,
+    repassed_at_start: bool,
 }
 
 impl State {
@@ -178,6 +180,10 @@ impl State {
             .is_some_and(|held| held.names(&container))
     }
 
+    fn newest_here(&self) -> Option<Point> {
+        self.newest.map(|newest| newest.max(self.data))
+    }
+
     fn docker_start(&mut self, container: Container) {
         if !self.named(container) {
             self.started_unnamed = true;
@@ -207,6 +213,7 @@ enum Action {
         container: Container,
     },
     Write,
+    Touch,
     Exit(Container),
     Die(Container),
     HookDone,
@@ -235,25 +242,14 @@ enum Mutation {
     AdoptKeepsRecord,
     StrayBeforeAdopt,
     AdoptAnyCopy,
+    KeepWrittenPoint,
+    NoRepassAtStart,
 }
 
 #[derive(Clone, Copy, Debug)]
 struct BatonLocal {
     variant: Variant<Mutation>,
     stuck: bool,
-}
-
-fn restored_in(record: &mut Record<Local>, of: Container) {
-    let held = match record {
-        Record::Held(held) => held,
-        Record::Passing(passing) => &mut passing.held,
-        Record::Passed(_) => return,
-    };
-    for started in &mut held.started {
-        if started.container == of {
-            started.container = Container::Restored;
-        }
-    }
 }
 
 impl BatonLocal {
@@ -269,6 +265,7 @@ impl BatonLocal {
         if self.has(Mutation::AdoptKeepsRecord) {
             return;
         }
+        let named_before = state.named(of) || state.named(Container::Restored);
         if self.has(Mutation::AdoptAnyCopy) {
             if let Some(held) = state.record.held().cloned() {
                 let mut held = held;
@@ -279,9 +276,10 @@ impl BatonLocal {
                 }
                 state.record = Record::Held(held);
             }
-            return;
+        } else if let Some(record) = baton::restored(&state.record, &of, &Container::Restored) {
+            state.record = record;
         }
-        restored_in(&mut state.record, of);
+        state.misadopted |= !named_before && state.named(Container::Restored);
     }
 
     fn stray_check(self, state: &mut State) {
@@ -289,13 +287,14 @@ impl BatonLocal {
             return;
         };
         restore.unchecked = false;
-        let named = restore.named;
+        let of = restore.of;
         if !self.has(Mutation::StrayBeforeAdopt) {
             self.adopt(state);
         }
         if state.named(Container::Restored) || !state.b(Container::Restored).runs() {
             return;
         }
+        let named = state.named(of);
         let b = state.b_mut(Container::Restored);
         b.policy = false;
         b.docker = Docker::Stopping;
@@ -324,7 +323,7 @@ impl BatonLocal {
             service: (),
             container,
             kind: container.kind(),
-            volumes: vec![(Vol::V, state.newest)],
+            volumes: vec![(Vol::V, state.newest_here())],
             beside: state
                 .beside(container)
                 .filter(|_| !self.has(Mutation::NoBeside)),
@@ -350,6 +349,52 @@ impl BatonLocal {
             state.record = end_pass(&passing, steps);
         }
         state.pass = None;
+        state.stray = false;
+    }
+
+    fn repass_written(self, state: &mut State, run: Run, number: Number) -> bool {
+        let Some(held) = state.record.held().cloned() else {
+            return false;
+        };
+        let written: Vec<Vol> = held
+            .volumes
+            .iter()
+            .filter(|mount| mount.point.is_some_and(|point| point != state.data))
+            .map(|mount| mount.volume)
+            .collect();
+        if held.owner != run
+            || held.number != number
+            || !baton::point_written_before_start(&held, &written)
+            || state.running() > 0
+        {
+            return false;
+        }
+        let pass = Pass {
+            signed: false,
+            number: held.number,
+            to: To::Itself,
+            run,
+            volumes: held
+                .volumes
+                .iter()
+                .map(|mount| Mount {
+                    volume: mount.volume,
+                    point: None,
+                })
+                .collect(),
+        };
+        let Ok(Begin::Passing(passing)) = begin_pass(Some(&state.record), &pass) else {
+            return false;
+        };
+        state.record = Record::Passing(passing);
+        state.newest = Some(state.data);
+        Self::end(
+            state,
+            &Steps::Done {
+                newest: vec![(Vol::V, state.data)],
+            },
+        );
+        true
     }
 
     fn supervise(self, state: &mut State, container: Container) {
@@ -415,6 +460,7 @@ impl Model for BatonLocal {
             ],
             restore: None,
             stopped_named_restore: false,
+            misadopted: false,
             data: 0,
             newest: None,
             readonly: false,
@@ -424,6 +470,7 @@ impl Model for BatonLocal {
             crashed: false,
             started_unnamed: false,
             stale_started: false,
+            stray: false,
             seen: Seen::default(),
         }]
     }
@@ -485,6 +532,15 @@ impl Model for BatonLocal {
         if state.data < MAX_WRITES && !state.readonly && state.running() > 0 {
             actions.push(Action::Write);
         }
+        if state.data < MAX_WRITES
+            && state.crashed
+            && !state.stray
+            && !state.readonly
+            && state.pass.is_none()
+            && state.running() == 0
+        {
+            actions.push(Action::Touch);
+        }
         for container in CONTAINERS {
             let b = state.b(container);
             if b.docker == Docker::Stopping && !(self.stuck && container == Container::C1) {
@@ -525,6 +581,15 @@ impl Model for BatonLocal {
         match action {
             Action::Pass { run, number, to_b } => {
                 state.passes += 1;
+                if to_b
+                    && state.record.held().is_some_and(|held| {
+                        held.volumes
+                            .iter()
+                            .any(|mount| mount.point.is_some_and(|point| point != state.data))
+                    })
+                {
+                    return Some(state);
+                }
                 let pass = Pass {
                     signed: to_b,
                     number: Number(number),
@@ -571,17 +636,42 @@ impl Model for BatonLocal {
                 if baton::leaving(&passing).contains(&Vol::V) {
                     state.readonly = true;
                 }
-                if baton::fixes_point(&passing) {
+                let mut written: Vec<Vol> = passing
+                    .held
+                    .volumes
+                    .iter()
+                    .filter(|mount| mount.point.is_some_and(|point| point != state.data))
+                    .map(|mount| mount.volume)
+                    .collect();
+                if self.has(Mutation::KeepWrittenPoint) {
+                    written.clear();
+                }
+                let kept = passing
+                    .held
+                    .volumes
+                    .iter()
+                    .all(|mount| baton::kept_point(&passing.held, mount, &written).is_some());
+                if baton::fixes_point(&passing) && !kept {
                     state.newest = Some(state.data);
                 }
-                state.pass.as_mut()?.fixed = true;
+                let progress = state.pass.as_mut()?;
+                progress.fixed = true;
+                progress.kept = kept;
             }
             Action::End => {
-                let newest = state
-                    .newest
-                    .map(|point| (Vol::V, point))
-                    .into_iter()
-                    .collect();
+                let newest = match (state.pass?.kept, Self::passing(&state)) {
+                    (true, Some(passing)) => passing
+                        .held
+                        .volumes
+                        .iter()
+                        .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
+                        .collect(),
+                    _ => state
+                        .newest
+                        .map(|point| (Vol::V, point))
+                        .into_iter()
+                        .collect(),
+                };
                 Self::end(&mut state, &Steps::Done { newest });
             }
             Action::StopTimeout => {
@@ -594,6 +684,22 @@ impl Model for BatonLocal {
                 container,
             } => {
                 state.starts += 1;
+                let stale = state.record.held().is_some_and(|held| {
+                    held.owner == run
+                        && held.number == Number(number)
+                        && held
+                            .volumes
+                            .iter()
+                            .any(|mount| mount.point.is_some_and(|point| point != state.data))
+                        && held.started.is_empty()
+                });
+                let number = if !self.has(Mutation::NoRepassAtStart)
+                    && self.repass_written(&mut state, run, Number(number))
+                {
+                    state.record.held().map_or(number, |held| held.number.0)
+                } else {
+                    number
+                };
                 let owner = state.record.held().map(|held| held.owner);
                 let as_run = match owner {
                     Some(owner) if self.has(Mutation::OwnerUnchecked) => owner,
@@ -612,6 +718,7 @@ impl Model for BatonLocal {
                         if owner != Some(run) {
                             state.stale_started = true;
                         }
+                        state.seen.repassed_at_start |= stale;
                         self.start(&mut state, admitted, container);
                     }
                     Err(StartRefused::Owner { .. } | StartRefused::Number { .. }) => {
@@ -621,6 +728,10 @@ impl Model for BatonLocal {
                 }
             }
             Action::Write => state.data += 1,
+            Action::Touch => {
+                state.data += 1;
+                state.stray = true;
+            }
             Action::Exit(container) => state.b_mut(container).docker = Docker::Exited,
             Action::Die(container) => {
                 state.died = true;
@@ -640,7 +751,6 @@ impl Model for BatonLocal {
                 let was = state.b(of);
                 state.restore = Some(Restore {
                     of,
-                    named: state.named(of),
                     adopted: false,
                     unchecked: was.runs(),
                 });
@@ -679,8 +789,12 @@ impl Model for BatonLocal {
                 }
                 if Self::passing(&state).is_some() {
                     let stopped = state.running() == 0;
-                    Self::end(&mut state, &Steps::Failed { stopped });
+                    let passing = Self::passing(&state)?.clone();
+                    Self::end(&mut state, &baton::failed_steps(&passing, stopped));
                     state.seen.finished_at_start = true;
+                }
+                if !self.has(Mutation::StrayBeforeAdopt) {
+                    self.adopt(&mut state);
                 }
                 let held: Vec<Held<Local>> = state.record.held().cloned().into_iter().collect();
                 let running: Vec<(Container, Vec<Vol>)> = CONTAINERS
@@ -689,6 +803,8 @@ impl Model for BatonLocal {
                     .map(|c| (c, vec![Vol::V]))
                     .collect();
                 for stray in baton::strays(&held, &running) {
+                    state.stopped_named_restore |= stray == Container::Restored
+                        && state.restore.is_some_and(|restore| state.named(restore.of));
                     let b = state.b_mut(stray);
                     b.policy = false;
                     if !(self.stuck && stray == Container::C1) {
@@ -718,7 +834,9 @@ impl Model for BatonLocal {
         vec![
             Property::always(ONE_RUNS, |_, state: &State| state.running() <= 1),
             Property::always(NAMED_FIRST, |_, state: &State| !state.started_unnamed),
-            Property::always(POINT_HOLDS, |_, state: &State| point_holds(state)),
+            Property::always(POINT_HOLDS, |_, state: &State| {
+                state.stray || point_holds(state)
+            }),
             Property::always(PASSING_ENDS, |model: &Self, state: &State| {
                 !matches!(state.record, Record::Passing(_)) || !model.at_rest(state)
             }),
@@ -728,10 +846,7 @@ impl Model for BatonLocal {
             Property::always(RESTORED_KEEPS_RUNNING, |_, state: &State| {
                 !state.stopped_named_restore
             }),
-            Property::always(RESTORED_ONLY_IN_PLACE, |_, state: &State| {
-                !state.named(Container::Restored)
-                    || state.restore.is_some_and(|restore| restore.named)
-            }),
+            Property::always(RESTORED_ONLY_IN_PLACE, |_, state: &State| !state.misadopted),
             Property::sometimes(
                 "a restored copy of the named Container runs, named",
                 |_, state: &State| {
@@ -780,6 +895,7 @@ impl Model for BatonLocal {
                 "the supervisor starts a Container storage refused once storage is back",
                 |_, state: &State| state.seen.retried,
             ),
+            Property::sometimes(REPASSED, |_, state: &State| state.seen.repassed_at_start),
         ]
     }
 }
@@ -805,6 +921,8 @@ const ONE_RUNS: &str = "L1: at most one Container of the Service runs on the Vol
 const NAMED_FIRST: &str = "L2: Docker starts no Container a Held record doesn't name first";
 const POINT_HOLDS: &str = "L3: every write before a pass's stop is in its point";
 const PASSING_ENDS: &str = "L4: Passing always ends";
+const REPASSED: &str =
+    "the run that holds the number passes again before it starts on data written while nothing ran";
 const STALE_STARTS_NOTHING: &str = "L5: a stale run starts no copy another run owns";
 const RESTORED_KEEPS_RUNNING: &str =
     "L6: a restore that brings back the copy the Held record names never has it stopped as a stray";
@@ -944,17 +1062,41 @@ mod tests {
 
     #[test]
     fn a_restore_carries_the_record_to_the_restored_copy() {
-        breaks(mutated(Mutation::AdoptKeepsRecord, false), RESTORED_KEEPS_RUNNING);
+        breaks(
+            mutated(Mutation::AdoptKeepsRecord, false),
+            RESTORED_KEEPS_RUNNING,
+        );
     }
 
     #[test]
     fn the_stray_check_adopts_a_restored_copy_before_it_judges() {
-        breaks(mutated(Mutation::StrayBeforeAdopt, false), RESTORED_KEEPS_RUNNING);
+        breaks(
+            mutated(Mutation::StrayBeforeAdopt, false),
+            RESTORED_KEEPS_RUNNING,
+        );
     }
 
     #[test]
     fn a_restore_names_only_the_copy_the_record_named() {
-        breaks(mutated(Mutation::AdoptAnyCopy, false), RESTORED_ONLY_IN_PLACE);
+        breaks(
+            mutated(Mutation::AdoptAnyCopy, false),
+            RESTORED_ONLY_IN_PLACE,
+        );
+    }
+
+    #[test]
+    fn a_pass_fixes_a_new_point_on_data_written_while_nothing_ran() {
+        breaks(mutated(Mutation::KeepWrittenPoint, false), POINT_HOLDS);
+    }
+
+    #[test]
+    fn the_run_holding_the_number_starts_on_data_written_while_nothing_ran() {
+        let checker = check(mutated(Mutation::NoRepassAtStart, false));
+        assert!(
+            checker.discovery(REPASSED).is_none(),
+            "{REPASSED} is reached"
+        );
+        assert!(check(shipped(false)).discovery(REPASSED).is_some());
     }
 
     #[test]

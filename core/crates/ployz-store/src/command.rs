@@ -27,7 +27,7 @@ pub use crate::service::{
     CreateService, RemoveService, RenameService, ServiceStaged, ServiceSummary,
 };
 pub use crate::settings::edit::{
-    Change, Edit, Edited, PlaintextSecret, SettingNote, TypedAddresses,
+    Change, Edit, Edited, GeneratedSecret, PlaintextSecret, SettingNote, TypedAddresses,
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
@@ -161,6 +161,7 @@ in_environment!(
     DeleteConfig,
     AttachConfig,
     DetachConfig,
+    crate::AddDomain,
     Edit,
     Discard,
     Publish,
@@ -606,8 +607,9 @@ commands! {
 
 /// Writes of one Environment in one transaction, in order: all apply or none do.
 /// Each create keeps its own caller-minted ID, so a retry replays it; the rest apply
-/// again. Cloud gathers no trusted evidence
-/// inside a Batch, so an edit that needs some (a repository or branch) is refused.
+/// again. Generated `AddDomain` commands are allowed (Cloud reserves the Cluster Domain
+/// for them); custom hostnames and other commands needing trusted evidence (a repository
+/// or branch) are refused inside a Batch.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct Batch {
@@ -671,6 +673,9 @@ batch_commands! {
     AttachConfig(AttachConfig);
     /// See [`Command::DetachConfig`].
     DetachConfig(DetachConfig);
+    /// See [`Command::AddDomain`]. Generated domains only (`hostname` must be `None`);
+    /// custom hostnames must run as a top-level `AddDomain`.
+    AddDomain(crate::AddDomain);
     /// See [`Command::Edit`].
     Edit(Edit);
     /// See [`Command::Discard`].
@@ -684,6 +689,14 @@ impl BatchCommand {
             return Err(error::invalid(
                 "Every command in a Batch writes the Batch's Environment",
                 json!({ "environment": named }),
+            ));
+        }
+        if let Self::AddDomain(add) = self
+            && let Some(hostname) = &add.hostname
+        {
+            return Err(error::invalid(
+                "A Batch only adds generated domains; add a custom domain as its own command",
+                json!({ "hostname": hostname }),
             ));
         }
         self.as_command(environment).apply(at)

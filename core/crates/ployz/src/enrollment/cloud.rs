@@ -45,6 +45,13 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) passkeys: &'a [ployz_core::authority::Passkey],
     pub(crate) install: &'a Install,
     pub(crate) progress: &'a dyn Fn(&ui::Follow, EnrollStage),
+    pub(crate) first_key: Option<LineFirstKey<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct LineFirstKey<'a> {
+    pub(crate) data_dir: &'a std::path::Path,
+    pub(crate) line: &'a ployz_core::first_key::LineKey,
 }
 
 const APPROVAL_POLL: std::time::Duration = std::time::Duration::from_secs(10);
@@ -123,6 +130,9 @@ where
         }
         if plan.shaping().reset() {
             client = ensure_uninitialized(plan, client).await?;
+        }
+        if let Some(first_key) = self.first_key {
+            crate::first_key_line::arm(first_key.data_dir, first_key.line)?;
         }
         report.step(Step::Enroll);
         let (identified, outcome) = self
@@ -982,8 +992,6 @@ pub(crate) fn ingress_incomplete(plan: &EnrollPlan, error: Error) -> Error {
     )
 }
 
-/// The first Server's result. Founding it, Cloud deploys the Organization's saved
-/// Environments to it, as Deployments admitted after this returns.
 fn founder_result(
     machine: &Machine,
     founding: bool,
@@ -993,10 +1001,10 @@ fn founder_result(
     for passkey in passkeys {
         ui::stream(format_args!("Your servers trust passkey {passkey}."));
     }
-    let next = founding.then_some("ployz deployment ls");
+    let next = founding.then_some("ployz deploy");
     if founding {
         ui::stream(format_args!(
-            "Initialised Server {}; Cloud now deploys any saved Environments to it.",
+            "Initialised Server {}. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud.",
             machine.name
         ));
     } else {
@@ -1005,7 +1013,6 @@ fn founder_result(
     let mut result = serde_json::json!({
         "server": super::output::server_json(machine),
         "founded": founding,
-        "deploys_saved_environments": founding,
         "trusted_passkeys": passkeys,
         "next": next,
     });
@@ -1032,7 +1039,7 @@ fn founder_result(
         }
     }
     if let Some(next) = next {
-        ui::hint(&Hint::Inspect(next.to_owned()));
+        ui::hint(&Hint::Next(next.to_owned()));
     }
     Ok(result)
 }

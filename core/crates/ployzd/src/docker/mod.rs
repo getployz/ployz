@@ -803,6 +803,28 @@ impl Observation {
         Ok(listed.into_iter().map(|(id, _)| id).collect())
     }
 
+    pub(crate) async fn adopt_if_restored(&self, id: &ContainerId) -> Result<(), Error> {
+        let listed = self.managed_slots().await?;
+        let Some(slot) = listed
+            .iter()
+            .find(|(listed, _)| listed == id)
+            .and_then(|(_, slot)| slot.clone())
+        else {
+            return Ok(());
+        };
+        if !self.specs.unrecorded_slots(listed).await?.contains(&slot) {
+            return Ok(());
+        }
+        let _claim = self.specs.claim_slot(&slot).await;
+        let (listed, _) = self.claimed_slots(Vec::new(), Some(&slot)).await?;
+        if self.specs.record_creations(listed.clone()).await? {
+            for (old, new) in self.specs.adopt_restored(listed).await? {
+                eprintln!("adopted restored container {new}, which replaces {old}");
+            }
+        }
+        Ok(())
+    }
+
     /// A Service Container with no gen label was created by a daemon from before
     /// rotation, which routed every copy it ran. Until a rotation is written for it,
     /// it is In.

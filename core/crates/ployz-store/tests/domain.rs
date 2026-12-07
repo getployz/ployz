@@ -2041,3 +2041,262 @@ fn a_deploy_with_generated_domains_and_no_cluster_domain_says_how_to_remove_them
         "ployz domain rm web --project shop --env production"
     );
 }
+
+#[test]
+fn public_domain_resolves_with_custom_over_generated_precedence_and_across_services_and_configs() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(6)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: Some("redis:7".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateConfig {
+                id: ployz_store::ConfigId::parse(uuid(7)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                mounts: vec![ployz_store::ConfigMountAt {
+                    service: ServiceName::parse("worker").unwrap(),
+                    dir: "/etc/app".into(),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::PutConfigFile {
+                environment: EnvironmentRef::default(),
+                config: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                file: ployz_core::ConfigFileName::parse("public.txt").unwrap(),
+                content: "url=https://${{ web.PLOYZ_PUBLIC_DOMAIN }}/hook".into(),
+                mode: None,
+                uid: None,
+                gid: None,
+            },
+        )
+        .unwrap();
+
+    // Private service: Edit is not refused, Diff reports BrokenReference, Deploy omits the var.
+    edit(
+        &store,
+        &who,
+        "web.env.WEBHOOK_URL",
+        "https://${{ PLOYZ_PUBLIC_DOMAIN }}/",
+    );
+    edit(
+        &store,
+        &who,
+        "worker.env.WEB_URL",
+        "https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+    );
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert_eq!(diff.broken.len(), 3, "{:?}", diff.broken);
+    assert!(diff.broken.iter().all(|reference| {
+        reference.reads == "PLOYZ_PUBLIC_DOMAIN"
+            && reference.missing
+                == ployz_store::Missing::Variable {
+                    from: ServiceName::parse("web").unwrap(),
+                }
+    }));
+
+    admit(&store, &who, 1, &cloud()).unwrap();
+    let runner = RunnerId::parse("runner").unwrap();
+    let claimed = store.claim(&deployment(1), &runner).unwrap();
+    let web_env = &claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap()
+        .container
+        .environment;
+    assert!(!web_env.contains_key("WEBHOOK_URL"));
+    assert!(claimed.deployment.warnings.iter().any(|warning| matches!(
+        warning,
+        ployz_store::DeploymentWarning::NotSet {
+            variable,
+            broken: true,
+            ..
+        } if variable == "WEBHOOK_URL"
+    )));
+    store
+        .record(
+            &deployment(1),
+            &runner,
+            RunEvidence::NotExecuted("test".into()),
+        )
+        .unwrap();
+
+    // Generated domain clears broken refs and expands to the generated hostname everywhere.
+    store
+        .write_trusted(&who, &add(None, None), &cloud())
+        .unwrap();
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert!(diff.broken.is_empty(), "{:?}", diff.broken);
+
+    admit(&store, &who, 2, &cloud()).unwrap();
+    let claimed = store.claim(&deployment(2), &runner).unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let worker = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "worker")
+        .unwrap();
+    assert_eq!(
+        web.container.environment["WEBHOOK_URL"],
+        ployz_core::EnvValue::Text("https://web.acme.ployz.app/".into())
+    );
+    assert_eq!(
+        worker.container.environment["WEB_URL"],
+        ployz_core::EnvValue::Text("https://web.acme.ployz.app".into())
+    );
+    assert_eq!(
+        worker.configs()[0].content,
+        b"url=https://web.acme.ployz.app/hook"
+    );
+    store
+        .record(
+            &deployment(2),
+            &runner,
+            RunEvidence::NotExecuted("test".into()),
+        )
+        .unwrap();
+
+    // Custom domain takes precedence over the generated domain.
+    store
+        .write_trusted(&who, &add(Some("zz.example.com"), None), &cloud())
+        .unwrap();
+    admit(&store, &who, 3, &cloud()).unwrap();
+    let claimed = store.claim(&deployment(3), &runner).unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let worker = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "worker")
+        .unwrap();
+    assert_eq!(
+        web.container.environment["WEBHOOK_URL"],
+        ployz_core::EnvValue::Text("https://zz.example.com/".into())
+    );
+    assert_eq!(
+        worker.container.environment["WEB_URL"],
+        ployz_core::EnvValue::Text("https://zz.example.com".into())
+    );
+    assert_eq!(
+        worker.configs()[0].content,
+        b"url=https://zz.example.com/hook"
+    );
+}
+
+#[test]
+fn removing_the_last_domain_reports_broken_public_domain_references() {
+    let (store, who) = shop();
+    store
+        .write(
+            &who,
+            &CreateService {
+                id: ServiceLineageId::parse(uuid(6)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("worker").unwrap(),
+                image: Some("redis:7".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateConfig {
+                id: ployz_store::ConfigId::parse(uuid(7)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                mounts: vec![ployz_store::ConfigMountAt {
+                    service: ServiceName::parse("worker").unwrap(),
+                    dir: "/etc/app".into(),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::PutConfigFile {
+                environment: EnvironmentRef::default(),
+                config: ployz_core::ConfigName::parse("app-cfg").unwrap(),
+                file: ployz_core::ConfigFileName::parse("public.txt").unwrap(),
+                content: "host=${{ web.PLOYZ_PUBLIC_DOMAIN }}".into(),
+                mode: None,
+                uid: None,
+                gid: None,
+            },
+        )
+        .unwrap();
+    store
+        .write_trusted(&who, &add(None, None), &cloud())
+        .unwrap();
+    store
+        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .unwrap();
+    edit(
+        &store,
+        &who,
+        "web.env.SELF_URL",
+        "https://${{ PLOYZ_PUBLIC_DOMAIN }}",
+    );
+    edit(
+        &store,
+        &who,
+        "worker.env.WEB_URL",
+        "https://${{ web.PLOYZ_PUBLIC_DOMAIN }}",
+    );
+
+    // Removing one domain while another remains leaves no broken reference.
+    let first = store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "app.example.com".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert!(first.broken.is_empty(), "{:?}", first.broken);
+
+    // Removing the last domain reports self, cross-service, and Config file references.
+    let last = store
+        .write_trusted(
+            &who,
+            &RemoveDomain {
+                environment: EnvironmentRef::default(),
+                domain: "web".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    assert_eq!(last.broken.len(), 3, "{:?}", last.broken);
+    let diff: DiffView = store.read(&who, &DiffQuery::default()).unwrap();
+    assert_eq!(diff.broken, last.broken);
+}
