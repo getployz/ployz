@@ -2,7 +2,7 @@ import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
 import { toast } from "sonner";
-import type { PreviewRow, PreviewSettings, PreviewsView } from "@ployz/sdk";
+import type { PreviewRow, PreviewSettings, PreviewsView, Signed } from "@ployz/sdk";
 import { DashboardPage } from "#/components/dashboard-page";
 import { RelativeTime } from "#/components/relative-time";
 import { SettingsDanger, SettingsRow, SettingsSection } from "#/components/settings/settings-section";
@@ -14,11 +14,11 @@ import { PREVIEW_SETTINGS_ROUTE_TO, PREVIEWS_ROUTE_TO, type PreviewRouteParams }
 import { listNames } from "#/lib/plural";
 import { ruleBody } from "#/modules/previews/previews.contract";
 import { usePreviews } from "#/modules/previews/previews.queries";
-import { usePreviewWrites, writeFailure } from "#/modules/previews/preview-writes";
+import { usePreviewWrites } from "#/modules/previews/preview-writes";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { problemOf } from "#/modules/passkeys/passkey-statement";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { PreviewSignRefused, signCommitApproval } from "#/modules/previews/preview-signing";
+import { answerLost, previewProblem, signCommitApproval } from "#/modules/previews/preview-signing";
 import {
   addressHref, authorLine, CloseOneList, deployable, isUp, needsApproval, outcomeLine, PreviewsRefused, PreviewStatus, RaiseLimit,
   shortCommit, useClosePreview, useServerName,
@@ -102,32 +102,40 @@ function servicesOf(settings: PreviewSettings) {
  */
 function useDeployHead(view: PreviewsView, row: PreviewRow, settings: PreviewSettings, params: PreviewRouteParams) {
   const writes = usePreviewWrites(params.organizationSlug);
-  const [deploying, setDeploying] = useState(false);
+  const [busy, setBusy] = useState<"passkey" | "deploying" | null>(null);
   const [refused, setRefused] = useState<Problem | null>(null);
+  const [unanswered, setUnanswered] = useState<string | null>(null);
+  const [approvals] = useState(() => keptAnswer<Signed>());
   const deploy = async () => {
     const head = row.head;
     if (head === null) return;
-    setDeploying(true);
+    setBusy("passkey");
     setRefused(null);
     try {
-      const approval = row.namespace === undefined ? undefined : await signCommitApproval({
-        organizationSlug: params.organizationSlug, settings, repositoryId: view.repository_id, commit: head, namespace: row.namespace,
-      });
+      const { namespace } = row;
+      const approval = namespace === undefined ? undefined : await approvals.of(`${head}:${namespace}`, () => signCommitApproval({
+        organizationSlug: params.organizationSlug, settings, repositoryId: view.repository_id, commit: head, namespace,
+      }));
+      setBusy("deploying");
       await writes.deploy({ repository_id: view.repository_id, number: row.number, head, approval });
       toast.success(`Deploying #${row.number}`);
+      approvals.drop();
+      setUnanswered(null);
     } catch (error) {
-      setRefused(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
+      if (!answerLost(error)) approvals.drop();
+      setUnanswered(answerLost(error) ? head : null);
+      setRefused(previewProblem(error));
     } finally {
-      setDeploying(false);
+      setBusy(null);
     }
   };
   const button = (
-    <Button disabled={deploying || row.head === null || !deployable(row, view)} onClick={() => void deploy()}>
-      {deploying ? <Spinner data-icon="inline-start" /> : null}
-      Deploy
+    <Button disabled={busy !== null || row.head === null || !deployable(row, view)} onClick={() => void deploy()}>
+      {busy === null ? null : <Spinner data-icon="inline-start" />}
+      {busy === "deploying" ? "Deploying…" : unanswered !== null && unanswered === row.head ? "Try again" : "Deploy"}
     </Button>
   );
-  const shown = refused === null ? null : <ProblemAlert problem={refused} organizationSlug={params.organizationSlug} from="preview" />;
+  const shown = refused === null || refused.cancelled === true ? null : <ProblemAlert problem={refused} organizationSlug={params.organizationSlug} from="preview" />;
   return { button, refused: shown };
 }
 

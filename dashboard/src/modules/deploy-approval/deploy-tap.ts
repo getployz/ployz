@@ -133,7 +133,7 @@ export function admission(input: {
   const picks = picksToSign(plan.picks ?? [], carriedPickBuilders, rule.kind === "signed" ? "new" : "kept");
   // A rule swapped or changed after the tap would be kept, so it is refused.
   if (rule.kind === "signed" && rule.sourced === null) {
-    return { kind: "refused", reason: "This deploy's automatic deploy rule isn't the one your passkey signed. Approve it again.", unreached: false };
+    return { kind: "refused", reason: "This deploy's automatic deploy rule changed since you approved it. Approve it again.", unreached: false };
   }
   const unbuilt = (plan.sources ?? []).filter((service) => !covered.has(service) && !(rule.kind === "signed" && rule.sourced?.has(service)));
   const drafts = rule.kind === "none" && source?.kind === "sign";
@@ -142,7 +142,7 @@ export function admission(input: {
   if (servers.kind !== "ready") return { kind: "admit", source: false };
   const stops = blocked(open);
   if (stops !== null) return { kind: "refused", reason: stops, unreached: false };
-  if (asked) return { kind: "ask", reason: "Sign this deploy with your passkey on its approval page." };
+  if (asked) return { kind: "ask", reason: "Approve this deploy with your passkey on its approval page." };
   return { kind: "admit", source: rule.kind === "none" && source?.kind === "sign" && (plan.sources ?? []).length > 0 };
 }
 

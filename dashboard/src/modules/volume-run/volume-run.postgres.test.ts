@@ -5893,11 +5893,11 @@ describe("volume runs", () => {
             await landing.query("begin");
             [landed] = (await land(landing, kind, args)).rows;
 
-            const placing = place();
+            const refused = expect(place()).rejects.toThrow(`data is busy with a ${{ sync: "mirror refresh", release: "release", delete_mirror: "mirror removal" }[kind]}`);
             await waitingOnLock();
             await landing.query("commit");
 
-            await expect(placing).rejects.toThrow(`data is busy with a ${{ sync: "mirror refresh", release: "release", delete_mirror: "mirror removal" }[kind]}`);
+            await refused;
           } finally {
             landing.release();
           }

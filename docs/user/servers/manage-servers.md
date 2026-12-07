@@ -119,7 +119,7 @@ ployz login
 
 It opens one page in your browser. Confirm the sign-in code, then check that the page shows the
 same 20-character device code as your terminal, such as `mmg42-klgyq-p3w7d-xa5re`, and choose
-**Approve**. Your passkey approves this computer on every server that doesn't trust
+**Approve**, then **Use passkey**. Your passkey approves this computer on every server that doesn't trust
 it yet, and `login` waits, then lists what each server did. Approving needs an owner or admin
 whose passkey your servers trust. Ployz Cloud only passes the approval on, and each server checks
 your passkey and the device it names. A server that's down then doesn't get the device; run
@@ -1170,6 +1170,12 @@ alone isn't enough here: the rerun with the old `ployz` puts the old daemon back
    mirror on another server isn't listed. A volume Docker made with no name shows as
    **Anonymous volume**. Type the server's name and click **Remove**.
 
+A member can't remove or forget a server, so the same dialog ends in **Ask to approve** instead.
+That files an approval request for exactly that removal and shows its link to send to an owner or
+admin. It waits in their agent sidebar under **Waiting on you**, asked by you from the dashboard.
+When one of them approves it with their passkey, the removal runs as them. Deny on your own
+request withdraws it. Your only server can't be asked for this way.
+
 Every server Ployz reaches the removed one through must run a Ployz that can forget servers. If
 one doesn't, the removal stops and says "Server removal needs a newer Ployz on web-1". Upgrade that
 server, then remove again.
@@ -1234,8 +1240,11 @@ There is one way to take a server out while others remain: another server forget
 never sent anything. `ployz server rm` and `ployz server forget` do this from your approved device
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
-then your passkey approves that one removal, and the server that forgets checks it. Use a
-passkey your servers trust (see [Add a passkey](#add-a-passkey)); an approval lasts 15 minutes.
+then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
+removal, and the server that forgets checks it. Use a passkey your servers trust (see
+[Add a passkey](#add-a-passkey)); if yours isn't trusted, the dialog links to **Security**. An
+approval lasts 15 minutes. If the removal fails, **Try again** sends it again without asking for
+your passkey a second time.
 Either way it takes seconds. If none of the other servers answers Ployz Cloud,
 the dashboard's removal fails, names them and changes nothing: bring one back online, or forget the
 ones that are gone, then remove the server again.
@@ -1271,8 +1280,7 @@ never reaches it. The volumes it held come back only where they have a
 [mirror](../services/volumes.md#when-its-server-goes-down); the rest are lost with it.
 
 When the server is offline, its page shows **Forget web-2** under **Danger**. Click **Forget
-server**, type its name, then click **Forget**. Your passkey then approves the forget, as it does
-a removal.
+server**, type its name, then click **Forget**. You verify with your passkey, as for a removal.
 
 The dashboard offers **Forget server** only while the server shows as offline. When it still
 shows as up but doesn't answer within 10 seconds, forget it from the CLI and say yes:

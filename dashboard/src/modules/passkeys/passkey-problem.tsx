@@ -1,5 +1,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
+import { UntrustedPasskeyNext } from "./ask-trust";
+import { PasskeyDeclined } from "./passkey-statement";
 import type { PasskeyTrouble, Problem, SecurityFrom } from "./passkey-trouble";
 
 const NEXT = {
@@ -26,10 +28,12 @@ export function SecurityHint({ passkey, organizationSlug, from }: Where & { pass
 }
 
 export function ProblemAlert({ problem, ...where }: Where & { problem: Problem }) {
+  if (problem.cancelled === true) return null;
   return (
     <div role="alert" className="flex flex-col gap-0.5">
       <p className="text-sm text-destructive">{problem.message}</p>
       {problem.passkey === undefined ? null : <SecurityHint passkey={problem.passkey} {...where} />}
+      {problem.passkey === "untrusted" ? <UntrustedPasskeyNext organizationSlug={where.organizationSlug} /> : null}
       {problem.recover === true && (
         <p className="text-sm text-muted-foreground">
           {RECOVER}{" "}
@@ -40,9 +44,13 @@ export function ProblemAlert({ problem, ...where }: Where & { problem: Problem }
   );
 }
 
+export const passkeyFailure = (where: Where) => (error: Error) =>
+  error instanceof PasskeyDeclined ? <ProblemAlert problem={error.problem} {...where} /> : undefined;
+
 export function useProblemToast(organizationSlug: string, from: SecurityFrom) {
   const navigate = useNavigate();
   return (problem: Problem, suffix = "") => {
+    if (problem.cancelled === true) return;
     if (problem.recover === true) {
       return toast.error(`${problem.message}${suffix}`, {
         description: RECOVER,

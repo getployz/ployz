@@ -10,6 +10,7 @@ import { FormDevtoolsPanel } from "@tanstack/react-form-devtools";
 import { ReactQueryDevtoolsPanel } from "@tanstack/react-query-devtools";
 import { ThemeProvider } from "#/components/theme-provider";
 import { Toaster } from "#/components/ui/sonner";
+import { IdentityStep } from "#/modules/passkeys/identity-step-dialog";
 import { getAuthSession } from "#/auth/auth";
 import {
   getServerThemeClassName,
@@ -77,6 +78,7 @@ function RootComponent() {
     <ThemeProvider theme={theme}>
       <Outlet />
       <Toaster />
+      <IdentityStep />
     </ThemeProvider>
   );
 }

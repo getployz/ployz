@@ -7,6 +7,7 @@ import { SECURITY_FROM } from "#/modules/passkeys/passkey-trouble";
 import { passkeysQueryOptions } from "#/modules/passkeys/passkeys.queries";
 import { ConnectedAgentsSection, securityReads, SessionsSection } from "../-components/account-sections";
 import { PasskeysSection } from "../-components/passkeys-section";
+import { TrustAsksSection } from "../-components/trust-asks-section";
 
 export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~/security")({
   staticData: { section: "security" },
@@ -22,9 +23,11 @@ export const Route = createFileRoute("/_protected/cloud/$organizationSlug/_org/~
 
 function SecurityPage() {
   const { from } = Route.useSearch();
+  const { organizationSlug } = Route.useParams();
   return (
     <DashboardPage width="content" title="Security">
       <div className="flex flex-col gap-6">
+        <TrustAsksSection organizationSlug={organizationSlug} />
         <PasskeysSection from={from} />
         <SessionsSection />
         <ConnectedAgentsSection />

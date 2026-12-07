@@ -35,6 +35,13 @@ export const ForgetServerInput = Schema.Struct({
   requestId: Schema.String.check(Schema.isUUID()),
   approval: Schema.optional(SignedRemoval),
 });
+/** A Remove (with what the dialog showed lost) or Forget (`null`) of one Server, asked of an owner or admin. */
+export const AskServerRemovalInput = Schema.Struct({
+  organizationSlug: Schema.NonEmptyString,
+  machineId: rustMachineIdSchema,
+  confirmDataLoss: Schema.NullOr(Schema.Array(dataLossIdentitySchema)),
+});
+
 /** Forget one Server, as a removal does. `requestId` keys the request. */
 export type ForgetServerInput = typeof ForgetServerInput.Type;
 

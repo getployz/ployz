@@ -1,8 +1,9 @@
 import type { QueryClient } from "@tanstack/react-query";
-import type { CopyTerms, MachineId, OperationId, Signed, VolumeBirth } from "@ployz/sdk";
+import type { ConfigCommand, CopyTerms, EnvironmentRef, MachineId, OperationId, RestoreStaged, Signed, VolumeBirth } from "@ployz/sdk";
 import { copyStep } from "@ployz/sdk/authority";
+import { mountSetting, volumeNodePath } from "#/modules/config-store/setting-paths";
 import { signWithPasskey } from "#/modules/passkeys/passkey-statement";
-import { approvalTerms, signStep } from "#/modules/volumes/approval";
+import { type Approved, approvalTerms, signStep } from "#/modules/volumes/approval";
 
 export type RestoreTerms = {
   readonly namespace: string;
@@ -29,11 +30,21 @@ async function copyTerms(queryClient: QueryClient, organizationSlug: string, ter
   return copy;
 }
 
-export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Signed> {
-  return signStep(copyStep(await copyTerms(queryClient, organizationSlug, terms)));
+export async function approvedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms): Promise<Approved<Signed>> {
+  const copy = await copyTerms(queryClient, organizationSlug, terms);
+  return { approval: await signStep(copyStep(copy)), expiresAt: copy.expires_at };
 }
 
 export async function restoreSignedWithProposal(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
   const draft = copyStep({ ...await copyTerms(queryClient, organizationSlug, terms), operation });
   return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
+}
+
+export function undoRestoreCommand(environment: EnvironmentRef, staged: RestoreStaged, source: string): ConfigCommand {
+  const mounts = staged.staged.filter((path) => path.endsWith(`.${mountSetting(source)}`));
+  return {
+    command: "batch",
+    environment,
+    commands: [volumeNodePath(staged.volume.name), ...mounts].map((path) => ({ command: "discard", environment, path, version: null })),
+  };
 }

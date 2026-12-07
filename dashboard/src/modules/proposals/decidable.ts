@@ -12,14 +12,15 @@ export function decidable<Decided extends object, Decision, Answer>(config: {
   decide: (organizationSlug: string, id: string, decision: Decision) => Promise<Answer>;
   unwrap: (answer: Answer) => { ok: true; decided: Decided } | { ok: false; message: string };
 }) {
+  type Refused = { ok: false; message: string; unanswered?: true };
   const keys = (organizationSlug: string) => [config.root, organizationSlug] as const;
   const pendingKey = (organizationSlug: string) => [...keys(organizationSlug), "pending"] as const;
   const rowKey = (organizationSlug: string, id: string) => [...keys(organizationSlug), id] as const;
 
   /** Answers Cloud's refusal as its message, such as a plan that changed since the card drew. */
-  const decide = async (organizationSlug: string, id: string, decision: Decision): Promise<{ ok: true; decided: Decided } | { ok: false; message: string }> => {
+  const decide = async (organizationSlug: string, id: string, decision: Decision): Promise<{ ok: true; decided: Decided } | Refused> => {
     const answer = await config.decide(organizationSlug, id, decision).then(config.unwrap, () => null);
-    return answer ?? { ok: false, message: "Cloud didn't take that answer. Try again." };
+    return answer ?? { ok: false, message: "Cloud didn't take that answer. Try again.", unanswered: true };
   };
 
   const refetch = (queryClient: QueryClient, organizationSlug: string) =>

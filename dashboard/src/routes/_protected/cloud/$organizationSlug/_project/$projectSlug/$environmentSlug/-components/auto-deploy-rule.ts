@@ -1,5 +1,5 @@
 import type { AutoDeployRule, RuleDraft, RuleView, Signed } from "@ployz/sdk";
-import { passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type OnlyPasskey, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 
 export class RuleRefused extends Error {}
 
@@ -16,9 +16,9 @@ export async function draftEnd(view: RuleView, rule: AutoDeployRule, now = Date.
 }
 
 /** `draft`, answered by the person's passkey with a prompt of its own, ready to keep. */
-export async function answerRule(draft: RuleDraft): Promise<Signed> {
+export async function answerRule(draft: RuleDraft, only?: readonly OnlyPasskey[]): Promise<Signed> {
   try {
-    return await signWithPasskey(draft.body, "rule");
+    return await signWithPasskey(draft.body, "rule", only);
   } catch (error) {
     throw passkeyDeclined(error);
   }

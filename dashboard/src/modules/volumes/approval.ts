@@ -1,6 +1,10 @@
+import { useRef, useState } from "react";
 import type { QueryClient } from "@tanstack/react-query";
 import type { Signed } from "@ployz/sdk";
-import { PasskeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { toErrorMessage } from "#/lib/error-message";
+import { refusal } from "#/lib/refusal";
+import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { freshSealing } from "#/modules/sealing/sealing.queries";
 import { freshOperationId } from "#/modules/volumes/operation-id";
 
@@ -20,8 +24,52 @@ export async function signStep(draft: { readonly step: Signed["body"]; readonly 
   try {
     return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
   } catch (error) {
-    if (error instanceof PasskeyDeclined) throw new VolumeNotApproved(error.message);
-    if (error instanceof Error && error.name === "NotAllowedError") throw new VolumeNotApproved("Your passkey didn't answer. Try again.");
-    throw new VolumeNotApproved("Your browser couldn't use a passkey here.");
+    throw passkeyDeclined(error);
   }
+}
+
+export type Approved<T> = { readonly approval: T; readonly expiresAt: number };
+
+export type Kept<T> = { held: (Approved<T> & { readonly what: string }) | null };
+
+export async function sendApproved<T, R>(kept: Kept<T>, what: string, steps: {
+  readonly approve: () => Promise<Approved<T>>;
+  readonly send: (approval: T, expiresAt: number) => Promise<R>;
+  readonly sending?: () => void;
+}): Promise<R> {
+  if (kept.held === null || kept.held.what !== what || Date.now() >= kept.held.expiresAt) {
+    kept.held = null;
+    kept.held = { ...await steps.approve(), what };
+  }
+  steps.sending?.();
+  return steps.send(kept.held.approval, kept.held.expiresAt);
+}
+
+export function useKeptApproval<T>() {
+  const kept = useRef<Kept<T>>({ held: null });
+  const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
+  return {
+    sending: state === "sending",
+    retrying: state === "failed",
+    drop: () => {
+      kept.current.held = null;
+      setState("idle");
+    },
+    run: async <R>(what: string, steps: { readonly approve: () => Promise<Approved<T>>; readonly send: (approval: T) => Promise<R> }) => {
+      try {
+        const sent = await sendApproved(kept.current, what, { ...steps, sending: () => setState("sending") });
+        kept.current.held = null;
+        setState("idle");
+        return sent;
+      } catch (error) {
+        setState(kept.current.held === null ? "idle" : "failed");
+        throw error;
+      }
+    },
+  };
+}
+
+export function volumeProblem<T>(error: T, fallback: string): Problem {
+  if (error instanceof PasskeyDeclined) return error.problem;
+  return refusalProblem(markUntrusted(refusal("refused", toErrorMessage(error, fallback))));
 }

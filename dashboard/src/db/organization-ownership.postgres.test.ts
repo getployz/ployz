@@ -58,6 +58,7 @@ const organizationOwnedWithoutChangeLog = {
   server_access: "A device's credential on one Server; never read into the Org Store, so it needs no change log.",
   machine_install_code: "An Install Code's hash and how many Servers it added, read by the add-server card as a polled Remote Read and by the enroll routes; no view reads it, so it needs no change log.",
   device_request: "A pending Device request the CLI reads by its code; no view reads it, so it needs no change log.",
+  passkey_trust_ask: "A member's ask to have their passkey trusted, read by Security as a Remote Read, never into the Org Store, so it needs no change log.",
   operation_proposals: "An agent's staged steps waiting on a person, read by the Agent sidebar as a polled Remote Read, never into the Org Store, so it needs no change log.",
   organization_change: "It is the Organization change log, written by the triggers on organization-owned tables.",
   config_create: "The Config Store's record of caller-minted IDs for replay; no view reads it, so it needs no change log.",

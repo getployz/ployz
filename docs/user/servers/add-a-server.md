@@ -100,8 +100,8 @@ carries a code that names your passkey; see [The code on the dashboard's line](#
 The new server refuses an approval signed by any other key.
 
 With the dashboard's line, approve the join from your browser. The **Servers** page lists the
-server under **Waiting for approval**, with its join code. Choose **Approve** and
-answer your passkey's prompt. Approve a server only if you added it. Your passkey signs the join
+server under **Waiting for approval**, with its join code. Choose **Approve**, then
+**Use passkey**. Approve a server only if you added it. Your passkey approves the join
 for that one server, and Ployz Cloud only passes the approval on. The prompt offers only the
 passkey the line carried. When that passkey belongs to someone else, the dashboard says so and
 offers no button: ask them to approve it. The dashboard's line waits on the server and joins

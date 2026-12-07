@@ -10,11 +10,23 @@ import { Schema } from "effect";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { ownerLookup } from "#/modules/deploy-approval/source-step";
 import { PasskeyDeclined, passkeyDeclined, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
+import { StoreRefused } from "#/lib/refusal";
 import { preparePreviewSigningServerFn } from "./preview-sign.functions";
+import { writeFailure } from "./preview-writes";
 import { ruleBody } from "./previews.contract";
 
 /** Why Preview settings weren't signed, in words the sheet shows as they are. */
 export class PreviewSignRefused extends Error {}
+
+export const answerLost = <T>(error: T) =>
+  !(error instanceof StoreRefused) && !(error instanceof PasskeyDeclined) && !(error instanceof PreviewSignRefused);
+
+export function previewProblem<T>(error: T): Problem {
+  if (error instanceof PasskeyDeclined) return error.problem;
+  if (error instanceof StoreRefused) return { ...refusalProblem(error), message: writeFailure(error) };
+  return { message: error instanceof PreviewSignRefused ? error.message : writeFailure(error) };
+}
 
 const DRAFT = "This browser couldn't draft the preview rule. Try again.";
 

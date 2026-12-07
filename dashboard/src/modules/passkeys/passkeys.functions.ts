@@ -1,7 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey } from "#/modules/passkeys/passkeys.server";
+import { askTrust, beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks, trustMemberPasskey } from "#/modules/passkeys/passkeys.server";
 import { Effect } from "effect";
+import { SignedJson } from "#/modules/volumes/volume-inputs";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 
@@ -33,3 +34,20 @@ export const installKeyServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(InOrganization))
   .handler(({ context, data }) => runActor(context, readInstallKey(context.actor, data.organizationSlug)));
+
+const PasskeyCode = Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/));
+
+export const askTrustServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, code: PasskeyCode })))
+  .handler(({ context, data }) => runActor(context, askTrust(context.actor, data.organizationSlug, data.code)));
+
+export const trustAsksServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(InOrganization))
+  .handler(({ context, data }) => runActor(context, trustAsks(context.actor, data.organizationSlug)));
+
+export const trustMemberPasskeyServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, userId: Schema.String, code: PasskeyCode, step: SignedJson })))
+  .handler(({ context, data }) => runActor(context, trustMemberPasskey(context.actor, data)));

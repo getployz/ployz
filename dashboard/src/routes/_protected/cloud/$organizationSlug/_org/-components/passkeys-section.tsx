@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/component
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
+import { AskToBeTrusted } from "#/modules/passkeys/ask-trust";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { SecurityFrom } from "#/modules/passkeys/passkey-trouble";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
@@ -35,8 +36,8 @@ function MemberKeys({ organizationSlug, from }: { organizationSlug: string; from
   const { add, failure, filing } = useAddPasskey();
   return (
     <>
-      <SettingsSection id="passkeys" title="Passkeys"
-        description="Your passkey approves deploys, joins and secrets from the browser, on the servers that trust it."
+      <SettingsSection id="passkeys" title="Passkeys and devices"
+        description="What your servers accept as you."
         action={(
           <Button variant={from === undefined ? "outline" : "default"} size="sm" disabled={add.isPending} onClick={() => add.mutate()}>
             {filing ? <Spinner data-icon="inline-start" /> : null}
@@ -48,12 +49,8 @@ function MemberKeys({ organizationSlug, from }: { organizationSlug: string; from
           : null}
         {failure === null ? null : <AddPasskeyFailed message={failure} />}
         <AfterLiveTrustRead organizationSlug={organizationSlug}>
-          {(view) => <PasskeyList view={view} onAdd={() => add.mutate()} adding={add.isPending} />}
+          {(view) => <PasskeyList organizationSlug={organizationSlug} view={view} onAdd={() => add.mutate()} adding={add.isPending} />}
         </AfterLiveTrustRead>
-      </SettingsSection>
-      <SettingsSection id="devices" title="Devices"
-        description={<>Computers you signed in with <span className="font-mono">ployz login</span>. A trusted one has full access to your servers.</>}>
-        <AfterLiveTrustRead organizationSlug={organizationSlug}>{(view) => <DeviceList devices={view.devices} />}</AfterLiveTrustRead>
       </SettingsSection>
     </>
   );
@@ -82,8 +79,8 @@ function KeysError({ reset }: ErrorComponentProps) {
   );
 }
 
-export function PasskeyList({ view, onAdd, adding = false }: { view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
-  if (view.passkeys.length === 0) {
+export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: { organizationSlug: string; view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
+  if (view.passkeys.length === 0 && view.devices.length === 0) {
     return (
       <SettingsEmpty title="No passkey yet"
         actions={onAdd === undefined ? undefined : <Button disabled={adding} onClick={onAdd}>Add a passkey</Button>}>
@@ -92,36 +89,30 @@ export function PasskeyList({ view, onAdd, adding = false }: { view: PasskeysVie
     );
   }
   return (
-    <SettingsList label="Passkeys">
+    <SettingsList label="Passkeys and devices">
       {view.passkeys.map((passkey) => (
         <SettingsListItem
           key={passkey.code}
           media={<KeyRoundIcon />}
           label={<span className="font-mono">{passkey.checkCode}</span>}
-          hint={<>{passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
+          hint={<>Passkey · {passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
           commit="none"
           actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)
-            ? <PasskeyTrustSteps passkey={passkey} from={view.approveFrom} />
+            ? <PasskeyTrustSteps organizationSlug={organizationSlug} passkey={passkey} from={view.approveFrom} />
             : null}
         </SettingsListItem>
       ))}
+      <DeviceRows devices={view.devices} />
     </SettingsList>
   );
 }
 
-export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
-  if (devices.length === 0) {
-    return (
-      <SettingsEmpty title="No devices yet">
-        Run <span className="font-mono">ployz login</span> on your computer to add one.
-      </SettingsEmpty>
-    );
-  }
+function DeviceRows({ devices }: { devices: readonly DeviceRow[] }) {
   return (
-    <SettingsList label="Devices">
+    <>
       {devices.map((device) => {
         const servers = device.servers.map(({ server, trusted }) => ({ server, trust: trusted === "unanswered" ? "unanswered" as const : trusted ? "trusted" as const : "untrusted" as const }));
         return (
@@ -129,7 +120,7 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
             key={device.shortCode}
             media={<TerminalIcon />}
             label={<span className="font-mono">{device.shortCode}</span>}
-            hint={<>Ployz CLI {cliVersionOf(device.userAgent)} · Active <RelativeTime date={new Date(device.lastActiveAt)} /></>}
+            hint={<>Computer · Ployz CLI {cliVersionOf(device.userAgent)} · Active <RelativeTime date={new Date(device.lastActiveAt)} /></>}
             commit="none"
             actions={<>{device.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge servers={servers} /></>}
           >
@@ -144,7 +135,7 @@ export function DeviceList({ devices }: { devices: readonly DeviceRow[] }) {
           </SettingsListItem>
         );
       })}
-    </SettingsList>
+    </>
   );
 }
 
@@ -185,7 +176,7 @@ function UntrustedServers({ servers }: { servers: readonly ServerAnswer[] }) {
   );
 }
 
-function PasskeyTrustSteps({ passkey, from }: { passkey: PasskeyRow; from: PasskeysView["approveFrom"] }) {
+function PasskeyTrustSteps({ organizationSlug, passkey, from }: { organizationSlug: string; passkey: PasskeyRow; from: PasskeysView["approveFrom"] }) {
   return (
     <div className="flex flex-col gap-2 pt-2">
       <p className="text-sm text-muted-foreground">
@@ -206,6 +197,7 @@ function PasskeyTrustSteps({ passkey, from }: { passkey: PasskeyRow; from: Passk
           </Collapsible>
         )
         : null}
+      <AskToBeTrusted organizationSlug={organizationSlug} passkey={passkey} />
     </div>
   );
 }

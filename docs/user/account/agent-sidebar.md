@@ -167,17 +167,19 @@ under **Recent** and shows each step as **Done**, **Failed** with why, or **Not 
 the agent how far the plan got. A proposal holds only restarts, stops and starts; a deploy or a
 settings change still asks on its own card.
 
-## Your passkey approves
+## Approving
 
-Approving any proposal takes one tap of your passkey, over every step the card shows, in order.
-Denying doesn't. The passkey must be one you added under **Security** that at least one
-of your servers trusts; before you have a server, any passkey you added works. If the steps change
-after the card drew them, nothing is approved, and you check the card again. So a signed-in
-browser, or an agent's token, can't approve anything on its own.
+A proposal that deploys, removes a server or rolls back a volume asks for your passkey once,
+over every step the card shows, in order. The passkey must be one you added under **Security**
+that at least one of your servers trusts; before you have a server, any passkey you added works.
+Your servers check what your passkey approved for those steps themselves.
 
-Your servers check the lines your passkey signs for a deploy themselves. For a restart, stop,
-start, removal or any other step on a **Proposal** card, Ployz Cloud checks the signature before it
-runs the step. Your servers don't, so these steps rely on Ployz Cloud itself being sound.
+Any other proposal, such as a restart, stop, start or a member's role, is approved with a click,
+as when you do it yourself in the dashboard. Ployz Cloud runs it.
+
+Denying never asks for your passkey. If the steps change after the card drew them, nothing is
+approved, and you check the card again. If Ployz Cloud doesn't answer, **Try again** doesn't ask
+for your passkey again.
 
 ## Good to know
 

@@ -3,6 +3,7 @@ import type { SavedRule } from "@ployz/sdk";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
+import { Spinner } from "#/components/ui/spinner";
 import { StoreRefused } from "#/lib/refusal";
 import { useStoreWriter } from "#/modules/config-store/store-write";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
@@ -96,7 +97,8 @@ export function useSaveTap(organizationSlug: string) {
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy !== null}>Cancel</AlertDialogCancel>
           <AlertDialogAction disabled={busy !== null} onClick={() => void approve(open)}>
-            {busy === "passkey" ? "Authenticating…" : busy === "saving" ? "Saving…" : open.rule !== undefined ? "Try again" : "Save"}
+            {busy === null ? null : <Spinner data-icon="inline-start" />}
+            {busy === "saving" ? "Saving…" : open.rule !== undefined ? "Try again" : "Save"}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

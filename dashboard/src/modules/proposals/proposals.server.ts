@@ -28,6 +28,7 @@ import { OPERATIONS } from "#/modules/operations/operations";
 import { actService, refusedFor } from "#/modules/operations/operations.server";
 import { type Access, requireAccessById } from "#/modules/organization/access.server";
 import { beyondEnvironment, decide, denied, landsIn } from "#/modules/policy/decide";
+import type { Permission } from "#/modules/organization/permissions";
 import { member } from "#/modules/organization/tables";
 import {
   DEPLOY_MOVED,
@@ -41,6 +42,7 @@ import {
   type ProposalStep,
   removedServer,
   rolledBack,
+  asksPasskey,
   type ServiceStep,
   type StepProgress,
   stepService,
@@ -468,7 +470,12 @@ export const askerConnections = Effect.fn("Proposals.askerConnections")(function
     .innerJoin(oauthConsent, sql`${oauthConsent.id}::text = ${operationProposals.credentialId}`)
     .innerJoin(oauthClient, eq(oauthClient.clientId, oauthConsent.clientId))
     .where(and(eq(operationProposals.organizationId, organizationId), eq(operationProposals.credentialKind, "oauth"), inArray(operationProposals.id, [...ids])));
-  return new Map(rows.flatMap((row) => row.client === null ? [] : [[row.id, row.client] as const]));
+  const dashboard = yield* drizzle.select({ id: operationProposals.id }).from(operationProposals)
+    .where(and(eq(operationProposals.organizationId, organizationId), eq(operationProposals.via, "dashboard"), inArray(operationProposals.id, [...ids])));
+  return new Map([
+    ...rows.flatMap((row) => row.client === null ? [] : [[row.id, row.client] as const]),
+    ...dashboard.map((row) => [row.id, "the dashboard"] as const),
+  ]);
 });
 
 /** The Deployment a step admits once approved: a Deploy's, or a redeploy an agent asked for. */
@@ -551,6 +558,12 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
   return { caller, credential, gate: { permissions: access.permissions, environment: access.environment } satisfies AskerGate };
 });
 
+const deciderNow = Effect.fn("Proposals.deciderNow")(function* (row: ProposalRow, lacks: Permission) {
+  if (row.decidedByUserId === null) return { refusal: "Nobody approved it." };
+  const access = yield* requireAccessById({ userId: row.decidedByUserId }, row.organizationId, lacks);
+  return { caller: askerCaller(access, row.credentialId), gate: { permissions: access.permissions, environment: access.environment } satisfies AskerGate };
+});
+
 /**
  * Admit a Deploy step's stored command as the asker, with what they hold now, through the credential they asked with,
  * redeeming the review the person approved as the Store asked it, at every Deploy: a Deploy that would destroy
@@ -572,7 +585,7 @@ const runDeploy = Effect.fn("Proposals.runDeploy")(function* (row: ProposalRow, 
  * records so, and a rerun finds it started.
  */
 const runCall = Effect.fn("Proposals.runCall")(function* (row: ProposalRow, index: number, step: CallStep, asker: string) {
-  const now = yield* askerNow(row, asker);
+  const now = step.lacks === undefined ? yield* askerNow(row, asker) : yield* deciderNow(row, step.lacks);
   if (now.refusal !== undefined) return { refusal: now.refusal };
   const { call, digest } = step;
   const key = stepKey(row, index);
@@ -702,10 +715,11 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  */
 type Carried = { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] };
 export type ProposalDecision =
-  | { readonly approve: Carried & { readonly removal?: Signed; readonly copy?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
+  | { readonly approve: Carried & { readonly removal?: Signed; readonly copy?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly seen?: string; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
+export const MOVED_APPROVAL = "This proposal changed since you opened it. Nothing was approved. Check it again.";
 export const MISMATCHED_DEVICE = "This device didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const ROLLBACK_UNSIGNED = "A rollback is approved in Ployz Cloud, where your passkey signs it for the server. Nothing was approved.";
@@ -736,6 +750,9 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (rolls !== null && copy === undefined) return { ok: false as const, refusal: { message: ROLLBACK_UNSIGNED } };
   if (copy !== undefined && (rolls === null || Option.getOrUndefined(BundleOperation(copy.proposal?.body ?? ""))?.operation !== operation)) {
     return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
+  }
+  if (approve.device === undefined && approve.passkey === undefined && carried.length === 0 && removal === undefined && copy === undefined && !asksPasskey(row.steps)) {
+    return approve.seen === operation ? { ok: true as const, bundle: null } : { ok: false as const, refusal: { message: MOVED_APPROVAL } };
   }
   if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried, removal);
   const bundle = removal ?? copy?.proposal ?? carried[0]?.proposal;
@@ -819,7 +836,9 @@ export const decideProposal = Effect.fn("Proposals.decide")(function* (decider: 
   }
   const signature = yield* approvalSigned(decider, row, decision.approve);
   if (!signature.ok) return { ok: false, ...signature.refusal } satisfies Decided;
-  const held = row.steps.flatMap((step) => isCall(step) && "command" in step.call ? findCommand(step.call.command)?.approverMustHold ?? [] : []);
+  const held = row.steps.flatMap((step) => !isCall(step) ? []
+    : step.lacks !== undefined ? [step.lacks]
+    : "command" in step.call ? findCommand(step.call.command)?.approverMustHold ?? [] : []);
   if (held.length > 0) {
     const access = yield* requireAccessById({ userId: decider.userId }, row.organizationId, "approvals:answer");
     const lacking = held.map((permission) => denied(decide({ role: access.kind === "member" ? access.role : null, support: null }, permission))).find((reason) => reason !== null);

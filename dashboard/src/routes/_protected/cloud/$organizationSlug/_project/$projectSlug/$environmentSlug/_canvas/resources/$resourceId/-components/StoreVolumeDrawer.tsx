@@ -34,7 +34,9 @@ import { notInUseOn, recoveryService, size, unprotected, usedText } from "#/modu
 import { useDeployTap } from "#/modules/deploy-approval/deploy-sheet";
 import { admitDeploy } from "#/modules/config-store/admit-deploy";
 import { snapshotsQuery, useRestoreRun, useVolumeActions, useVolumePlaces } from "#/modules/volumes/volumes.queries";
-import { approvedRestore } from "#/modules/volumes/restore";
+import { useMemberGate } from "#/modules/organization/members.queries";
+import { refusalFor } from "#/modules/organization/permissions";
+import { approvedRestore, undoRestoreCommand } from "#/modules/volumes/restore";
 import { VolumeRestore } from "./VolumeRestore";
 import { type MoveChoice, VolumeMove } from "./VolumeMove";
 import { VolumeMirrors, type VolumeServer } from "./VolumeMirrors";
@@ -126,6 +128,8 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
     if (started) void navigate(deploymentDestination(params, id));
   }
   const queryClient = useQueryClient();
+  const operateGate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
+  const removeMirrorGate = useMemberGate(organizationSlug, "volumes:delete-copy", refusalFor("volumes:delete-copy"));
   const snapshots = useQuery({ ...snapshotsQuery(organizationSlug, environment, volume.id, home ?? ""), enabled: managed && home !== null });
   const storageServers = machines.filter((machine) => machine.storage === "ready" || machine.storage === "pool")
     .map((machine): VolumeServer => ({ id: Schema.decodeUnknownSync(rustMachineIdSchema)(machine.id), name: machine.name, offline: offline.has(machine.id) }));
@@ -147,10 +151,15 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
       namespace: staged.namespace, machine: home, source: staged.source, into: staged.into, birth: staged.birth,
       point: { guid: snapshot.guid, takenAtSeconds: snapshot.created_unix_seconds }, sourceBirth: staged.source_birth ?? null,
     };
-    const step = await approvedRestore(queryClient, organizationSlug, terms);
-    restoreRun.mutate({ volumeId: staged.volume.id, terms, step });
+    const approved = await approvedRestore(queryClient, organizationSlug, terms).catch(async (error: Error) => {
+      await undoRestore(staged);
+      throw error;
+    });
+    restoreRun.mutate({ volumeId: staged.volume.id, terms, step: approved.approval, expiresAt: approved.expiresAt });
     void navigate({ to: ENVIRONMENT_INDEX_ROUTE_TO, params, search: (prev) => prev });
   }
+
+  const undoRestore = (staged: RestoreStaged) => writer.commit(undoRestoreCommand(environment, staged, volume.name)).then(() => undefined, () => undefined);
 
   async function stageFailover(choice: FailoverChoice): Promise<RestoreStaged> {
     const staged = await writer.commit(restoreVolumeCommand({ environment, volume, at: Math.floor(choice.taken_at / 1000), keepAsNew: false }));
@@ -186,19 +195,23 @@ function VolumeDrawer({ params, environment, volume, volumes, services, settings
           </TabsList>
           <TabsContent value="mirrors" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} />
+              <VolumeRestore organizationSlug={organizationSlug} environment={environment} volume={volume} volumes={volumes} gate={operateGate} />
               {managed && where !== null ? <VolumeRecovery organizationSlug={organizationSlug} environment={environment} volumeId={volume.id} places={where}
-                servers={storageServers} stage={stageFailover} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
+                servers={storageServers} stage={stageFailover} unstage={undoRestore} gate={operateGate} volumeName={volume.name} service={recoveryService(volume, volumes)} deploy={deployAfter}
                 place={`${diff.environment.project}/${diff.environment.name}`} /> : null}
-              {managed ? <VolumeMirrors volumeName={volume.name} places={places} servers={storageServers}
+              {managed ? <VolumeMirrors organizationSlug={organizationSlug} volumeName={volume.name} places={places} servers={storageServers}
                 addMirror={{ run: (to) => actions.addMirror.mutateAsync(to).then(() => undefined), pending: actions.addMirror.isPending }}
-                removeMirror={{ run: (mirror) => actions.removeMirror.mutateAsync(mirror).then(() => undefined), pending: actions.removeMirror.isPending }} />
+                removeGate={removeMirrorGate}
+                removeMirror={{
+                  approve: actions.approveMirrorRemoval,
+                  send: (mirror, approval) => actions.removeMirror.mutateAsync({ mirror, approval }).then(() => undefined),
+                }} />
                 : <Unmanaged removing={removing} deployed={volume.deployed} />}
             </TabBody>
           </TabsContent>
           <TabsContent value="snapshots" className="mt-3 min-h-0 flex-1 overflow-clip">
             <TabBody>
-              {managed ? <VolumeSnapshots volumeName={volume.name} restore={restore} service={volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null}
+              {managed ? <VolumeSnapshots organizationSlug={organizationSlug} volumeName={volume.name} restore={restore} restoreGate={operateGate} service={volume.mounts.length === 1 ? volume.mounts[0]?.service ?? null : null}
                 sharedWrites={volume.shared_writes} snapshots={home === null ? (places.status === "loading" ? undefined : null) : snapshots.data}
                 take={home === null ? null : {
                   run: () => actions.takeSnapshot.mutateAsync({ server: home, request: crypto.randomUUID().replaceAll("-", "") }).then(() => undefined),

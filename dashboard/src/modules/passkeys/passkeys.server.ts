@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { MachineDetails, Passkey, TrustedPasskey } from "@ployz/sdk";
+import type { KeyMember, MachineDetails, Passkey, Signed, TrustedPasskey } from "@ployz/sdk";
 import { type Against, deviceCode, installKey, passkeyCheckCode } from "@ployz/sdk/authority";
 import {
   generateRegistrationOptions,
@@ -7,14 +7,14 @@ import {
   verifyRegistrationResponse,
 } from "@simplewebauthn/server";
 import { and, desc, eq, gt, inArray, isNotNull, sql } from "drizzle-orm";
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Option, Schema } from "effect";
 import type { Actor, Caller } from "#/modules/identity/actor";
 import { session, user, verification } from "#/modules/identity/tables";
 import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/runtime/connections.server";
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
-import { organizationRecoveryCopy, passkey, type RecoveryHolderKind } from "#/modules/passkeys/tables";
+import { organizationRecoveryCopy, passkey, passkeyTrustAsk, type RecoveryHolderKind } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
@@ -55,7 +55,7 @@ export const hasPasskey = Effect.fn("Passkeys.has")(function* (userId: string) {
   return row !== undefined;
 });
 
-const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey["algorithm"]; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
+export const filedPasskey = (row: { credentialId: string; algorithm: PasskeyKey["algorithm"]; publicKey: string; account: string }, rp: Passkey["relying_party"]): Passkey => ({
   credential_id: row.credentialId,
   public_key: { algorithm: row.algorithm, key: row.publicKey },
   account: row.account,
@@ -182,6 +182,7 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const sealingKey = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
   const copied = sealingKey === undefined ? new Set<string>() : yield* copiedHolderCodes(organizationId, actor.userId, sealingKey, "passkey");
   const ownDevices = yield* signedInDevices(actor.userId);
+  const asked = yield* askedCodes(organizationId, actor.userId);
   const devicesOf = ownDevices.length === 0 ? [] : servers;
   const copiedDevices = sealingKey === undefined || ownDevices.length === 0 ? new Set<string>()
     : yield* copiedHolderCodes(organizationId, actor.userId, sealingKey, "device");
@@ -195,6 +196,7 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
       account: row.account,
       createdAt: row.createdAt.toISOString(),
       recovery: copied.has(row.code),
+      asked: asked.has(row.code),
       servers: servers.map(({ server, passkeys }): ServerTrust =>
         ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
     })),
@@ -205,6 +207,107 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
         ({ server, trusted: keys === null ? "unanswered" : keys.devices.some((key) => deviceCode(key) === device.shortCode) })),
     })),
   };
+});
+
+const askedCodes = Effect.fn("Passkeys.asked")(function* (organizationId: string, userId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ code: passkeyTrustAsk.passkeyCode }).from(passkeyTrustAsk)
+    .where(and(eq(passkeyTrustAsk.organizationId, organizationId), eq(passkeyTrustAsk.userId, userId)));
+  return new Set(rows.map(({ code }) => code));
+});
+
+export const askTrust = Effect.fn("Passkeys.askTrust")(function* (actor: Actor, organizationSlug: string, code: string) {
+  const { organizationId } = yield* member(actor, organizationSlug);
+  const { drizzle } = yield* Database;
+  const [own] = yield* drizzle.select({ code: passkey.code }).from(passkey).where(and(eq(passkey.userId, actor.userId), eq(passkey.code, code))).limit(1);
+  if (own === undefined) return yield* new PasskeyRefused({ message: "That passkey isn't yours." });
+  yield* drizzle.insert(passkeyTrustAsk).values({ organizationId, userId: actor.userId, passkeyCode: code }).onConflictDoNothing();
+});
+
+export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor, organizationSlug: string) {
+  const { organization } = yield* requireAccess(actor, organizationSlug, "servers:shell");
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({
+    userId: passkeyTrustAsk.userId, askedAt: passkeyTrustAsk.createdAt, name: user.name,
+    code: passkey.code, credentialId: passkey.credentialId, algorithm: passkey.algorithm, publicKey: passkey.publicKey, account: passkey.account,
+  }).from(passkeyTrustAsk)
+    .innerJoin(passkey, and(eq(passkey.userId, passkeyTrustAsk.userId), eq(passkey.code, passkeyTrustAsk.passkeyCode)))
+    .innerJoin(user, eq(user.id, passkeyTrustAsk.userId))
+    .where(eq(passkeyTrustAsk.organizationId, organization.id))
+    .orderBy(passkeyTrustAsk.createdAt);
+  const servers = rows.length === 0 ? [] : (yield* trustedPasskeys(organization.id)) ?? [];
+  const fleet = rows.length === 0 ? 0 : (yield* firstRuntimeRows(organization.id).pipe(Effect.orElseSucceed(() => null)))?.machines.length ?? 0;
+  const rp = relyingPartyOf((yield* AppConfig).app.url);
+  const cluster = (yield* readOrganizationSealingKey(organization.id))?.publicKey ?? null;
+  const asks = rows.map((row) => {
+    const filed = filedPasskey(row, rp);
+    return {
+      userId: row.userId,
+      name: row.name,
+      code: row.code,
+      checkCode: passkeyCheckCode(filed.public_key),
+      passkey: filed,
+      askedAt: row.askedAt.toISOString(),
+      servers: servers.map(({ server, passkeys }): ServerTrust =>
+        ({ server, approval: passkeys === null ? "unanswered" : approvalOf(passkeys, row.code) })),
+    };
+  });
+  return {
+    asks: fleet === 0 ? asks : asks.filter(({ servers: answers }) => answers.length < fleet || answers.some(({ approval }) => approval === null || approval === "unanswered")),
+    terms: cluster === null ? null : { cluster, members: servers.flatMap(({ member }) => member ?? []) },
+  };
+});
+
+const TrustedInStep = Schema.Struct({
+  body: Schema.fromJsonString(Schema.Struct({
+    change: Schema.Struct({
+      kind: Schema.Literal("trust"),
+      key: Schema.Struct({ kind: Schema.Literal("passkey"), passkey: Schema.Struct({ public_key: Schema.Struct({ algorithm: Schema.String, key: Schema.String }) }) }),
+    }),
+  })),
+});
+
+const NOT_THIS_PASSKEY = "That approval names another passkey. Try again.";
+
+export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly userId: string; readonly code: string; readonly step: Signed },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:shell");
+  const { drizzle } = yield* Database;
+  const [asked] = yield* drizzle.select({ algorithm: passkey.algorithm, publicKey: passkey.publicKey }).from(passkeyTrustAsk)
+    .innerJoin(passkey, and(eq(passkey.userId, passkeyTrustAsk.userId), eq(passkey.code, passkeyTrustAsk.passkeyCode)))
+    .where(and(eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code)))
+    .limit(1);
+  if (asked === undefined) return yield* new PasskeyRefused({ message: "Nobody is waiting for that passkey to be trusted." });
+  const named = Option.getOrUndefined(Schema.decodeUnknownOption(TrustedInStep)(input.step))?.body.change.key.passkey.public_key;
+  if (named?.algorithm !== asked.algorithm || named.key !== asked.publicKey) return yield* new PasskeyRefused({ message: NOT_THIS_PASSKEY });
+  const loaded = yield* loadOrganizationConnections(organization.id);
+  if (loaded.kind !== "ready" || loaded.connections.length === 0) return yield* new PasskeyRefused({ message: "Couldn't reach your servers. Try again." });
+  const ployz = yield* Ployz;
+  const frame = yield* firstRuntimeRows(organization.id).pipe(Effect.orElseSucceed(() => null));
+  const names = new Map<string, string>(frame?.machines.map(({ machine }) => [machine.id, machine.name]) ?? []);
+  const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
+  const answers = yield* Effect.scoped(Effect.gen(function* () {
+    const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
+    return yield* session.trustKey(input.step);
+  })).pipe(Effect.mapError(() => new PasskeyRefused({ message: "Couldn't reach your servers. Try again." })));
+  if (answers.length === 0) return yield* new PasskeyRefused({ message: "Couldn't reach your servers. Try again." });
+  const server = (machine: string) => names.get(machine) ?? machine;
+  const trusted = answers.flatMap((answer) => answer.answer === "set" ? [server(answer.machine)] : []);
+  const refused = answers.flatMap((answer) => answer.answer === "refused" ? [{ server: server(answer.machine), reason: answer.reason }] : []);
+  const after = refused.length === 0 && names.size > 0 ? (yield* trustedPasskeys(organization.id)) ?? [] : [];
+  const waiting = [...names].flatMap(([id, name]) => {
+    const read = after.find((answer) => answer.id === id);
+    return read?.passkeys != null && approvalOf(read.passkeys, input.code) !== null ? [] : [name];
+  });
+  const everywhere = refused.length === 0 && names.size > 0 && waiting.length === 0;
+  if (everywhere) {
+    yield* drizzle.delete(passkeyTrustAsk).where(and(
+      eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code),
+    ));
+  }
+  return { trusted, refused, done: everywhere, waiting };
 });
 
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };
@@ -242,6 +345,7 @@ export const approvalOf = (passkeys: readonly { code: string; trusted: TrustedPa
 type ServerPasskeys = {
   readonly id: string | null; readonly server: string;
   readonly passkeys: readonly { code: string; trusted: TrustedPasskey }[] | null; readonly keys: Against["trusted"] | null;
+  readonly member?: KeyMember | null;
 };
 
 /**
@@ -257,6 +361,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
   const listed = (details: MachineDetails) => ({
     passkeys: (details.passkeys ?? []).map((trusted) => ({ code: passkeyCode(trusted.passkey.public_key), trusted })),
     keys: { devices: details.devices, passkeys: details.passkeys, grants: details.grants },
+    member: { id: details.id, public_key: details.public_key },
   });
   return yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect }, { closeWithin: clusterRead });
@@ -268,7 +373,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
     return yield* Effect.forEach(machines, ({ id, name }) => session.inspectMachine(id).pipe(
       Effect.timeout(SERVER_REACH_TIMEOUT_MS),
       Effect.map((details): ServerPasskeys => ({ id, server: name, ...listed(details) })),
-      Effect.orElseSucceed((): ServerPasskeys => ({ id, server: name, passkeys: null, keys: null })),
+      Effect.orElseSucceed((): ServerPasskeys => ({ id, server: name, passkeys: null, keys: null, member: null })),
     ), { concurrency: "unbounded" });
   })).pipe(clusterRead, Effect.orElseSucceed((): ServerPasskeys[] | null => null));
 });
