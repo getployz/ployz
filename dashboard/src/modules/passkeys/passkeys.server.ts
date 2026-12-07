@@ -230,6 +230,7 @@ export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor
     .where(eq(passkeyTrustAsk.organizationId, organization.id))
     .orderBy(passkeyTrustAsk.createdAt);
   const servers = rows.length === 0 ? [] : (yield* trustedPasskeys(organization.id)) ?? [];
+  const fleet = rows.length === 0 ? 0 : (yield* firstRuntimeRows(organization.id).pipe(Effect.orElseSucceed(() => null)))?.machines.length ?? 0;
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const cluster = (yield* readOrganizationSealingKey(organization.id))?.publicKey ?? null;
   const asks = rows.map((row) => {
@@ -246,7 +247,7 @@ export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor
     };
   });
   return {
-    asks: asks.filter(({ servers: answers }) => answers.length === 0 || answers.some(({ approval }) => approval === null || approval === "unanswered")),
+    asks: fleet === 0 ? asks : asks.filter(({ servers: answers }) => answers.length < fleet || answers.some(({ approval }) => approval === null || approval === "unanswered")),
     terms: cluster === null ? null : { cluster, members: servers.flatMap(({ member }) => member ?? []) },
   };
 });
@@ -300,7 +301,7 @@ export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
       eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code),
     ));
   }
-  return { trusted, refused, waiting: everywhere ? [] : waiting };
+  return { trusted, refused, done: everywhere, waiting };
 });
 
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };
