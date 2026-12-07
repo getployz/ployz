@@ -29,11 +29,11 @@ export type DeployReview = { readonly digest: string; readonly review: StoreRevi
  * `asked` digests the request as it came, so the same Deployment id asked with another body is refused. `review` is
  * missing only while a Pending value waits for the approval page to make it. `filled` is the revision the approval
  * page's edit of those values wrote, recorded as soon as it lands, so a later page resumes that fill rather than make
- * them again, and only that edit counts as this proposal's.
+ * them again, and only that edit counts as this proposal's. `filling` is the revision a page's edit is about to write.
  */
 export type DeployStep = {
   readonly verb: "deploy";
-  readonly deploy: { readonly command: AdmitDeploy; readonly asked: string; readonly review?: DeployReview; readonly filled?: number };
+  readonly deploy: { readonly command: AdmitDeploy; readonly asked: string; readonly review?: DeployReview; readonly filled?: number; readonly filling?: number };
 };
 
 /**

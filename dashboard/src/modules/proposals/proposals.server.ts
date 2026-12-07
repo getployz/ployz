@@ -120,18 +120,15 @@ const readRow = Effect.fn("Proposals.readRow")(function* (organizationId: string
   return row;
 });
 
-const revisionOf = (version: string) => Number(/^(\d+):/u.exec(version)?.[1]);
-
 const denyOvertaken = Effect.fn("Proposals.denyOvertaken")(function* (rows: readonly ProposalRow[]) {
   const { drizzle } = yield* Database;
   const versions = new Map<string, string | null>();
   return yield* Effect.forEach(rows, (row) => Effect.gen(function* () {
     const [step] = row.steps;
     if (row.status !== "presented" || step === undefined || !isDeploy(step)) return row;
-    const { command, filled, review } = step.deploy;
+    const { command, filled, filling } = step.deploy;
     const asked = command.version;
     if (asked === null || asked === undefined) return row;
-    if (filled !== undefined && moved(asked, filled) !== asked) return row;
     const key = `${row.organizationId}:${environmentKey(command.environment)}`;
     let current = versions.get(key);
     if (current === undefined) {
@@ -141,9 +138,8 @@ const denyOvertaken = Effect.fn("Proposals.denyOvertaken")(function* (rows: read
       );
       versions.set(key, current);
     }
-    if (current === null || namesReview(current, asked)) return row;
-    const fillingNow = review === undefined && filled === undefined && current === moved(asked, revisionOf(asked) + 1);
-    if (fillingNow) return row;
+    const ownFill = filled ?? filling;
+    if (current === null || namesReview(current, asked) || (ownFill !== undefined && namesReview(current, moved(asked, ownFill) ?? asked))) return row;
     const [denied] = yield* drizzle.update(operationProposals).set({ status: "denied", reason: DEPLOY_MOVED, decidedAt: sql`now()`, updatedAt: sql`now()` }).where(and(
       eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"),
       sql`${operationProposals.steps}->0->'deploy'->'command'->>'version' = ${asked}`,
@@ -878,15 +874,20 @@ export const fillDeploy = Effect.fn("Proposals.fillDeploy")(function* (decider: 
   const bound = /^(\d+):/u.exec(command.version ?? "")?.[1];
   if (bound === undefined) return yield* denyWaiting(decider, row, command.version, DEPLOY_MOVED);
   if (seen !== command.version) return { ok: false, message: "This deploy changed since this page loaded. Reload it." } as const;
-  const written = yield* writeStoreAsMember(decider, decider.organization.slug, { command: "edit", environment: command.environment, expect: Number(bound), changes: [...changes] });
-  if (!written.ok && written.refusal.code !== "conflict") return { ok: false, message: written.refusal.message } as const;
   const { drizzle } = yield* Database;
+  const unfilled = and(
+    eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"),
+    sql`${operationProposals.steps}->0->'deploy'->'command'->>'version' = ${seen}`, sql`${operationProposals.steps}->0->'deploy'->'filled' is null`,
+  );
+  yield* drizzle.update(operationProposals).set({ steps: sql`jsonb_set(${operationProposals.steps}, '{0,deploy,filling}', to_jsonb(${Number(bound) + 1}::int))`, updatedAt: sql`now()` }).where(unfilled);
+  const written = yield* writeStoreAsMember(decider, decider.organization.slug, { command: "edit", environment: command.environment, expect: Number(bound), changes: [...changes] });
+  if (!written.ok && written.refusal.code !== "conflict") {
+    yield* drizzle.update(operationProposals).set({ steps: sql`${operationProposals.steps} #- '{0,deploy,filling}'`, updatedAt: sql`now()` }).where(unfilled);
+    return { ok: false, message: written.refusal.message } as const;
+  }
   if (written.ok && written.value.written === "edited") {
     const revision = written.value.environment.revision;
-    const [recorded] = yield* drizzle.update(operationProposals).set({ steps: sql`jsonb_set(${operationProposals.steps}, '{0,deploy,filled}', to_jsonb(${revision}::int))`, updatedAt: sql`now()` }).where(and(
-      eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"),
-      sql`${operationProposals.steps}->0->'deploy'->'command'->>'version' = ${seen}`, sql`${operationProposals.steps}->0->'deploy'->'filled' is null`,
-    )).returning();
+    const [recorded] = yield* drizzle.update(operationProposals).set({ steps: sql`jsonb_set(${operationProposals.steps}, '{0,deploy,filled}', to_jsonb(${revision}::int))`, updatedAt: sql`now()` }).where(unfilled).returning();
     const [now] = recorded?.steps ?? [];
     return recorded !== undefined && now !== undefined && isDeploy(now) ? yield* rebindFill(decider, recorded, now, revision) : { ok: false, message: DEPLOY_MOVED } as const;
   }

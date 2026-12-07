@@ -469,10 +469,12 @@ it.live("a Deploy overtaken by another reads as denied to the one who asked and 
     const { call, cluster, provided, owner, agent, write, admitted } = yield* deployable();
     const { proposal_id: first } = linkOf(yield* call("deploy", {}));
     const { proposal_id: overtaken } = linkOf(yield* call("deploy", {}));
-    const { proposal_id: edited } = linkOf(yield* call("deploy", {}));
     expect(yield* cluster(approveSigned(owner, first))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* provided(askedStanding(agent, overtaken))).toMatchObject({ status: "denied", reason: DEPLOY_MOVED });
     expect(yield* provided(proposalStatus(owner, overtaken))).toMatchObject({ ok: true, value: { status: "denied", withdrawn: false } });
+    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 3 }] });
+    const { proposal_id: edited } = linkOf(yield* call("deploy", {}));
+    expect(yield* provided(askedStanding(agent, edited))).toMatchObject({ status: "presented" });
     yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 2 }] });
     expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
     expect(yield* provided(askedStanding(agent, edited))).toMatchObject({ status: "denied", reason: DEPLOY_MOVED });
@@ -543,7 +545,7 @@ const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exe
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false, effect: true };
+  const answers = { pending: true, loss: false, effect: true, afterEdit: undefined as (() => Promise<unknown>) | undefined };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
   vi.spyOn(store, "read").mockImplementation((organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
@@ -556,6 +558,7 @@ const pendingCopy = (store: ConfigStore, diff: DiffView) => {
     if (command.command === "edit") {
       const written = await write(organization, command, trusted, principal);
       if (command.changes.some((change) => "path" in change && change.path === madePassword[0]?.path)) answers.pending = false;
+      await answers.afterEdit?.();
       return written;
     }
     if (!answers.loss || command.command !== "admit" || command.admit !== "deploy") return write(organization, command, trusted, principal);
@@ -656,6 +659,22 @@ it.live("a fill another edit beat denies the proposal, even an edit that made th
     yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 3 }] });
     expect(yield* cluster(filledBy(owner, stale))).toMatchObject({ ok: false, message: DEPLOY_MOVED });
     expect(yield* provided(deployStep(stale))).toMatchObject({ status: "denied" });
+  }));
+
+it.live("a Deploy waiting on a Pending value reads as denied once another edit lands, and as waiting through its own fill", () =>
+  Effect.gen(function* () {
+    const { cluster, provided, owner, agent, store, write } = yield* deployable();
+    const answers = pendingCopy(store, yield* provided(readStore(ORGANIZATION, { query: "diff", environment: production })));
+    const beaten = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED))));
+    yield* write({ command: "edit", environment: production, expect: revisionOf((yield* provided(deployStep(beaten))).command.version), changes: [{ op: "set", path: "web.replicas", value: 2 }] });
+    expect(yield* provided(askedStanding(agent, beaten))).toMatchObject({ status: "denied", reason: DEPLOY_MOVED });
+
+    const filled = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, ASKED_AGAIN))));
+    let midFill: unknown;
+    answers.afterEdit = async () => { midFill = await Effect.runPromise(provided(askedStanding(agent, filled))); };
+    expect(yield* cluster(filledBy(owner, filled))).toMatchObject({ ok: true });
+    expect(midFill).toMatchObject({ status: "presented" });
+    expect(yield* provided(askedStanding(agent, filled))).toMatchObject({ status: "presented" });
   }));
 
 it.live("a second approval page that loaded before the first page's fill resumes that fill and makes no password of its own", () =>

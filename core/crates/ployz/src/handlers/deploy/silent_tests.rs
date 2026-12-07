@@ -595,6 +595,33 @@ fn a_staged_change_in_the_named_service_beyond_its_image_refuses_and_names_its_d
 }
 
 #[test]
+fn another_services_staged_image_beside_the_image_edit_refuses_and_names_its_discard() {
+    let changes = staged_by_store(&[
+        ("web.image", json!("nginx:2")),
+        ("api.image", json!("caddy:3")),
+    ]);
+
+    let refused = pending(&changes, &edit_to_nginx_2()).unwrap_err();
+    assert!(matches!(&refused, Refused::Unnamed { service, .. } if service.as_str() == "api"));
+    let args = ["--image", "web=nginx:2"];
+    let error = refusal(refused, &args);
+
+    assert!(
+        error.hints().iter().any(|hint| matches!(
+            hint,
+            Hint::Next(next) if next == "ployz discard api.image --project shop --env production"
+        )),
+        "{:?}",
+        error.hints()
+    );
+    let root = deploy_matches(&args);
+    assert!(!super::super::wants_a_person(
+        crate::handlers::leaf_matches(&root),
+        &error
+    ));
+}
+
+#[test]
 fn a_deploy_naming_no_image_asks_a_person_for_the_staged_change() {
     let changes = staged_by_store(&[("web.env.GREETING", json!("hi"))]);
 
