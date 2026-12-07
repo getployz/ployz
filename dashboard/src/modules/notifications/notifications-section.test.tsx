@@ -8,8 +8,24 @@ import { NotificationsSection } from "./notifications-section";
 const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => ({
   mailOn,
   shippingOn,
-  channels: { uptime: "none", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" },
-  inApp: { uptime: true, "deploy-failed": false, "upgrade-failed": true, crash: true },
+  channels: {
+    uptime: "none",
+    "deploy-failed": "email",
+    "upgrade-failed": "email",
+    crash: "email",
+    "server-offline": "email",
+    "domain-attention": "email",
+    "volume-space": "email",
+  },
+  inApp: {
+    uptime: true,
+    "deploy-failed": false,
+    "upgrade-failed": true,
+    crash: true,
+    "server-offline": true,
+    "domain-attention": true,
+    "volume-space": true,
+  },
 });
 
 const toggle = (name: string) => screen.getByRole("switch", { name });

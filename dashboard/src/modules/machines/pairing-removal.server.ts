@@ -243,6 +243,7 @@ export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function*
     yield* drizzle.delete(machineRemoveAttempt).where(eq(machineRemoveAttempt.organizationId, organizationId));
     yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
     yield* resolveByResourceKind(organizationId, "server");
+    yield* resolveByResourceKind(organizationId, "volume");
     yield* endClusterIngress(organizationId);
     return { kind: "forgotten" as const, cancelled: written.written === "automated" ? written.cancelled : [] };
   }));
@@ -328,6 +329,7 @@ export const revokeOrganizationPairing = Effect.fn("PairingRemoval.revoke")(
       if (confirmed) {
         yield* drizzle.delete(organizationPairing).where(eq(organizationPairing.organizationId, organizationId));
         yield* resolveByResourceKind(organizationId, "server");
+        yield* resolveByResourceKind(organizationId, "volume");
         yield* endClusterIngress(organizationId);
       }
       return { confirmed, endpoints: current.removalEndpoints.map((endpoint) => ({

@@ -25,6 +25,24 @@ export const NOTIFICATION_TYPES = {
     unsubscribe: "Turn off crash emails",
     emails: "crash emails",
   },
+  "server-offline": {
+    label: "Offline servers",
+    description: "When a server goes offline or stops answering.",
+    unsubscribe: "Turn off offline server emails",
+    emails: "offline server emails",
+  },
+  "domain-attention": {
+    label: "Domains needing attention",
+    description: "When a domain fails DNS or TLS checks.",
+    unsubscribe: "Turn off domain attention emails",
+    emails: "domain attention emails",
+  },
+  "volume-space": {
+    label: "Volume space",
+    description: "When a volume crosses 90% disk usage.",
+    unsubscribe: "Turn off volume space emails",
+    emails: "volume space emails",
+  },
 } as const;
 
 export type NotificationType = keyof typeof NOTIFICATION_TYPES;
@@ -46,7 +64,7 @@ export type NotificationSeverity = (typeof NOTIFICATION_SEVERITIES)[number];
 export const NOTIFICATION_STATUSES = ["active", "resolved"] as const;
 export type NotificationStatus = (typeof NOTIFICATION_STATUSES)[number];
 
-export const NOTIFICATION_RESOURCE_KINDS = ["service", "environment", "server", "deployment"] as const;
+export const NOTIFICATION_RESOURCE_KINDS = ["service", "environment", "server", "deployment", "domain", "volume"] as const;
 export type NotificationResourceKind = (typeof NOTIFICATION_RESOURCE_KINDS)[number];
 
 export const NOTIFICATION_SCOPES = ["organization", "all"] as const;
@@ -81,6 +99,13 @@ export type NotificationTarget =
       readonly organizationSlug: string;
       readonly project: string;
       readonly environment: string;
+    }
+  | {
+      readonly kind: "volume";
+      readonly organizationSlug: string;
+      readonly project: string;
+      readonly environment: string;
+      readonly volumeId: string;
     };
 
 export function notificationTargetHref(target: NotificationTarget): string {
@@ -102,6 +127,8 @@ export function notificationTargetHref(target: NotificationTarget): string {
         : `/cloud/${target.organizationSlug}/~/servers`;
     case "environment":
       return `/cloud/${target.organizationSlug}/${seg(target.project)}/${seg(target.environment)}`;
+    case "volume":
+      return `/cloud/${target.organizationSlug}/${seg(target.project)}/${seg(target.environment)}/resources/${seg(target.volumeId)}`;
   }
 }
 

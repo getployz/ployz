@@ -124,8 +124,10 @@ const resolveRemovedDeploymentNotifications = Effect.fn("StoreDeployment.resolve
 ) {
   yield* resolveByResource(organizationId, "environment", environmentId);
   yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${environmentId}`);
+  yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${environmentId}`);
   for (const node of nodes) {
     if (node.type === "service") yield* resolveByResource(organizationId, "service", node.id);
+    else if (node.type === "volume") yield* resolveByResource(organizationId, "volume", node.id);
   }
 });
 
@@ -142,10 +144,15 @@ export const resolveCleanDeployNotifications = Effect.fn("StoreDeployment.resolv
     return;
   }
   for (const node of deployment.nodes) {
-    if (node.type !== "service") continue;
     const status = shownNodeStatus(node);
+    if (node.type === "volume") {
+      if (status === "removed") yield* resolveByResource(organizationId, "volume", node.id);
+      continue;
+    }
+    if (node.type !== "service") continue;
     if (status === "removed") {
       yield* resolveByResource(organizationId, "service", node.id);
+      yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${environmentId}:${node.name}`);
     } else if (status === "deployed") {
       yield* resolveNotification(organizationId, `deploy-failed:${environmentId}:${node.id}`);
       yield* resolveNotification(organizationId, `crash:${node.id}`);

@@ -169,6 +169,43 @@ export const findLatestNotificationResolution = Effect.fn("Notifications.latestR
   return row?.resolvedAt ? new Date(row.resolvedAt) : null;
 });
 
+export type ActiveNotificationSummary = {
+  readonly dedupeKey: string;
+  readonly severity: NotificationSeverity;
+  readonly title: string;
+  readonly body: string;
+};
+
+/** Read active (unexpired) notifications of one kind for an organization, keyed by `dedupeKey`. */
+export const listActiveNotificationsByKind = Effect.fn("Notifications.listActiveByKind")(function* (
+  organizationId: string,
+  kind: NotificationType,
+  now = new Date(),
+) {
+  const { drizzle } = yield* Database;
+  const at = now.toISOString();
+  const rows = yield* drizzle.execute<ActiveNotificationSummary>(sql`
+    select dedupe_key as "dedupeKey", severity, title, body
+    from notification
+    where organization_id = ${organizationId}::uuid
+      and status = 'active'
+      and kind = ${kind}
+      and (auto_resolve_at is null or auto_resolve_at > ${at}::timestamptz)
+  `, "objects");
+  return new Map(rows.map((row) => [row.dedupeKey, row]));
+});
+
+/** Auto-resolve an active notification only when one exists, avoiding write queries on healthy ticks. */
+export const resolveNotificationIfActive = Effect.fn("Notifications.resolveIfActive")(function* (
+  organizationId: string,
+  dedupeKey: string,
+  now = new Date(),
+) {
+  const active = yield* findActiveNotification(organizationId, dedupeKey, now);
+  if (active === null) return 0;
+  return yield* resolveNotification(organizationId, dedupeKey, now);
+});
+
 /** Auto-resolve the active notification matching `(organizationId, dedupeKey)`. Idempotent. */
 export const resolveNotification = Effect.fn("Notifications.resolve")(function* (
   organizationId: string,
