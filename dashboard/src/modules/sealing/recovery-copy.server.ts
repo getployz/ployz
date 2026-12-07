@@ -92,7 +92,7 @@ export const wrapPasskeyCopy = Effect.fn("RecoveryCopy.wrap")(function* (actor: 
   const wrapped = yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* (yield* OrganizationRuntime).open(organizationId);
     if (session.status !== "connected") return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
-    const wrap = (holder: MachineId) => session.connected.wrapSealingKeyForPasskey(holder, { declaration: signedBy(input.body, input.assertion) })
+    const wrap = (holder: MachineId) => session.connected.wrapRecoveryCopy(holder, { declaration: signedBy(input.body, input.assertion) })
       .pipe(refused, clusterRead, outOfTime);
     return yield* Effect.firstSuccessOf(holders.map(wrap));
   }));
@@ -117,7 +117,6 @@ const awaitingFounder = Effect.fn("RecoveryCopy.awaitingFounder")(function* (org
   return { machine: machine.id, wireguardKey: machine.public_key, sealingKey };
 });
 
-/** How this person can recover the key their founder awaits: their passkeys' copies, and whether a Device of theirs holds one. */
 export const readRecovery = Effect.fn("RecoveryCopy.readRecovery")(function* (actor: Actor, organizationSlug: string) {
   const organizationId = yield* memberOf(actor, organizationSlug, "servers:operate");
   if (organizationId === null) return null;
@@ -154,7 +153,7 @@ export const recoverWithPasskey = Effect.fn("RecoveryCopy.recover")(function* (a
   const recovered = yield* Effect.scoped(Effect.gen(function* () {
     const session = yield* (yield* OrganizationRuntime).open(organization.id, { only: machine });
     if (session.status !== "connected") return yield* new Unavailable({ message: UNANSWERED, userFacing: true });
-    return yield* session.connected.recoverSealingKeyWithPasskey(machine, {
+    return yield* session.connected.recoverWithCopy(machine, {
       statement: signedBy(input.body, input.assertion), sealed: input.sealed,
     }).pipe(refused, clusterRead, outOfTime);
   }));
@@ -177,11 +176,7 @@ export const DeviceCopyQuery = Schema.Struct({
   sealing_public_key: DEVICE_SEALING,
 });
 
-/**
- * The Device a CLI session acts as, by `key`: a member's session binds to the first Device it names and is refused
- * another. Null when the caller is no member's session or the session is bound to another Device.
- */
-const sessionDevice = Effect.fn("RecoveryCopy.sessionDevice")(function* (caller: Caller, key: string) {
+const bindSessionDevice = Effect.fn("RecoveryCopy.bindSessionDevice")(function* (caller: Caller, key: string) {
   if (caller.credential.kind !== "session") return null;
   const access = yield* requireAccessById(caller, caller.organization.id, "servers:read");
   if (access.kind !== "member") return null;
@@ -196,12 +191,8 @@ const sessionDevice = Effect.fn("RecoveryCopy.sessionDevice")(function* (caller:
   return bound === undefined ? null : { organizationId: access.organization.id, sessionId: bound.id, code };
 });
 
-/**
- * Keeps the copy a Server sealed to this CLI's Device, when the Servers hold `sealing_public_key` and trust the Device
- * with full access. Null when the caller may not keep it.
- */
 export const keepDeviceCopy = Effect.fn("RecoveryCopy.keepDevice")(function* (caller: Caller, input: typeof DeviceCopyInput.Type) {
-  const device = yield* sessionDevice(caller, input.device);
+  const device = yield* bindSessionDevice(caller, input.device);
   if (device === null) return { kept: false, reason: "not_yours" } as const;
   const machines = yield* runtimeMachines(device.organizationId);
   if (heldSealingKey(machines.map((machine) => machine.runtime.sealing)) !== input.sealing_public_key) {
@@ -229,9 +220,8 @@ export const keepDeviceCopy = Effect.fn("RecoveryCopy.keepDevice")(function* (ca
   return { kept: true, code: device.code } as const;
 });
 
-/** This CLI's Device's copy of `sealing_public_key`, or null when it holds none or the caller may not read it. */
 export const readDeviceCopy = Effect.fn("RecoveryCopy.readDevice")(function* (caller: Caller, input: typeof DeviceCopyQuery.Type) {
-  const device = yield* sessionDevice(caller, input.device);
+  const device = yield* bindSessionDevice(caller, input.device);
   if (device === null) return null;
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle.select({ copy: organizationRecoveryCopy.copy }).from(organizationRecoveryCopy).where(and(

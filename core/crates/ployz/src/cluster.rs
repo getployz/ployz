@@ -89,7 +89,6 @@ pub struct Client {
     /// The Full-scope connections a Full call may dial.
     routes: FullRoutes,
     ssh_named: Arc<BTreeMap<MachineId, Shown>>,
-    /// The Sealing Key the entry said it holds or awaits when the dial confirmed it.
     entry_sealing: Option<ployz_core::Sealing>,
 }
 

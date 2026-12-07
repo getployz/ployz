@@ -33,7 +33,6 @@ pub const RECOVERY_COPY: &[u8] = b"ployz-passkey-copy/v1";
 
 pub const RECOVERY_HAND_OFF: &[u8] = b"ployz-passkey-recover/v1";
 
-/// HKDF label of the X25519 key a Device's recovery copy is sealed to, derived from its seed.
 pub const RECOVERY_RECIPIENT: &[u8] = b"ployz-recovery-recipient/v1";
 
 /// HKDF label of the Cluster's build attest key, derived from its Sealing Key.

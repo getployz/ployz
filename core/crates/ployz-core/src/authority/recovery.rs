@@ -51,7 +51,6 @@ impl Statement for RecoveryDeclaration {
     const TAKES_ASSERTION: bool = true;
 }
 
-/// A key a Server trusts to act as a person, as a declaration names the one that signed it.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum HolderRef {

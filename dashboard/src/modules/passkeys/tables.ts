@@ -27,10 +27,6 @@ export const passkey = pgTable("passkey", {
 
 export type RecoveryHolderKind = "passkey" | "device";
 
-/**
- * A copy of the Organization's Sealing Key a Server sealed to one holder: a passkey, or a full-access Device signed in
- * as `session`. It goes with the passkey, the Device's session, or the holder's membership.
- */
 export const organizationRecoveryCopy = pgTable("organization_recovery_copy", {
   organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
   sealingPublicKey: text("sealing_public_key").notNull(),

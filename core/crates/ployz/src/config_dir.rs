@@ -36,7 +36,6 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("sealing-keys.json")
     }
 
-    /// The Sealing Keys this Device already copied for recovery, by sign-in.
     pub(crate) fn recovery_copies(self) -> PathBuf {
         self.0.with_file_name("recovery-copies.json")
     }

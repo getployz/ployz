@@ -1,6 +1,3 @@
-//! This Device's recovery copy of the Sealing Key: made once per key through a Server that
-//! holds it, kept in Cloud, and opened here to hand the key to a Server that awaits it.
-
 use std::path::Path;
 use std::time::Duration;
 
@@ -50,8 +47,6 @@ pub(crate) enum CopyError {
     HandOff,
 }
 
-/// Copy the Sealing Key `client`'s entry holds to this Device, once per key and sign-in.
-/// Anything that stops it leaves the next command to try again.
 pub(crate) async fn offer(credential: &Credential, client: &mut Client, config: &Path) {
     let Credential::Device(signed_in) = credential else {
         return;
@@ -63,7 +58,7 @@ pub(crate) async fn offer(credential: &Credential, client: &mut Client, config: 
         return;
     };
     let notes = ConfigDir::new(config).recovery_copies();
-    let note = note_of(signed_in, sealing_key);
+    let note = session_copy_note(signed_in, sealing_key);
     let mut noted = read_notes(&notes);
     if noted.contains(&note) {
         return;
@@ -92,9 +87,7 @@ pub(crate) async fn offer(credential: &Credential, client: &mut Client, config: 
     }
 }
 
-/// A sign-in's copies go with its session in Cloud, so a note names the session it was
-/// made in by a digest of its token, and a new sign-in copies again.
-fn note_of(signed_in: &SignedIn, sealing_key: SealingPublicKey) -> String {
+fn session_copy_note(signed_in: &SignedIn, sealing_key: SealingPublicKey) -> String {
     let mut digest = Sha256::new();
     for part in [
         signed_in.token().expose().as_bytes(),
@@ -160,11 +153,6 @@ async fn make(
     Ok(true)
 }
 
-/// Hand the Server `client` enters the Sealing Key it awaits, opened from this Device's
-/// copy. `None` when this computer isn't a signed-in Device holding a copy of that key.
-///
-/// # Errors
-/// Returns why a copy this Device holds didn't recover the key.
 pub(crate) async fn recover(
     client: &mut Client,
     config: &Path,

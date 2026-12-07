@@ -80,7 +80,6 @@ const copiedPasskeyCodesOf = Effect.fn("Passkeys.copiedAny")(function* (organiza
   return new Set(rows.map(({ code }) => code));
 });
 
-/** The codes of this person's holders of `kind` that hold a copy of `sealingPublicKey`. */
 export const copiedHolderCodes = Effect.fn("Passkeys.copied")(function* (
   organizationId: string, userId: string, sealingPublicKey: string, kind: RecoveryHolderKind,
 ) {

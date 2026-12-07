@@ -8,7 +8,7 @@ import type { PloyzSession } from "#/modules/runtime/ployz.server";
 import { deviceCode } from "@ployz/sdk/authority";
 import type { Caller } from "#/modules/identity/actor";
 import { keepDeviceCopy, readDeviceCopy, recoverWithPasskey, wrapPasskeyCopy } from "#/modules/sealing/recovery-copy.server";
-import type { RecoverSealingKeyWithPasskeyRequest, WrapSealingKeyForPasskeyRequest } from "@ployz/sdk";
+import type { RecoverWithCopyRequest, WrapRecoveryCopyRequest } from "@ployz/sdk";
 import { AppConfig } from "#/server/config.server";
 import { type PostgresTestHarness, startPostgresTestHarness } from "#/test/postgres";
 import { withRows } from "#/test/organization-runtime";
@@ -38,8 +38,8 @@ describe("recovery copies", () => {
   let sealings: Sealing[];
   let trustedDevices: string[];
   const opened: (MachineId | undefined)[] = [];
-  const wraps: [MachineId, WrapSealingKeyForPasskeyRequest][] = [];
-  const recovers: [MachineId, RecoverSealingKeyWithPasskeyRequest][] = [];
+  const wraps: [MachineId, WrapRecoveryCopyRequest][] = [];
+  const recovers: [MachineId, RecoverWithCopyRequest][] = [];
 
   const run = <A, E>(operation: Effect.Effect<A, E, never>) => harness.runEffect(Effect.result(operation));
   const provide = <A, E, R>(operation: Effect.Effect<A, E, R>) => {
@@ -53,11 +53,11 @@ describe("recovery copies", () => {
           machine: { id: machine(String(index + 1)), public_key: Array.from({ length: 32 }, () => index + 1), runtime: { sealing } },
         })),
       })),
-      wrapSealingKeyForPasskey: (target: MachineId, request: WrapSealingKeyForPasskeyRequest) => Effect.sync(() => {
+      wrapRecoveryCopy: (target: MachineId, request: WrapRecoveryCopyRequest) => Effect.sync(() => {
         wraps.push([target, request]);
         return { copy: blob(4) };
       }),
-      recoverSealingKeyWithPasskey: (target: MachineId, request: RecoverSealingKeyWithPasskeyRequest) => Effect.sync(() => {
+      recoverWithCopy: (target: MachineId, request: RecoverWithCopyRequest) => Effect.sync(() => {
         recovers.push([target, request]);
         return { public_key: sealingKey("A") };
       }),

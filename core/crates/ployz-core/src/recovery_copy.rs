@@ -10,8 +10,6 @@ use crate::{
     separation,
 };
 
-/// The X25519 private key a Device opens its recovery copy with, derived from the seed of its
-/// key file, so the copy needs nothing kept beside that file.
 #[cfg(not(target_arch = "wasm32"))]
 pub struct DeviceRecipient(Zeroizing<[u8; 32]>);
 

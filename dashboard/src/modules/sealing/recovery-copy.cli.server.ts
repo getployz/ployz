@@ -10,7 +10,6 @@ const REFUSED = {
   untrusted: "Your servers don't trust this Device with full access. No changes made.",
 } as const;
 
-/** The copy of the Organization's Sealing Key a Server sealed to this CLI's Device. */
 export const recoveryCopyCliRoutes = {
   "POST recovery-copies": ({ caller, request }) =>
     Effect.gen(function* () {
