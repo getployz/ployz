@@ -1,10 +1,9 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "4ec7cc3f-cc57-4e43-927e-ba2b358bdaf0",
+  "id": "abb345d6-b4bf-4b2a-a166-8073e51f0b1d",
   "prevIds": [
-    "0906d210-9833-4496-9774-e27e0e48237c",
-    "78baa86a-0a9a-4a76-8a86-859823f89f53"
+    "bd4da2cc-5d67-49ff-8766-fd1e552ca900"
   ],
   "ddl": [
     {
@@ -268,6 +267,12 @@
     {
       "isRlsEnabled": false,
       "name": "upload_chunk",
+      "entityType": "tables",
+      "schema": "public"
+    },
+    {
+      "isRlsEnabled": false,
+      "name": "environment_canvas_group",
       "entityType": "tables",
       "schema": "public"
     },
@@ -6126,6 +6131,123 @@
       "name": "id",
       "entityType": "columns",
       "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "organization_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "environment_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "parent_group_id",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "name",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "text",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "'neutral'",
+      "generated": null,
+      "identity": null,
+      "name": "color",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "false",
+      "generated": null,
+      "identity": null,
+      "name": "collapsed",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "created_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "timestamp with time zone",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "now()",
+      "generated": null,
+      "identity": null,
+      "name": "updated_at",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": true,
+      "dimensions": 0,
+      "default": "gen_random_uuid()",
+      "generated": null,
+      "identity": null,
+      "name": "id",
+      "entityType": "columns",
+      "schema": "public",
       "table": "environment_canvas_node_position"
     },
     {
@@ -6202,6 +6324,19 @@
       "generated": null,
       "identity": null,
       "name": "y",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "environment_canvas_node_position"
+    },
+    {
+      "type": "uuid",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "group_id",
       "entityType": "columns",
       "schema": "public",
       "table": "environment_canvas_node_position"
@@ -12027,6 +12162,69 @@
       "with": "",
       "method": "btree",
       "concurrently": false,
+      "name": "environment_canvas_group_environment_id_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "organization_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "environment_canvas_group_organization_id_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "parent_group_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "environment_canvas_group_parent_group_id_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "environment_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
       "name": "environment_canvas_node_position_environment_id_idx",
       "entityType": "indexes",
       "schema": "public",
@@ -12077,6 +12275,27 @@
       "method": "btree",
       "concurrently": false,
       "name": "environment_canvas_node_position_resource_lookup_idx",
+      "entityType": "indexes",
+      "schema": "public",
+      "table": "environment_canvas_node_position"
+    },
+    {
+      "nameExplicit": true,
+      "columns": [
+        {
+          "value": "group_id",
+          "isExpression": false,
+          "asc": true,
+          "nullsFirst": false,
+          "opclass": null
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "with": "",
+      "method": "btree",
+      "concurrently": false,
+      "name": "environment_canvas_node_position_group_id_idx",
       "entityType": "indexes",
       "schema": "public",
       "table": "environment_canvas_node_position"
@@ -14233,7 +14452,58 @@
       ],
       "onUpdate": "NO ACTION",
       "onDelete": "CASCADE",
+      "name": "environment_canvas_group_organization_id_organization_id_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "parent_group_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "environment_canvas_group",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "environment_canvas_group_T00A0nFTmKXY_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "environment_canvas_group"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "organization_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "organization",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "CASCADE",
       "name": "environment_canvas_node_position_4ir4xbHMhQ0b_fkey",
+      "entityType": "fks",
+      "schema": "public",
+      "table": "environment_canvas_node_position"
+    },
+    {
+      "nameExplicit": false,
+      "columns": [
+        "group_id"
+      ],
+      "schemaTo": "public",
+      "tableTo": "environment_canvas_group",
+      "columnsTo": [
+        "id"
+      ],
+      "onUpdate": "NO ACTION",
+      "onDelete": "SET NULL",
+      "name": "environment_canvas_node_position_u6OkXXxBfJVA_fkey",
       "entityType": "fks",
       "schema": "public",
       "table": "environment_canvas_node_position"
@@ -15589,6 +15859,16 @@
       "name": "deployment_run_pkey",
       "schema": "public",
       "table": "deployment_run",
+      "entityType": "pks"
+    },
+    {
+      "columns": [
+        "id"
+      ],
+      "nameExplicit": false,
+      "name": "environment_canvas_group_pkey",
+      "schema": "public",
+      "table": "environment_canvas_group",
       "entityType": "pks"
     },
     {
