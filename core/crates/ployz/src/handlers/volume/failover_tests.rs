@@ -7,8 +7,8 @@ use ployz_core::{
 use ployz_store::VolumeName;
 
 use super::{
-    OldCopy, Pending, failover_leftovers, may_have_landed, old_copy, only_service, pick,
-    record_start_anyway, resumes, signed_confirmation, unstage,
+    OldCopy, Pending, in_the_way, may_have_landed, old_copy, only_service, pick,
+    record_start_anyway, resumes, service_of, signed_confirmation,
 };
 use crate::failover::FailoverChoice;
 
@@ -384,8 +384,7 @@ fn a_rerun_after_a_start_anyway_cloud_never_recorded_resends_it_and_records_it()
     assert_eq!(rerun.step(), None);
 }
 
-#[test]
-fn a_restore_staged_for_a_refused_failover_is_undone_exactly() {
+fn restored_in_place_of_data() -> (ployz_store::VolumesView, VolumeName) {
     let (local, who) = local_store();
     let environment = ployz_store::EnvironmentRef::default();
     local
@@ -418,25 +417,12 @@ fn a_restore_staged_for_a_refused_failover_is_undone_exactly() {
             },
         )
         .unwrap();
-    let listed = || {
-        local
-            .read(&who, &ployz_store::VolumesQuery::default())
-            .unwrap()
-            .volumes
-    };
-    let review = || {
-        local
-            .read(&who, &ployz_store::DiffQuery::default())
-            .unwrap()
-            .review_changes()
-    };
-    let before = review();
     let staged = local
         .write(
             &who,
             &ployz_store::RestoreVolume {
                 id: ployz_store::VolumeId::parse(crate::handlers::store::mint()).unwrap(),
-                environment: environment.clone(),
+                environment,
                 volume: VolumeName::parse("data").unwrap(),
                 at: 1_700_000_000,
                 name: None,
@@ -444,22 +430,47 @@ fn a_restore_staged_for_a_refused_failover_is_undone_exactly() {
             },
         )
         .unwrap();
-    let data = VolumeName::parse("data").unwrap();
-    let restored = staged.volume.name;
-    assert_eq!(
-        failover_leftovers(&listed(), &data),
-        [(data.clone(), restored.clone())]
-    );
-    let matches = crate::cli::command()
-        .try_get_matches_from(["ployz", "volume", "failover", "data"])
+    let listed = local
+        .read(&who, &ployz_store::VolumesQuery::default())
         .unwrap();
-    let store = crate::handlers::store::Store::for_test(
-        crate::handlers::store::Backend::Local(local.clone(), who.clone()),
-        &matches,
+    (listed, staged.volume.name)
+}
+
+#[test]
+fn start_anyway_refuses_before_sending_while_a_staged_restore_holds_the_mount() {
+    let (listed, restored) = restored_in_place_of_data();
+    let data = VolumeName::parse("data").unwrap();
+    let refused = in_the_way(&listed.volumes, &data).unwrap_err().report();
+    assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict);
+    assert!(
+        refused.message.contains(&format!(
+            "ployz discard volumes.{restored} and ployz discard db.mounts.data"
+        )),
+        "{}",
+        refused.message
     );
-    unstage(&store, &environment, (&data, &restored)).unwrap();
-    let after = listed();
-    assert!(after.iter().all(|listing| listing.volume.name != restored));
-    assert_eq!(failover_leftovers(&after, &data), []);
-    assert_eq!(review(), before);
+    assert!(in_the_way(&listed.volumes, &restored).is_ok());
+}
+
+#[test]
+fn a_failover_cloud_recorded_but_this_computer_still_holds_resumes_by_its_saved_service() {
+    let (listed, _) = restored_in_place_of_data();
+    let mut listed = serde_json::to_value(listed).unwrap();
+    for listing in listed
+        .get_mut("volumes")
+        .and_then(serde_json::Value::as_array_mut)
+        .unwrap()
+    {
+        if let Some(restore) = listing
+            .get_mut("restore")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            restore.insert("state".into(), serde_json::json!("ready"));
+        }
+    }
+    let listed: ployz_store::VolumesView = serde_json::from_value(listed).unwrap();
+    let data = VolumeName::parse("data").unwrap();
+    let db = ServiceName::parse("db").unwrap();
+    assert!(service_of(&data, &listed.volumes, None).is_err());
+    assert_eq!(service_of(&data, &listed.volumes, Some(&db)).unwrap(), db);
 }
