@@ -1633,16 +1633,18 @@ fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
             .any(|window| window == needle)
 }
 
-fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> {
+fn replace_bytes(mut haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> {
+    if needle.is_empty() {
+        return haystack.to_vec();
+    }
     let mut out = Vec::with_capacity(haystack.len());
-    let mut index = 0;
-    while index < haystack.len() {
-        if haystack[index..].starts_with(needle) {
+    while !haystack.is_empty() {
+        if let Some(rest) = haystack.strip_prefix(needle) {
             out.extend_from_slice(replacement);
-            index += needle.len();
-        } else {
-            out.push(haystack[index]);
-            index += 1;
+            haystack = rest;
+        } else if let Some((first, rest)) = haystack.split_first() {
+            out.push(*first);
+            haystack = rest;
         }
     }
     out

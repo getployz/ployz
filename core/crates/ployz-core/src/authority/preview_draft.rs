@@ -110,6 +110,13 @@ impl AutoDeployRule {
     /// # Errors
     /// Returns a [`RuleDraftError`] naming a Service no preview rule can cover.
     pub fn draft_preview(basis: &PreviewBasis, terms: RuleTerms) -> Result<Self, RuleDraftError> {
+        if crate::PreviewNamespace::of(&basis.sample).is_none() {
+            return Err(CanonicalError::Parse(format!(
+                "preview sample namespace '{}' is not a preview namespace",
+                basis.sample
+            ))
+            .into());
+        }
         let first = basis.sources.first().ok_or(RuleDraftError::Nothing)?;
         let (repository, repository_id) = (first.repository.clone(), first.repository_id);
         let mut services = Vec::new();
