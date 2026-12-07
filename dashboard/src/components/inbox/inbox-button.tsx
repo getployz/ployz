@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { useLocation } from "@tanstack/react-router";
 import { BellIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
@@ -9,8 +9,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { needsYouCount, useNeedsYou } from "./needs-you";
 
 // The cards sign with the SDK, whose WASM shouldn't load with every page.
-const loadList = () => import("./needs-you-list");
-const NeedsYouList = lazy(loadList);
+const loadList = () => import("./needs-you-list").then((module) => module.default);
+type List = Awaited<ReturnType<typeof loadList>>;
 
 export function InboxButton({ organizationSlug }: { organizationSlug: string }) {
   const needs = useNeedsYou(organizationSlug);
@@ -18,13 +18,16 @@ export function InboxButton({ organizationSlug }: { organizationSlug: string }) 
   const waiting = `${count} waiting on you`;
   const pathname = useLocation({ select: (location) => location.pathname });
   const [openOn, setOpenOn] = useState<string | null>(null);
+  // A failed download leaves this empty, so the next hover or open tries again.
+  const [NeedsYouList, setNeedsYouList] = useState<List | null>(null);
+  const load = () => void loadList().then((list) => setNeedsYouList(() => list), () => {});
   // A link inside, like a deploy's review page, leaves the page the Inbox opened on, and the Inbox closes.
   if (openOn !== null && openOn !== pathname) setOpenOn(null);
   return (
-    <Sheet open={openOn !== null} onOpenChange={(open) => setOpenOn(open ? pathname : null)}>
+    <Sheet open={openOn !== null} onOpenChange={(open) => { if (open) load(); setOpenOn(open ? pathname : null); }}>
       {/* Polling can add an approval while focus is elsewhere, and a changed button name isn't announced. */}
       <span role="status" className="sr-only">{count > 0 ? waiting : ""}</span>
-      <SheetTrigger render={<Button variant="outline" size="sm" aria-label={count > 0 ? `Inbox, ${waiting}` : "Inbox"} onPointerEnter={() => void loadList()} />}>
+      <SheetTrigger render={<Button variant="outline" size="sm" aria-label={count > 0 ? `Inbox, ${waiting}` : "Inbox"} onPointerEnter={load} />}>
         <BellIcon data-icon="inline-start" aria-hidden />
         <span className="max-wf-nav:hidden">Inbox</span>
         {count > 0 && <Badge variant="warning">{count}</Badge>}
@@ -40,9 +43,7 @@ export function InboxButton({ organizationSlug }: { organizationSlug: string }) 
               <TabsTrigger value="notifications">Notifications</TabsTrigger>
             </TabsList>
             <TabsContent value="needs-you" className="min-h-0 overflow-y-auto">
-              <Suspense fallback={null}>
-                <NeedsYouList organizationSlug={organizationSlug} needs={needs} />
-              </Suspense>
+              {NeedsYouList && <NeedsYouList organizationSlug={organizationSlug} needs={needs} />}
             </TabsContent>
             <TabsContent value="notifications" className="min-h-0 overflow-y-auto">
               <Empty>
