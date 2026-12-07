@@ -115,24 +115,61 @@ pub(in crate::handlers) fn pinned(
 /// # Errors
 /// Returns why `PLOYZ_KEY` holds no key, and the agent login's error. A key is never
 /// echoed.
-pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<DeviceSigning>, Error> {
+pub(in crate::handlers) fn key(matches: &ArgMatches) -> Result<Option<Key>, Error> {
     if crate::agent_login::acting()
         && let Some(login) =
             crate::agent_login::AgentLogin::load(&super::super::config_path(matches)?)?
     {
-        return login.signing().map(Some);
+        return login.signing().map(|signing| Some(Key::Agent(signing)));
     }
     if crate::agent_login::named() {
         return Ok(None);
     }
     match crate::ci_key::from_env() {
         None | Some(crate::ci_key::EnvKey::Sandbox(_)) => Ok(None),
-        Some(crate::ci_key::EnvKey::Key(seed)) => Ok(Some(DeviceSigning::from_seed(&seed))),
+        Some(crate::ci_key::EnvKey::Key(seed)) => {
+            Ok(Some(Key::Ci(DeviceSigning::from_seed(&seed))))
+        }
         Some(crate::ci_key::EnvKey::Legacy) => {
             Err(crate::cloud::login::LoginError::LegacyToken.into())
         }
         Some(crate::ci_key::EnvKey::Malformed) => {
             Err(crate::cloud::login::LoginError::TokenMalformed.into())
+        }
+    }
+}
+
+/// A key that signs with no person to ask.
+pub(in crate::handlers) enum Key {
+    Agent(DeviceSigning),
+    Ci(DeviceSigning),
+}
+
+impl Key {
+    fn signing(&self) -> &DeviceSigning {
+        match self {
+            Self::Agent(signing) | Self::Ci(signing) => signing,
+        }
+    }
+
+    /// `refused` as this key's deploy reports it. An agent's deploy that needs a person
+    /// goes to their approval, so it says only that.
+    pub(super) fn refuse(
+        &self,
+        refused: Refused,
+        matches: &ArgMatches,
+        again: Rerun,
+        environment: Option<&EnvironmentSummary>,
+    ) -> Error {
+        let error = refused.error(matches, again, environment);
+        match self {
+            Self::Agent(_) if error.report().code == RpcErrorCode::ConfirmationRequired => {
+                Error::coded(
+                    RpcErrorCode::ConfirmationRequired,
+                    "An agent key can't sign this, so it waits for a person.",
+                )
+            }
+            Self::Agent(_) | Self::Ci(_) => error,
         }
     }
 }
@@ -217,7 +254,7 @@ pub(in crate::handlers) fn servers_ready(matches: &ArgMatches) -> Result<(), Err
 }
 
 /// Sign each Service `edits` names as an edit of the last version a person approved, with
-/// `signing`, changing only its image. `plan`'s other Services sign nothing.
+/// `key`, changing only its image. `plan`'s other Services sign nothing.
 ///
 /// # Errors
 /// Refuses before signing anything, as [`pending`] and [`children`] say, and returns the
@@ -227,9 +264,10 @@ pub(in crate::handlers) fn sign(
     store: &Store,
     (environment, plan): (&EnvironmentRef, PlanView),
     edits: &[ImageEdit],
-    signing: &DeviceSigning,
+    key: &Key,
 ) -> Result<DeviceApproval, Error> {
-    let refuse = |refused: Refused| refused.error(matches, store.again(), Some(&plan.environment));
+    let refuse =
+        |refused: Refused| key.refuse(refused, matches, store.again(), Some(&plan.environment));
     pending(&plan.changes, edits).map_err(refuse)?;
     moves(&plan.regions).map_err(refuse)?;
     let named = plan.target.map(|target| {
@@ -268,7 +306,7 @@ pub(in crate::handlers) fn sign(
     let approved = ApprovedChange::of(&shown, &plan.namespace, (&pins, &BTreeMap::new()), &mounts)
         .map_err(Error::command)?;
     super::approve::show(&approved, super::approve::flag(matches, "show-signed"));
-    let versions = posted(children, signing, now)?;
+    let versions = posted(children, key.signing(), now)?;
     // Only a person signs a rule: it stands for every future push.
     Ok(DeviceApproval {
         versions,
