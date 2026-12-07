@@ -3,12 +3,13 @@ import { queryOptions } from "@tanstack/react-query";
 import { readPasskeyCopySetupFn, readRecoveryFn } from "./recovery-copy.functions";
 
 export type Recovery = NonNullable<Awaited<ReturnType<typeof readRecoveryFn>>>;
+export type CopySetup = NonNullable<Awaited<ReturnType<typeof readPasskeyCopySetupFn>>>;
 
-export function passkeyCopySetupQueryOptions(organizationSlug: string, sealingKey: string) {
+export function passkeyCopySetupQueryOptions(organizationSlug: string) {
   return queryOptions({
-    queryKey: ["sealing", organizationSlug, "passkey-copy-setup", sealingKey] as const,
+    queryKey: ["sealing", organizationSlug, "passkey-copy-setup"] as const,
     queryFn: () => readPasskeyCopySetupFn({ data: { organizationSlug } }),
-    staleTime: 5 * 60_000,
+    staleTime: 30_000,
   });
 }
 

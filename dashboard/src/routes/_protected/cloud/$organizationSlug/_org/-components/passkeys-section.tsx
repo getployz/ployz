@@ -1,7 +1,8 @@
-import { useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, getRouteApi, type ErrorComponentProps } from "@tanstack/react-router";
 import { KeyRoundIcon, TerminalIcon } from "lucide-react";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
+import { toast } from "sonner";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsSection } from "#/components/settings/settings-section";
@@ -23,6 +24,10 @@ import {
   type PasskeysView,
 } from "#/modules/passkeys/passkeys.queries";
 import { RelativeTime } from "#/components/relative-time";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
+import { passkeyCopySetupQueryOptions } from "#/modules/sealing/recovery-copy.queries";
+import { addPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
+import { toErrorMessage } from "#/lib/error-message";
 
 const organizationRoute = getRouteApi("/_protected/cloud/$organizationSlug");
 
@@ -97,7 +102,7 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: {
           label={<span className="font-mono">{passkey.checkCode}</span>}
           hint={<>Passkey · {passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
           commit="none"
-          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : null}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
+          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : <AddRecoveryCopy organizationSlug={organizationSlug} code={passkey.code} />}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)
@@ -107,6 +112,36 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: {
       ))}
       <DeviceRows devices={view.devices} />
     </SettingsList>
+  );
+}
+
+function AddRecoveryCopy({ organizationSlug, code }: { organizationSlug: string; code: string }) {
+  const queryClient = useQueryClient();
+  const setup = useQuery(passkeyCopySetupQueryOptions(organizationSlug)).data;
+  const [adding, setAdding] = useState(false);
+  const passkey = setup?.passkeys.find((candidate) => candidate.code === code);
+  if (setup == null || passkey === undefined) return null;
+  async function add(copySetup: NonNullable<typeof setup>, holder: NonNullable<typeof passkey>) {
+    setAdding(true);
+    try {
+      await addPasskeyCopy(organizationSlug, copySetup, holder);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["sealing", organizationSlug] }),
+        queryClient.invalidateQueries({ queryKey: ["passkeys", organizationSlug] }),
+      ]);
+    } catch (error) {
+      if (!(error instanceof PasskeyDeclined && error.problem.cancelled === true)) {
+        toast.error(error instanceof PasskeyDeclined ? error.message : toErrorMessage(error, "Couldn't add a recovery copy. Try again."));
+      }
+    } finally {
+      setAdding(false);
+    }
+  }
+  return (
+    <Button variant="outline" size="sm" disabled={adding} onClick={() => void add(setup, passkey)}>
+      {adding ? <Spinner data-icon="inline-start" /> : null}
+      Add recovery copy
+    </Button>
   );
 }
 
