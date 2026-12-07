@@ -36,7 +36,7 @@ function RenameForm({ variableKey, referrers, onRename }: {
   const [typed, setTyped] = useState(variableKey);
   // The dialog stays up while it animates closed; a second click then is the same rename.
   const [sent, setSent] = useState(false);
-  const to = typed.trim().toUpperCase();
+  const to = typed.trim();
   const error = to ? variableKeyError(to) : null;
   return (
     <form className="flex flex-col gap-4" onSubmit={(event) => {
@@ -48,7 +48,7 @@ function RenameForm({ variableKey, referrers, onRename }: {
       <Field>
         <FieldLabel htmlFor="variable-rename">Name</FieldLabel>
         <Input id="variable-rename" autoFocus value={typed} onChange={(event) => setTyped(event.target.value)}
-          className="font-mono text-xs uppercase" aria-invalid={error ? true : undefined} />
+          className="font-mono text-xs" aria-invalid={error ? true : undefined} />
         {error ? <FieldError>{error}</FieldError> : null}
       </Field>
       {referrers.length > 0 ? (

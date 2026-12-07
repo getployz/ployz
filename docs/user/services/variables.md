@@ -11,7 +11,10 @@ your app always gets the database of the environment it runs in.
 
 1. Open your service and go to the **Variables** tab.
 2. Click **New Variable**, and enter a **Key** and a **Value**. Keys use letters, digits and
-   underscores and can't start with a digit. Ployz uppercases what you type.
+   underscores and can't start with a digit. Ployz keeps the key exactly as you type it, so an
+   image that reads `http_proxy` or `NEO4J_server_memory_heap_max__size` gets that name. Keys that
+   differ only in case are one variable: adding `database_url` to a service that has
+   `DATABASE_URL` replaces `DATABASE_URL`'s value, and the form names the key it replaces.
 3. Tick **Sealed** for a secret: you can't read it back or unseal it. Leave it unticked for a
    value you want to see, or one that holds a [reference](#reference-another-services-variable).
    Click **Add**. If a value can't be sealed, the form says why and keeps what you typed.
@@ -42,6 +45,11 @@ puts a setting back to its default.
 
 From the CLI, `ployz set web.env.API_URL --rename PUBLIC_API_URL` renames a variable. Its value
 moves with it, and a sealed variable stays sealed. Deploy to give your service the new name.
+A rename can change only the case, such as `HTTP_PROXY` to `http_proxy`.
+
+`ployz set` and agents print each variable as the service spells it, with a note when that isn't
+what you typed, so `ployz set web.env.database_url=…` on a service with `DATABASE_URL` says it
+changed `DATABASE_URL`.
 
 In Ployz Cloud, open the variable's menu in the service's Variables tab and choose Rename. If
 Ployz refuses the new name, the dashboard shows why.

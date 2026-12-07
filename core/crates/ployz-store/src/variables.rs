@@ -30,15 +30,11 @@ use crate::settings::SecretInput;
 use crate::typed_address::{self, Typed};
 use crate::{client_sealed, error};
 
-/// A variable's name: letters, digits and `_`, not starting with a digit, at most
-/// 128 characters. Stored uppercase, as the dashboard stores it.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(crate) struct VariableKey(String);
 
 impl VariableKey {
-    /// The regular expression a stored key matches, for JSON Schema `pattern`. `parse`
-    /// also accepts lowercase and stores it uppercase.
-    pub(crate) const PATTERN: &'static str = "^[A-Z_][A-Z0-9_]{0,127}$";
+    pub(crate) const PATTERN: &'static str = "^[A-Za-z_][A-Za-z0-9_]{0,127}$";
 
     pub(crate) fn parse(key: &str) -> Result<Self, RpcError> {
         let valid = key.len() <= 128
@@ -50,11 +46,15 @@ impl VariableKey {
                 json!({ "example": "DATABASE_URL" }),
             ));
         }
-        Ok(Self(key.to_ascii_uppercase()))
+        Ok(Self(key.to_owned()))
     }
 
     pub(crate) fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(crate) fn names(&self, stored: &str) -> bool {
+        self.0.eq_ignore_ascii_case(stored)
     }
 }
 
@@ -155,7 +155,7 @@ pub(crate) fn find<'intent>(
     service
         .variables
         .iter()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| {
             let keys = service
                 .variables
@@ -194,7 +194,7 @@ pub(crate) fn set(
         .service(service)?
         .variables
         .iter()
-        .find(|variable| variable.key == key.as_str());
+        .find(|variable| key.names(&variable.key));
     let kept = |current: &SavedVariableIntent| (current.value.clone(), None);
     let (value, typed) = match (input, current) {
         (None, None) => return Err(invalid(key, "a new variable needs a value")),
@@ -315,7 +315,7 @@ pub(crate) fn set(
             || uuid::Uuid::new_v4().to_string(),
             |current| current.id.clone(),
         ),
-        key: key.as_str().to_owned(),
+        key: current.map_or_else(|| key.as_str().to_owned(), |current| current.key.clone()),
         description: current.and_then(|current| current.description.clone()),
         exported: exported.unwrap_or_else(|| current.is_some_and(|current| current.exported)),
         value,
@@ -364,11 +364,17 @@ fn parse(key: &VariableKey, value: Value) -> Result<(Option<Input>, Option<bool>
 /// Ployz provides these; a Service's own value would lie about its name and address.
 /// PORT is meant to be set. Only setting is refused, so an Environment that already
 /// holds one can still unset it.
-fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
+pub(crate) fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
+    if key.as_str().eq_ignore_ascii_case("PORT") && key.as_str() != "PORT" {
+        return Err(error::invalid(
+            format!("{key} would be a second spelling of PORT; use PORT"),
+            json!({ "example": "PORT" }),
+        ));
+    }
     if ployz_core::config::is_reserved_variable(key.as_str()) {
         return Err(error::invalid(
             format!("{key} is set by Ployz; pick another name"),
-            json!({ "reserved": key.as_str() }),
+            json!({ "reserved": key.as_str().to_ascii_uppercase() }),
         ));
     }
     Ok(())
@@ -389,8 +395,14 @@ pub(crate) fn rename(
 ) -> Result<Option<Vec<(ServiceName, VariableKey)>>, RpcError> {
     refuse_reserved(to)?;
     let node = environment.service(service)?;
-    let has = |name: &VariableKey| node.variables.iter().any(|v| v.key == name.as_str());
-    match (has(key), key != to && has(to)) {
+    let has = |name: &VariableKey| node.variables.iter().any(|v| name.names(&v.key));
+    let stored = node.variables.iter().find(|v| key.names(&v.key));
+    let to_other = node
+        .variables
+        .iter()
+        .any(|v| to.names(&v.key) && stored.is_none_or(|stored| stored.key != v.key));
+    let key = &stored.map_or_else(|| key.clone(), |stored| VariableKey(stored.key.clone()));
+    match (has(key), key != to && to_other) {
         // A rename onto a name in use would lose one value: refuse, and change neither.
         (true, true) => {
             return Err(error::conflict(
@@ -421,7 +433,7 @@ pub(crate) fn rename(
             ValuePart::Ref {
                 owner: ValuePartOwner::Service { lineage_id },
                 key: reads,
-            } if *lineage_id == lineage && reads == key.as_str()
+            } if *lineage_id == lineage && key.names(reads)
         )
     };
     let files: Vec<String> = environment
@@ -436,7 +448,7 @@ pub(crate) fn rename(
                 .map(move |(file, _)| format!("{}/{file}", config.name))
         })
         .collect();
-    if !files.is_empty() {
+    if !files.is_empty() && !key.names(to.as_str()) {
         return Err(error::conflict(
             format!(
                 "{} references {service}.{key}; change those references first",
@@ -475,7 +487,7 @@ pub(crate) fn rename(
             let mut rewrote = false;
             for part in parts.iter_mut() {
                 if let ValuePart::Ref { owner, key: wanted } = part
-                    && wanted == key.as_str()
+                    && key.names(wanted)
                     && references(owner, own, &lineage)
                 {
                     to.as_str().clone_into(wanted);
@@ -491,7 +503,7 @@ pub(crate) fn rename(
         .service_mut(service)?
         .variables
         .iter_mut()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| error::corrupt("variable"))?;
     to.as_str().clone_into(&mut variable.key);
     Ok(Some(referrers))
@@ -521,7 +533,7 @@ fn referrers(
             let parts = variable.value.parts();
             let uses = parts.iter().any(|part| {
                 matches!(part, ValuePart::Ref { owner, key: wanted }
-                    if wanted == key.as_str() && references(owner, own, lineage))
+                    if key.names(wanted) && references(owner, own, lineage))
             });
             if uses {
                 let name = crate::scope::service_name(referrer)?;
@@ -766,7 +778,7 @@ pub(crate) fn set_exported(
         .service_mut(service)?
         .variables
         .iter_mut()
-        .find(|variable| variable.key == key.as_str())
+        .find(|variable| key.names(&variable.key))
         .ok_or_else(|| error::corrupt("variable"))?;
     let changed = variable.exported != exported;
     variable.exported = exported;
@@ -784,11 +796,11 @@ pub(crate) fn unset(
     let variables = &mut environment.service_mut(service)?.variables;
     let before = variables.clone();
     if exported {
-        for variable in variables.iter_mut().filter(|v| v.key == key.as_str()) {
+        for variable in variables.iter_mut().filter(|v| key.names(&v.key)) {
             variable.exported = false;
         }
     } else {
-        variables.retain(|variable| variable.key != key.as_str());
+        variables.retain(|variable| !key.names(&variable.key));
     }
     Ok(*variables != before)
 }
@@ -1454,7 +1466,7 @@ fn not_set_read<'a>(
             return None;
         };
         let found = producers.iter().rev().find(|producer| {
-            producer.key == *key
+            producer.key.eq_ignore_ascii_case(key)
                 && match owner {
                     ValuePartOwner::Self_ => producer.owner_id == self_owner_id,
                     ValuePartOwner::Service { .. } => producer.owner == *owner,
@@ -1641,7 +1653,7 @@ fn cycle(compiled: &CompiledEnvironmentIntent, path: &[String]) -> RpcError {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_pattern_a_stored_key_matches_agrees_with_what_parse_accepts() {
+    fn the_pattern_agrees_with_what_parse_accepts_and_parse_keeps_the_case() {
         let pattern = regex::Regex::new(super::VariableKey::PATTERN).unwrap();
         let long = |length: usize, fill: &str| fill.repeat(length);
         for text in [
@@ -1664,13 +1676,9 @@ mod tests {
             &format!("9{}", long(10, "A")),
         ] {
             let parsed = super::VariableKey::parse(text);
-            assert_eq!(
-                parsed.is_ok(),
-                pattern.is_match(&text.to_ascii_uppercase()),
-                "{text:?}"
-            );
+            assert_eq!(parsed.is_ok(), pattern.is_match(text), "{text:?}");
             if let Ok(key) = parsed {
-                assert!(pattern.is_match(key.as_str()), "{text:?}");
+                assert_eq!(key.as_str(), text);
             }
         }
     }

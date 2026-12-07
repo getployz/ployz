@@ -19,7 +19,7 @@ import {
 import type { Write } from "#/modules/config-store/store-write";
 import { sealedValueProblem } from "@ployz/sdk/authority";
 import type { ReferenceTarget } from "#/modules/variables/variable-autocomplete";
-import type { VariableRecord } from "#/modules/variables/variables";
+import { variableKeyError, variableNameFold, type VariableRecord } from "#/modules/variables/variables";
 import {
   diffVariables,
   findSealedVariableNameCollisions,
@@ -207,6 +207,8 @@ function ServiceVariablesRawEditorTabs({
  * While sealing is ready, or a new key is ticked: the sealed variables, which the text never holds and a save never removes, and a Sealed
  * choice for each new key.
  */
+const ticked = (sealing: readonly string[], key: string) => sealing.some((one) => variableNameFold(one) === variableNameFold(key));
+
 function ServiceVariablesRawEditorSealed({ sealedKeys, newKeys, sealing, problems, onSealingChange }: {
   sealedKeys: readonly string[];
   newKeys: readonly string[];
@@ -235,7 +237,7 @@ function ServiceVariablesRawEditorSealed({ sealedKeys, newKeys, sealing, problem
             <Field key={key} orientation="horizontal">
               <Checkbox
                 id={`raw-sealed-${key}`}
-                checked={sealing.includes(key)}
+                checked={ticked(sealing, key)}
                 onCheckedChange={(checked) => onSealingChange(key, Boolean(checked))}
               />
               <FieldLabel htmlFor={`raw-sealed-${key}`}>
@@ -399,6 +401,11 @@ export function ServiceVariablesRawEditor({
       return;
     }
     const entries = parseResult.success;
+    const misnamed = entries.find((entry) => variableKeyError(entry.key) !== null);
+    if (misnamed) {
+      dispatchEditor({ type: "patch", patch: { parseError: `${misnamed.key}: ${variableKeyError(misnamed.key)}` } });
+      return;
+    }
     const sealedCollisions = findSealedVariableNameCollisions(
       entries,
       sealedVariables,
@@ -414,7 +421,7 @@ export function ServiceVariablesRawEditor({
       return;
     }
 
-    if (entries.some((entry) => editor.sealing.includes(entry.key) && sealedValueProblem(entry.key, entry.value) !== null)) return;
+    if (entries.some((entry) => ticked(editor.sealing, entry.key) && sealedValueProblem(entry.key, entry.value) !== null)) return;
     // A ticked line goes Sealed whatever the cached state says, and whether another tab made its key meanwhile: the
     // write's fresh read seals it or refuses.
     const diff = diffVariables(entries, editableVariables, new Set(editor.sealing));
@@ -449,11 +456,11 @@ export function ServiceVariablesRawEditor({
   // Ticks outlive a cached state that leaves ready, so they stay in view until untick or submit.
   const offered = ready || editor.sealing.length > 0;
   const parsed = offered ? parseForMode(editor.mode === "env" ? editor.envText : editor.jsonText, editor.mode) : null;
-  const taken = new Set(variables.map((variable) => variable.key));
+  const taken = new Set(variables.map((variable) => variableNameFold(variable.key)));
   const newKeys = parsed && Result.isSuccess(parsed)
-    ? [...new Set(parsed.success.flatMap((entry) => taken.has(entry.key) && !editor.sealing.includes(entry.key) ? [] : [entry.key]))] : [];
+    ? [...new Set(parsed.success.flatMap((entry) => taken.has(variableNameFold(entry.key)) && !ticked(editor.sealing, entry.key) ? [] : [entry.key]))] : [];
   const problems = new Map(parsed && Result.isSuccess(parsed) ? parsed.success.flatMap((entry) => {
-    const problem = editor.sealing.includes(entry.key) ? sealedValueProblem(entry.key, entry.value) : null;
+    const problem = ticked(editor.sealing, entry.key) ? sealedValueProblem(entry.key, entry.value) : null;
     return problem === null ? [] : [[entry.key, problem] as const];
   }) : []);
 
@@ -515,7 +522,7 @@ export function ServiceVariablesRawEditor({
             problems={problems}
             onSealingChange={(key, sealed) => dispatchEditor({
               type: "patch",
-              patch: { sealing: sealed ? [...editor.sealing, key] : editor.sealing.filter((one) => one !== key) },
+              patch: { sealing: sealed ? [...editor.sealing, key] : editor.sealing.filter((one) => variableNameFold(one) !== variableNameFold(key)) },
             })}
           />
         ) : null}

@@ -241,7 +241,7 @@
       "title": "Create a Service"
     },
     {
-      "description": "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_set`.",
+      "description": "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. Variable names keep the case you send, and names that differ only in case are one variable: `changed` lists each one as the Service now spells it, and `notes` says when that isn't what you sent. For domains, use `domain_set`.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -261,7 +261,7 @@
           "generate_secret": {
             "description": "Variables to fill with a random sealed secret, e.g. `env.SESSION_SECRET`. Nobody sees the value. One that already holds a sealed secret keeps it.",
             "items": {
-              "pattern": "^env\\.[A-Z_][A-Z0-9_]{0,127}$",
+              "pattern": "^env\\.[A-Za-z_][A-Za-z0-9_]{0,127}$",
               "type": "string"
             },
             "type": "array"
@@ -281,9 +281,9 @@
               }
             ],
             "patternProperties": {
-              "^[A-Z_][A-Z0-9_]{0,127}$": {
+              "^[A-Za-z_][A-Za-z0-9_]{0,127}$": {
                 "description": "The variable's new name.",
-                "pattern": "^[A-Z_][A-Z0-9_]{0,127}$",
+                "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$",
                 "type": "string"
               }
             },
@@ -403,7 +403,7 @@
                   }
                 ],
                 "patternProperties": {
-                  "^[A-Z_][A-Z0-9_]{0,127}$": {
+                  "^[A-Za-z_][A-Za-z0-9_]{0,127}$": {
                     "anyOf": [
                       {
                         "type": "string"
@@ -1010,7 +1010,7 @@
                   "type": "string"
                 },
                 {
-                  "pattern": "^env\\.[A-Z_][A-Z0-9_]{0,127}$",
+                  "pattern": "^env\\.[A-Za-z_][A-Za-z0-9_]{0,127}$",
                   "type": "string"
                 },
                 {

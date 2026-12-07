@@ -533,6 +533,14 @@ pub(crate) fn edit(
     let environment = scope::lock(tx, who, &edit.environment)?;
     environment.expect(edit.expect)?;
     refuse_twice(&steps, &environment)?;
+    let mut notes = Vec::<SettingNote>::new();
+    for (path, step) in &mut steps {
+        if let (Step::Set(_), Some(Target::Variable(key))) = (&*step, path.target()) {
+            variables::refuse_reserved(key)?;
+        }
+        let existed = spell_as_stored(path, &environment, &mut notes)?;
+        note_kept_case(path, step, existed, &environment, &mut notes);
+    }
     let before = environment.working.clone();
     // Each Setting set, judged against the source the whole edit leaves.
     let mut set = Vec::new();
@@ -603,7 +611,6 @@ pub(crate) fn edit(
     for (service, volume) in &mounted {
         crate::volume::refuse_shared_path(&editing.environment, service, volume)?;
     }
-    let mut notes = Vec::<SettingNote>::new();
     // Each Service a variable was set on, by the environment the whole edit leaves.
     for service in &grown {
         if let Some(note) = variables::environment_note(&editing.environment, service)? {
@@ -652,7 +659,8 @@ pub(crate) fn edit(
 fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Result<(), RpcError> {
     let mut written: Vec<SettingPath> = Vec::new();
     for (path, step) in steps {
-        let mut writes = vec![(identity(path, environment), path.clone())];
+        let own = matching_path(path, environment);
+        let mut writes = vec![(own.clone(), path.clone())];
         let also = match (step, path.target()) {
             (Step::Rename { to, .. }, _) => Some(Target::Variable(to.clone())),
             (Step::Set(Value::Object(fields)), Some(Target::Variable(key)))
@@ -664,8 +672,8 @@ fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Res
         };
         if let Some(also) = also {
             let also = SettingPath::at(path.settings_of()?, also);
-            if also != *path {
-                writes.push((also.clone(), also));
+            if matching_path(&also, environment) != own {
+                writes.push((matching_path(&also, environment), also));
             }
         }
         for (identity, named) in writes {
@@ -681,9 +689,96 @@ fn refuse_twice(steps: &[(SettingPath, Step)], environment: &Environment) -> Res
     Ok(())
 }
 
-/// `path`, with a Config it mounts named by ID. A Config no ID matches stays as named;
-/// applying the change refuses it.
-fn identity(path: &SettingPath, environment: &Environment) -> SettingPath {
+fn spell_as_stored(
+    path: &mut SettingPath,
+    environment: &Environment,
+    notes: &mut Vec<SettingNote>,
+) -> Result<bool, RpcError> {
+    let (
+        Some(service),
+        Some(Target::Variable(key) | Target::Exported(key) | Target::Description(key)),
+    ) = (path.service(), path.target())
+    else {
+        return Ok(false);
+    };
+    let Some(stored) = environment
+        .service(service)
+        .ok()
+        .and_then(|node| {
+            node.variables
+                .iter()
+                .find(|variable| key.names(&variable.key))
+        })
+        .map(|variable| VariableKey::parse(&variable.key))
+        .transpose()?
+    else {
+        return Ok(false);
+    };
+    if stored != *key {
+        let service = service.clone();
+        notes.push(SettingNote {
+            path: SettingPath::at(&service, Target::Variable(stored.clone())),
+            note: format!("{service} has {stored}, so this changed {stored}, not a new {key}"),
+        });
+        let respelled = match path.target() {
+            Some(Target::Exported(_)) => Target::Exported(stored),
+            Some(Target::Description(_)) => Target::Description(stored),
+            _ => Target::Variable(stored),
+        };
+        *path = SettingPath::at(&service, respelled);
+    }
+    Ok(true)
+}
+
+fn note_kept_case(
+    path: &SettingPath,
+    step: &Step,
+    existed: bool,
+    environment: &Environment,
+    notes: &mut Vec<SettingNote>,
+) {
+    let (Some(service), Some(Target::Variable(key))) = (path.service(), path.target()) else {
+        return;
+    };
+    let new = match step {
+        Step::Set(_) if !existed => Some(key),
+        Step::Rename { to, .. }
+            if !environment.service(service).is_ok_and(|node| {
+                node.variables
+                    .iter()
+                    .any(|variable| variable.key == to.as_str())
+            }) =>
+        {
+            Some(to)
+        }
+        Step::Set(_) | Step::Unset | Step::Rename { .. } => None,
+    };
+    if let Some(new) = new.filter(|new| new.as_str().chars().any(|c| c.is_ascii_lowercase())) {
+        notes.push(SettingNote {
+            path: SettingPath::at(service, Target::Variable(new.clone())),
+            note: format!(
+                "{service} gets {new} exactly as typed, not {}",
+                new.as_str().to_ascii_uppercase()
+            ),
+        });
+    }
+}
+
+fn matching_path(path: &SettingPath, environment: &Environment) -> SettingPath {
+    let folded = |key: &VariableKey| VariableKey::parse(&key.as_str().to_ascii_uppercase());
+    match (path.service(), path.target()) {
+        (Some(service), Some(Target::Variable(key))) => {
+            if let Ok(key) = folded(key) {
+                return SettingPath::at(service, Target::Variable(key));
+            }
+        }
+        (Some(service), Some(Target::Exported(key))) => {
+            if let Ok(key) = folded(key) {
+                return SettingPath::at(service, Target::Exported(key));
+            }
+        }
+        _ => {}
+    }
     let (Some(service), Some(Target::ConfigMount(config))) = (path.service(), path.target()) else {
         return path.clone();
     };
