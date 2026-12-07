@@ -404,6 +404,7 @@ async fn assert_resumed_enrollment_waits_for_published_machine(founder: bool) {
         passkeys: &[],
         install: &install,
         progress: &|_, _| {},
+        first_key: None,
     };
     let identified = identified(&machine, details, policy);
     let enrolling = async {
@@ -551,6 +552,7 @@ async fn unacknowledged_enroll_never_reports_committed_joining() {
             passkeys: &[],
             install: &install,
             progress: &progress,
+            first_key: None,
         };
         let identified = identified(&machine, details, policy);
         let enrolling = async {
@@ -771,6 +773,7 @@ async fn an_add_on_another_cluster_is_refused_only_with_different_observed_keys(
             passkeys: &[],
             install: &|_| async { Ok(()) },
             progress: &|_, _| {},
+            first_key: None,
         }
         .join(
             ui::Follow::granted(),

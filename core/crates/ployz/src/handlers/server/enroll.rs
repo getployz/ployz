@@ -255,15 +255,14 @@ fn enroll(
             cloud_url,
             organization,
             passkeys,
+            None,
             &|_| async { Ok(()) },
         );
     }
-    if let Some(line) = leaf_matches(root).get_one::<String>("key") {
-        crate::first_key_line::arm(
-            ployz_core::MachineLayout::production().data_dir(),
-            &crate::first_key_line::parse(line)?,
-        )?;
-    }
+    let first_key = leaf_matches(root)
+        .get_one::<String>("key")
+        .map(|line| crate::first_key_line::parse(line))
+        .transpose()?;
     enroll_as_add(
         out,
         &plan,
@@ -271,6 +270,7 @@ fn enroll(
         cloud_url,
         organization,
         passkeys,
+        first_key.as_ref(),
         &|installation| async move {
             match installation {
                 Installation::Host(storage) => {
@@ -317,12 +317,17 @@ where
         cloud_url,
         None,
         &[],
+        None,
         install,
     )
     .map(drop)
 }
 
 /// Enroll as `server add` does, with the Cloud enrollment's follow-up failure as its own.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one enrollment's inputs, passed once"
+)]
 fn enroll_as_add<Install, InstallFuture>(
     out: crate::ui::Follow,
     plan: &EnrollPlan,
@@ -330,6 +335,7 @@ fn enroll_as_add<Install, InstallFuture>(
     cloud_url: &str,
     organization: Option<&str>,
     passkeys: &[ployz_core::authority::Passkey],
+    first_key: Option<&ployz_core::first_key::LineKey>,
     install: &Install,
 ) -> Result<crate::ui::Done, Error>
 where
@@ -344,6 +350,7 @@ where
         organization,
         passkeys,
         install,
+        first_key,
         progress: &|out, stage| {
             if stage == EnrollStage::Enrolling && !crate::ui::json() {
                 crate::ui::note("Asking Cloud to enroll this Server…");
