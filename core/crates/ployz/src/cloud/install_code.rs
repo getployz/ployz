@@ -39,37 +39,36 @@ pub(crate) async fn key(cloud: &CloudOrigin, code: &InstallCode) -> Result<LineK
 struct Kept {
     code: String,
     token: String,
+    key: String,
+}
+
+pub(crate) struct KeptCode {
+    pub(crate) token: CloudEnrollToken,
+    pub(crate) key: LineKey,
 }
 
 fn digest(code: &InstallCode) -> String {
     hex::encode(Sha256::digest(code.reveal().as_bytes()))
 }
 
-/// The token this Server already traded `code` for, kept beside `data_dir`: running the
-/// line again, as after an approval, takes no second Server from the code.
-///
-/// # Errors
-/// Refuses a kept token that doesn't read.
-pub(crate) fn kept(
-    code: &InstallCode,
-    data_dir: &Path,
-) -> Result<Option<CloudEnrollToken>, Failure> {
-    std::fs::read(kept_path(data_dir))
+pub(crate) fn kept(code: &InstallCode, data_dir: &Path) -> Result<Option<KeptCode>, Failure> {
+    let Some(kept) = std::fs::read(kept_path(data_dir))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok())
         .filter(|kept| kept.code == digest(code))
-        .map(|kept| CloudEnrollToken::parse(kept.token))
-        .transpose()
-        .map_err(Failure::from)
+    else {
+        return Ok(None);
+    };
+    Ok(Some(KeptCode {
+        token: CloudEnrollToken::parse(kept.token)?,
+        key: crate::first_key_line::parse(&kept.key)?,
+    }))
 }
 
-/// This Server's enrollment token for `code`, from Cloud, kept beside `data_dir`.
-///
-/// # Errors
-/// Refuses when Cloud refuses the code, or the token can't be kept.
 pub(crate) async fn token(
     cloud: &CloudOrigin,
     code: &InstallCode,
+    key: &LineKey,
     data_dir: &Path,
 ) -> Result<CloudEnrollToken, Failure> {
     let path = kept_path(data_dir);
@@ -81,6 +80,7 @@ pub(crate) async fn token(
     let kept = serde_json::to_vec(&Kept {
         code: digest(code),
         token: traded.token.clone(),
+        key: key.to_string(),
     })
     .map_err(|error| Failure::caused(RpcErrorCode::Internal, "Could not keep the token", error))?;
     crate::atomic_file::replace(&path, &kept, 0o600).map_err(|error| {
@@ -141,5 +141,39 @@ async fn post<T: serde::de::DeserializeOwned>(
                 &String::from_utf8_lossy(&bytes),
             ),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_rerun_reads_back_the_key_its_code_named() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = CloudOrigin::new(&format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = vec![0; 8192];
+            tokio::io::AsyncReadExt::read(&mut stream, &mut request)
+                .await
+                .unwrap();
+            let body = br#"{"token":"pmet_traded"}"#;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            tokio::io::AsyncWriteExt::write_all(&mut stream, &[head.as_bytes(), body].concat())
+                .await
+                .unwrap();
+        });
+        let root = tempfile::tempdir().unwrap();
+        let data_dir = root.path().join("ployz");
+        let code = InstallCode::parse("abcdefghijklmnopqrstuvwx").unwrap();
+        let key = LineKey::Device {
+            key: ployz_core::DeviceKey::from_bytes([3; 32]),
+        };
+        token(&origin, &code, &key, &data_dir).await.unwrap();
+        assert_eq!(kept(&code, &data_dir).unwrap().unwrap().key, key);
     }
 }
