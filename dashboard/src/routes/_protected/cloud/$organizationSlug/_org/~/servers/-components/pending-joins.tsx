@@ -2,6 +2,7 @@ import type { JoinApproval, Signed } from "@ployz/sdk";
 import { passkeyJoinStep } from "@ployz/sdk/authority";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { ANSWER_KEPT_MS, keptAnswer, serverDistrust, type Kept } from "#/modules/passkeys/kept-answer";
@@ -108,7 +109,7 @@ function PendingJoin({ organizationSlug, pending }: { organizationSlug: string; 
       <span className="ml-auto flex items-center gap-3">
         {refused === null ? null : <span className="text-muted-foreground">{refused}</span>}
         {approve.isSuccess ? <span className="text-muted-foreground">Approved. Enroll it again.</span> : null}
-        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => error.message)} organizationSlug={organizationSlug} from="join" /> : null}
+        {approve.isError ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="join" /> : null}
         {approve.isSuccess || refused !== null ? null : (
           <Button variant="outline" disabled={approve.isPending} onClick={() => approve.mutate()}>
             {approve.isPending ? <Spinner data-icon="inline-start" /> : null}

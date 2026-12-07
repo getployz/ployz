@@ -2,6 +2,7 @@ import type { Signed } from "@ployz/sdk";
 import { passkeyDeviceStep } from "@ployz/sdk/authority";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
+import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { approveDeviceServerFn } from "#/modules/devices/device-approval.functions";
@@ -84,7 +85,7 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
         Approve
       </Button>
       {approve.isError
-        ? <ProblemAlert problem={problemOf(approve.error, (error) => error.message)} organizationSlug={organizationSlug} from="device" />
+        ? <ProblemAlert problem={problemOf(approve.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="device" />
         : untrusted
           ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
           : null}

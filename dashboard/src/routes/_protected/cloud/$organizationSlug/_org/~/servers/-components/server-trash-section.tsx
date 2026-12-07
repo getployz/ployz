@@ -6,6 +6,7 @@ import type { TrashEntry, TrashList } from "@ployz/sdk";
 import { DeletionDialog } from "#/components/deletion-dialog";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
+import { toErrorMessage } from "#/lib/error-message";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
 import { Spinner } from "#/components/ui/spinner";
@@ -109,8 +110,8 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         </>
       )}
     >
-      {restore.isError && problemOf(restore.error, (error) => error.message).cancelled !== true ? (
-        <SettingsRow label="Couldn't restore" hint={<ProblemAlert problem={problemOf(restore.error, (error) => error.message)} organizationSlug={organizationSlug} from="trash" />} commit="none" />
+      {restore.isError && problemOf(restore.error, (error) => toErrorMessage(error, "Something went wrong. Try again.")).cancelled !== true ? (
+        <SettingsRow label="Couldn't restore" hint={<ProblemAlert problem={problemOf(restore.error, (error) => toErrorMessage(error, "Something went wrong. Try again."))} organizationSlug={organizationSlug} from="trash" />} commit="none" />
       ) : null}
       {empty ? <SettingsEmpty title="Trash is empty" /> : (
         <SettingsList label="Trash entries">
