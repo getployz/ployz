@@ -44,6 +44,7 @@ export function verifyPlaces(scenario: string): Places {
     case "full":
       return { ...base, usage: { used_bytes: 0.93 * GB, snapshot_bytes: 0.01 * GB, limit_bytes: GB, running: "postgres", written_bytes: 0.31 * GB }, warning: "Nearly full: 930 MB of 1 GB", mirrors: [] };
     case "home-down":
+    case "home-down-blocked":
       return { ...base, server: null, machine: null, in_use: null, usage: null,
         mirrors: [LIVE], silent: [{ server: "fra-1", why: "is down or hasn't joined yet" }] };
     case "handed-down":
@@ -58,16 +59,19 @@ export function verifyPlaces(scenario: string): Places {
 }
 
 export function verifyFailoverChoices(scenario: string, dockerVolume: string): FailoverChoice[] {
-  const from = scenario === "home-down" ? "syd-1" : scenario === "handed-down" ? "fra-1" : null;
+  const homeDown = scenario === "home-down" || scenario === "home-down-blocked";
+  const from = homeDown ? "syd-1" : scenario === "handed-down" ? "fra-1" : null;
   if (from === null) return [];
-  const skipped = scenario === "home-down" ? "fra-1" : "syd-1";
+  const skipped = homeDown ? "fra-1" : "syd-1";
   const namespace = dockerVolume.split("_vol-")[0] ?? dockerVolume;
-  return [{
+  const choice: FailoverChoice = {
     server: MACHINES[from], server_name: from, volume: dockerVolume, slot: mirror(from, "live", "", "good", null).slot, point: "7",
     taken_at: (Math.floor(Date.now() / 60_000) - 6) * 60_000,
     birth: { namespace, ...FIXTURE_BIRTH },
     skipped: { machine: MACHINES[skipped], number: 7 },
-  }];
+  };
+  if (scenario === "home-down-blocked") choice.blocked = `an earlier start went past ${from}, so retire its old copy there first`;
+  return [choice];
 }
 
 const FIXTURE_BIRTH = { made_at: 1_700_000_000_000, nonce: "00000000000000000000000000000001" };

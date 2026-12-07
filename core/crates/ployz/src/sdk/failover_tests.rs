@@ -25,6 +25,7 @@ fn choice(point: u64, taken_at_seconds: u64) -> FailoverChoice {
             number: 5,
         },
         before: Vec::new(),
+        blocked: None,
     }
 }
 

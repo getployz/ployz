@@ -47,6 +47,7 @@ fn terms() -> RetireTerms {
             nonce: BirthNonce::from_bytes([4; 16]),
         },
         number: 7,
+        branch: None,
         operation: OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
         issued_at: at(ISSUED),
         expires_at: at(ISSUED + WINDOW),

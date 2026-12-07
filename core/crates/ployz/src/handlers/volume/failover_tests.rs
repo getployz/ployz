@@ -35,6 +35,7 @@ fn choice(server: char, taken_at: u64) -> FailoverChoice {
             number: 7,
         },
         before: Vec::new(),
+        blocked: (server == 'a').then(|| "an earlier start went past db-a".to_owned()),
     }
 }
 
@@ -57,10 +58,7 @@ fn a_failover_takes_the_mirror_named_with_to_else_the_newest() {
     assert!(pick(Vec::new(), None, &volume).is_err());
     let past = || {
         let mut newest = choice('b', 2_000);
-        newest.before = vec![SkippedHolder {
-            machine: machine('b'),
-            number: 3,
-        }];
+        newest.blocked = Some("an earlier start went past db-b".to_owned());
         vec![newest, choice('c', 1_000)]
     };
     assert_eq!(pick(past(), None, &volume).unwrap().server, machine('c'));
@@ -77,6 +75,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         machine_id: machine(on),
         birth: birth(fill),
         number,
+        branch: Some(ployz_core::authority::StepDigest::of(service)),
         unanswered: false,
         held_back: false,
     };
@@ -90,6 +89,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         Some(OldCopy {
             birth: birth(4),
             number: 7,
+            branch: Some(ployz_core::authority::StepDigest::of("db")),
             unanswered: false,
         })
     );

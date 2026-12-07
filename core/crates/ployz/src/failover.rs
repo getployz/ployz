@@ -7,7 +7,7 @@ use ployz_core::{
     SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
     authority::{
         ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
-        RetireTerms, Signed, SkippedHolder, Timestamp,
+        RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp,
     },
     baton::{
         BatonAsk, BatonHandRequest, BatonHanded, BatonStatus, BatonStatusRequest,
@@ -42,6 +42,10 @@ pub struct FailoverChoice {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[ts(optional, as = "Option<Vec<SkippedHolder>>")]
     pub before: Vec<SkippedHolder>,
+    /// Why this Mirror's Server can't take over yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub blocked: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
@@ -56,22 +60,25 @@ pub struct Retired {
     pub number: u64,
 }
 
-pub async fn choices(
-    client: &mut Client,
-    volume: &DockerVolumeName,
-) -> Result<Vec<FailoverChoice>, RpcError> {
-    let mut found = every_choice(client, volume).await?;
-    found.retain(|choice| !gone_past(choice));
-    Ok(found)
-}
-
-pub(crate) fn gone_past(choice: &FailoverChoice) -> bool {
+pub(crate) fn blocked(
+    choice: &FailoverChoice,
+    own: Option<&ployz_core::baton::Record<ployz_core::baton::MachineIds>>,
+) -> Option<String> {
     std::iter::once(&choice.skipped)
         .chain(&choice.before)
-        .any(|holder| holder.machine == choice.server)
+        .any(|holder| {
+            holder.machine == choice.server
+                && !ployz_core::baton::past_closed(own, &choice.server, Number(holder.number))
+        })
+        .then(|| {
+            format!(
+                "an earlier start went past {}, so retire its old copy there first",
+                choice.server_name
+            )
+        })
 }
 
-pub(crate) async fn every_choice(
+pub async fn choices(
     client: &mut Client,
     volume: &DockerVolumeName,
 ) -> Result<Vec<FailoverChoice>, RpcError> {
@@ -91,7 +98,10 @@ pub(crate) async fn every_choice(
                 )
                 .await
                 .ok()?;
-            let mirrored = status.mirrors.into_iter().next()?;
+            let BatonStatus {
+                batons, mirrors, ..
+            } = status;
+            let mirrored = mirrors.into_iter().next()?;
             let newest = mirrored.newest?;
             let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
                 fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
@@ -104,7 +114,11 @@ pub(crate) async fn every_choice(
                 machine,
                 number: number.0,
             };
-            Some(FailoverChoice {
+            let own = batons
+                .into_iter()
+                .find(|kept| kept.birth == baton.birth)
+                .map(|kept| kept.record);
+            let mut choice = FailoverChoice {
                 server: id,
                 server_name: observed.machine.name.to_string(),
                 volume: baton.volume,
@@ -123,7 +137,10 @@ pub(crate) async fn every_choice(
                     .iter()
                     .map(|skipped| holder(skipped.machine, skipped.number))
                     .collect(),
-            })
+                blocked: None,
+            };
+            choice.blocked = blocked(&choice, own.as_ref());
+            Some(choice)
         })
         .buffer_unordered(ASKED_AT_ONCE)
         .filter_map(std::future::ready)
@@ -418,7 +435,7 @@ pub async fn retire_terms(
     client: &Client,
     server: MachineId,
     birth: ServiceBirth,
-    number: u64,
+    (number, branch): (u64, Option<StepDigest>),
 ) -> Result<RetireTerms, RpcError> {
     let cluster = cluster_key(client, server, "This Server").await?;
     let issued_at = Timestamp::now();
@@ -428,6 +445,7 @@ pub async fn retire_terms(
         machine: server,
         birth,
         number,
+        branch,
         operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(|error| RpcError::internal(error.to_string()))?,
         issued_at,
@@ -600,17 +618,19 @@ pub(crate) fn old_copies_in(
                 let Some((name, batons)) = seen.get(&at) else {
                     break;
                 };
-                let warning = |number: Number, unanswered, held_back| DeployWarning::OldCopy {
-                    service: service.name.clone(),
-                    on: name.clone(),
-                    machine_id: at,
-                    birth: kept.birth.clone(),
-                    number: number.0,
-                    unanswered,
-                    held_back,
-                };
+                let warning =
+                    |number: Number, branch, unanswered, held_back| DeployWarning::OldCopy {
+                        service: service.name.clone(),
+                        on: name.clone(),
+                        machine_id: at,
+                        birth: kept.birth.clone(),
+                        number: number.0,
+                        branch,
+                        unanswered,
+                        held_back,
+                    };
                 let Some(status) = batons else {
-                    found.push(warning(number, true, false));
+                    found.push(warning(number, None, true, false));
                     break;
                 };
                 let held_back = status.held_back.contains(&kept.birth);
@@ -618,13 +638,22 @@ pub(crate) fn old_copies_in(
                 else {
                     break;
                 };
-                if there.record.branch() == Some(branch) {
+                if there.record.branch() == Some(branch)
+                    || ployz_core::baton::past_closed(Some(&there.record), &at, number)
+                {
                     break;
                 }
                 match &there.record {
-                    Record::Held(old) => found.push(warning(old.number, false, held_back)),
+                    Record::Held(old) => {
+                        found.push(warning(old.number, old.branch, false, held_back));
+                    }
                     Record::Passing(passing) => {
-                        found.push(warning(passing.held.number, false, held_back));
+                        found.push(warning(
+                            passing.held.number,
+                            passing.held.branch,
+                            false,
+                            held_back,
+                        ));
                     }
                     Record::Passed(passed) => {
                         if let Some(next) = passed.successor {

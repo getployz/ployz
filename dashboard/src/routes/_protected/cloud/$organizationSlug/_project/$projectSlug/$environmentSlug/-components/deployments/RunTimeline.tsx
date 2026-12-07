@@ -276,14 +276,14 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
 function OldCopyRetire({ old }: { old: OldCopy }) {
   const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
   const retire = useRetireOldCopy(organizationSlug);
-  const { machine_id: machine, birth, number } = old.copy;
+  const { machine_id: machine, birth, number, branch } = old.copy;
   return (
     <Alert variant={retire.isSuccess ? "default" : "destructive"}>
       <AlertTitle>{retire.isSuccess ? `Retired on ${old.copy.on}` : `${old.text}.`}</AlertTitle>
       {retire.isError ? <AlertDescription>{toErrorMessage(retire.error, "Couldn't retire it. Try again.")}</AlertDescription> : null}
       {retire.isSuccess ? null : (
         <AlertAction>
-          <Button variant="outline" size="sm" disabled={retire.isPending} onClick={() => retire.mutate({ machine, birth, number })}>Retire</Button>
+          <Button variant="outline" size="sm" disabled={retire.isPending} onClick={() => retire.mutate({ machine, birth, number, branch })}>Retire</Button>
         </AlertAction>
       )}
     </Alert>

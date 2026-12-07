@@ -15,7 +15,7 @@ use super::{
 use crate::{
     DockerVolumeName, MachineId, Namespace, OperationId, SealingPublicKey, ServiceName, SlotId,
     SnapshotGuid, VolumeOrigin,
-    baton::{MachineIds, Mount, Number, ServiceBirth, Skipped},
+    baton::{MachineIds, Mount, Number, Record, ServiceBirth, Skipped, past_closed},
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -241,9 +241,6 @@ pub fn verify(
             .skip(at + 1)
             .all(|other| other.name != volume.name && other.origin != volume.origin)
     });
-    let past = std::iter::once(&body.skipped)
-        .chain(&body.before)
-        .chain(&body.handing_to);
     first_mismatch([
         (MismatchField::Cluster, body.cluster == cluster),
         (MismatchField::ThisMachine, body.target == facts.machine),
@@ -260,9 +257,7 @@ pub fn verify(
         ),
         (
             MismatchField::Confirmation,
-            !body.volumes.is_empty()
-                && distinct
-                && past.clone().all(|holder| holder.machine != body.target),
+            !body.volumes.is_empty() && distinct,
         ),
     ])?;
     let digest = bundle
@@ -279,6 +274,25 @@ pub fn verify(
         digest,
         window,
     })
+}
+
+/// Whether the target's own record for the Service closes each listing of the target among
+/// the holders `step` goes past.
+///
+/// # Errors
+/// A listing the target's record leaves open.
+pub fn target_past_closed(
+    step: &ConfirmationStep,
+    own: Option<&Record<MachineIds>>,
+) -> Result<(), AuthorityRefusal> {
+    first_mismatch([(
+        MismatchField::Confirmation,
+        std::iter::once(&step.skipped)
+            .chain(&step.before)
+            .chain(&step.handing_to)
+            .filter(|holder| holder.machine == step.target)
+            .all(|holder| past_closed(own, &step.target, Number(holder.number))),
+    )])
 }
 
 pub fn open_listed(step: &Signed<ConfirmationStep>) -> Result<ConfirmationStep, AuthorityRefusal> {

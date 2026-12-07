@@ -906,17 +906,17 @@ impl LocalMachine {
         governed: &Governed,
         gate: &held_back::BootGate,
     ) -> Result<Restart, Error> {
-        let birth = {
+        let named = {
             let lifecycle = self.docker()?.lifecycle();
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
-            naming(&batons, &governed.origins()).map(|kept| kept.birth.clone())
+            naming(&batons, &governed.origins()).cloned()
         };
-        let Some(birth) = birth else {
+        let Some(KeptBaton { birth, record }) = named else {
             return Ok(Restart::Skipped);
         };
         if !gate
-            .clear_to_restart(&birth, || self.peers_on(&birth))
+            .clear_to_restart(&birth, &record, || self.peers_on(&birth, &record))
             .await
         {
             tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");
@@ -943,7 +943,7 @@ impl LocalMachine {
             let Some(KeptBaton { record, birth }) = held else {
                 return Ok(Restart::Skipped);
             };
-            if Self::held_back(&birth) {
+            if Self::held_back(&birth, &record) {
                 return Ok(Restart::Skipped);
             }
             let beside = lifecycle

@@ -24,6 +24,10 @@ pub struct RetireStep {
     /// The Baton number the Server holds.
     #[ts(type = "number")]
     pub number: u64,
+    /// The line that number is on, `None` for the one no confirmation began.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<StepDigest>,
 }
 
 impl Statement for RetireStep {
@@ -60,6 +64,9 @@ pub struct RetireTerms {
     pub birth: ServiceBirth,
     #[ts(type = "number")]
     pub number: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub branch: Option<StepDigest>,
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
@@ -88,6 +95,7 @@ impl RetireStep {
             machine: terms.machine,
             birth: terms.birth.clone(),
             number: terms.number,
+            branch: terms.branch,
         };
         let bundle = ProposalApproval {
             cluster: terms.cluster,
