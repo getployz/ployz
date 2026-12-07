@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
+use chrono::Utc;
 use ployz_core::{
-    DeviceKey, DockerVolumeName, MachineId, MachineName, Namespace, RpcErrorCode, SealingPublicKey,
-    SlotId, Snapshot, SnapshotGuid, VolumeCopy,
-    authority::{MirrorEnd, MirrorStopFacts, Signer, Timestamp, TrustedKeys, mirror_stop},
-    baton::{MirrorVolumeRequest, VolumeMirror},
+    BirthNonce, DeviceKey, DockerVolumeName, MachineId, MachineName, Namespace, RpcErrorCode,
+    SealingPublicKey, SlotId, Snapshot, SnapshotGuid, VolumeCopy,
+    authority::{
+        MirrorEnd, MirrorStopFacts, Signer, SkippedHolder, Timestamp, TrustedKeys, mirror_stop,
+    },
+    baton::{MirrorVolumeRequest, ServiceBirth, VolumeMirror},
 };
 use ployz_testkit::fake_fleet::{FakeFleet, FleetFile, Scenario};
 
@@ -12,6 +15,7 @@ use super::super::restore::Seen;
 use super::{Kind, Places, add_on, hands_to, remove_signed, sort, state_at};
 use crate::connect::{SystemConnector, connect_selected_with};
 use crate::context::{Connection, ConnectionSource, SelectedConnections};
+use crate::failover::FailoverChoice;
 use crate::ui::Tone;
 
 fn pulled_at(created_unix_seconds: i64, failure: Option<&str>) -> VolumeMirror {
@@ -140,6 +144,96 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
             .collect();
         assert_eq!(placed, mirrors, "{listed:?}");
         assert_eq!(kept, not_in_use, "{listed:?}");
+    }
+}
+
+/// Failover takes over only from a Mirror whose newest point its writer stamped, so a
+/// Mirror it would refuse never reads Live, however fresh its newest point.
+#[test]
+fn a_mirror_reads_live_only_while_failover_would_take_over_from_it() {
+    let volume = ployz_store::VolumeName::parse("data").unwrap();
+    let now = Utc::now().timestamp();
+    let mirror = pulled_at(now - 2 * 60, None);
+    let held = Seen {
+        id: mirror.to,
+        name: "web-2".to_owned(),
+        copy: Ok(Some(VolumeCopy::Slot {
+            slot: mirror.slot,
+            readonly: true,
+            newest: mirror.newest.clone(),
+            resume_token: None,
+            pull: None,
+            role: None,
+            pull_state: None,
+            origin: None,
+            written_here: false,
+        })),
+        read: None,
+        pinned: None,
+    };
+    let offer = |slot: SlotId, blocked: Option<&str>| FailoverChoice {
+        server: mirror.to,
+        server_name: "web-2".to_owned(),
+        volume: DockerVolumeName::parse("app_data").unwrap(),
+        slot,
+        point: SnapshotGuid::new(1),
+        taken_at: Timestamp::from_millis(1).unwrap(),
+        birth: ServiceBirth {
+            namespace: Namespace::parse("app").unwrap(),
+            made_at: Timestamp::from_millis(1).unwrap(),
+            nonce: BirthNonce::from_bytes([4; 16]),
+        },
+        skipped: SkippedHolder {
+            machine: MachineId::parse("a".repeat(32)).unwrap(),
+            number: 7,
+        },
+        before: Vec::new(),
+        blocked: blocked.map(str::to_owned),
+    };
+    let tracked = [mirror.clone()];
+    for (offered, shown) in [
+        (
+            vec![offer(mirror.slot, None)],
+            ("Live · 2 min old", Kind::Live),
+        ),
+        (vec![], ("Not ready to take over", Kind::NotReady)),
+        (
+            vec![offer(SlotId::new(8), None)],
+            ("Not ready to take over", Kind::NotReady),
+        ),
+        (
+            vec![offer(mirror.slot, Some("an earlier start went past web-2"))],
+            ("Not ready to take over", Kind::NotReady),
+        ),
+    ] {
+        for listed in [Some(&tracked[..]), None] {
+            let mut places = Places {
+                server: Some("web-1".to_owned()),
+                machine: None,
+                in_use: None,
+                usage: None,
+                warning: None,
+                mirrors: Vec::new(),
+                not_in_use: Vec::new(),
+                silent: Vec::new(),
+                handed_to: None,
+            };
+            sort(
+                &mut places,
+                &volume,
+                std::slice::from_ref(&held),
+                listed,
+                &[],
+            );
+            places.ready(&offered);
+            let placed: Vec<(&str, Kind)> = places
+                .mirrors
+                .iter()
+                .map(|placed| (placed.state.as_str(), placed.kind))
+                .collect();
+            assert_eq!(placed, [shown], "{offered:?} {listed:?}");
+            assert_eq!(places.protection().0, shown.0, "{offered:?} {listed:?}");
+        }
     }
 }
 

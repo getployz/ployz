@@ -585,6 +585,19 @@ impl VolumeStorage {
                 (self.enter(admitted, pool).await?, Some(bound))
             }
         };
+        let parent = DatasetLayout::of(&scope.pool).slot_parent(&scope.name);
+        if scope.slot().is_some() && self.marks(&parent).local(Mark::MirrorHome).await?.is_some() {
+            return Err(self
+                .refuse_found(
+                    &scope,
+                    CopyRefusal::Followed,
+                    format!(
+                        "Volume {} is a Mirror here; it pulls only from the Server that started it",
+                        scope.name
+                    ),
+                )
+                .await);
+        }
         self.pull_into(scope, request, fetched).await
     }
 

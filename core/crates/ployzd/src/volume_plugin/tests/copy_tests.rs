@@ -448,6 +448,22 @@ async fn the_cut_refuses_a_root_written_after_an_existing_target() {
 }
 
 #[tokio::test]
+async fn a_pull_refuses_a_mirror_its_writer_follows() {
+    let test = test_dir();
+    let (socket, server) = slot(&test, &[("w-1-1", 11)]);
+    set_property(&test, SLOT, "ployz:mirror-home", &"a".repeat(32));
+
+    let reply = post(&socket, "/Volume.Copy.Pull", pull("w-1-2")).await;
+    assert_eq!(reason(&reply), "followed", "{reply}");
+    assert_eq!(
+        reply.pointer("/Err/details/copy/newest/guid"),
+        Some(&json!("11"))
+    );
+    assert!(effects(&commands(&test)).is_empty(), "{}", commands(&test));
+    server.abort();
+}
+
+#[tokio::test]
 async fn the_cut_refuses_a_machine_holding_a_different_copy() {
     let test = test_dir();
     let (socket, server) = slot(&test, &[("w-1-1", 11)]);
