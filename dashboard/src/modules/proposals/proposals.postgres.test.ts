@@ -23,6 +23,7 @@ import {
   getProposal,
   MISMATCHED_APPROVAL,
   MISMATCHED_DEVICE,
+  MOVED_APPROVAL,
   UNSIGNED_APPROVAL,
   pendingProposals,
   presentProposal,
@@ -53,7 +54,7 @@ import { acmeWeb, enrollStoreServer, seedStoreGitService, seedStoreOrganization,
 import { answer, approveSigned, passkeyOf, signedApproval, trusting } from "#/test/passkey-approval";
 import { NOT_YOUR_PASSKEY, PasskeyTrust, UNREACHED_PASSKEY, UNTRUSTED_DEVICE, UNTRUSTED_PASSKEY } from "#/modules/passkeys/passkey-check.server";
 import { signingInput } from "#/modules/passkeys/passkey-statement";
-import { proposalStatement } from "#/modules/proposals/proposal-statement";
+import { proposalStatement, statementOperation } from "#/modules/proposals/proposal-statement";
 import { withRows } from "#/test/organization-runtime";
 
 const ORGANIZATION = "00000000-0000-4000-8000-00000000b301";
@@ -200,8 +201,7 @@ it.live("an approval runs the first step, each done step starts the next, and a 
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "done" }, { state: "done" }] } });
   }));
 
-// Catches a session or agent token approving its own ask: only the decider's own passkey, over these steps, runs anything.
-it.live("an approval without the decider's passkey answering this proposal as it stands runs nothing", () =>
+it.live("an approval that doesn't answer this proposal as it stands runs nothing", () =>
   Effect.gen(function* () {
     const { call, staged, acts, cluster, provided, owner, agent } = yield* shop();
     const id = yield* staged;
@@ -215,7 +215,7 @@ it.live("an approval without the decider's passkey answering this proposal as it
       return { ...owner, userId: person?.id ?? expect.fail("no person"), role: "member" } satisfies Caller;
     }));
     const refused = (decision: Parameters<typeof decideProposal>[2]) => cluster(decideProposal(owner, id, decision));
-    expect(yield* refused({ approve: {} })).toEqual({ ok: false, message: UNSIGNED_APPROVAL });
+    expect(yield* refused({ approve: {} })).toEqual({ ok: false, message: MOVED_APPROVAL });
     // Another member's passkey, the owner's passkey over another proposal, and an answer made for another origin.
     expect(yield* refused(yield* provided(signedApproval(bo, id)))).toEqual({ ok: false, message: NOT_YOUR_PASSKEY, passkey: "untrusted" });
     const otherSigned = yield* provided(signedApproval(owner, other));
@@ -227,8 +227,10 @@ it.live("an approval without the decider's passkey answering this proposal as it
     const swap = (steps: ProposalStep[]) => provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.update(operationProposals).set({ steps }).where(eq(operationProposals.id, id))));
     const [row] = yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.select({ steps: operationProposals.steps }).from(operationProposals).where(eq(operationProposals.id, id))));
     const steps = row?.steps ?? expect.fail("no steps");
+    const seen = yield* Effect.promise(async () => statementOperation(await proposalStatement({ id, steps })));
     yield* swap([...steps].reverse());
     expect(yield* refused(signed)).toEqual({ ok: false, message: MISMATCHED_APPROVAL });
+    expect(yield* refused({ approve: { seen } })).toEqual({ ok: false, message: MOVED_APPROVAL });
     yield* swap(steps);
     // A passkey no Server trusts, while the Servers answer.
     const untrusted = { entry: () => Effect.succeed(null), trusted: () => Effect.succeed([{ id: MACHINE, server: "machine-2", passkeys: [], keys: null }]) };
@@ -237,6 +239,17 @@ it.live("an approval without the decider's passkey answering this proposal as it
     expect(yield* provided(proposalStatus(agent, id))).toMatchObject({ ok: true, value: { status: "presented" } });
     // The same answer from the owner's own passkey, trusted by a Server, approves it and starts the first step.
     expect(yield* refused(signed).pipe(Effect.provideService(PasskeyTrust, trusting(passkey)))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
+  }));
+
+it.live("a plan no Server checks a passkey for approves on the operation the person saw", () =>
+  Effect.gen(function* () {
+    const { call, staged, acts, cluster, provided, owner } = yield* shop();
+    const id = yield* staged;
+    yield* call("proposal_present", { proposal: id });
+    const [pending] = yield* provided(pendingProposals(ORGANIZATION));
+    const seen = yield* Effect.promise(async () => statementOperation(await proposalStatement(pending ?? expect.fail("no proposal"))));
+    expect(yield* cluster(decideProposal(owner, id, { approve: { seen } }))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* acts).toMatchObject([{ verb: "stop", step: 0, proposal: id }]);
   }));
 
@@ -452,6 +465,9 @@ it.live("an agent's Deploy becomes one proposal with one link, and one person's 
     expect(url).toBe(`http://localhost:3000/cloud/shop/approve/${id}`);
     expect(yield* provided(pendingProposals(ORGANIZATION))).toMatchObject([{ id, status: "presented", steps: [{ verb: "deploy" }] }]);
     expect(yield* admitted(id)).toBe(0);
+    const [pending] = yield* provided(pendingProposals(ORGANIZATION));
+    const seen = yield* Effect.promise(async () => statementOperation(await proposalStatement(pending ?? expect.fail("no proposal"))));
+    expect(yield* cluster(decideProposal(owner, id, { approve: { seen } }))).toEqual({ ok: false, message: UNSIGNED_APPROVAL });
     expect(yield* cluster(approveSigned(owner, id))).toMatchObject({ ok: true, proposal: { status: "approved" } });
     expect(yield* admitted(id)).toBe(1);
     // A second answer, and the sweep that runs the step again, admit nothing more.

@@ -41,6 +41,7 @@ import {
   type ProposalStep,
   removedServer,
   rolledBack,
+  asksPasskey,
   type ServiceStep,
   type StepProgress,
   stepService,
@@ -702,10 +703,11 @@ export const sweepProposals = Effect.fn("Proposals.sweep")(function* () {
  */
 type Carried = { readonly versions?: readonly PostedVersion[]; readonly rule?: SavedRule; readonly selected?: readonly SignedPick[] };
 export type ProposalDecision =
-  | { readonly approve: Carried & { readonly removal?: Signed; readonly copy?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
+  | { readonly approve: Carried & { readonly removal?: Signed; readonly copy?: Signed } & ({ readonly passkey?: PasskeyAssertion; readonly seen?: string; readonly device?: never } | { readonly device: DeviceAnswer; readonly passkey?: never }) }
   | { readonly reject: { readonly reason?: string } };
 
 export const UNSIGNED_APPROVAL = "Approve this with your passkey. Nothing was approved.";
+export const MOVED_APPROVAL = "This proposal changed since you opened it. Nothing was approved. Check it again.";
 export const MISMATCHED_DEVICE = "This device didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const MISMATCHED_APPROVAL = "Your passkey didn't sign this proposal as it stands now. Nothing was approved. Check it again.";
 export const ROLLBACK_UNSIGNED = "A rollback is approved in Ployz Cloud, where your passkey signs it for the server. Nothing was approved.";
@@ -716,7 +718,8 @@ const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
  * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
  * signed versions or a rule signed one bundle for the Servers, which approves the proposal when its operation is the
  * statement's. Anything else answers the statement itself. Either way the answer must come from a passkey of the
- * decider's that a Server trusts.
+ * decider's that a Server trusts. Steps no Server checks a passkey for need none: the decider names the operation they
+ * saw instead.
  */
 const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider: Decider, row: ProposalRow, approve: Extract<ProposalDecision, { approve: unknown }>["approve"]) {
   const statement = yield* Effect.promise(() => proposalStatement(row));
@@ -736,6 +739,9 @@ const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider:
   if (rolls !== null && copy === undefined) return { ok: false as const, refusal: { message: ROLLBACK_UNSIGNED } };
   if (copy !== undefined && (rolls === null || Option.getOrUndefined(BundleOperation(copy.proposal?.body ?? ""))?.operation !== operation)) {
     return { ok: false as const, refusal: { message: MISMATCHED_APPROVAL } };
+  }
+  if (approve.device === undefined && approve.passkey === undefined && carried.length === 0 && removal === undefined && copy === undefined && !asksPasskey(row.steps)) {
+    return approve.seen === operation ? { ok: true as const, bundle: null } : { ok: false as const, refusal: { message: MOVED_APPROVAL } };
   }
   if (approve.device !== undefined) return yield* deviceSigned(row.organizationId, statement, approve.device, carried, removal);
   const bundle = removal ?? copy?.proposal ?? carried[0]?.proposal;

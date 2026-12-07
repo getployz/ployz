@@ -27,7 +27,7 @@ const isCopy = Schema.is(Schema.Struct({
 export const RollbackCopy = Schema.declare<Signed>((value): value is Signed => isCopy(value));
 
 export const Decision = Schema.Union([
-  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal), copy: Schema.optional(RollbackCopy) }) }),
+  Schema.Struct({ approve: Schema.Struct({ passkey: Schema.optional(Assertion), seen: Schema.optional(Schema.String), versions: Versions, rule: Schema.optional(Saved), selected: Picks, removal: Schema.optional(Removal), copy: Schema.optional(RollbackCopy) }) }),
   Reject,
 ]);
 
