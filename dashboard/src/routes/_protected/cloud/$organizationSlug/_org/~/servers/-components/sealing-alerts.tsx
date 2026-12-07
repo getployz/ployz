@@ -53,7 +53,7 @@ function LockedAlert({ organizationSlug, onStart }: { organizationSlug: string; 
       <AlertTitle>Sealed values are locked</AlertTitle>
       <AlertDescription>
         {passkey === null && recovery?.device === true
-          ? <>Run <code className="font-mono">ployz recover</code> on your computer.</>
+          ? <>Run <code className="font-mono">ployz recover --connect ssh://USER@HOST</code> on your computer.</>
           : <>{passkey === null ? "Run " : "Recover with your passkey, or run "}
             <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.</>}
       </AlertDescription>

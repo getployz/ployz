@@ -106,7 +106,7 @@ CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
 );
-CREATE TABLE IF NOT EXISTS recovery_declarations (
+CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
     sealing_key TEXT NOT NULL,
     issued_at INTEGER NOT NULL,
@@ -1184,7 +1184,7 @@ impl ConsumptionLog {
                 let issued_at = int(issued_at.as_secs())?;
                 let newest: Option<i64> = tx
                     .query_row(
-                        "SELECT issued_at FROM recovery_declarations
+                        "SELECT issued_at FROM holder_declarations
                          WHERE holder = ?1 AND sealing_key = ?2",
                         params![holder, sealing_key],
                         |row| row.get(0),
@@ -1194,7 +1194,7 @@ impl ConsumptionLog {
                     return Ok(Refuse(super::sealing_recovery::Error::Superseded.into()));
                 }
                 tx.execute(
-                    "INSERT INTO recovery_declarations (holder, sealing_key, issued_at)
+                    "INSERT INTO holder_declarations (holder, sealing_key, issued_at)
                      VALUES (?1, ?2, ?3)
                      ON CONFLICT (holder, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
                     params![holder, sealing_key, issued_at],
