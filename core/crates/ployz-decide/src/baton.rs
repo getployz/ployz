@@ -554,6 +554,30 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
     }
 }
 
+/// `record` naming `new` wherever it named `old`, for a Container a restore re-created
+/// under a new ID, or `None` when it names no `old` or passed the number on.
+#[must_use]
+pub fn restored<I: Ids>(
+    record: &Record<I>,
+    old: &I::Container,
+    new: &I::Container,
+) -> Option<Record<I>> {
+    let mut record = record.clone();
+    let held = match &mut record {
+        Record::Held(held) => held,
+        Record::Passing(passing) => &mut passing.held,
+        Record::Passed(_) => return None,
+    };
+    let mut named = false;
+    for started in &mut held.started {
+        if started.container == *old {
+            started.container = new.clone();
+            named = true;
+        }
+    }
+    named.then_some(record)
+}
+
 /// The Containers a daemon start stops: each that runs on a governed Volume and that no
 /// Held record names. `running` lists each running Container with the governed Volumes it
 /// mounts.

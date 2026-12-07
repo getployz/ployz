@@ -55,6 +55,28 @@ impl MachineSpecStore {
         .await
     }
 
+    /// Name `new` in each Baton record that named `old`, a Container a restore re-created.
+    pub(super) fn restore_in_batons(
+        connection: &Connection,
+        old: &ployz_core::ContainerId,
+        new: &ployz_core::ContainerId,
+    ) -> Result<(), Error> {
+        let mut statement = connection.prepare("SELECT birth, record FROM batons")?;
+        let rows = statement
+            .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        for (birth, record) in rows {
+            let record: Record<MachineIds> = serde_json::from_str(&record)?;
+            if let Some(record) = ployz_decide::baton::restored(&record, old, new) {
+                connection.execute(
+                    "UPDATE batons SET record = ?2 WHERE birth = ?1",
+                    params![birth, serde_json::to_string(&record)?],
+                )?;
+            }
+        }
+        Ok(())
+    }
+
     /// Record that a root of `origin` is here, as a Create or a Deploy's Prepare finds or
     /// makes it, and answer what the ledger's check would decide. Only a birth the ledger
     /// never held becomes Ready; an ended one stays ended.

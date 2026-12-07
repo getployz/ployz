@@ -1047,6 +1047,9 @@ impl MachineSpecStore {
                     "UPDATE creations SET id = ?2 WHERE slot = ?1",
                     params![restored.slot, restored.new.as_str()],
                 )?;
+                if let Ok(old) = ContainerId::parse(&restored.old) {
+                    Self::restore_in_batons(transaction, &old, &restored.new)?;
+                }
                 moved.push((restored.old.clone(), restored.new));
                 Ok(())
             })?;

@@ -26,14 +26,20 @@ enum Container {
     C1,
     C2,
     Hook,
+    Restored,
 }
 
-const CONTAINERS: [Container; 3] = [Container::C1, Container::C2, Container::Hook];
+const CONTAINERS: [Container; 4] = [
+    Container::C1,
+    Container::C2,
+    Container::Hook,
+    Container::Restored,
+];
 
 impl Container {
     const fn kind(self) -> Kind {
         match self {
-            Self::C1 | Self::C2 => Kind::Service,
+            Self::C1 | Self::C2 | Self::Restored => Kind::Service,
             Self::Hook => Kind::Hook,
         }
     }
@@ -97,11 +103,21 @@ struct Progress {
     fixed: bool,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct Restore {
+    of: Container,
+    named: bool,
+    adopted: bool,
+    unchecked: bool,
+}
+
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
 struct State {
     record: Record<Local>,
     pass: Option<Progress>,
-    boxes: [Box; 3],
+    boxes: [Box; 4],
+    restore: Option<Restore>,
+    stopped_named_restore: bool,
     data: u8,
     newest: Option<Point>,
     readonly: bool,
@@ -124,6 +140,8 @@ struct Seen {
     finished_at_start: bool,
     retried: bool,
     may_run: bool,
+    stray_stopped: bool,
+    restore_kept: bool,
 }
 
 impl State {
@@ -145,6 +163,13 @@ impl State {
         CONTAINERS
             .into_iter()
             .find(|other| *other != me && self.b(*other).runs())
+    }
+
+    fn present(&self, container: Container) -> bool {
+        match self.restore {
+            None => container != Container::Restored,
+            Some(restore) => container != restore.of,
+        }
     }
 
     fn named(&self, container: Container) -> bool {
@@ -192,6 +217,9 @@ enum Action {
         reboot: bool,
         refused: bool,
     },
+    Restore(Container),
+    Adopt,
+    StrayCheck,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -204,6 +232,9 @@ enum Mutation {
     PolicyOn,
     OwnerUnchecked,
     NoBeside,
+    AdoptKeepsRecord,
+    StrayBeforeAdopt,
+    AdoptAnyCopy,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -212,7 +243,66 @@ struct BatonLocal {
     stuck: bool,
 }
 
+fn restored_in(record: &mut Record<Local>, of: Container) {
+    let held = match record {
+        Record::Held(held) => held,
+        Record::Passing(passing) => &mut passing.held,
+        Record::Passed(_) => return,
+    };
+    for started in &mut held.started {
+        if started.container == of {
+            started.container = Container::Restored;
+        }
+    }
+}
+
 impl BatonLocal {
+    fn adopt(self, state: &mut State) {
+        let Some(restore) = state.restore.as_mut() else {
+            return;
+        };
+        if restore.adopted {
+            return;
+        }
+        restore.adopted = true;
+        let of = restore.of;
+        if self.has(Mutation::AdoptKeepsRecord) {
+            return;
+        }
+        if self.has(Mutation::AdoptAnyCopy) {
+            if let Some(held) = state.record.held().cloned() {
+                let mut held = held;
+                for started in &mut held.started {
+                    if started.kind == Kind::Service {
+                        started.container = Container::Restored;
+                    }
+                }
+                state.record = Record::Held(held);
+            }
+            return;
+        }
+        restored_in(&mut state.record, of);
+    }
+
+    fn stray_check(self, state: &mut State) {
+        let Some(restore) = state.restore.as_mut() else {
+            return;
+        };
+        restore.unchecked = false;
+        let named = restore.named;
+        if !self.has(Mutation::StrayBeforeAdopt) {
+            self.adopt(state);
+        }
+        if state.named(Container::Restored) || !state.b(Container::Restored).runs() {
+            return;
+        }
+        let b = state.b_mut(Container::Restored);
+        b.policy = false;
+        b.docker = Docker::Stopping;
+        state.stopped_named_restore |= named;
+        state.seen.stray_stopped |= !named;
+    }
+
     fn has(self, mutation: Mutation) -> bool {
         self.variant.proposal() == Some(mutation)
     }
@@ -321,7 +411,10 @@ impl Model for BatonLocal {
                 boxed(Docker::Running),
                 boxed(Docker::Exited),
                 boxed(Docker::Exited),
+                boxed(Docker::Exited),
             ],
+            restore: None,
+            stopped_named_restore: false,
             data: 0,
             newest: None,
             readonly: false,
@@ -365,7 +458,9 @@ impl Model for BatonLocal {
                     }
                     if state.starts < MAX_STARTS {
                         for container in CONTAINERS {
-                            if state.b(container).docker == Docker::Exited {
+                            if state.b(container).docker == Docker::Exited
+                                && state.present(container)
+                            {
                                 actions.push(Action::Start {
                                     run,
                                     number,
@@ -377,8 +472,13 @@ impl Model for BatonLocal {
                 }
             }
             for container in CONTAINERS {
-                if state.b(container).died {
+                if state.b(container).died && state.present(container) {
                     actions.push(Action::Supervise(container));
+                }
+            }
+            if state.restore.is_none() {
+                for of in [Container::C1, Container::C2] {
+                    actions.push(Action::Restore(of));
                 }
             }
         }
@@ -393,7 +493,7 @@ impl Model for BatonLocal {
             if b.docker == Docker::Running && container.kind() == Kind::Service && !state.died {
                 actions.push(Action::Die(container));
             }
-            if b.docker == Docker::Exited && b.died && b.policy {
+            if b.docker == Docker::Exited && b.died && b.policy && state.present(container) {
                 actions.push(Action::DockerRestart(container));
             }
             if b.refused {
@@ -402,6 +502,14 @@ impl Model for BatonLocal {
         }
         if state.b(Container::Hook).docker == Docker::Running {
             actions.push(Action::HookDone);
+        }
+        if let Some(restore) = state.restore {
+            if !restore.adopted {
+                actions.push(Action::Adopt);
+            }
+            if restore.unchecked {
+                actions.push(Action::StrayCheck);
+            }
         }
         if !state.crashed {
             for reboot in [false, true] {
@@ -528,6 +636,33 @@ impl Model for BatonLocal {
                 self.supervise(&mut state, container);
                 state.seen.retried |= state.b(container).runs();
             }
+            Action::Restore(of) => {
+                let was = state.b(of);
+                state.restore = Some(Restore {
+                    of,
+                    named: state.named(of),
+                    adopted: false,
+                    unchecked: was.runs(),
+                });
+                *state.b_mut(of) = Box {
+                    docker: Docker::Exited,
+                    policy: false,
+                    died: false,
+                    refused: false,
+                };
+                *state.b_mut(Container::Restored) = Box {
+                    docker: if was.runs() {
+                        Docker::Running
+                    } else {
+                        Docker::Exited
+                    },
+                    died: false,
+                    refused: false,
+                    ..was
+                };
+            }
+            Action::Adopt => self.adopt(&mut state),
+            Action::StrayCheck => self.stray_check(&mut state),
             Action::Crash { reboot, refused } => {
                 state.crashed = true;
                 state.pass = None;
@@ -566,6 +701,7 @@ impl Model for BatonLocal {
                     .and_then(Held::service_container)
                     .copied()
                     && !state.b(named).runs()
+                    && state.present(named)
                 {
                     if refused {
                         state.b_mut(named).refused = true;
@@ -589,6 +725,23 @@ impl Model for BatonLocal {
             Property::always(STALE_STARTS_NOTHING, |_, state: &State| {
                 !state.stale_started
             }),
+            Property::always(RESTORED_KEEPS_RUNNING, |_, state: &State| {
+                !state.stopped_named_restore
+            }),
+            Property::always(RESTORED_ONLY_IN_PLACE, |_, state: &State| {
+                !state.named(Container::Restored)
+                    || state.restore.is_some_and(|restore| restore.named)
+            }),
+            Property::sometimes(
+                "a restored copy of the named Container runs, named",
+                |_, state: &State| {
+                    state.named(Container::Restored) && state.b(Container::Restored).runs()
+                },
+            ),
+            Property::sometimes(
+                "a restored copy the record didn't name is stopped",
+                |_, state: &State| state.seen.stray_stopped,
+            ),
             Property::sometimes(
                 "a pass to itself ends Held with its point",
                 |_, state: &State| {
@@ -653,6 +806,10 @@ const NAMED_FIRST: &str = "L2: Docker starts no Container a Held record doesn't 
 const POINT_HOLDS: &str = "L3: every write before a pass's stop is in its point";
 const PASSING_ENDS: &str = "L4: Passing always ends";
 const STALE_STARTS_NOTHING: &str = "L5: a stale run starts no copy another run owns";
+const RESTORED_KEEPS_RUNNING: &str =
+    "L6: a restore that brings back the copy the Held record names never has it stopped as a stray";
+const RESTORED_ONLY_IN_PLACE: &str =
+    "L7: a record names a restored copy only in place of the Container it named before the restore";
 
 fn story(path: &[(State, Option<Action>)]) -> String {
     let mut story = String::new();
@@ -740,6 +897,8 @@ mod tests {
             POINT_HOLDS,
             PASSING_ENDS,
             STALE_STARTS_NOTHING,
+            RESTORED_KEEPS_RUNNING,
+            RESTORED_ONLY_IN_PLACE,
         ] {
             assert!(
                 stuck.discovery(property).is_none(),
@@ -781,6 +940,21 @@ mod tests {
     #[test]
     fn the_gate_starts_nothing_beside_a_running_container() {
         breaks(mutated(Mutation::NoBeside, false), ONE_RUNS);
+    }
+
+    #[test]
+    fn a_restore_carries_the_record_to_the_restored_copy() {
+        breaks(mutated(Mutation::AdoptKeepsRecord, false), RESTORED_KEEPS_RUNNING);
+    }
+
+    #[test]
+    fn the_stray_check_adopts_a_restored_copy_before_it_judges() {
+        breaks(mutated(Mutation::StrayBeforeAdopt, false), RESTORED_KEEPS_RUNNING);
+    }
+
+    #[test]
+    fn a_restore_names_only_the_copy_the_record_named() {
+        breaks(mutated(Mutation::AdoptAnyCopy, false), RESTORED_ONLY_IN_PLACE);
     }
 
     #[test]
