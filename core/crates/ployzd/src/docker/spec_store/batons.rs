@@ -29,7 +29,7 @@ impl MachineSpecStore {
                 .map(|(birth, record)| {
                     Ok(KeptBaton {
                         birth: serde_json::from_str(&birth)?,
-                        record: serde_json::from_str(&record)?,
+                        record: ployz_core::baton::kept_record(&record)?,
                     })
                 })
                 .collect()

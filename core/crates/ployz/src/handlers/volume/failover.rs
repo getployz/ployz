@@ -1027,7 +1027,7 @@ pub(in crate::handlers) fn retire(
         )?,
     }
     let signer = device_signer(root)?;
-    runtime.block_on(async {
+    let retired = runtime.block_on(async {
         let terms = crate::failover::retire_terms(
             &client,
             server,
@@ -1043,23 +1043,41 @@ pub(in crate::handlers) fn retire(
             Signed::sign(&bundle, &signer).map_err(Error::command)?,
         )
         .map_err(Error::command)?;
-        crate::failover::retire(&client, step).await?;
-        Ok::<_, Error>(())
+        Ok::<_, Error>(crate::failover::retire(&client, step).await?)
     })?;
+    let rechecked = || {
+        let mut said = String::new();
+        if !retired.cleared.is_empty() {
+            said.push_str(&format!(
+                " {} can deploy {service} again.",
+                retired.cleared.join(", ")
+            ));
+        }
+        if !retired.waiting.is_empty() {
+            said.push_str(&format!(
+                " {} didn't answer; each checks again at its next deploy.",
+                retired.waiting.join(", ")
+            ));
+        }
+        said
+    };
     out.reply(
-        &json!({ "volume": volume, "service": service, "server": on, "number": number }),
+        &json!({ "volume": volume, "service": service, "server": on, "number": number, "cleared": retired.cleared, "waiting": retired.waiting }),
         || match &old_writer {
             Some(writer) if writer.retired => crate::ui::stream(format!(
-                "Dropped the failover on {on}. Start {service} on {} with ployz volume start-anyway.",
-                writer.on
+                "Dropped the failover on {on}. Start {service} on {} with ployz volume start-anyway.{}",
+                writer.on,
+                rechecked()
             )),
             Some(writer) if writer.running => crate::ui::stream(format!(
-                "Dropped the failover on {on}. {service} keeps running on {}.",
-                writer.on
+                "Dropped the failover on {on}. {service} keeps running on {}.{}",
+                writer.on,
+                rechecked()
             )),
             Some(writer) => crate::ui::stream(format!(
-                "Dropped the failover on {on}. Deploy to start {service} on {} again.",
-                writer.on
+                "Dropped the failover on {on}. Deploy to start {service} on {} again.{}",
+                writer.on,
+                rechecked()
             )),
             None => crate::ui::stream(format!(
                 "Retired the old {service} on {on}. It never starts there again."

@@ -99,7 +99,8 @@ pub struct Held<I: Ids> {
     #[serde(default)]
     pub moved: bool,
     /// This line began at a Data Loss Confirmation and no holder of it has admitted a start.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    /// Always written, so a record without it is one an earlier release kept.
+    #[serde(default)]
     pub never_started: bool,
 }
 
@@ -336,6 +337,36 @@ impl Ids for MachineIds {
     type Service = crate::QualifiedService;
 }
 
+/// A kept record as stored. A Held record an earlier release wrote has no `never_started`;
+/// it counts as never started only while it is still the confirmation's own take, untouched.
+///
+/// # Errors
+/// The record doesn't parse.
+pub fn kept_record(json: &str) -> Result<Record<MachineIds>, serde_json::Error> {
+    let value: serde_json::Value = serde_json::from_str(json)?;
+    let lacks = |held: &serde_json::Value| held.get("never_started").is_none();
+    let earlier = match value.get("state").and_then(serde_json::Value::as_str) {
+        Some("held") => lacks(&value),
+        Some("passing") => value.get("held").is_some_and(lacks),
+        _ => false,
+    };
+    let mut record: Record<MachineIds> = serde_json::from_value(value)?;
+    let held = match &mut record {
+        Record::Held(held) => held,
+        Record::Passing(passing) => &mut passing.held,
+        Record::Passed(_) => return Ok(record),
+    };
+    if earlier {
+        held.never_started = held
+            .branch
+            .as_ref()
+            .is_some_and(|branch| held.owner == confirmation_run(branch))
+            && held.started.is_empty()
+            && !held.served;
+    }
+    Ok(record)
+}
+
 /// The run a Data Loss Confirmation's take names as the owner of the number it takes.
 #[must_use]
 pub fn confirmation_run(digest: &crate::authority::StepDigest) -> crate::DeploymentLogId {
@@ -410,6 +441,9 @@ pub enum BatonAsk {
     Retire {
         step: Box<crate::authority::Signed<crate::authority::RetireStep>>,
     },
+    /// Ask again each holder this Server's passed-over marks on `birth` name, clearing a
+    /// mark whose listing ended.
+    Recheck { birth: ServiceBirth },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -426,9 +460,19 @@ pub struct Landing {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "kind")]
 pub enum BatonHanded {
-    Passed { receipt: BatonReceipt },
-    Taken { number: Number },
-    Retired { number: Number },
+    Passed {
+        receipt: BatonReceipt,
+    },
+    Taken {
+        number: Number,
+    },
+    Retired {
+        number: Number,
+    },
+    /// How many passed-over marks still hold after a recheck.
+    Rechecked {
+        left: usize,
+    },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

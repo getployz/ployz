@@ -54,10 +54,14 @@ pub struct ConfirmedStart {
     pub number: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, TS)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, TS)]
 pub struct Retired {
     #[ts(type = "number")]
     pub number: u64,
+    /// The Servers the dropped failover went past that start again.
+    pub cleared: Vec<String>,
+    /// The Servers it went past that didn't answer; each checks again at its next deploy.
+    pub waiting: Vec<String>,
 }
 
 pub(crate) fn blocked(
@@ -168,7 +172,9 @@ pub async fn confirm(
     .await?
     {
         BatonHanded::Taken { number } => Ok(ConfirmedStart { number: number.0 }),
-        BatonHanded::Passed { .. } | BatonHanded::Retired { .. } => Err(RpcError::internal(
+        BatonHanded::Passed { .. }
+        | BatonHanded::Retired { .. }
+        | BatonHanded::Rechecked { .. } => Err(RpcError::internal(
             "the target answered a confirmation with a pass",
         )),
     }
@@ -694,11 +700,81 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     )
     .await?
     {
-        BatonHanded::Retired { number } => Ok(Retired { number: number.0 }),
-        BatonHanded::Passed { .. } | BatonHanded::Taken { .. } => Err(RpcError::internal(
-            "the Server answered a Retire with another step",
-        )),
+        BatonHanded::Retired { number } => {
+            let (cleared, waiting) = if body.never_started {
+                recheck_listed(client, &machines, machine, &body.birth).await
+            } else {
+                (Vec::new(), Vec::new())
+            };
+            Ok(Retired {
+                number: number.0,
+                cleared,
+                waiting,
+            })
+        }
+        BatonHanded::Passed { .. } | BatonHanded::Taken { .. } | BatonHanded::Rechecked { .. } => {
+            Err(RpcError::internal(
+                "the Server answered a Retire with another step",
+            ))
+        }
     }
+}
+
+async fn recheck_listed(
+    client: &Client,
+    machines: &[MachineObservation],
+    retired: MachineId,
+    birth: &ServiceBirth,
+) -> (Vec<String>, Vec<String>) {
+    let listed: Vec<MachineId> = client
+        .call_shared::<op::BatonStatus>(
+            BatonStatusRequest::default(),
+            Call::once()
+                .to(&MachineTarget::from(&retired))
+                .within(Deadline::Target(OLD_COPY_READ)),
+        )
+        .await
+        .ok()
+        .and_then(|status| {
+            status
+                .batons
+                .into_iter()
+                .find(|kept| kept.birth == *birth)
+                .map(|kept| {
+                    let skipped = match &kept.record {
+                        Record::Held(held) => &held.skipped,
+                        Record::Passing(passing) => &passing.held.skipped,
+                        Record::Passed(passed) => &passed.skipped,
+                    };
+                    skipped.iter().map(|holder| holder.machine).collect()
+                })
+        })
+        .unwrap_or_default();
+    let name = |id: MachineId| {
+        machines
+            .iter()
+            .find(|observed| observed.machine.id == id)
+            .map_or_else(
+                || id.to_string(),
+                |observed| observed.machine.name.to_string(),
+            )
+    };
+    let (mut cleared, mut waiting) = (Vec::new(), Vec::new());
+    for machine in listed {
+        match hand(
+            client,
+            machine,
+            BatonAsk::Recheck {
+                birth: birth.clone(),
+            },
+        )
+        .await
+        {
+            Ok(BatonHanded::Rechecked { left: 0 }) => cleared.push(name(machine)),
+            _ => waiting.push(name(machine)),
+        }
+    }
+    (cleared, waiting)
 }
 
 pub(crate) fn keep_old_writer(failover: &UnstartedFailover<'_>) -> String {

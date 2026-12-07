@@ -206,8 +206,11 @@ there read-only and not in use, and the old copy never starts again.
 Once web-1 has learned a failover went past it, a deploy doesn't start the service there either,
 even after web-1 restarts. It asks the failover's server first. While that server still has the
 service, the deploy fails with `db failed over to another Server, so it doesn't start here.` When
-that server doesn't answer, the deploy fails until it does. If the service moved on from there, the
-next deploy asks the server it moved to. Once the failover is retired, web-1 deploys as before.
+that server doesn't answer, the deploy fails until it does. If it's gone for good, forget it with
+`ployz server forget`: web-1 then deploys once every other server answers and none still holds the
+failover. If the service moved on from there, the next deploy asks the server it moved to. Once the
+failover is retired, web-1 deploys as before; retiring a failover that never started tells web-1 right
+away when it answers.
 
 ### When the failover never started
 

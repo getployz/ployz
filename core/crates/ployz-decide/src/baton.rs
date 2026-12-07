@@ -644,6 +644,47 @@ pub fn mark_holds<I: Ids>(marked: Option<&PassedOverMark<I>>, own: Option<&Recor
     })
 }
 
+/// What the Servers the Cluster still lists say once a marked holder was removed from it.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum AfterRemoval<I: Ids> {
+    /// These answering Servers hold or pass a line that lists this one; the mark moves to
+    /// them.
+    Listed(Vec<(I::Machine, I::Branch)>),
+    /// None that answered lists it, and these didn't answer.
+    Silent(Vec<I::Machine>),
+    /// Every one answered and none lists it: the mark ends.
+    Ended,
+}
+
+/// `answers` holds each Server the Cluster still lists besides this one and the removed
+/// holder: `None` when it didn't answer, else its record of the Service, if any.
+#[must_use]
+pub fn after_removal<'a, I: Ids + 'a>(
+    me: &I::Machine,
+    own: Option<&Record<I>>,
+    answers: impl IntoIterator<Item = (I::Machine, Option<Option<&'a Record<I>>>)>,
+) -> AfterRemoval<I> {
+    let mut listed = Vec::new();
+    let mut silent = Vec::new();
+    for (machine, answer) in answers {
+        match answer {
+            None => silent.push(machine),
+            Some(record) => {
+                if let Some(line) = record.and_then(|record| listing_line(record, me, own)) {
+                    listed.push((machine, line.clone()));
+                }
+            }
+        }
+    }
+    if !listed.is_empty() {
+        AfterRemoval::Listed(listed)
+    } else if !silent.is_empty() {
+        AfterRemoval::Silent(silent)
+    } else {
+        AfterRemoval::Ended
+    }
+}
+
 #[must_use]
 pub const fn never_started<I: Ids>(record: &Record<I>) -> bool {
     match record {
@@ -742,9 +783,71 @@ mod tests {
     };
 
     use super::{
-        MarkAnswer, PassedOverMark, Start, StartRefused, Starter, Steps, Take, TakeRefused,
-        admit_start, failed_steps, kept_point, mark_answer, take,
+        AfterRemoval, MarkAnswer, PassedOverMark, Start, StartRefused, Starter, Steps, Take,
+        TakeRefused, admit_start, after_removal, failed_steps, kept_point, mark_answer, take,
     };
+
+    #[test]
+    fn a_forgotten_holders_mark_ends_only_once_every_server_left_answers_without_listing() {
+        let me = MachineId::parse("a".repeat(32)).unwrap();
+        let (c, d) = (
+            MachineId::parse("c".repeat(32)).unwrap(),
+            MachineId::parse("d".repeat(32)).unwrap(),
+        );
+        let line = ployz_core::authority::StepDigest::of("failover");
+        let own = Record::Held(ployz_core::baton::Held::<MachineIds> {
+            never_started: false,
+            number: Number(7),
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        });
+        let holding = |listed: bool| {
+            Record::Held(ployz_core::baton::Held::<MachineIds> {
+                number: Number(9),
+                branch: Some(line),
+                skipped: if listed {
+                    vec![ployz_core::baton::Skipped {
+                        machine: me,
+                        number: Number(7),
+                    }]
+                } else {
+                    Vec::new()
+                },
+                ..match &own {
+                    Record::Held(own) => own.clone(),
+                    Record::Passing(_) | Record::Passed(_) => unreachable!(),
+                }
+            })
+        };
+        let (lister, other) = (holding(true), holding(false));
+        let cases = [
+            (
+                "every one answers, none lists it",
+                vec![(c, Some(Some(&other))), (d, Some(None))],
+                AfterRemoval::Ended,
+            ),
+            (
+                "one is silent",
+                vec![(c, Some(Some(&other))), (d, None)],
+                AfterRemoval::Silent(vec![d]),
+            ),
+            (
+                "the line was handed on to one that answers",
+                vec![(c, Some(Some(&lister))), (d, None)],
+                AfterRemoval::Listed(vec![(c, line)]),
+            ),
+        ];
+        for (case, answers, expected) in cases {
+            assert_eq!(after_removal(&me, Some(&own), answers), expected, "{case}");
+        }
+    }
 
     #[test]
     fn a_mark_clears_only_once_its_holder_answers_that_the_listing_ended() {

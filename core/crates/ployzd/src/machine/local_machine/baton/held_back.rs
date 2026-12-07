@@ -11,7 +11,7 @@ use tokio::time::Instant;
 
 use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
 
-const PEER_ASK: Duration = Duration::from_secs(3);
+pub(super) const PEER_ASK: Duration = Duration::from_secs(3);
 
 type Hold = (ServiceBirth, Option<StepDigest>, Number);
 

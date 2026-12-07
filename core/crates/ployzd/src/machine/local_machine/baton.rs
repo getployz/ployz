@@ -5,7 +5,7 @@ use std::{
 
 use futures_util::StreamExt as _;
 use ployz_core::{
-    BirthNonce, ContainerId, DeploymentLogId, SnapshotGuid, VolumeOrigin,
+    BirthNonce, ContainerId, DeploymentLogId, MachineId, SnapshotGuid, VolumeOrigin,
     authority::Timestamp,
     baton::{
         Fresh, Held, KeptBaton, MachineIds, Mount, Pass, Passing, Proof, Record, ServiceBirth, To,
@@ -14,9 +14,9 @@ use ployz_core::{
 };
 use ployz_decide::{
     baton::{
-        Begin, MarkAnswer, PassedOverMark, PeersSay, Start, StartRefused, Starter, Steps, Take,
-        admit_start, begin_pass, end_pass, failed_steps, kept_point, mark_answer, mark_holds,
-        point_written_before_start, restart_after, take,
+        AfterRemoval, Begin, MarkAnswer, PassedOverMark, PeersSay, Start, StartRefused, Starter,
+        Steps, Take, admit_start, after_removal, begin_pass, end_pass, failed_steps, kept_point,
+        mark_answer, mark_holds, point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -31,6 +31,7 @@ use crate::docker::{
     ContainerRuntime,
     baton_gate::{BatonEvent, Governed, named_volumes, naming},
 };
+use held_back::PEER_ASK;
 
 static RECORDS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -218,45 +219,177 @@ impl LocalMachine {
         let Some(KeptBaton { birth, record }) = named else {
             return Ok(Vec::new());
         };
-        let me = self.record().id();
         let service = &governed.service;
         let mut cleared = Vec::new();
         for mark in lifecycle.passed_over(&birth).await? {
             if !mark_holds(Some(&mark), Some(&record)) {
                 continue;
             }
-            let holder = self.record_on(mark.holder, &birth).await;
-            match mark_answer(&mark, &me, Some(&record), holder.as_ref()) {
-                MarkAnswer::Cleared => cleared.push(mark),
-                MarkAnswer::Listed => {
-                    return Err(refused(format!(
-                        "{service} failed over to another Server, so it doesn't start here. Retire the copy you don't keep with ployz volume retire, then deploy again."
-                    )));
-                }
-                MarkAnswer::Moved(to) => {
-                    {
-                        let _records = RECORDS.lock().await;
-                        if lifecycle.passed_over(&birth).await?.contains(&mark) {
-                            lifecycle
-                                .mark_passed_over(&birth, &PassedOverMark { holder: to, ..mark })
-                                .await?;
-                        }
-                    }
-                    return Err(refused(format!(
-                        "{service} failed over to another Server and moved on from there, so it doesn't start here. Deploy again to check with the Server it moved to."
-                    )));
-                }
-                MarkAnswer::Unknown => {
-                    return Err(refused(format!(
-                        "{service} failed over to another Server, and that Server doesn't answer, so it doesn't start here. Deploy again once it answers, or retire the copy you don't keep with ployz volume retire."
-                    )));
-                }
+            match self.mark_verdict(lifecycle, &birth, &record, mark).await? {
+                MarkVerdict::Clear(mark) => cleared.push(mark),
+                MarkVerdict::Refuse(why) => return Err(refused(why.refusal(service))),
             }
         }
         if !cleared.is_empty() {
             tracing::info!(%service, ?birth, "the failovers that went past this Server no longer list it; it starts again");
         }
         Ok(cleared)
+    }
+
+    async fn mark_verdict(
+        &self,
+        lifecycle: &crate::docker::Lifecycle,
+        birth: &ServiceBirth,
+        record: &Record<MachineIds>,
+        mark: PassedOverMark<MachineIds>,
+    ) -> Result<MarkVerdict, Error> {
+        let me = self.record().id();
+        let holder = self.record_on(mark.holder, birth).await;
+        let moved = match mark_answer(&mark, &me, Some(record), holder.as_ref()) {
+            MarkAnswer::Cleared => return Ok(MarkVerdict::Clear(mark)),
+            MarkAnswer::Listed => return Ok(MarkVerdict::Refuse(Why::Listed)),
+            MarkAnswer::Moved(to) => vec![(to, mark.line)],
+            MarkAnswer::Unknown if self.member_removed(mark.holder).await? => {
+                match self.after_removal_of(mark.holder, birth, record).await {
+                    AfterRemoval::Ended => return Ok(MarkVerdict::Clear(mark)),
+                    AfterRemoval::Silent(silent) => {
+                        return Ok(MarkVerdict::Refuse(Why::Silent(
+                            self.name_of(silent.first().copied().unwrap_or(mark.holder))
+                                .await,
+                        )));
+                    }
+                    AfterRemoval::Listed(listings) => listings,
+                }
+            }
+            MarkAnswer::Unknown => {
+                return Ok(MarkVerdict::Refuse(Why::Silent(
+                    self.name_of(mark.holder).await,
+                )));
+            }
+        };
+        {
+            let _records = RECORDS.lock().await;
+            if lifecycle.passed_over(birth).await?.contains(&mark) {
+                lifecycle.clear_passed_over(birth, &mark).await?;
+                for (holder, line) in moved {
+                    lifecycle
+                        .mark_passed_over(
+                            birth,
+                            &PassedOverMark {
+                                holder,
+                                line,
+                                ..mark
+                            },
+                        )
+                        .await?;
+                }
+            }
+        }
+        Ok(MarkVerdict::Refuse(Why::Moved))
+    }
+
+    async fn after_removal_of(
+        &self,
+        removed: MachineId,
+        birth: &ServiceBirth,
+        own: &Record<MachineIds>,
+    ) -> AfterRemoval<MachineIds> {
+        let me = self.record().id();
+        let mut left: std::collections::BTreeSet<MachineId> = self
+            .record()
+            .unlisted_members(&std::collections::BTreeSet::new())
+            .into_iter()
+            .collect();
+        if let Ok(replicated) = self.replicated()
+            && let Ok(Ok(machines)) = tokio::time::timeout(PEER_ASK, replicated.machines()).await
+        {
+            left.extend(machines.observations.iter().map(|machine| machine.id));
+        }
+        left.retain(|machine| {
+            *machine != me && *machine != removed && !self.record().removes_member(*machine, None)
+        });
+        let answers = futures_util::future::join_all(left.into_iter().map(|machine| async move {
+            let status = match self.replicated() {
+                Ok(replicated) => {
+                    let asked = async {
+                        let peer = replicated.peer(&machine).await.ok()??;
+                        crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
+                    };
+                    tokio::time::timeout(PEER_ASK, asked).await.ok().flatten()
+                }
+                Err(_) => None,
+            };
+            (machine, status)
+        }))
+        .await;
+        after_removal(
+            &me,
+            Some(own),
+            answers.iter().map(|(machine, status)| {
+                (
+                    *machine,
+                    status.as_ref().map(|status| {
+                        status
+                            .batons
+                            .iter()
+                            .find(|kept| kept.birth == *birth)
+                            .map(|kept| &kept.record)
+                    }),
+                )
+            }),
+        )
+    }
+
+    async fn name_of(&self, machine: MachineId) -> String {
+        if let Ok(replicated) = self.replicated()
+            && let Ok(Ok(machines)) = tokio::time::timeout(PEER_ASK, replicated.machines()).await
+            && let Some(found) = machines
+                .observations
+                .iter()
+                .find(|found| found.id == machine)
+        {
+            return found.name.to_string();
+        }
+        machine.to_string()
+    }
+
+    /// Ask each holder this Server's marks on `birth` name, and clear each mark whose
+    /// listing ended. Answers how many marks still hold.
+    pub(crate) async fn recheck_marks(&self, birth: &ServiceBirth) -> Result<usize, Error> {
+        let lifecycle = self.docker()?.lifecycle();
+        let record = {
+            let _records = RECORDS.lock().await;
+            lifecycle
+                .batons()
+                .await?
+                .into_iter()
+                .find(|kept| kept.birth == *birth)
+                .map(|kept| kept.record)
+        };
+        let Some(record) = record else {
+            return Ok(0);
+        };
+        let mut left = 0;
+        for mark in lifecycle.passed_over(birth).await? {
+            if !mark_holds(Some(&mark), Some(&record)) {
+                continue;
+            }
+            match self.mark_verdict(lifecycle, birth, &record, mark).await? {
+                MarkVerdict::Clear(mark) => {
+                    let _records = RECORDS.lock().await;
+                    let unchanged = lifecycle
+                        .batons()
+                        .await?
+                        .iter()
+                        .any(|kept| kept.birth == *birth && kept.record == record);
+                    if unchanged && lifecycle.passed_over(birth).await?.contains(&mark) {
+                        lifecycle.clear_passed_over(birth, &mark).await?;
+                    }
+                }
+                MarkVerdict::Refuse(_) => left += 1,
+            }
+        }
+        Ok(left)
     }
 
     async fn genesis(
@@ -1261,5 +1394,32 @@ impl LocalMachine {
             }
         }
         Ok(())
+    }
+}
+
+enum MarkVerdict {
+    Clear(PassedOverMark<MachineIds>),
+    Refuse(Why),
+}
+
+enum Why {
+    Listed,
+    Moved,
+    Silent(String),
+}
+
+impl Why {
+    fn refusal(&self, service: &ployz_core::QualifiedService) -> String {
+        match self {
+            Self::Listed => format!(
+                "{service} failed over to another Server, so it doesn't start here. Retire the copy you don't keep with ployz volume retire, then deploy again."
+            ),
+            Self::Moved => format!(
+                "{service} failed over to another Server and moved on from there, so it doesn't start here. Deploy again to check with the Server it moved to."
+            ),
+            Self::Silent(server) => format!(
+                "{service} failed over past this Server, and {server} doesn't answer, so it doesn't start here. Bring {server} back, or forget it with ployz server forget {server} if it's gone for good."
+            ),
+        }
     }
 }
