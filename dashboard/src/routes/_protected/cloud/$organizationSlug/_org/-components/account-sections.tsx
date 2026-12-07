@@ -29,7 +29,7 @@ import {
 import { notificationSettingsQueryOptions, useSetNotificationChannel, useSetNotificationInApp } from "#/modules/notifications/notifications.queries";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { RelativeTime, useClockReadable } from "#/components/relative-time";
-import { NotificationsSection } from "./notifications-section";
+import { NotificationsSection } from "#/modules/notifications/notifications-section";
 import { calendarDay, useTimeZone } from "#/utils/time-zone";
 
 export function prefetchAccount(scope: CollectionScope) {

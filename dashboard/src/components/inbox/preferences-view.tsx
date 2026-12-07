@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeftIcon } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { notificationSettingsQueryOptions, useSetNotificationChannel, useSetNotificationInApp } from "#/modules/notifications/notifications.queries";
-import { NotificationsSection } from "#/routes/_protected/cloud/$organizationSlug/_org/-components/notifications-section";
+import { NotificationsSection } from "#/modules/notifications/notifications-section";
 
 /** The Inbox's own notification preferences, the same switches as Account settings. */
 export function PreferencesView({ onBack }: { onBack: () => void }) {
