@@ -3795,6 +3795,50 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
     }
 }
 
+/// An answering Server's storage refusal stops the whole Deploy under the runner, whichever
+/// side of a down Server it is listed on.
+#[test]
+fn an_answering_servers_storage_refusal_wins_over_a_down_server_in_either_order() {
+    let mut db = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    db.name = ServiceName::parse("db").unwrap();
+    add_named_volume(&mut db, "data");
+    make_provisioned(&mut db, "data", 1_073_741_824);
+    let web = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &db],
+        PlanOptions::default(),
+    );
+    for (down, refusing) in [('1', '2'), ('2', '1')] {
+        let mut snapshot = copies_snapshot(&[], vec![]);
+        snapshot.storage_capacity.remove(&machine_id(down));
+        snapshot.storage_capacity.insert(
+            machine_id(refusing),
+            Err(RpcError::new(
+                ployz_core::RpcErrorCode::Internal,
+                "zfs list failed",
+            )),
+        );
+        for machine in &mut snapshot.machines {
+            if machine.machine.id == machine_id(down) {
+                machine.membership = MembershipObservation::Down;
+            }
+        }
+
+        let preview = runner_preview(&intent, &snapshot);
+
+        assert!(
+            preview.is_err(),
+            "{down} down, {refusing} refusing: {:?}",
+            preview.map(|plan| plan.blocked)
+        );
+    }
+}
+
 /// A Volume that sits on an answering Machine it can't use there still refuses the
 /// whole Deploy under the runner: only a Volume on a down or silent Server waits.
 #[test]

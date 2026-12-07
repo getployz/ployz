@@ -391,6 +391,7 @@ pub(super) async fn replace<C: MachineOperations>(
                     break;
                 }
             }
+            let passed_back = fenced.is_some();
             if let Some(passed_back) = fenced {
                 passed_back.discard(client, &to, new_slot).await;
             }
@@ -411,7 +412,7 @@ pub(super) async fn replace<C: MachineOperations>(
                     let from_name = name_of(shared, hand_over.from);
                     unstarted.error = failed(
                         &service,
-                        if silent {
+                        if silent && !passed_back {
                             format!(
                                 "{service} is stopped on {from_name}: {to_name} stopped answering during the move, so Ployz can't tell if {service} is there. Deploy again once {to_name} answers, or start {service} on {from_name} with ployz volume start-anyway {} --on {from_name}.",
                                 shared.volume_name(&hand_over.new_volume)
@@ -609,9 +610,7 @@ impl Unwent {
     fn from_destination(error: &RpcError) -> Self {
         Self {
             why: ployz_core::error_chain::row(error),
-            silent: error.code == ployz_core::RpcErrorCode::Unavailable
-                || error.target_unanswered()
-                || error.timed_out(),
+            silent: error.target_unanswered() || error.timed_out(),
         }
     }
 }

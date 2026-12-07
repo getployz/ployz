@@ -281,14 +281,22 @@ impl<'snapshot> VolumePlan<'snapshot> {
                     });
                 }
             }
+            let mut unheard = None;
             for machine in &self.snapshot.machines {
-                if let Err(error) = super::storage::capacity(self.snapshot, machine) {
-                    let away = !machine.invites_rpc() || self.snapshot.silent(machine);
-                    return Err(match managed_volume_name(volume) {
-                        Some(_) if away => self.holder_unknown(volume, machine),
-                        Some(_) | None => error,
-                    });
+                let Err(error) = super::storage::capacity(self.snapshot, machine) else {
+                    continue;
+                };
+                let unanswered = match self.snapshot.storage_capacity.get(&machine.machine.id) {
+                    Some(Err(read)) => read.target_unanswered() || read.timed_out(),
+                    Some(Ok(_)) | None => !machine.invites_rpc(),
+                };
+                if !unanswered || managed_volume_name(volume).is_none() {
+                    return Err(error);
                 }
+                unheard.get_or_insert(machine);
+            }
+            if let Some(machine) = unheard {
+                return Err(self.holder_unknown(volume, machine));
             }
         } else if let Some(name) = managed_volume_name(volume)
             && let Some(away) = self.snapshot.machines.iter().find(|machine| {
