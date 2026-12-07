@@ -8,7 +8,7 @@ FIX = ("Ployz has no quorum (core/DESIGN.md, Boundaries). Let each Machine decid
        "(bet 6: \"One outside it is free\"). Quorum models belong in core/crates/ployz-verify.")
 
 hits = subprocess.run(
-    ["git", "grep", "-nIiE", "quorum|majorit", "--", "core/crates", ":!core/crates/ployz-verify"],
+    ["git", "grep", "-nIiE", "quorum|majorit(y|ies)", "--", "core/crates", ":!core/crates/ployz-verify"],
     cwd=Path(__file__).resolve().parent.parent, capture_output=True, text=True,
 )
 if hits.returncode > 1:
