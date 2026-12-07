@@ -12,3 +12,8 @@ it("shows a line rewritten with carriage returns as its last state, without esca
   expect(container.textContent).toBe("(Reading database ... 6220 files and directories currently installed.)\nDONE install apt packages\n");
   expect(container.querySelector(".text-success")?.textContent).toBe("DONE");
 });
+
+it("replaces a coloured line with a shorter rewrite on the same line", () => {
+  const { container } = render(<pre><TerminalText text={"\x1b[33m100% downloading\x1b[0m\r\x1b[2K\x1b[32mDONE\x1b[0m\n"} /></pre>);
+  expect(container.textContent).toBe("DONE\n");
+});
