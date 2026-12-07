@@ -4,10 +4,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Button } from "#/components/ui/button";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { type OnlyPasskey, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
-import { approvePasskeyJoinServerFn, type pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";
+import { approvePasskeyJoinServerFn } from "#/modules/machines/add-server/passkey-join.functions";
+import { cannotApprove, type PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import { pendingJoinsKey } from "#/modules/machines/add-server/passkey-join.queries";
-
-export type PendingJoin = Awaited<ReturnType<typeof pendingPasskeyJoinsServerFn>>[number];
 
 const APPROVAL_WINDOW_MS = 10 * 60_000;
 
@@ -22,13 +21,6 @@ async function answerJoin(join: JoinApproval, only?: OnlyPasskey, now = Date.now
   } catch (error) {
     throw passkeyDeclined(error);
   }
-}
-
-export function cannotApprove({ expected, credentialId, code }: PendingJoin): string | null {
-  if (expected === null || credentialId !== null) return null;
-  return expected.kind === "passkey"
-    ? `This server trusts only passkey ${expected.code}, which isn't yours. Ask the person who added it to approve it.`
-    : `This server trusts only device ${expected.code}. On that computer, run ployz device approve --join ${code}.`;
 }
 
 export function JoinApprovalRow({ organizationSlug, pending }: { organizationSlug: string; pending: PendingJoin }) {

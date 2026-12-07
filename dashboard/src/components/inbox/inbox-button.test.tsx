@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import type { PendingJoin } from "#/modules/machines/add-server/join-approval";
+import type { PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import { claimsLiveQueryOptions, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 import { pendingProposalsOptions, proposalOptions, type ProposalView } from "#/modules/proposals/proposals.queries";
 import { InboxButton } from "./inbox-button";
@@ -21,32 +22,49 @@ const proposal: ProposalView = {
 const join = (name: string, rest: Pick<PendingJoin, "expected" | "credentialId" | "cliApproving">) =>
   asTestDouble<PendingJoin>()({ join: { machine: { id: name, name } }, code: `code-${name}`, ...rest });
 
-function show(proposals: ProposalView[], joins: PendingJoin[]) {
+function show(proposals: ProposalView[], joins: PendingJoin[], liveUntil: Date | null = new Date(Date.now() + 60_000)) {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
-  const liveUntil = new Date(Date.now() + 60_000);
   client.setQueryData(pendingProposalsOptions("acme").queryKey, proposals);
   for (const each of proposals) client.setQueryData(proposalOptions("acme", each.id).queryKey, each);
   client.setQueryData(claimsLiveQueryOptions("acme").queryKey, liveUntil);
   client.setQueryData(pendingJoinsQueryOptions("acme", liveUntil).queryKey, joins);
-  render(<QueryClientProvider client={client}><InboxButton organizationSlug="acme" /></QueryClientProvider>);
+  const root = createRootRoute({ component: () => <InboxButton organizationSlug="acme" /> });
+  const routeTree = root.addChildren(["/a", "/b"].map((path) => createRoute({ getParentRoute: () => root, path })));
+  const router = createRouter({ routeTree, history: createMemoryHistory({ initialEntries: ["/a"] }) });
+  render(<QueryClientProvider client={client}><RouterProvider router={router} /></QueryClientProvider>);
+  return router;
 }
 
-it("counts the proposals and the joins this person can approve, and lists them under Needs you", () => {
+it("counts the proposals and the joins this person can approve, and lists them under Needs you", async () => {
   show([proposal], [
     join("s1", { expected: null, credentialId: null, cliApproving: true }),
     join("s2", { expected: { kind: "device", code: "dev1" }, credentialId: null, cliApproving: false }),
     join("s3", { expected: null, credentialId: null, cliApproving: false }),
     join("s4", { expected: { kind: "passkey", code: "pk1" }, credentialId: "cred", cliApproving: false }),
   ]);
-  fireEvent.click(screen.getByRole("button", { name: "Inbox, 3 waiting on you" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Inbox, 3 waiting on you" }));
   const sheet = screen.getByRole("dialog", { name: "Inbox" });
-  expect(within(sheet).getByLabelText("1 step in shop/production need approval")).toBeTruthy();
+  expect(await within(sheet).findByLabelText("1 step in shop/production need approval")).toBeTruthy();
   const joins = within(sheet).getByRole("region", { name: "Servers waiting to join" });
   expect(within(joins).getAllByRole("listitem").map((row) => row.querySelector(".font-medium")?.textContent)).toEqual(["s3", "s4"]);
 });
 
-it("shows no count when nothing waits", () => {
+it("shows no count when nothing waits", async () => {
   show([], [join("s1", { expected: null, credentialId: null, cliApproving: true })]);
-  fireEvent.click(screen.getByRole("button", { name: "Inbox" }));
-  expect(within(screen.getByRole("dialog", { name: "Inbox" })).getByText("Nothing needs you")).toBeTruthy();
+  fireEvent.click(await screen.findByRole("button", { name: "Inbox" }));
+  expect(await within(screen.getByRole("dialog", { name: "Inbox" })).findByText("Nothing needs you")).toBeTruthy();
+});
+
+it("drops joins it last read once no claim lives", async () => {
+  show([], [join("s3", { expected: null, credentialId: null, cliApproving: false })], null);
+  expect(await screen.findByRole("button", { name: "Inbox" })).toBeTruthy();
+});
+
+it("closes when a link inside leaves the page it opened on", async () => {
+  const router = show([proposal], []);
+  fireEvent.click(await screen.findByRole("button", { name: "Inbox, 1 waiting on you" }));
+  expect(screen.getByRole("dialog", { name: "Inbox" })).toBeTruthy();
+  await act(async () => { router.history.push("/b"); await router.load(); });
+  await act(async () => { router.history.push("/a"); await router.load(); });
+  expect(screen.queryByRole("dialog", { name: "Inbox" })).toBeNull();
 });

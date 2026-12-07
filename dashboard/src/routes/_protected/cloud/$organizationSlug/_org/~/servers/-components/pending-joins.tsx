@@ -1,7 +1,8 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { JoinApprovalRow, type PendingJoin } from "#/modules/machines/add-server/join-approval";
+import { JoinApprovalRow } from "#/modules/machines/add-server/join-approval";
+import type { PendingJoin } from "#/modules/machines/add-server/join-refusal";
 import { claimsLiveQueryOptions, pendingJoinsKey, pendingJoinsQueryOptions } from "#/modules/machines/add-server/passkey-join.queries";
 import { SERVER_ROW_GRID } from "./server-row";
 
