@@ -36,15 +36,15 @@ it("waits for the Org Store during SSR", async () => {
   // Resolves when the loader asks for the Org Store, however long a busy worker takes to get there.
   const asked = new Promise<void>((done) => {
     const ensureQueryData = test.queryClient.ensureQueryData.bind(test.queryClient);
-    vi.spyOn(test.queryClient, "ensureQueryData").mockImplementation(((options: Parameters<typeof ensureQueryData>[0]) => {
+    vi.spyOn(test.queryClient, "ensureQueryData").mockImplementation((options) => {
       if (hashKey(options.queryKey) === hashKey(test.options.queryKey)) done();
       return ensureQueryData(options);
-    }) as typeof ensureQueryData);
+    });
   });
   let complete = false;
   const ready = test.router.load().then(() => { complete = true; });
   await asked;
-  // A loader that didn't wait would have finished by the next task.
+  // oxlint-disable-next-line anti-slop/no-real-time-wait-in-tests -- yields one task, not the clock: a loader that didn't wait has finished by then.
   await new Promise((next) => setTimeout(next, 0));
   expect(complete).toBe(false);
   test.resolve(true);
