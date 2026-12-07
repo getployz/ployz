@@ -26,7 +26,6 @@ The rows it must reach:
 - a deploy is refused when the mark lands between its gate and its admit;
 - a failover that never started is dropped, and dropping it is refused once it started;
 - a retired Server starts anyway once the failover that never started is retired;
-- a retired Server starts again after the failover that never started is dropped: retire, drop, start anyway;
 - a Retire of the old copy is refused while the failover never started;
 - a drop clears the mark on a Server the line listed while its holder answers.
 
@@ -36,7 +35,7 @@ The rows it must reach:
 cd core && cargo test --release -p ployz-verify baton_passed_over -- --nocapture --test-threads 1
 ```
 
-Green means about 39,900,000 states keep all four properties and reaches every row. It also means each cut leaves its rows unreached: without the gate (`GateIgnoresMark`) no deploy is refused by the holder's answer; with `MarkNeverClears` no Server gone past deploys again; with `AdmitSkipsReread` no admit refuses a mark that landed. Without `RetiredWriterHidesFailover`'s cut, the retire, drop, start anyway row is reached. Each mutation test must break its property:
+Green means about 39,200,000 states keep all four properties and reaches every row. It also means each cut leaves its rows unreached: without the gate (`GateIgnoresMark`) no deploy is refused by the holder's answer; with `MarkNeverClears` no Server gone past deploys again; with `AdmitSkipsReread` no admit refuses a mark that landed. Each mutation test must break its property:
 
 - `the_mark_clears_only_on_the_listing_holders_answer`: clearing the mark on any peer's answer with no listing lets a deploy start while the listing holder is away.
 - `the_admit_rereads_the_mark_under_the_records_lock`: a mark written after the gate passed lets the admit start a listed copy.
@@ -50,7 +49,8 @@ Green means about 39,900,000 states keep all four properties and reaches every r
 - `dropping_a_failover_needs_it_still_never_started`: a Drop signed while the failover never started, landing after a deploy started it, sidelines a line that started.
 - `never_started_is_a_fact_of_the_line_not_its_owner`: reading "never started" from the take's run as owner drops or starts past a line that started before a reboot cut its deploy.
 - `starting_anyway_past_a_failover_needs_its_line_retired`: starting anyway on a live read that the failover never started lets it start afterwards beside the old writer.
+- `starting_anyway_needs_this_server_to_have_written_last`: starting anyway on any Server the dropped failover lists, not only the one with the highest number in its skipped list, brings back a copy older than a line that started after it.
 
 ## Bounds and blind spots
 
-3 passes, 2 Confirmations plus one more for a start anyway, 2 aways, 1 reboot, 1 crash, no Volumes and no data. Each peer answer is read atomically. The Failover target and KeepOld's newest line come from the model's global view; Report, Drop and Retire use the CLI's eligibility over answering Servers. A mark that lands after the admit, or that a crash kept from being written, is the unmarked case: the deploy proceeds as it would on a Server that never learned. `verify-baton-past` checks the listing, hold and start gate this model takes as given.
+3 passes, 2 Confirmations plus one more for a start anyway, 2 aways, 1 reboot, 1 crash, no Volumes and no data. Each peer answer is read atomically. The Failover target and KeepOld's newest line come from the model's global view; Report, Drop and Retire use the CLI's eligibility over answering Servers. Failover only goes from the newest holder, so a retired Server is never the last writer of a later failover's line, and retire, drop, start anyway is unreachable. A mark that lands after the admit, or that a crash kept from being written, is the unmarked case: the deploy proceeds as it would on a Server that never learned. `verify-baton-past` checks the listing, hold and start gate this model takes as given.

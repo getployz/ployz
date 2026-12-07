@@ -252,7 +252,11 @@ fn a_resent_start_anyway_answers_once_this_server_took_it() {
 
 #[test]
 fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
-    let anyway = start_anyway();
+    let mut anyway = start_anyway();
+    anyway.before = vec![SkippedHolder {
+        machine: machine('a'),
+        number: 5,
+    }];
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
     let retired = Record::Passed(Passed {
@@ -306,6 +310,35 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
         }),
         Record::Held(_) | Record::Passing(_) => unreachable!(),
     };
+    let mut later = anyway.clone();
+    later.before.push(SkippedHolder {
+        machine: machine('c'),
+        number: 6,
+    });
+    let after_another = match failover(8, None) {
+        Record::Passed(passed) => Record::Passed(Passed {
+            skipped: later
+                .before
+                .iter()
+                .map(|holder| Skipped {
+                    machine: holder.machine,
+                    number: Number(holder.number),
+                })
+                .collect(),
+            ..passed
+        }),
+        Record::Held(_) | Record::Passing(_) => unreachable!(),
+    };
+    assert!(
+        start_anyway_past(
+            Some(&retired),
+            &later,
+            &digest,
+            (true, Some(&after_another))
+        )
+        .is_err(),
+        "another Server ran it after this one"
+    );
     let cases = [
         ("handed on, the other answers", &passed, (true, None), false),
         (

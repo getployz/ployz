@@ -9,8 +9,8 @@ use ployz_core::baton::{
     past_closed,
 };
 use ployz_decide::baton::{
-    Begin, MarkAnswer, PassedOverMark, PeersSay, Start, Starter, Steps, Take, admit_start,
-    begin_pass, end_pass, listing_line, mark_answer, mark_holds, never_started, take,
+    Begin, Listing, MarkAnswer, PassedOverMark, PeersSay, Start, Starter, Steps, Take, admit_start,
+    begin_pass, end_pass, last_writer, listing_line, mark_answer, mark_holds, never_started, take,
 };
 use serde::{Deserialize, Serialize};
 use stateright::{Model, Property};
@@ -91,7 +91,6 @@ struct Report {
     holder: Server,
     line: u8,
     number: Number,
-    writer_retired: bool,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -105,7 +104,6 @@ enum Event {
     Dropped,
     DropRefused,
     KeptOld,
-    KeptOldPastDrop,
     RetireRefusedUnstarted,
 }
 
@@ -116,7 +114,6 @@ struct State {
     started_lines: Vec<Option<u8>>,
     sidelined: Vec<u8>,
     lost_writes: bool,
-    dropped_past_retired: bool,
     report: Option<Report>,
     deployed_listed: bool,
     refused_cleared: bool,
@@ -256,14 +253,16 @@ impl State {
                     }
                     Record::Held(_) | Record::Passing(_) | Record::Passed(_) => return None,
                 };
-                if retired && model.has(Change::RetiredWriterHidesFailover) {
+                if retired
+                    && !model.has(Change::AnyListedWriter)
+                    && !last_writer(&held.skipped, &writer)
+                {
                     return None;
                 }
                 Some(Report {
                     holder,
                     line,
                     number: held.number,
-                    writer_retired: retired,
                 })
             })
         })
@@ -290,9 +289,9 @@ enum Change {
     OneMark,
     FirstListing,
     OwnerIsTheTake,
-    RetiredWriterHidesFailover,
     DropAfterStart,
     MoveDeletesFirst,
+    AnyListedWriter,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -341,7 +340,10 @@ impl BatonPassedOver {
                 .record(peer)
                 .and_then(|record| listing_line(record, &server, own))
             {
-                listings.push((peer, *line));
+                listings.push(Listing {
+                    holder: peer,
+                    line: *line,
+                });
             }
         }
         if !listings.is_empty() {
@@ -555,11 +557,21 @@ impl BatonPassedOver {
             let Some(Record::Passed(passed)) = state.record(holder) else {
                 return None;
             };
+            if !self.has(Change::AnyListedWriter) && !last_writer(&passed.skipped, &target) {
+                return None;
+            }
             (holder, passed.number, passed.skipped.clone())
         };
         if holder == target {
             return None;
         }
+        let own = state
+            .record(target)
+            .and_then(|record| record.branch().copied());
+        state.lost_writes |= state
+            .started_lines
+            .iter()
+            .any(|started| *started > own && *started != Some(line));
         let confirmation = Confirmation {
             branch: state.confirmations + 1,
             target,
@@ -573,11 +585,7 @@ impl BatonPassedOver {
         };
         Self::confirm(state, confirmation, true)?;
         state.sidelined.push(line);
-        state.event = Some(if state.dropped_past_retired {
-            Event::KeptOldPastDrop
-        } else {
-            Event::KeptOld
-        });
+        state.event = Some(Event::KeptOld);
         Some(())
     }
 
@@ -604,15 +612,15 @@ impl BatonPassedOver {
                     .record
                     .as_ref()
                     .map(|record| (record.branch().copied(), record.number()));
-                let heard = listings.iter().map(|(_, line)| *line).collect();
+                let heard = listings.iter().map(|listing| listing.line).collect();
                 let kept = listings.len().min(if first_only { 1 } else { usize::MAX });
                 let marks = listings
                     .into_iter()
                     .take(kept)
-                    .map(|(holder, line)| PassedOverMark {
+                    .map(|listing| PassedOverMark {
                         branch,
-                        holder,
-                        line,
+                        holder: listing.holder,
+                        line: listing.line,
                     })
                     .collect();
                 host.asking = Some((marks, heard));
@@ -755,7 +763,6 @@ impl Model for BatonPassedOver {
             started_lines: vec![None],
             sidelined: Vec::new(),
             lost_writes: false,
-            dropped_past_retired: false,
             report: None,
             deployed_listed: false,
             refused_cleared: false,
@@ -964,7 +971,6 @@ impl Model for BatonPassedOver {
             Action::Report => state.report = Some(state.report_of(*self)?),
             Action::Drop(server) => {
                 let report = state.report.take()?;
-                state.dropped_past_retired = report.writer_retired;
                 let run = Run::Retire(report.number);
                 let on_line = state
                     .record(server)
@@ -1114,13 +1120,7 @@ const COVERAGE: &[Coverage<BatonPassedOver, Change>] = &[
         name: "a retired Server starts anyway once the failover that never started is retired",
         on: shipped_or,
         omit: None,
-        reached: |_, state| matches!(state.event, Some(Event::KeptOld | Event::KeptOldPastDrop)),
-    },
-    Coverage {
-        name: "a retired Server starts again after the failover that never started is dropped: retire, drop, start anyway",
-        on: shipped_or,
-        omit: Some(Change::RetiredWriterHidesFailover),
-        reached: |_, state| state.event == Some(Event::KeptOldPastDrop),
+        reached: |_, state| state.event == Some(Event::KeptOld),
     },
     Coverage {
         name: "a Retire of the old copy is refused while the failover never started",
@@ -1268,6 +1268,14 @@ mod tests {
         breaks(
             changed(Change::MoveDeletesFirst),
             MARKED_NEVER_DEPLOYS_LISTED,
+        );
+    }
+
+    #[test]
+    fn starting_anyway_needs_this_server_to_have_written_last() {
+        breaks(
+            changed(Change::AnyListedWriter),
+            NEVER_SIDELINES_A_STARTED_LINE,
         );
     }
 

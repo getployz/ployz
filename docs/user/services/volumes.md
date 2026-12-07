@@ -226,7 +226,8 @@ If `db` isn't running on web-1, the deploy says that instead. Retire the failove
 then deploy to start `db` on web-1 again.
 
 Retiring the copy on web-1 instead is refused, since web-1 holds the newest data. If web-1's copy
-was already retired, retire the failover first, then start web-1 again:
+was already retired and web-1 was the last server to run `db` before the failover, retire the
+failover first, then start web-1 again:
 
 ```sh
 ployz volume retire data-2 --on web-3

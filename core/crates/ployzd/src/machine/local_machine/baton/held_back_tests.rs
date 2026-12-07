@@ -8,7 +8,7 @@ use ployz_core::{
     },
 };
 
-use super::{BootGate, PeersSay, first_skip, listing};
+use super::{BootGate, Listing, PeersSay, first_skip, listing};
 use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
 
@@ -177,7 +177,10 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
         tokio::spawn(async move {
             gate.clear_to_restart(&skipped, &old_copy(), || async move {
                 asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                PeersSay::Skipped(vec![(machine('b'), StepDigest::of("confirmation"))])
+                PeersSay::Skipped(vec![Listing {
+                    holder: machine('b'),
+                    line: StepDigest::of("confirmation"),
+                }])
             })
             .await
         })
@@ -218,8 +221,20 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
     else {
         panic!("a listing holds it back");
     };
-    listings.sort();
-    assert_eq!(listings, vec![(machine('b'), line), (machine('d'), later)]);
+    listings.sort_by_key(|listing| listing.holder);
+    assert_eq!(
+        listings,
+        vec![
+            Listing {
+                holder: machine('b'),
+                line,
+            },
+            Listing {
+                holder: machine('d'),
+                line: later,
+            },
+        ]
+    );
     let quiet: Vec<Ask> = vec![
         Box::pin(async {
             (

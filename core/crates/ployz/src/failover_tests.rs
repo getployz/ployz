@@ -232,7 +232,7 @@ fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running(
         ),
         (
             "the old writer retired, the failover started",
-            failover(took, false),
+            failover(took.clone(), false),
             kept(passed_to(2, None)),
             Vec::new(),
         ),
@@ -240,6 +240,20 @@ fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running(
     for (case, failover, writer, expected) in cases {
         assert_eq!(warned(failover, writer), expected, "{case}");
     }
+    let Record::Held(past_another) = held(4, Some(branch), &[('a', 2), ('b', 3)]) else {
+        unreachable!()
+    };
+    let past_another = kept(Record::Held(Held {
+        owner: took,
+        served: false,
+        never_started: true,
+        ..past_another
+    }));
+    assert_eq!(
+        warned(past_another, kept(passed_to(2, None))),
+        Vec::new(),
+        "the old writer retired, but another Server ran the service after it"
+    );
 }
 
 fn spec(volumes: serde_json::Value, mounts: serde_json::Value) -> ployz_core::RequestedServiceSpec {
@@ -523,68 +537,6 @@ fn a_mirror_on_a_server_an_earlier_start_went_past_waits_until_that_server_close
             super::blocked(&choice, own.as_ref()).is_some(),
             blocked,
             "{case}"
-        );
-    }
-}
-
-#[test]
-fn a_failover_an_earlier_release_kept_untouched_still_reads_as_never_started() {
-    let branch = StepDigest::of("confirmation");
-    let Record::Held(taken) = held(3, Some(branch), &[('a', 2)]) else {
-        unreachable!()
-    };
-    let take = Held {
-        owner: ployz_core::baton::confirmation_run(&branch),
-        served: false,
-        ..taken
-    };
-    let stored = |held: &Held<MachineIds>, field: bool| {
-        let mut value = serde_json::to_value(Record::Held(held.clone())).unwrap();
-        if !field {
-            value.as_object_mut().unwrap().remove("never_started");
-        }
-        ployz_core::baton::kept_record(&value.to_string()).unwrap()
-    };
-    let mut writer = kept(held(2, None, &[])).unwrap();
-    writer.running.push(birth());
-    let warned = |failover: Record<MachineIds>| {
-        let seen = [('a', Some(writer.clone())), ('c', kept(failover))]
-            .into_iter()
-            .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
-            .collect();
-        old_copies_in(&seen, &app())
-    };
-    let earlier = warned(stored(&take, false));
-    assert!(
-        matches!(
-            earlier.as_slice(),
-            [DeployWarning::OldCopy { machine_id, old_writer: Some(OldWriter { running: true, .. }), .. }]
-                if *machine_id == machine('c')
-        ),
-        "{earlier:?}"
-    );
-    assert!(unstarted_failovers(&earlier, machine('a')).next().is_some());
-    let started = Held {
-        started: vec![ployz_core::baton::Started {
-            container: ployz_core::ContainerId::parse("c".repeat(64)).unwrap(),
-            kind: ployz_core::baton::Kind::Service,
-        }],
-        ..take.clone()
-    };
-    let cases = [
-        (
-            "an earlier release's take that started",
-            stored(&started, false),
-        ),
-        ("a take written started", stored(&take, true)),
-    ];
-    for (case, failover) in cases {
-        let warnings = warned(failover);
-        assert!(
-            unstarted_failovers(&warnings, machine('a'))
-                .next()
-                .is_none(),
-            "{case}: {warnings:?}"
         );
     }
 }

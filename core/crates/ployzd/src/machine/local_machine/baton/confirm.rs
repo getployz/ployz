@@ -542,6 +542,13 @@ fn start_anyway_past(
                 body.skipped.machine
             )));
         }
+        if let Some(Record::Passed(failover)) = failover
+            && !ployz_decide::baton::last_writer(&failover.skipped, &body.target)
+        {
+            return Err(refused(
+                "another Server ran the service after this one, so this Server's copy may be older than its last data; it doesn't start anyway".to_owned(),
+            ));
+        }
         return retired_on(retired, body);
     }
     if answers {

@@ -286,8 +286,6 @@ impl LocalMachine {
         machine.to_string()
     }
 
-    /// Ask each holder this Server's marks on `birth` name, and clear each mark whose
-    /// listing ended. Answers how many marks still hold.
     pub(crate) async fn recheck_marks(&self, birth: &ServiceBirth) -> Result<usize, Error> {
         let lifecycle = self.docker()?.lifecycle();
         let record = {
@@ -1185,11 +1183,11 @@ impl LocalMachine {
             .clear_to_restart(&birth, &record, || async {
                 let said = self.peers_on(&birth, &record).await;
                 if let PeersSay::Skipped(listings) = &said {
-                    for (holder, line) in listings {
+                    for listing in listings {
                         let mark = PassedOverMark {
                             branch: record.branch().cloned(),
-                            holder: *holder,
-                            line: *line,
+                            holder: listing.holder,
+                            line: listing.line,
                         };
                         if let Err(error) = self.mark_passed_over(&birth, &mark).await {
                             tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");

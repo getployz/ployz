@@ -616,12 +616,17 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct Listing<I: Ids> {
+    pub holder: I::Machine,
+    pub line: I::Branch,
+}
+
 /// What this Server's peers said when it asked whether a holder on a newer branch lists it
 /// among the holders a confirmation went past.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PeersSay<I: Ids> {
-    /// Each answering holder whose line lists it, with that line.
-    Skipped(Vec<(I::Machine, I::Branch)>),
+    Skipped(Vec<Listing<I>>),
     NotListed,
     NoAnswer,
 }
@@ -642,6 +647,23 @@ pub fn mark_holds<I: Ids>(marked: Option<&PassedOverMark<I>>, own: Option<&Recor
         own.and_then(Record::held)
             .is_some_and(|held| held.branch == mark.branch)
     })
+}
+
+#[must_use]
+pub fn last_writer<I: Ids>(
+    skipped: &[ployz_core::baton::Skipped<I>],
+    machine: &I::Machine,
+) -> bool {
+    skipped
+        .iter()
+        .filter(|listed| listed.machine == *machine)
+        .map(|listed| listed.number)
+        .max()
+        .is_some_and(|mine| {
+            skipped
+                .iter()
+                .all(|other| other.machine == *machine || other.number < mine)
+        })
 }
 
 #[must_use]

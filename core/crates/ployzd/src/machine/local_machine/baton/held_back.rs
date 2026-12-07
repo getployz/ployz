@@ -6,7 +6,7 @@ use ployz_core::{
     authority::StepDigest,
     baton::{BatonStatus, MachineIds, Number, Record, ServiceBirth},
 };
-use ployz_decide::baton::{PeersSay, listing_line};
+use ployz_decide::baton::{Listing, PeersSay, listing_line};
 use tokio::time::Instant;
 
 use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
@@ -161,7 +161,7 @@ pub(super) async fn first_skip<F: Future<Output = (MachineId, Option<BatonStatus
                 Some((holder, Some(status))) => {
                     heard = true;
                     if let Some(line) = listing(&status, birth, me, own) {
-                        listings.push((holder, line));
+                        listings.push(Listing { holder, line });
                     }
                 }
                 Some((_, None)) => {}

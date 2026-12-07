@@ -58,12 +58,8 @@ pub struct ConfirmedStart {
 pub struct Retired {
     #[ts(type = "number")]
     pub number: u64,
-    /// The Servers the dropped failover went past that start again.
     pub cleared: Vec<String>,
-    /// The Servers it went past that didn't answer; each checks again at its next deploy.
     pub waiting: Vec<String>,
-    /// The Servers it went past couldn't be read, so none was asked; each checks again at
-    /// its next deploy.
     pub unasked: bool,
 }
 
@@ -516,10 +512,7 @@ async fn retired_failover(
                         && passed.successor.is_none()
                         && passed.branch.is_some()
                         && passed.never_started
-                        && passed
-                            .skipped
-                            .iter()
-                            .any(|skipped| skipped.machine == server) =>
+                        && ployz_decide::baton::last_writer(&passed.skipped, &server) =>
                 {
                     Some((id, passed))
                 }
@@ -941,6 +934,7 @@ pub(crate) fn old_copies_in(
                     break;
                 };
                 if never_started
+                    && ployz_decide::baton::last_writer(&held.skipped, &at)
                     && matches!(&there.record, Record::Passed(retired) if retired.successor.is_none())
                 {
                     found.push(failover_of(
