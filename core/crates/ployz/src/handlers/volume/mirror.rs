@@ -637,7 +637,14 @@ impl Places {
                 Hint::Next(
                     Rerun::then(
                         matches,
-                        &["volume", "mirror", volume.as_str(), "--to", &placed.server],
+                        &[
+                            "volume",
+                            "mirror",
+                            "--to",
+                            &placed.server,
+                            "--",
+                            volume.as_str(),
+                        ],
                     )
                     .carrying(matches, &["project", "env"])
                     .line(),
