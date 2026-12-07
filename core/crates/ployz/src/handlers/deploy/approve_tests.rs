@@ -433,8 +433,6 @@ fn an_enforcing_cluster_with_no_reported_key_is_named() {
     );
 }
 
-/// A Server added back after Forget servers waits for the key, and only this computer's
-/// recovery copy over SSH gives it, so the refusal names that command for its address.
 #[test]
 fn a_server_waiting_for_the_key_names_recover_over_ssh() {
     let mut waiting = server(1, Some(true), None);

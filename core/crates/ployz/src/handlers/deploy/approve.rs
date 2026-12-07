@@ -1660,8 +1660,6 @@ pub(in crate::handlers) enum Probe {
     Signing(Enforcing),
     /// None reported the Cluster's Sealing key.
     NoClusterKey,
-    /// None holds the Cluster's Sealing key, and these wait for it to be recovered, as a
-    /// Server added back after Forget servers does.
     AwaitsRecovery(Vec<Awaiting>),
     /// No Server answered in time.
     Unknown,
