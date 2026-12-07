@@ -212,10 +212,6 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
     if (written.domain.kind === "generated") {
       yield* resolveByResource(organizationId, "domain", serviceDomainResourceId(written.environment.id, written.domain.prefix));
     }
-  } else if (written.written === "volume_removed") {
-    yield* resolveByResource(organizationId, "volume", written.volume.id);
-  } else if (written.written === "service_removed") {
-    yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${written.environment.id}:${written.service.name}`);
   } else if (written.written === "deployment" && written.remove && written.status === "applied") {
     yield* resolveByResource(organizationId, "environment", written.environment_id);
     yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${written.environment_id}`);

@@ -51,20 +51,22 @@ export const runtimeRecords = Effect.gen(function* () {
   };
   const serverOffline: RuntimeRecord = {
     kinds: ["machine"],
-    write: (organizationId, _generation, rows) => syncServerOfflineNotifications(organizationId, rows).pipe(
+    write: (organizationId, generation, rows) => syncServerOfflineNotifications(organizationId, rows, { generation }).pipe(
       Effect.as("settled" as const),
       Effect.provideService(Database, database),
     ),
   };
   const volumeSpace: RuntimeRecord = {
     kinds: ["volume"],
-    write: (organizationId, _generation, rows) => syncVolumeSpaceNotifications(organizationId, {
-      volumes: rows.volumes ?? [],
-      incomplete: rows.incomplete,
-    }).pipe(
-      Effect.as("settled" as const),
-      Effect.provideService(Database, database),
-    ),
+    write: (organizationId, generation, rows) => rows.volumes === undefined
+      ? Effect.succeed("settled" as const)
+      : syncVolumeSpaceNotifications(organizationId, {
+          volumes: rows.volumes,
+          incomplete: rows.incomplete,
+        }, { generation }).pipe(
+          Effect.as("settled" as const),
+          Effect.provideService(Database, database),
+        ),
   };
   const hook = clusterDomainSyncHook((request) => Effect.runFork(request.pipe(
     Effect.provideService(InngestClient, inngest),

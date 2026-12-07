@@ -143,7 +143,7 @@ export const recordClusterDomainCheck = Effect.fn("ClusterDomain.recordCheck")(f
     traffic: organizationClusterDomain.traffic,
     certificateNotAfter: organizationClusterDomain.certificateNotAfter,
   });
-  if (updated !== undefined) {
+  if (updated !== undefined && probe.kind !== "unknown") {
     yield* syncClusterDomainNotification(organizationId, updated).pipe(
       Effect.catchCause((cause) => Effect.logWarning("Could not sync cluster domain notification.", cause)),
     );

@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { DomainRow, EnvironmentSummary } from "@ployz/sdk";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { callStore } from "#/modules/config-store/config-store.server";
+import { resolveCleanDeployNotifications } from "#/modules/config-store/deploy-failed-mail.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import {
+  resolveClusterDomainNotificationIfActive,
   syncClusterDomainNotification,
   syncServiceDomainNotifications,
 } from "#/modules/cluster-domain/domain-attention-notifications.server";
@@ -62,6 +64,7 @@ const MACHINE_2 = machineId("2");
 const ENCRYPTION = makeSecretEncryption("pr4-notifications-test-secret");
 const PAIRING_SECRET = "ppair_pr4_test_secret";
 const CLUSTER_KEY = hashEnrollmentToken(PAIRING_SECRET);
+const STALE_CLUSTER_KEY = hashEnrollmentToken("ppair_pr4_stale_secret");
 
 let harness: PostgresTestHarness;
 let adaId: string;
@@ -157,29 +160,51 @@ describe("PR-4 preferences and check constraints", () => {
 });
 
 describe("server-offline producer", () => {
-  it("opens, deduplicates, ignores incomplete rows, and auto-resolves on runtime reconnect", async () => {
+  it("opens, deduplicates, ignores incomplete rows, respects pairing generation, and auto-resolves on runtime reconnect", async () => {
     const t1 = new Date("2026-10-15T10:00:00Z");
     const t2 = new Date("2026-10-15T10:01:00Z");
     const t3 = new Date("2026-10-15T10:02:00Z");
     const fra1 = machineFixture(MACHINE_1, "fra-1");
     const fra2 = machineFixture(MACHINE_2, "fra-2");
 
-    // Incomplete machine rows do not emit false offline alerts.
+    await harness.db.insert(organizationMachine).values([
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_1,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-1"),
+        machineName: "fra-1",
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_2,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-2"),
+        machineName: "fra-2",
+      },
+    ]);
+
     await run(syncServerOfflineNotifications(ORG_ID, {
       machines: [machineRowFixture({ machine: fra2, membership: "down" })],
       incomplete: [{ kind: "machine", key: MACHINE_2 }],
-    }, t1));
+    }, { generation: CLUSTER_KEY, now: t1 }));
     let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t1));
     expect(feed.active).toHaveLength(0);
 
-    // Offline server opens one destructive alert linking to the server page.
+    await run(syncServerOfflineNotifications(ORG_ID, {
+      machines: [machineRowFixture({ machine: fra2, membership: "down" })],
+      incomplete: [],
+    }, { generation: STALE_CLUSTER_KEY, now: t1 }));
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t1));
+    expect(feed.active).toHaveLength(0);
+
     const first = await run(syncServerOfflineNotifications(ORG_ID, {
       machines: [
         machineRowFixture({ machine: fra1, membership: "up", heard: "answered" }),
         machineRowFixture({ machine: fra2, membership: "down", heard: "answered" }),
       ],
       incomplete: [],
-    }, t1));
+    }, { generation: CLUSTER_KEY, now: t1 }));
     expect(first).toEqual({ emitted: 1, resolved: 0 });
 
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t1));
@@ -193,24 +218,27 @@ describe("server-offline producer", () => {
     });
     const firstId = feed.active[0]?.id;
 
-    // Repeated offline tick is deduplicated with zero duplicate rows and unchanged count.
     const repeat = await run(syncServerOfflineNotifications(ORG_ID, {
       machines: [
         machineRowFixture({ machine: fra1, membership: "up", heard: "answered" }),
         machineRowFixture({ machine: fra2, membership: "down", heard: "answered" }),
       ],
       incomplete: [],
-    }, t2));
+    }, { generation: CLUSTER_KEY, now: t2 }));
     expect(repeat).toEqual({ emitted: 0, resolved: 0 });
 
-    // Reconnecting auto-resolves the active alert.
+    await run(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_2 }));
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t2));
+    expect(feed.active).toHaveLength(1);
+    expect(feed.active[0]?.id).toBe(firstId);
+
     const recovered = await run(syncServerOfflineNotifications(ORG_ID, {
       machines: [
         machineRowFixture({ machine: fra1, membership: "up", heard: "answered" }),
         machineRowFixture({ machine: fra2, membership: "up", heard: "answered" }),
       ],
       incomplete: [],
-    }, t3));
+    }, { generation: CLUSTER_KEY, now: t3 }));
     expect(recovered).toEqual({ emitted: 0, resolved: 1 });
 
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t3));
@@ -219,34 +247,44 @@ describe("server-offline producer", () => {
     expect(feed.resolved[0]?.id).toBe(firstId);
   });
 
-  it("opens on missed heartbeats past threshold and auto-resolves on OTLP heartbeat reconnect", async () => {
+  it("opens on missed heartbeats past threshold, skips duplicating runtime alerts, and auto-resolves on heartbeat recovery", async () => {
     const t0 = new Date("2026-10-15T10:00:00Z");
     const tSilent = new Date(t0.getTime() + SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS + 60_000);
 
-    await harness.db.insert(organizationMachine).values({
-      organizationId: ORG_ID,
-      machineId: MACHINE_1,
-      clusterKey: CLUSTER_KEY,
-      encryptedCapability: ENCRYPTION.encrypt("cap-1"),
-      machineName: "fra-1",
-      observeSeenAt: t0,
-    });
+    await harness.db.insert(organizationMachine).values([
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_1,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-1"),
+        machineName: "fra-1",
+        observeSeenAt: t0,
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_2,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-2"),
+        machineName: "fra-2",
+        observeSeenAt: t0,
+      },
+    ]);
 
-    // Before threshold: zero alerts emitted.
+    await run(syncServerOfflineNotifications(ORG_ID, {
+      machines: [machineRowFixture({ machine: machineFixture(MACHINE_2, "fra-2"), membership: "down" })],
+      incomplete: [],
+    }, t0));
+
     expect(await run(sweepSilentServers(new Date(t0.getTime() + 60_000)))).toBe(0);
-
-    // Past threshold: emits once and dedupes on repeated sweeps.
     expect(await run(sweepSilentServers(tSilent))).toBe(1);
     expect(await run(sweepSilentServers(new Date(tSilent.getTime() + 60_000)))).toBe(0);
 
     let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
-    expect(feed.active).toHaveLength(1);
-    expect(feed.active[0]).toMatchObject({ kind: "server-offline", title: "fra-1 is offline" });
+    expect(feed.active.map((item) => item.title).sort()).toEqual(["fra-1 is offline", "fra-2 is offline"]);
 
-    // Heartbeat arrives via OTLP ingest -> auto-resolves.
     await run(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_1 }));
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
-    expect(feed.active).toHaveLength(0);
+    expect(feed.active.map((item) => item.title)).toEqual(["fra-2 is offline"]);
     expect(feed.resolved).toHaveLength(1);
   });
 
@@ -282,12 +320,10 @@ describe("server-offline producer", () => {
       incomplete: [],
     }));
 
-    // Removing fra-2 resolves only fra-2's alert.
     await run(dropRemovedServer({ organizationId: ORG_ID, machineId: MACHINE_2, generation: CLUSTER_KEY, removal: "removed" }));
     let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
     expect(feed.active.map((item) => item.title)).toEqual(["fra-1 is offline"]);
 
-    // Forgetting the cluster resolves remaining server (and volume) alerts.
     await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(950, 1000)],
       incomplete: [],
@@ -312,42 +348,54 @@ describe("server-offline producer", () => {
       yield* provide(syncServerOfflineNotifications(forgetOrgId, {
         machines: [machineRowFixture({ machine: machineFixture(machineRow.machineId, "fra-1"), membership: "down" })],
         incomplete: [],
-      }));
+      }, { generation: machineRow.clusterKey }));
       yield* provide(syncVolumeSpaceNotifications(forgetOrgId, {
         volumes: [provisionedVolume(950, 1000, { machine: machineRow.machineId })],
         incomplete: [],
-      }));
+      }, { generation: machineRow.clusterKey }));
       const seen = yield* provide(seeCluster(forgetOrgId));
       const forgotten = yield* provide(forgetCluster(forgetOrgId, seen.seen));
       expect(forgotten.kind).toBe("forgotten");
       const after = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "forget-org" }));
       expect(after.active).toHaveLength(0);
       expect(after.resolved.map((item) => item.kind).sort()).toEqual(["server-offline", "volume-space"]);
+
+      yield* provide(syncServerOfflineNotifications(forgetOrgId, {
+        machines: [machineRowFixture({ machine: machineFixture(machineRow.machineId, "fra-1"), membership: "down" })],
+        incomplete: [],
+      }, { generation: machineRow.clusterKey }));
+      yield* provide(syncVolumeSpaceNotifications(forgetOrgId, {
+        volumes: [provisionedVolume(950, 1000, { machine: machineRow.machineId })],
+        incomplete: [],
+      }, { generation: machineRow.clusterKey }));
+      const afterStale = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "forget-org" }));
+      expect(afterStale.active).toHaveLength(0);
     })));
   }, 60_000);
 });
 
 describe("domain-attention producer", () => {
-  it("opens on needs_attention, deduplicates, skips undeployed action, and auto-resolves on ready", async () => {
+  it("opens on needs_attention including deployed ingress outages, deduplicates, and auto-resolves on ready", async () => {
     const t1 = new Date("2026-10-15T11:00:00Z");
     const t2 = new Date("2026-10-15T11:05:00Z");
     const t3 = new Date("2026-10-15T11:10:00Z");
 
     const first = await run(syncServiceDomainNotifications(ORG_ID, envSummary, [
       customDomain("acme.com", "needs_attention", "Waiting for DNS"),
-      customDomain("staged.acme.com", "needs_attention", "Live after your next deploy", { type: "deploy" }),
+      customDomain("down.acme.com", "needs_attention", "Ingress isn't running on fra-1. Deploy to bring it back.", { type: "deploy" }),
+      customDomain("staged.acme.com", "setting_up", "Live after your next deploy", { type: "deploy" }),
     ], {
       resolveServiceId: () => Effect.succeed(SERVICE_ID),
       now: t1,
     }));
-    expect(first).toEqual({ emitted: 1, resolved: 0 });
+    expect(first).toEqual({ emitted: 2, resolved: 0 });
 
     let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t1));
-    expect(feed.active).toHaveLength(1);
-    expect(feed.active[0]).toMatchObject({
+    expect(feed.active).toHaveLength(2);
+    const acmeRow = feed.active.find((item) => item.title === "acme.com needs attention");
+    expect(acmeRow).toMatchObject({
       kind: "domain-attention",
       severity: "warning",
-      title: "acme.com needs attention",
       body: "shop / production · web · Waiting for DNS",
       target: {
         kind: "service",
@@ -359,24 +407,23 @@ describe("domain-attention producer", () => {
       },
     });
 
-    // Duplicate tick with same reason does not rewrite.
     const dup = await run(syncServiceDomainNotifications(ORG_ID, envSummary, [
       customDomain("acme.com", "needs_attention", "Waiting for DNS"),
     ], { now: t2 }));
     expect(dup).toEqual({ emitted: 0, resolved: 0 });
 
-    // Transition to ready resolves it.
     const resolved = await run(syncServiceDomainNotifications(ORG_ID, envSummary, [
       customDomain("acme.com", "ready"),
+      customDomain("down.acme.com", "ready"),
     ], { now: t3 }));
-    expect(resolved).toEqual({ emitted: 0, resolved: 1 });
+    expect(resolved).toEqual({ emitted: 0, resolved: 2 });
 
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t3));
     expect(feed.active).toHaveLength(0);
-    expect(feed.resolved).toHaveLength(1);
+    expect(feed.resolved).toHaveLength(2);
   });
 
-  it("opens and auto-resolves cluster domain alerts via recordClusterDomainCheck", async () => {
+  it("opens, preserves on unknown probe, clears on Cloudflare switch, and auto-resolves cluster domain alerts", async () => {
     const now = new Date();
     const validUntil = new Date(now.getTime() + 60 * 86_400_000);
     await harness.db.insert(organizationClusterDomain).values({
@@ -409,6 +456,10 @@ describe("domain-attention producer", () => {
       target: { kind: "server", organizationSlug: "acme" },
     });
 
+    await run(recordClusterDomainCheck(ORG_ID, { kind: "unknown" }));
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
+    expect(feed.active).toHaveLength(1);
+
     await run(recordClusterDomainCheck(ORG_ID, {
       kind: "probed",
       reachable: [{ machineId: MACHINE_1, address: "203.0.113.10" }],
@@ -421,9 +472,14 @@ describe("domain-attention producer", () => {
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
     expect(feed.active).toHaveLength(0);
     expect(feed.resolved).toHaveLength(1);
+
+    await run(recordClusterDomainCheck(ORG_ID, { kind: "no_servers" }));
+    expect((await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }))).active).toHaveLength(1);
+    expect(await run(resolveClusterDomainNotificationIfActive(ORG_ID, "acme.ployz.test"))).toBe(1);
+    expect((await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }))).active).toHaveLength(0);
   });
 
-  it("resolves domain-attention and volume-space notifications when a domain or volume is deleted via Config Store", async () => {
+  it("resolves domain alerts on domain removal and resolves volume alerts only once removal deploys", async () => {
     await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
       const testInngest = new Inngest({ id: "pr4-delete-test" });
       vi.spyOn(testInngest, "send").mockResolvedValue({ ids: [] });
@@ -442,30 +498,102 @@ describe("domain-attention producer", () => {
       const envId = randomUUID();
       const svcId = randomUUID();
       const volId = randomUUID();
+      const depId = randomUUID();
       expect((yield* write({ operation: "write", command: { command: "create_project", id: projId, name: "shop", default_environment: envId } })).ok).toBe(true);
       expect((yield* write({ operation: "write", command: { command: "create_service", id: svcId, environment: { project: "shop", environment: "production" }, name: "web", image: "nginx:1.27" } })).ok).toBe(true);
       expect((yield* write({ operation: "write", command: { command: "add_domain", environment: { project: "shop", environment: "production" }, service: "web", hostname: "shop.example.com", port: 80 } })).ok).toBe(true);
       expect((yield* write({ operation: "write", command: { command: "create_volume", id: volId, environment: { project: "shop", environment: "production" }, name: "pg-data", storage: { kind: "provisioned", maximumBytes: 5_000_000_000 }, mounts: [{ service: "web", path: "/data" }] } })).ok).toBe(true);
 
-      // Emit active alerts for both the custom domain and the volume.
-      yield* provide(syncServiceDomainNotifications(delOrgId, { id: envId, project: "shop", name: "production" }, [
-        customDomain("shop.example.com", "needs_attention", "Waiting for DNS"),
-      ], { resolveServiceId: () => Effect.succeed(svcId) }));
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`
+          insert into config_namespace (organization_id, namespace, environment_id)
+          values (${delOrgId}, 'shop-production', ${envId})
+          on conflict do nothing
+        `);
+      }));
+
       yield* provide(syncVolumeSpaceNotifications(delOrgId, {
         volumes: [provisionedVolume(920, 1000, { name: dockerVolumeName("shop-production", volId) })],
         incomplete: [],
       }));
-
       let feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
+      expect(feed.active[0]?.target).toMatchObject({ kind: "server", organizationSlug: "del-org" });
+
+      yield* provide(syncServiceDomainNotifications(delOrgId, { id: envId, project: "shop", name: "production" }, [
+        customDomain("shop.example.com", "needs_attention", "Waiting for DNS"),
+      ], { resolveServiceId: () => Effect.succeed(svcId) }));
+
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
       expect(feed.active.map((item) => item.kind).sort()).toEqual(["domain-attention", "volume-space"]);
 
-      // Deleting the domain resolves domain-attention.
       expect((yield* write({ operation: "write", command: { command: "remove_domain", environment: { project: "shop", environment: "production" }, domain: "shop.example.com" } })).ok).toBe(true);
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
       expect(feed.active.map((item) => item.kind)).toEqual(["volume-space"]);
 
-      // Deleting the volume resolves volume-space.
+      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [] } })).ok).toBe(true);
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`
+          insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)
+          select d.environment_id, target->>'id', d.organization_id, d.id, target->>'type', saved.node::text
+          from config_deployment d
+          join config_saved s on s.environment_id = d.environment_id and s.revision = d.saved_revision
+          cross join jsonb_array_elements(d.nodes::jsonb) target
+          cross join lateral (
+            select node from jsonb_array_elements(s.intent::jsonb->(target->>'type' || 's')) node
+            where node->>(case target->>'type' when 'service' then 'id' else 'resourceId' end) = target->>'id'
+          ) saved
+          where d.id = ${depId}
+        `);
+        yield* drizzle.execute(sql`update config_deployment set status = 'applied', started = admitted, ended = admitted where id = ${depId}`);
+      }));
+
+      yield* provide(syncVolumeSpaceNotifications(delOrgId, {
+        volumes: [provisionedVolume(960, 1000, { name: dockerVolumeName("shop-production", volId) })],
+        incomplete: [],
+      }));
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
+      expect(feed.active[0]?.target).toMatchObject({
+        kind: "volume",
+        organizationSlug: "del-org",
+        project: "shop",
+        environment: "production",
+        volumeId: volId,
+      });
+
       expect((yield* write({ operation: "write", command: { command: "remove_volume", environment: { project: "shop", environment: "production" }, volume: "pg-data" } })).ok).toBe(true);
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
+      expect(feed.active.map((item) => item.kind)).toEqual(["volume-space"]);
+
+      const rmDepId = randomUUID();
+      const store = yield* provide(cloudStore);
+      yield* Effect.promise(() => store.write(delOrgId, {
+        command: "admit",
+        admit: "deploy",
+        id: rmDepId,
+        environment: { project: "shop", environment: "production" },
+        services: [],
+        version: null,
+        accept_volume_loss: [],
+      }, {
+        repositories: [],
+        servers: 1,
+        volumes: { sought: [dockerVolumeName("shop-production", volId)], held: [], unanswered: [] },
+        domains: { cluster_domain: null, certificates: null, ingress_addresses: [], lookups: [] },
+      }));
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`
+          update config_deployment
+          set status = 'applied',
+              started = admitted,
+              ended = admitted,
+              run = jsonb_set(run::jsonb, array['nodes', ${volId}], '"removed"'::jsonb)::text
+          where id = ${rmDepId}
+        `);
+      }));
+      yield* provide(resolveCleanDeployNotifications(delOrgId, envId, rmDepId));
       feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "del-org" }));
       expect(feed.active).toHaveLength(0);
       expect(feed.resolved.map((item) => item.kind).sort()).toEqual(["domain-attention", "volume-space"]);
@@ -484,19 +612,16 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
     const GB = 1_000_000_000;
     const bound = 10 * GB;
 
-    // 85% with no prior alert stays silent.
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(8.5 * GB, bound)],
       incomplete: [],
     }))).toEqual({ emitted: 0, resolved: 0 });
 
-    // Mirror slot copies at 95% do not emit duplicate alerts.
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(9.5 * GB, bound, { role: "slot" })],
       incomplete: [],
     }))).toEqual({ emitted: 0, resolved: 0 });
 
-    // Crossing 90% opens a warning alert.
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(9 * GB, bound)],
       incomplete: [],
@@ -512,7 +637,6 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
     });
     const alertId = feed.active[0]?.id;
 
-    // Crossing 95% escalates severity to destructive in place (same alert row).
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(9.6 * GB, bound)],
       incomplete: [],
@@ -522,7 +646,6 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
     expect(feed.active[0]?.id).toBe(alertId);
     expect(feed.active[0]?.severity).toBe("destructive");
 
-    // Dropping to 85% and 80% keeps the alert ACTIVE (hysteresis deadband).
     for (const used of [8.5 * GB, 8 * GB]) {
       expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
         volumes: [provisionedVolume(used, bound)],
@@ -533,7 +656,6 @@ describe("volume-space producer and 90%/80% hysteresis", () => {
       expect(feed.active[0]?.id).toBe(alertId);
     }
 
-    // Dropping to 79% resolves the alert.
     expect(await run(syncVolumeSpaceNotifications(ORG_ID, {
       volumes: [provisionedVolume(7.9 * GB, bound)],
       incomplete: [],
@@ -624,12 +746,12 @@ describe("healthy tick performance (zero write queries to notification)", () => 
 
     const startMs = performance.now();
     for (let i = 0; i < 20; i += 1) {
-      await runWithSpy(syncServerOfflineNotifications(ORG_ID, healthyMachines, now));
+      await runWithSpy(syncServerOfflineNotifications(ORG_ID, healthyMachines, { generation: CLUSTER_KEY, now }));
       await runWithSpy(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_1 }));
       await runWithSpy(syncServiceDomainNotifications(ORG_ID, envSummary, healthyDomains, { now }));
       await runWithSpy(syncClusterDomainNotification(ORG_ID, clusterRow, now));
-      await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, healthyVolumes, now));
-      await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, deadbandVolumes, now));
+      await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, healthyVolumes, { generation: CLUSTER_KEY, now }));
+      await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, deadbandVolumes, { generation: CLUSTER_KEY, now }));
     }
     await runWithSpy(sweepSilentServers(now));
     const elapsedMs = performance.now() - startMs;
@@ -637,7 +759,6 @@ describe("healthy tick performance (zero write queries to notification)", () => 
     expect(notificationWrites, `unexpected notification writes on healthy ticks: ${notificationWrites.join("\n")}`).toEqual([]);
     expect(elapsedMs).toBeLessThan(10_000);
 
-    // Also verify zero writes in the hysteresis deadband when an alert is already active.
     await run(syncVolumeSpaceNotifications(ORG_ID, { volumes: [provisionedVolume(920, 1000)], incomplete: [] }, now));
     notificationWrites.length = 0;
     for (let i = 0; i < 10; i += 1) {
@@ -645,7 +766,6 @@ describe("healthy tick performance (zero write queries to notification)", () => 
     }
     expect(notificationWrites).toEqual([]);
 
-    // Confirm zero rows mutated when healthy ticks ran.
     const rows = await harness.db.select().from(notification).where(and(eq(notification.organizationId, ORG_ID), eq(notification.status, "active")));
     expect(rows).toHaveLength(1);
     expect(rows[0]?.kind).toBe("volume-space");

@@ -1,8 +1,9 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, RuntimeView } from "@ployz/sdk";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import { serverStatus } from "#/modules/machines/server-status";
+import { organizationMachine } from "#/modules/machines/tables";
 import {
   emitNotification,
   listActiveNotificationsByKind,
@@ -16,6 +17,7 @@ import { Database } from "#/server/database.server";
 export const SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS = 5 * 60_000;
 
 export const serverOfflineDedupeKey = (machineId: string) => `server-offline:${machineId}`;
+export const serverHeartbeatOfflineDedupeKey = (machineId: string) => `server-offline:heartbeat:${machineId}`;
 
 const loadOrganizationSlug = Effect.fn("ServerOfflineNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -27,15 +29,30 @@ const loadOrganizationSlug = Effect.fn("ServerOfflineNotifications.loadOrgSlug")
   return row?.slug ?? null;
 });
 
-/**
- * Sync `server-offline` notifications from observed runtime machine rows.
- * Healthy ticks with no active alerts perform only a single read and zero writes to `notification`.
- */
+const loadEnrolledGenerationMachines = Effect.fn("ServerOfflineNotifications.loadGenerationMachines")(function* (
+  organizationId: string,
+  generation: string,
+) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle
+    .select({ machineId: organizationMachine.machineId })
+    .from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.clusterKey, generation)));
+  return new Set<string>(rows.map((row) => row.machineId));
+});
+
+export type SyncServerOfflineOptions = {
+  readonly generation?: string;
+  readonly now?: Date;
+};
+
 export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotifications.sync")(function* (
   organizationId: string,
   rows: Pick<RuntimeView, "machines" | "incomplete">,
-  now = new Date(),
+  options: SyncServerOfflineOptions | Date = {},
 ) {
+  const now = options instanceof Date ? options : (options.now ?? new Date());
+  const generation = options instanceof Date ? undefined : options.generation;
   const incomplete = new Set<string>(incompleteKeys(rows, "machine"));
   const offline: Array<{ readonly machineId: MachineId; readonly name: string; readonly unanswered: boolean }> = [];
   const online: MachineId[] = [];
@@ -57,6 +74,7 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
   }
 
   let organizationSlug: string | null | undefined;
+  let enrolledInGeneration: ReadonlySet<string> | undefined;
   let emitted = 0;
   let resolved = 0;
 
@@ -69,6 +87,12 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
     const existing = active.get(dedupeKey);
     if (existing !== undefined && existing.severity === "destructive" && existing.title === title && existing.body === body) {
       continue;
+    }
+    if (generation !== undefined) {
+      if (enrolledInGeneration === undefined) {
+        enrolledInGeneration = yield* loadEnrolledGenerationMachines(organizationId, generation);
+      }
+      if (!enrolledInGeneration.has(server.machineId)) continue;
     }
     if (organizationSlug === undefined) {
       organizationSlug = yield* loadOrganizationSlug(organizationId);
@@ -87,6 +111,10 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
+    const heartbeatKey = serverHeartbeatOfflineDedupeKey(server.machineId);
+    if (active.has(heartbeatKey)) {
+      yield* resolveNotification(organizationId, heartbeatKey, now);
+    }
     emitted += 1;
   }
 
@@ -99,13 +127,12 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
   return { emitted, resolved };
 });
 
-/** Resolve an active `server-offline` notification when a machine reports in again; zero writes when healthy. */
 export const resolveServerOfflineIfActive = Effect.fn("ServerOfflineNotifications.resolveIfActive")(function* (
   organizationId: string,
   machineId: string,
   now = new Date(),
 ) {
-  return yield* resolveNotificationIfActive(organizationId, serverOfflineDedupeKey(machineId), now);
+  return yield* resolveNotificationIfActive(organizationId, serverHeartbeatOfflineDedupeKey(machineId), now);
 });
 
 type SilentServerRow = {
@@ -115,10 +142,6 @@ type SilentServerRow = {
   readonly machineName: string | null;
 };
 
-/**
- * Emit `server-offline` notifications for servers that previously sent observe heartbeats and have been silent past
- * `thresholdMs`. Performs zero write queries when no new server has crossed the threshold.
- */
 export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSilent")(function* (
   now = new Date(),
   thresholdMs = SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS,
@@ -139,27 +162,54 @@ export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSil
         select 1
         from notification n
         where n.organization_id = m.organization_id
-          and n.dedupe_key = 'server-offline:' || m.machine_id
+          and n.kind = 'server-offline'
+          and n.resource_kind = 'server'
+          and n.resource_id = m.machine_id
           and n.status = 'active'
       )
   `, "objects");
 
+  if (silent.length === 0) return 0;
+
+  const at = now.toISOString();
+  let inserted = 0;
   for (const row of silent) {
     const name = row.machineName || row.machineId;
-    yield* emitNotification({
-      organizationId: row.organizationId,
-      kind: "server-offline",
-      dedupeKey: serverOfflineDedupeKey(row.machineId),
-      severity: "destructive",
-      title: `${name} is offline`,
-      body: "This server hasn't sent a heartbeat recently.",
-      target: { kind: "server", organizationSlug: row.organizationSlug, machineId: row.machineId },
-      resourceKind: "server",
-      resourceId: row.machineId,
-      countMode: "keep",
-      now,
+    const dedupeKey = serverHeartbeatOfflineDedupeKey(row.machineId);
+    const targetJson = JSON.stringify({
+      kind: "server",
+      organizationSlug: row.organizationSlug,
+      machineId: row.machineId,
     });
+    const rows = yield* drizzle.execute<{ id: string }>(sql`
+      insert into notification (
+        organization_id, kind, dedupe_key, severity, status, title, body, target,
+        resource_kind, resource_id, count, auto_resolve_at, created_at, updated_at
+      )
+      select
+        m.organization_id, 'server-offline', ${dedupeKey}, 'destructive', 'active',
+        ${`${name} is offline`}, 'This server hasn''t sent a heartbeat recently.', ${targetJson}::jsonb,
+        'server', m.machine_id, 1, null, ${at}::timestamptz, ${at}::timestamptz
+      from organization_machine m
+      where m.organization_id = ${row.organizationId}::uuid
+        and m.machine_id = ${row.machineId}
+        and m.observe_seen_at is not null
+        and m.observe_seen_at <= ${cutoff}::timestamptz
+        and not exists (
+          select 1
+          from notification n
+          where n.organization_id = m.organization_id
+            and n.kind = 'server-offline'
+            and n.resource_kind = 'server'
+            and n.resource_id = m.machine_id
+            and n.status = 'active'
+        )
+      on conflict (organization_id, dedupe_key) where status = 'active'
+      do nothing
+      returning id
+    `, "objects");
+    inserted += rows.length;
   }
 
-  return silent.length;
+  return inserted;
 });

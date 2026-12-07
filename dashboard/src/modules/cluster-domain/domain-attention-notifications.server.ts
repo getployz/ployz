@@ -42,10 +42,6 @@ export type SyncServiceDomainOptions = {
   readonly now?: Date;
 };
 
-/**
- * Sync `domain-attention` notifications from a Store `domains` or `domain` view.
- * Healthy ticks with no active alerts perform only a single read and zero writes to `notification`.
- */
 export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifications.syncServiceDomains")(function* (
   organizationId: string,
   environment: Pick<EnvironmentSummary, "id" | "project" | "name">,
@@ -53,7 +49,7 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
   options: SyncServiceDomainOptions = {},
 ) {
   const now = options.now ?? new Date();
-  const attention = domains.filter((domain) => domain.status === "needs_attention" && domain.action?.type !== "deploy");
+  const attention = domains.filter((domain) => domain.status === "needs_attention");
   const ready = domains.filter((domain) => domain.status === "ready");
 
   const active = yield* listActiveNotificationsByKind(organizationId, "domain-attention", now);
@@ -128,10 +124,14 @@ export const syncServiceDomainNotifications = Effect.fn("DomainAttentionNotifica
   return { emitted, resolved };
 });
 
-/**
- * Sync `domain-attention` for an organization's Cluster Domain after a probe check.
- * Ready ticks with no active alert perform zero write queries to `notification`.
- */
+export const resolveClusterDomainNotificationIfActive = Effect.fn("DomainAttentionNotifications.resolveClusterDomain")(function* (
+  organizationId: string,
+  name: string,
+  now = new Date(),
+) {
+  return yield* resolveNotificationIfActive(organizationId, clusterDomainDedupeKey(name), now);
+});
+
 export const syncClusterDomainNotification = Effect.fn("DomainAttentionNotifications.syncClusterDomain")(function* (
   organizationId: string,
   row: Pick<OrganizationClusterDomain, "name" | "recordsSyncedAt" | "traffic" | "certificateNotAfter">,

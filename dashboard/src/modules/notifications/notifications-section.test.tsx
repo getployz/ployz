@@ -56,6 +56,9 @@ describe("NotificationsSection", () => {
 
     fireEvent.click(toggle("Uptime incidents: Email"));
     expect(onChannelChange).toHaveBeenLastCalledWith({ type: "uptime", channel: "email" });
+
+    expect(toggle("Offline servers: In-app")).toBeTruthy();
+    expect(screen.queryByRole("switch", { name: "Offline servers: Email" })).toBeNull();
   });
 
   it("disables only Email, and says why, when this Cloud has no Mailer", () => {

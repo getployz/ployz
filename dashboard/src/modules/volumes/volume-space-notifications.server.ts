@@ -1,7 +1,9 @@
 import "@tanstack/react-start/server-only";
 import type { MachineId, RuntimeView } from "@ployz/sdk";
-import { eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
+import { parseErrorEvidence } from "#/modules/inngest/error-evidence";
+import { organizationMachine } from "#/modules/machines/tables";
 import {
   emitNotification,
   listActiveNotificationsByKind,
@@ -21,12 +23,6 @@ export const volumeSpaceDedupeKey = (volumeId: string) => `volume-space:${volume
 
 export type VolumeSpaceBand = "high" | "deadband" | "low" | "ignore";
 
-/**
- * Hysteresis classification for volume disk usage:
- * - `>= 90%` -> `high` (emit or update alert)
- * - `80%..89.99%` -> `deadband` (keep current state, zero writes)
- * - `< 80%` -> `low` (resolve only if currently active)
- */
 export function classifyVolumeSpace(usedBytes: number, boundBytes: number): VolumeSpaceBand {
   if (!Number.isFinite(usedBytes) || !Number.isFinite(boundBytes) || boundBytes <= 0 || usedBytes < 0) {
     return "ignore";
@@ -47,6 +43,8 @@ type VolumeMetadata = {
   readonly environment: string;
 };
 
+const isUndefinedTableError = (error: Error) => parseErrorEvidence(error).code === "42P01";
+
 const loadOrganizationSlug = Effect.fn("VolumeSpaceNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const [row] = yield* drizzle
@@ -55,6 +53,19 @@ const loadOrganizationSlug = Effect.fn("VolumeSpaceNotifications.loadOrgSlug")(f
     .where(eq(organization.id, organizationId))
     .limit(1);
   return row?.slug ?? null;
+});
+
+const generationIsCurrent = Effect.fn("VolumeSpaceNotifications.generationCurrent")(function* (
+  organizationId: string,
+  generation: string,
+) {
+  const { drizzle } = yield* Database;
+  const [row] = yield* drizzle
+    .select({ machineId: organizationMachine.machineId })
+    .from(organizationMachine)
+    .where(and(eq(organizationMachine.organizationId, organizationId), eq(organizationMachine.clusterKey, generation)))
+    .limit(1);
+  return row !== undefined;
 });
 
 const loadVolumeMetadata = Effect.fn("VolumeSpaceNotifications.loadMetadata")(function* (
@@ -72,7 +83,7 @@ const loadVolumeMetadata = Effect.fn("VolumeSpaceNotifications.loadMetadata")(fu
     from config_namespace n
     join config_environment e on e.id = n.environment_id
     join config_project p on p.id = e.project_id
-    left join config_applied a
+    join config_applied a
       on a.organization_id = n.organization_id
       and a.environment_id = n.environment_id
       and a.node_id = ${volumeId}
@@ -80,7 +91,7 @@ const loadVolumeMetadata = Effect.fn("VolumeSpaceNotifications.loadMetadata")(fu
     where n.organization_id = ${organizationId}
       and n.namespace = ${namespace}
     limit 1
-  `, "objects").pipe(Effect.catch(() => Effect.succeed<VolumeMetadata[]>([])));
+  `, "objects").pipe(Effect.catchIf(isUndefinedTableError, () => Effect.succeed<VolumeMetadata[]>([])));
   return row ?? null;
 });
 
@@ -92,15 +103,18 @@ type ObservedVolume = {
   readonly boundBytes: number;
 };
 
-/**
- * Sync `volume-space` notifications from observed runtime volumes with 90% high / 80% low hysteresis.
- * Healthy and deadband ticks perform zero write queries to `notification`.
- */
+export type SyncVolumeSpaceOptions = {
+  readonly generation?: string;
+  readonly now?: Date;
+};
+
 export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.sync")(function* (
   organizationId: string,
   rows: Pick<RuntimeView, "volumes" | "incomplete">,
-  now = new Date(),
+  options: SyncVolumeSpaceOptions | Date = {},
 ) {
+  const now = options instanceof Date ? options : (options.now ?? new Date());
+  const generation = options instanceof Date ? undefined : options.generation;
   const incomplete = new Set<string>(incompleteKeys(rows, "volume"));
   const byVolume = new Map<string, ObservedVolume>();
 
@@ -139,6 +153,7 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
   }
 
   let organizationSlug: string | null | undefined;
+  let currentGeneration: boolean | undefined;
   let emitted = 0;
   let resolved = 0;
 
@@ -156,6 +171,12 @@ export const syncVolumeSpaceNotifications = Effect.fn("VolumeSpaceNotifications.
     const existing = active.get(dedupeKey);
     if (existing !== undefined && existing.severity === severity && existing.title === title && existing.body === body) {
       continue;
+    }
+    if (generation !== undefined) {
+      if (currentGeneration === undefined) {
+        currentGeneration = yield* generationIsCurrent(organizationId, generation);
+      }
+      if (!currentGeneration) break;
     }
     if (organizationSlug === undefined) {
       organizationSlug = yield* loadOrganizationSlug(organizationId);

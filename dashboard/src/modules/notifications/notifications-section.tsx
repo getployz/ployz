@@ -28,7 +28,7 @@ export function NotificationsSection({ settings, onInAppChange, onChannelChange 
       )}
     >
       {NOTIFICATION_TYPE_IDS.map((type) => {
-        const { label, description } = NOTIFICATION_TYPES[type];
+        const { label, description, supportsEmail } = NOTIFICATION_TYPES[type];
         const needsShipping = type === "crash" && !settings.shippingOn;
         return (
           <SettingsRow
@@ -45,11 +45,13 @@ export function NotificationsSection({ settings, onInAppChange, onChannelChange 
                     onCheckedChange={(inApp) => onInAppChange({ type, inApp })} />
                   In-app
                 </span>
-                <span className="flex items-center gap-2 text-sm">
-                  <Switch aria-label={`${label}: Email`} checked={settings.channels[type] === "email"} disabled={!settings.mailOn}
-                    onCheckedChange={(checked) => onChannelChange({ type, channel: checked ? "email" : "none" })} />
-                  Email
-                </span>
+                {supportsEmail && (
+                  <span className="flex items-center gap-2 text-sm">
+                    <Switch aria-label={`${label}: Email`} checked={settings.channels[type] === "email"} disabled={!settings.mailOn}
+                      onCheckedChange={(checked) => onChannelChange({ type, channel: checked ? "email" : "none" })} />
+                    Email
+                  </span>
+                )}
               </div>
             )}
           />

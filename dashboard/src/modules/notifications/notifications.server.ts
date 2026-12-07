@@ -176,7 +176,6 @@ export type ActiveNotificationSummary = {
   readonly body: string;
 };
 
-/** Read active (unexpired) notifications of one kind for an organization, keyed by `dedupeKey`. */
 export const listActiveNotificationsByKind = Effect.fn("Notifications.listActiveByKind")(function* (
   organizationId: string,
   kind: NotificationType,
@@ -195,7 +194,6 @@ export const listActiveNotificationsByKind = Effect.fn("Notifications.listActive
   return new Map(rows.map((row) => [row.dedupeKey, row]));
 });
 
-/** Auto-resolve an active notification only when one exists, avoiding write queries on healthy ticks. */
 export const resolveNotificationIfActive = Effect.fn("Notifications.resolveIfActive")(function* (
   organizationId: string,
   dedupeKey: string,
@@ -203,7 +201,16 @@ export const resolveNotificationIfActive = Effect.fn("Notifications.resolveIfAct
 ) {
   const active = yield* findActiveNotification(organizationId, dedupeKey, now);
   if (active === null) return 0;
-  return yield* resolveNotification(organizationId, dedupeKey, now);
+  const { drizzle } = yield* Database;
+  const at = now.toISOString();
+  const rows = yield* drizzle.execute<{ id: string }>(sql`
+    update notification
+    set status = 'resolved', resolved_at = ${at}::timestamptz, updated_at = ${at}::timestamptz
+    where id = ${active.id}::uuid
+      and status = 'active'
+    returning id
+  `, "objects");
+  return rows.length;
 });
 
 /** Auto-resolve the active notification matching `(organizationId, dedupeKey)`. Idempotent. */
