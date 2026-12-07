@@ -20,6 +20,7 @@ use super::snapshot::{context, located};
 use crate::cli::{Rerun, positional};
 use crate::cluster::{Call, Deadline};
 use crate::connect::TARGET_RPC_TIMEOUT;
+use crate::failover::{FailoverChoice, offered};
 use crate::handlers::shared::disk::size;
 use crate::handlers::{Error, leaf_matches, store};
 use crate::ui::{Cell, Table, Tone};
@@ -193,6 +194,7 @@ pub enum Kind {
     NotAnswering,
     Lagging,
     Copying,
+    NotReady,
     Live,
     Unprotected,
 }
@@ -254,6 +256,20 @@ fn state_at(mirror: &VolumeMirror, server: &str, now_unix_seconds: i64) -> (Stri
     }
 }
 
+fn takes_over(offered: &[FailoverChoice], machine: MachineId, slot: SlotId) -> bool {
+    offered
+        .iter()
+        .any(|choice| choice.server == machine && choice.slot == slot && choice.blocked.is_none())
+}
+
+fn not_ready() -> (String, Tone, Kind) {
+    (
+        "Not ready to take over".to_owned(),
+        Tone::Change,
+        Kind::NotReady,
+    )
+}
+
 pub(super) fn add(
     root: &ArgMatches,
     out: crate::ui::Answer,
@@ -263,7 +279,7 @@ pub(super) fn add(
     let (volume, docker) = located(root)?;
     let wait = matches.get_flag("wait");
     let runtime = crate::handlers::runtime()?;
-    let (mirror, server) = runtime.block_on(async {
+    let (mirror, server, shown) = runtime.block_on(async {
         let servers = servers(matches, &volume, &docker).await?;
         let Started {
             target,
@@ -292,12 +308,24 @@ pub(super) fn add(
                 .find(|listed| listed.to == target && listed.slot == slot);
             }
         }
-        Ok::<_, Error>((mirror, servers.home.1))
+        let shown = match &mirror {
+            None => "Not protected yet".to_owned(),
+            Some(mirror) => {
+                let (shown, _, kind) = state(mirror, to.as_str());
+                if kind != Kind::Live {
+                    shown
+                } else {
+                    let offer = offered(&servers.client, target, to.to_string(), &docker).await;
+                    if takes_over(offer.as_slice(), target, slot) {
+                        shown
+                    } else {
+                        not_ready().0
+                    }
+                }
+            }
+        };
+        Ok::<_, Error>((mirror, servers.home.1, shown))
     })?;
-    let shown = mirror.as_ref().map_or_else(
-        || "Not protected yet".to_owned(),
-        |mirror| state(mirror, to.as_str()).0,
-    );
     out.reply(
         &json!({ "volume": volume, "server": to, "from": server, "mirror": mirror }),
         || {
@@ -548,6 +576,14 @@ fn tone_word<S: serde::Serializer>(tone: &Tone, serializer: S) -> Result<S::Ok, 
 }
 
 impl Places {
+    fn demote_unoffered(&mut self, offered: &[FailoverChoice]) {
+        for placed in &mut self.mirrors {
+            if placed.kind == Kind::Live && !takes_over(offered, placed.machine, placed.slot) {
+                (placed.state, placed.tone, placed.kind) = not_ready();
+            }
+        }
+    }
+
     pub(in crate::handlers) fn used(&self) -> Option<String> {
         let usage = self.usage.as_ref()?;
         let of = usage
@@ -642,6 +678,17 @@ pub(crate) async fn places(
         ));
     }
     sort(&mut places, volume, &seen, listed.as_deref(), &left);
+    let live = places
+        .mirrors
+        .iter()
+        .filter(|placed| placed.kind == Kind::Live)
+        .map(|placed| offered(client, placed.machine, placed.server.clone(), docker));
+    let offered: Vec<_> = futures_util::future::join_all(live)
+        .await
+        .into_iter()
+        .flatten()
+        .collect();
+    places.demote_unoffered(&offered);
     if places.server.is_none() {
         let left = match moved_from {
             Some(from) => copies(client, rows, from, false)

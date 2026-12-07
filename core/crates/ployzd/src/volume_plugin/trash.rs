@@ -1147,6 +1147,9 @@ impl VolumeStorage {
                 .apply(&[
                     Write::Set(Mark::Role, SlotRole::OldCopy.as_str().to_owned()),
                     Write::Inherit(Mark::Pull),
+                    Write::Inherit(Mark::MirrorHome),
+                    Write::Inherit(Mark::MirrorRequest),
+                    Write::Inherit(Mark::MirrorLag),
                 ])
                 .await?;
             self.zfs(&["set", "canmount=off", path]).await?;

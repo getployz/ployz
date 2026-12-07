@@ -55,7 +55,7 @@ export const configPrCheckRequested = defineEvent({
 export const createConfigPrCheckRequestedEvent = (input: { organizationId: string; repositoryId: number; number: number }) =>
   configPrCheckRequested.create({ ...input, pullRequestKey: `${input.repositoryId}:${input.number}` });
 
-/** The Organization's first Server joined: its published Environments deploy to it. */
+/** The Organization's first Server joined. */
 export const configFirstServerJoined = defineEvent({
   name: "config/first-server.joined",
   schema: Schema.Struct({

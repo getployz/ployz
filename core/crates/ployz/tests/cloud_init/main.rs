@@ -645,7 +645,12 @@ async fn cloud_init_initialize_participates() {
         String::from_utf8_lossy(&output.stdout)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(stdout.contains("Initialised Server founder;"), "{stdout}");
+    assert!(
+        stdout.contains(
+            "Initialised Server founder. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud."
+        ),
+        "{stdout}"
+    );
 
     let initialized = daemon.initialize_request();
     assert_eq!(initialized.name.as_str(), "founder");

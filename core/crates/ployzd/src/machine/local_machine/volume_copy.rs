@@ -1129,6 +1129,9 @@ fn refusal(refused: SetVolumeCopyRefused, name: &DockerVolumeName) -> Error {
         CopyRefusal::WrittenHere => format!(
             "Volume {name} on this Machine may hold writes no other Machine has, so it was kept. To delete it, run `ployz volume mirror rm` (an older Ployz Cloud must be upgraded first)"
         ),
+        CopyRefusal::Followed => {
+            format!("Volume {name} is a Mirror its writer keeps current itself")
+        }
         CopyRefusal::Unrecognized => format!("Volume {name} was refused for an unknown reason"),
         CopyRefusal::Stale => format!(
             "a newer move or release owns Volume {name}; this Machine is at lane {}",

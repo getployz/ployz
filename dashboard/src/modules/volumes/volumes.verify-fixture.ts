@@ -39,6 +39,8 @@ export function verifyPlaces(scenario: string): Places {
       return { ...base, mirrors: [mirror("syd-1", "lagging", "Lagging · 52 min old", "bad", 4.1 * GB), mirror("ams-1", "lagging", "Lagging: no room on ams-1", "bad", 2.2 * GB)] };
     case "silent":
       return { ...base, mirrors: [LIVE, mirror("fra-2", "not_answering", "Not answering", "bad", null)], silent: [{ server: "fra-2", why: "is down or hasn't joined yet" }] };
+    case "not-ready":
+      return { ...base, mirrors: [mirror("syd-1", "not_ready", "Not ready to take over", "change", 4.4 * GB)] };
     case "unprotected":
       return { ...base, mirrors: [] };
     case "full":

@@ -329,6 +329,9 @@ pub enum CopyRefusal {
     /// A Forget without `discard` names a slot that may hold writes no other Machine
     /// has: a copy a cut or a departure parked, or one no pull is known to have made.
     WrittenHere,
+    /// A pull from the Server that started the Mirror, which fills it only with its own
+    /// stamped pulls.
+    Followed,
     /// A reason introduced after this build. This daemon never sends it.
     #[serde(other)]
     Unrecognized,
@@ -375,7 +378,8 @@ impl CodedRefusal for SetVolumeCopyRefused {
             | CopyRefusal::Foreign
             | CopyRefusal::Held
             | CopyRefusal::Stopped
-            | CopyRefusal::WrittenHere => RpcErrorCode::Conflict,
+            | CopyRefusal::WrittenHere
+            | CopyRefusal::Followed => RpcErrorCode::Conflict,
             CopyRefusal::Unrecognized => RpcErrorCode::Internal,
         }
     }
