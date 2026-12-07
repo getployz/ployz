@@ -305,14 +305,16 @@ pub fn point_written_before_start<I: Ids>(held: &Held<I>, written: &[I::Volume])
 }
 
 #[must_use]
-pub fn keeps_points<I: Ids>(passing: &Passing<I>, written: &[I::Volume]) -> bool {
-    passing.held.started.is_empty()
-        && passing
-            .held
-            .volumes
-            .iter()
-            .all(|mount| mount.point.is_some())
-        && !point_written_before_start(&passing.held, written)
+pub fn kept_point<I: Ids>(
+    held: &Held<I>,
+    mount: &Mount<I>,
+    written: &[I::Volume],
+) -> Option<I::Point> {
+    if held.started.is_empty() && !written.contains(&mount.volume) {
+        mount.point.clone()
+    } else {
+        None
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
@@ -607,7 +609,40 @@ mod tests {
         baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
     };
 
-    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, take};
+    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, kept_point, take};
+
+    #[test]
+    fn a_pass_keeps_the_point_of_a_volume_not_written_beside_one_that_was() {
+        let written = VolumeOrigin::parse(&"a".repeat(64)).unwrap();
+        let unlanded = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
+        let held = ployz_core::baton::Held::<MachineIds> {
+            number: Number::FIRST,
+            branch: None,
+            owner: DeploymentLogId::parse("run-1").unwrap(),
+            volumes: vec![
+                Mount {
+                    volume: written,
+                    point: Some(SnapshotGuid::new(7)),
+                },
+                Mount {
+                    volume: unlanded,
+                    point: Some(SnapshotGuid::new(9)),
+                },
+            ],
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: false,
+            service: None,
+            moved: false,
+        };
+        let points: Vec<_> = held
+            .volumes
+            .iter()
+            .map(|mount| kept_point(&held, mount, &[written]))
+            .collect();
+        assert_eq!(points, vec![None, Some(SnapshotGuid::new(9))]);
+    }
 
     #[test]
     fn data_moved_in_for_one_service_starts_no_other_service() {

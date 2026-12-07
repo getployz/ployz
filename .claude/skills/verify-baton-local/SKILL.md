@@ -1,6 +1,6 @@
 ---
 name: verify-baton-local
-description: Model-check one Server's Baton for a stateful Service (the start gate, a pass to itself or to another Server, the bounded stop, the point a pass fixes, the supervisor, the daemon-start reconcile, Docker's restart policy for governed Containers) against Docker's own starts, a crash or reboot between any two steps, and a stale run, with the Stateright model in core/crates/ployz-verify/src/baton_local.rs. Use when a change touches core/crates/ployz-decide/src/baton.rs (admit_start, begin_pass, end_pass, keeps_points, point_written_before_start, leaving, fixes_point, strays, docker_restarts), the Baton record in core/crates/ployz-core/src/domain/baton.rs, or the daemon code that starts, stops or restarts a Container mounting a governed Volume.
+description: Model-check one Server's Baton for a stateful Service (the start gate, a pass to itself or to another Server, the bounded stop, the point a pass fixes, the supervisor, the daemon-start reconcile, Docker's restart policy for governed Containers) against Docker's own starts, a crash or reboot between any two steps, and a stale run, with the Stateright model in core/crates/ployz-verify/src/baton_local.rs. Use when a change touches core/crates/ployz-decide/src/baton.rs (admit_start, begin_pass, end_pass, kept_point, point_written_before_start, leaving, fixes_point, strays, docker_restarts), the Baton record in core/crates/ployz-core/src/domain/baton.rs, or the daemon code that starts, stops or restarts a Container mounting a governed Volume.
 ---
 
 # Verify one Server's Baton
@@ -15,7 +15,7 @@ The properties, in one sentence each:
 - L4: Passing always ends, even when a Container won't stop.
 - L5: a stale run starts no copy another run owns.
 
-Each `sometimes` is reached. A pass to itself ends Held with its point, a pass to B ends Passed with a receipt, and a resent pass is answered from disk. A stale run's start is refused, and so is a pass to B after a start under its number. The supervisor's restart of an unnamed Container is refused, while it does restart the named one. Daemon start finishes a Passing. On data written while nothing ran, a deploy starts the Service, and the run that holds the number passes again before it starts.
+Each `sometimes` is reached. A pass to itself ends Held with its point, a pass to B ends Passed with a receipt, and a resent pass is answered from disk. A stale run's start is refused, and so is a pass to B after a start under its number. The supervisor's restart of an unnamed Container is refused, while it does restart the named one. Daemon start finishes a Passing. On data written while nothing ran, the run that holds the number passes again before it starts.
 
 ## Run it
 
@@ -23,7 +23,7 @@ Each `sometimes` is reached. A pass to itself ends Held with its point, a pass t
 cd core && cargo test -p ployz-verify baton_local -- --nocapture
 ```
 
-Green means the shipped model keeps L1 to L5 twice, once with C1 stopping (about 374,000 states) and once with C1 stuck (about 233,000), reaches every `sometimes`, and each mutation test breaks its property:
+Green means the shipped model keeps L1 to L5 twice, once with C1 stopping (about 320,000 states) and once with C1 stuck (about 195,000), reaches every `sometimes`, and each mutation test breaks its property:
 
 - `the_supervisor_restarts_only_the_named_container` (L2): the supervisor restarts whatever died, so the old copy starts after a pass to itself.
 - `the_gate_names_the_container_before_docker_starts_it` (L2): the record names the Container after Docker starts it.

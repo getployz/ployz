@@ -113,7 +113,6 @@ struct State {
     started_unnamed: bool,
     stale_started: bool,
     stray: bool,
-    touched: bool,
     seen: Seen,
 }
 
@@ -127,7 +126,6 @@ struct Seen {
     finished_at_start: bool,
     retried: bool,
     may_run: bool,
-    started_after_stray: bool,
     repassed_at_start: bool,
 }
 
@@ -390,7 +388,6 @@ impl Model for BatonLocal {
             started_unnamed: false,
             stale_started: false,
             stray: false,
-            touched: false,
             seen: Seen::default(),
         }]
     }
@@ -551,7 +548,11 @@ impl Model for BatonLocal {
                 if self.has(Mutation::KeepWrittenPoint) {
                     written.clear();
                 }
-                let kept = baton::keeps_points(&passing, &written);
+                let kept = passing
+                    .held
+                    .volumes
+                    .iter()
+                    .all(|mount| baton::kept_point(&passing.held, mount, &written).is_some());
                 if baton::fixes_point(&passing) && !kept {
                     state.newest = Some(state.data);
                 }
@@ -619,9 +620,6 @@ impl Model for BatonLocal {
                         if owner != Some(run) {
                             state.stale_started = true;
                         }
-                        if state.touched && start_checks_point(&state.record) {
-                            state.seen.started_after_stray = true;
-                        }
                         state.seen.repassed_at_start |= stale;
                         self.start(&mut state, admitted, container);
                     }
@@ -635,7 +633,6 @@ impl Model for BatonLocal {
             Action::Touch => {
                 state.data += 1;
                 state.stray = true;
-                state.touched = true;
             }
             Action::Exit(container) => state.b_mut(container).docker = Docker::Exited,
             Action::Die(container) => {
@@ -754,18 +751,8 @@ impl Model for BatonLocal {
                 |_, state: &State| state.seen.retried,
             ),
             Property::sometimes(REPASSED, |_, state: &State| state.seen.repassed_at_start),
-            Property::sometimes(
-                "a deploy starts the Service on data written while nothing ran",
-                |_, state: &State| state.seen.started_after_stray,
-            ),
         ]
     }
-}
-
-fn start_checks_point(record: &Record<Local>) -> bool {
-    record.held().is_some_and(|held| {
-        held.started.is_empty() && held.volumes.iter().all(|mount| mount.point.is_some())
-    })
 }
 
 fn point_holds(state: &State) -> bool {

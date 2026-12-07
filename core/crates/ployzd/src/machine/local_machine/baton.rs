@@ -15,7 +15,7 @@ use ployz_core::{
 use ployz_decide::{
     baton::{
         Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        keeps_points, point_written_before_start, restart_after, take,
+        kept_point, point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -124,10 +124,7 @@ impl LocalMachine {
                     .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
             } else if held.owner != run
-                || point_written_before_start(
-                    held,
-                    &self.point_written_before_starts(&governed, held).await?,
-                )
+                || point_written_before_start(held, &self.written_points(&governed, held).await?)
             {
                 record = self
                     .pass_itself(containers, &governed, (&birth, held.clone()), &run)
@@ -398,22 +395,19 @@ impl LocalMachine {
             .iter()
             .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
             .collect();
-        let written = match self
-            .point_written_before_starts(governed, &passing.held)
-            .await
-        {
+        let written = match self.written_points(governed, &passing.held).await {
             Ok(written) => written,
             Err(error) => {
                 tracing::warn!(service = %governed.service, error = %inline(&error), "a pass couldn't tell whether its Volumes were written since their points");
-                passing
-                    .held
-                    .volumes
-                    .iter()
-                    .map(|mount| mount.volume)
-                    .collect()
+                Vec::new()
             }
         };
-        if keeps_points(passing, &written) {
+        if passing
+            .held
+            .volumes
+            .iter()
+            .all(|mount| kept_point(&passing.held, mount, &written).is_some())
+        {
             return Steps::Done { newest: fixed };
         }
         let keep: Vec<SnapshotGuid> = fixed.iter().map(|(_, point)| *point).collect();
@@ -429,6 +423,10 @@ impl LocalMachine {
         };
         let mut newest = Vec::new();
         for mount in &passing.held.volumes {
+            if let Some(point) = kept_point(&passing.held, mount, &written) {
+                newest.push((mount.volume, point));
+                continue;
+            }
             let Some((_, name)) = governed
                 .volumes
                 .iter()
@@ -453,7 +451,7 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    async fn point_written_before_starts(
+    async fn written_points(
         &self,
         governed: &Governed,
         held: &Held<MachineIds>,
