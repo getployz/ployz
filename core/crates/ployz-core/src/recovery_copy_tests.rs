@@ -24,7 +24,7 @@ fn open_copy(copy: &[u8], prf_output: &[u8], sealing: &SealingPublicKey) -> Vec<
     hpke_suite::open(
         OpenAs::Base,
         &recovery_private(prf_output),
-        separation::PASSKEY_COPY,
+        separation::RECOVERY_COPY,
         sealing.as_bytes(),
         copy,
     )
@@ -39,7 +39,7 @@ fn the_browser_vector_opens_to_its_sealing_key_with_the_key_its_prf_output_deriv
     let sealing = SealingPublicKey::from_bytes(hpke_suite::public_key(&secret));
     assert_eq!(sealing.to_string(), SEALING_KEY);
     let recipient =
-        PasskeyRecoveryKey::from_bytes(hpke_suite::public_key(&recovery_private(&prf_output)));
+        RecoveryRecipient::from_bytes(hpke_suite::public_key(&recovery_private(&prf_output)));
     assert_eq!(recipient.to_string(), RECOVERY_KEY);
 
     let fixed = STANDARD.decode(COPY).unwrap();
@@ -71,6 +71,45 @@ fn a_hand_off_opens_only_with_its_wireguard_key_for_its_sealing_key() {
     );
     assert_eq!(
         open_hand_off(&handed, &sealing, &hpke_suite::generate_private()).unwrap_err(),
+        OpenFailed::Unopenable
+    );
+}
+
+#[test]
+fn a_device_recipient_is_its_own_for_each_seed_organization_and_sealing_key() {
+    let sealing = SealingPublicKey::from_bytes([1; 32]);
+    let recipient = |seed: u8, organization: &str, sealing: &SealingPublicKey| {
+        DeviceRecipient::derive(&[seed; 32], organization, sealing).recipient()
+    };
+    let mine = recipient(7, "org_a", &sealing);
+
+    assert_eq!(mine, recipient(7, "org_a", &sealing));
+    assert_ne!(mine, recipient(8, "org_a", &sealing));
+    assert_ne!(mine, recipient(7, "org_b", &sealing));
+    assert_ne!(
+        mine,
+        recipient(7, "org_a", &SealingPublicKey::from_bytes([2; 32]))
+    );
+}
+
+#[test]
+fn a_devices_copy_opens_only_with_its_seed_for_its_sealing_key() {
+    let secret = bytes(SEALING_SECRET);
+    let sealing = SealingPublicKey::from_bytes(hpke_suite::public_key(&secret));
+    let device = DeviceRecipient::derive(&[7; 32], "org_a", &sealing);
+    let copied = copy(&secret, &sealing, &device.recipient()).unwrap();
+
+    assert_eq!(*device.open(&copied, &sealing).unwrap(), secret);
+    assert_eq!(
+        DeviceRecipient::derive(&[8; 32], "org_a", &sealing)
+            .open(&copied, &sealing)
+            .unwrap_err(),
+        OpenFailed::Unopenable
+    );
+    assert_eq!(
+        device
+            .open(&copied, &SealingPublicKey::from_bytes([3; 32]))
+            .unwrap_err(),
         OpenFailed::Unopenable
     );
 }

@@ -9,12 +9,11 @@ use std::{
 };
 
 use ployz_core::{
-    MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey, ServiceName,
+    DeviceCode, MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey,
+    ServiceName,
     authority::{
         AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
-        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds,
-        trusted_key::{Base64Url, CredentialId},
-        version::Forget,
+        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds, version::Forget,
     },
     first_key::FirstKeyHint,
 };
@@ -108,10 +107,10 @@ CREATE TABLE IF NOT EXISTS previews (
     state TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS recovery_declarations (
-    passkey TEXT NOT NULL,
+    holder TEXT NOT NULL,
     sealing_key TEXT NOT NULL,
     issued_at INTEGER NOT NULL,
-    PRIMARY KEY (passkey, sealing_key)
+    PRIMARY KEY (holder, sealing_key)
 );
 ";
 
@@ -1174,11 +1173,11 @@ impl ConsumptionLog {
 
     pub(crate) async fn keep_newest_declaration(
         &self,
-        passkey: &CredentialId,
+        holder: DeviceCode,
         sealing_key: SealingPublicKey,
         issued_at: UnixSeconds,
     ) -> Result<(), Error> {
-        let passkey = String::from(Base64Url::from(passkey.clone()));
+        let holder = holder.to_string();
         let sealing_key = sealing_key.to_string();
         self.run(move |log| {
             log.transact(Error::ApprovalRecord, |tx| {
@@ -1186,8 +1185,8 @@ impl ConsumptionLog {
                 let newest: Option<i64> = tx
                     .query_row(
                         "SELECT issued_at FROM recovery_declarations
-                         WHERE passkey = ?1 AND sealing_key = ?2",
-                        params![passkey, sealing_key],
+                         WHERE holder = ?1 AND sealing_key = ?2",
+                        params![holder, sealing_key],
                         |row| row.get(0),
                     )
                     .optional()?;
@@ -1195,10 +1194,10 @@ impl ConsumptionLog {
                     return Ok(Refuse(super::sealing_recovery::Error::Superseded.into()));
                 }
                 tx.execute(
-                    "INSERT INTO recovery_declarations (passkey, sealing_key, issued_at)
+                    "INSERT INTO recovery_declarations (holder, sealing_key, issued_at)
                      VALUES (?1, ?2, ?3)
-                     ON CONFLICT (passkey, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
-                    params![passkey, sealing_key, issued_at],
+                     ON CONFLICT (holder, sealing_key) DO UPDATE SET issued_at = excluded.issued_at",
+                    params![holder, sealing_key, issued_at],
                 )?;
                 Ok(Commit(()))
             })

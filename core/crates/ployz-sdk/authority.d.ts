@@ -15,12 +15,12 @@ export type {
   CopyDraft,
   CopyTerms,
   GithubSource,
+  HolderRef,
   JoinApproval,
   Passkey,
   KeyMember,
   PasskeyDeviceDraft,
   PasskeyJoinDraft,
-  PasskeyRecover,
   PayloadDigest,
   PreviewSummary,
   PrivateAccessApproval,
@@ -28,6 +28,7 @@ export type {
   ProposalApproval,
   ProposalRef,
   ProposalStep,
+  Recover,
   RecoveryDeclaration,
   RemovalApproval,
   RemovalTerms,
@@ -76,11 +77,11 @@ import type {
   PasskeyDeviceDraft,
   PasskeyJoinDraft,
   PasskeyPublicKey,
-  PasskeyRecover,
   PlatformPurpose,
   PlanView,
   PreviewRuleView,
   PrivateAccessTerms,
+  Recover,
   RecoveryDeclaration,
   RequestedServiceSpec,
   RegistryAuth,
@@ -138,11 +139,11 @@ export function privateAccessApprovalBody(terms: PrivateAccessTerms): string;
  */
 export function trashApprovalBody(terms: TrashTerms): string;
 
-/** `declaration` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
+/** `declaration` in the canonical form its holder signs and a Server checks. Throws an Error for a malformed one. */
 export function recoveryDeclarationBody(declaration: RecoveryDeclaration): string;
 
-/** `recover` in the canonical form a passkey answers and a Server checks. Throws an Error for a malformed one. */
-export function passkeyRecoverBody(recover: PasskeyRecover): string;
+/** `recover` in the canonical form a trusted key signs and a Server checks. Throws an Error for a malformed one. */
+export function recoverBody(recover: Recover): string;
 
 /**
  * The approval of one Server's removal a passkey answers for `terms`, in canonical form, by the ployz-core code the

@@ -42,6 +42,7 @@ pub mod operator;
 pub(crate) mod private_access;
 mod provisioning;
 mod published;
+mod recovery_copy;
 mod scope;
 pub mod sdk;
 pub mod sealing_backfill;

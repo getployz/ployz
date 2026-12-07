@@ -89,6 +89,8 @@ pub struct Client {
     /// The Full-scope connections a Full call may dial.
     routes: FullRoutes,
     ssh_named: Arc<BTreeMap<MachineId, Shown>>,
+    /// The Sealing Key the entry said it holds or awaits when the dial confirmed it.
+    entry_sealing: Option<ployz_core::Sealing>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -116,6 +118,7 @@ impl Client {
             session: Session::new(channel, connection, source, connector),
             routes: FullRoutes::default(),
             ssh_named: Arc::default(),
+            entry_sealing: None,
         }
     }
 
@@ -231,6 +234,14 @@ impl Client {
     #[must_use]
     pub fn cluster(&self) -> Option<&crate::connect::ClusterCheck> {
         self.session.cluster.as_ref().map(|cluster| &cluster.check)
+    }
+
+    pub(crate) fn entry_sealing(&self) -> Option<ployz_core::Sealing> {
+        self.entry_sealing
+    }
+
+    pub(crate) fn confirmed_sealing(&mut self, sealing: Option<ployz_core::Sealing>) {
+        self.entry_sealing = sealing;
     }
 
     /// Record the Cluster the dial expected and what it confirmed about it.

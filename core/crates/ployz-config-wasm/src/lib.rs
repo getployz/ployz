@@ -6,7 +6,7 @@ use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
     JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
-    PasskeyRecover, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, RecoveryDeclaration,
+    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
     RemovalApproval, RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SignerKey,
     Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
 };
@@ -284,8 +284,8 @@ pub fn recovery_declaration_body(declaration: &str) -> Result<String, JsError> {
 }
 
 #[wasm_bindgen]
-pub fn passkey_recover_body(recover: &str) -> Result<String, JsError> {
-    canonical_body::<PasskeyRecover>(recover)
+pub fn recover_body(recover: &str) -> Result<String, JsError> {
+    canonical_body::<Recover>(recover)
 }
 
 fn canonical_body<T: serde::Serialize + serde::de::DeserializeOwned>(

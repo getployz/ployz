@@ -42,6 +42,18 @@ When a server waits in **Needs recovery**, **Sealed values are locked** on the *
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
 passkey prompt. The server takes the key back, as with `ployz recover`.
 
+## Recover from your computer
+
+A computer signed in with `ployz login` holds a copy of the key too. The first command that
+reaches your servers through Ployz Cloud after a server holds the key makes the copy, once for
+each key, without asking. The copy opens only with this computer's device key, in
+`~/.config/ployz/device.key`. Signing in again or `ployz logout` drops the copy, and the next
+command makes a new one.
+
+When you forget every server and add one again with `ployz server add` from that computer, it
+recovers the key at once and prints "Recovered your Sealing Key." There's no code to type.
+`ployz recover` on that computer also uses the copy before it asks for the code.
+
 ## When sealed values are locked
 
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
@@ -52,7 +64,8 @@ a deploy that needs a sealed value fails with "this Machine holds no Sealing Key
 values." Owners and admins also see **Sealed values are locked** on the **Servers** page.
 
 1. On that server, run `sudo ployz recover`, or from your computer
-   `ployz recover --connect ssh://root@203.0.113.10`.
+   `ployz recover --connect ssh://root@203.0.113.10`. A computer that holds a
+   [copy](#recover-from-your-computer) recovers right away and skips the next step.
 2. Type your recovery code when it asks. The prompt doesn't show what you type, and it takes one
    line: a paste of more than one line is refused and nothing is kept, so paste the code alone.
    Ctrl-C, or Ctrl-D on an empty line, cancels. A script can pipe the code in with

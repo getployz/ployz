@@ -2,16 +2,17 @@ use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hpke::{Kem as _, Serializable as _, kem::X25519HkdfSha256};
 use p256::ecdsa::signature::Signer as _;
 use ployz_core::authority::{
-    AuthorityRefusal, KeyChange, KeyMember, KeyStep, MismatchField, NewKey, Passkey,
-    PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, PasskeyRecover,
-    ProposalApproval, ProposalRef, ProposalStep, RecoveryDeclaration, Signed, Signer, Statement,
-    StepDigest, StepKind, Timestamp, TrustedPasskey, UnixSeconds,
+    AuthorityRefusal, HolderRef, KeyChange, KeyMember, KeyStep, MismatchField, NewKey, Passkey,
+    PasskeyAccount, PasskeyApprover, PasskeyAssertion, PasskeyPublicKey, ProposalApproval,
+    ProposalRef, ProposalStep, Recover, RecoveryDeclaration, Signed, Signer, Statement, StepDigest,
+    StepKind, Timestamp, TrustedPasskey, UnixSeconds,
     trusted_key::{Base64Url, CredentialId, PasskeyAlgorithm, RelyingParty},
 };
 use ployz_core::{
-    DeviceKey, DeviceSet, KeyStepRequest, MachineId, Namespace, OperationId, PasskeyRecoveryKey,
-    RecoverSealingKeyWithPasskeyRequest, SealedSealingKey, SealingPublicKey, SetDeviceRequest,
-    WireGuardPublicKey, WrapSealingKeyForPasskeyRequest, hpke_suite, passkey_recovery, separation,
+    DeviceKey, DeviceSet, KeyStepRequest, MachineId, Namespace, OperationId,
+    RecoverWithCopyRequest, RecoveryRecipient, SealedSealingKey, SealingPublicKey,
+    SetDeviceRequest, WireGuardPublicKey, WrapRecoveryCopyRequest, hpke_suite, recovery_copy,
+    separation,
 };
 use sha2::{Digest as _, Sha256};
 
@@ -73,6 +74,33 @@ impl Authenticator {
     }
 }
 
+async fn trust_device(local: &LocalMachine, device: &Signer) {
+    local
+        .set_device(SetDeviceRequest::Approve {
+            key: device.public().into(),
+        })
+        .await
+        .unwrap();
+}
+
+fn device_declaration(
+    device: &Signer,
+    recipient: RecoveryRecipient,
+    sealing_key: SealingPublicKey,
+    (issued_at, expires_at): (UnixSeconds, UnixSeconds),
+) -> Signed<RecoveryDeclaration> {
+    let declaration = RecoveryDeclaration {
+        holder: HolderRef::Device {
+            key: device.public().into(),
+        },
+        recipient,
+        sealing_key,
+        issued_at,
+        expires_at,
+    };
+    Signed::sign(&declaration, device).unwrap()
+}
+
 async fn trust(local: &LocalMachine, passkey: &Authenticator) {
     let trusted = passkey.trusted();
     local
@@ -108,8 +136,10 @@ fn declaration(
     (issued_at, expires_at): (UnixSeconds, UnixSeconds),
 ) -> RecoveryDeclaration {
     RecoveryDeclaration {
-        passkey: passkey.credential(),
-        recipient: PasskeyRecoveryKey::from_bytes(hpke_suite::public_key(&recovery_private())),
+        holder: HolderRef::Passkey {
+            credential_id: passkey.credential(),
+        },
+        recipient: RecoveryRecipient::from_bytes(hpke_suite::public_key(&recovery_private())),
         sealing_key,
         issued_at,
         expires_at,
@@ -121,7 +151,7 @@ async fn wrap(
     declaration: Signed<RecoveryDeclaration>,
 ) -> Result<Vec<u8>, LocalMachineError> {
     local
-        .wrap_sealing_key_for_passkey(WrapSealingKeyForPasskeyRequest { declaration })
+        .wrap_recovery_copy(WrapRecoveryCopyRequest { declaration })
         .await
         .map(|wrapped| wrapped.copy.as_bytes().to_vec())
 }
@@ -134,10 +164,12 @@ fn refusal(result: Result<impl std::fmt::Debug, LocalMachineError>) -> Authority
 }
 
 #[tokio::test]
-async fn a_trusted_passkeys_declaration_gets_a_copy_that_opens_to_the_key_with_its_prf_output() {
+async fn a_trusted_passkeys_or_devices_declaration_gets_a_copy_only_its_secret_opens() {
     let (holder, _, _, dir, server) = participating().await;
     let passkey = Authenticator::new(7);
     trust(&holder, &passkey).await;
+    let device = Signer::from_seed(&[11; 32]);
+    trust_device(&holder, &device).await;
     let key = SealingKey::load(&dir).unwrap().unwrap();
     let sealing_key = key.public_key();
 
@@ -155,12 +187,30 @@ async fn a_trusted_passkeys_declaration_gets_a_copy_that_opens_to_the_key_with_i
     let opened = hpke_suite::open(
         hpke_suite::OpenAs::Base,
         &recovery_private(),
-        separation::PASSKEY_COPY,
+        separation::RECOVERY_COPY,
         sealing_key.as_bytes(),
         &copy,
     )
     .unwrap();
     assert_eq!(opened.as_slice(), key.secret());
+
+    let recipient = recovery_copy::DeviceRecipient::derive(&[11; 32], "org_a", &sealing_key);
+    let copy = wrap(
+        &holder,
+        device_declaration(
+            &device,
+            recipient.recipient(),
+            sealing_key,
+            window(now(), now() + 600),
+        ),
+    )
+    .await
+    .unwrap();
+    let copy = ployz_core::RecoveryCopy::from_bytes(copy);
+    assert_eq!(
+        recipient.open(&copy, &sealing_key).unwrap().as_slice(),
+        key.secret()
+    );
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -188,7 +238,7 @@ async fn wrap_refuses_an_untrusted_passkey_another_key_another_passkey_and_a_bad
         (
             passkey.answer(&declaration(&stranger, held, fresh)),
             AuthorityRefusal::Mismatch {
-                field: MismatchField::Passkey,
+                field: MismatchField::Signer,
             },
         ),
         (
@@ -253,6 +303,13 @@ async fn wrap_refuses_a_declaration_older_than_the_newest_the_server_kept() {
         "{stale:?}"
     );
     wrap(&holder, newer).await.unwrap();
+
+    let device = Signer::from_seed(&[11; 32]);
+    trust_device(&holder, &device).await;
+    let recipient = RecoveryRecipient::from_bytes(hpke_suite::public_key(&recovery_private()));
+    let devices_older =
+        device_declaration(&device, recipient, held, window(now() - 30, now() + 300));
+    wrap(&holder, devices_older).await.unwrap();
     server.abort();
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -261,9 +318,9 @@ fn statement(
     machine: MachineId,
     wireguard_key: WireGuardPublicKey,
     sealing_key: SealingPublicKey,
-) -> PasskeyRecover {
+) -> Recover {
     let (issued_at, expires_at) = window(now(), now() + 600);
-    PasskeyRecover {
+    Recover {
         machine,
         wireguard_key,
         sealing_key,
@@ -274,11 +331,11 @@ fn statement(
 
 async fn recover(
     local: &LocalMachine,
-    statement: Signed<PasskeyRecover>,
+    statement: Signed<Recover>,
     sealed: SealedSealingKey,
 ) -> Result<SealingPublicKey, LocalMachineError> {
     local
-        .recover_sealing_key_with_passkey(RecoverSealingKeyWithPasskeyRequest { statement, sealed })
+        .recover_with_copy(RecoverWithCopyRequest { statement, sealed })
         .await
         .map(|recovered| recovered.public_key)
 }
@@ -293,7 +350,7 @@ async fn recover_keeps_the_handed_key_only_for_its_machine_wireguard_key_and_sea
     let stranger = Authenticator::new(9);
     let record = founder.record();
     let (machine, wireguard) = (record.id(), record.private_key().public_key());
-    let handed = passkey_recovery::hand_off(key.secret(), &sealing_key, &wireguard).unwrap();
+    let handed = recovery_copy::hand_off(key.secret(), &sealing_key, &wireguard).unwrap();
     let other_key = SealingKey::generate().public_key();
 
     let refused = [
@@ -330,11 +387,13 @@ async fn recover_keeps_the_handed_key_only_for_its_machine_wireguard_key_and_sea
             expected
         );
     }
+    let device = Signer::from_seed(&[11; 32]);
+    trust_device(&founder, &device).await;
     let another = SealingKey::generate();
-    let forged = passkey_recovery::hand_off(another.secret(), &sealing_key, &wireguard).unwrap();
+    let forged = recovery_copy::hand_off(another.secret(), &sealing_key, &wireguard).unwrap();
     let unopenable = recover(
         &founder,
-        passkey.answer(&statement(machine, wireguard, sealing_key)),
+        Signed::sign(&statement(machine, wireguard, sealing_key), &device).unwrap(),
         forged,
     )
     .await;

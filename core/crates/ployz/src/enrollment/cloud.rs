@@ -675,7 +675,6 @@ where
                 None => partial = Some(error),
             }
         }
-        let sealing = sealing(&mut ready).await?;
         let shown = super::recovery::shows_code(
             plan.shows_recovery_code(),
             ui::json(),
@@ -688,11 +687,23 @@ where
                 None
             }
             Some(Recovery::Seed(_)) => {
-                ui::note("This Server needs access to the Sealing Key; ployz recover restores it.");
+                match crate::recovery_copy::recover(&mut ready, &plan.reach().config()).await {
+                    Ok(Some(_)) => ui::note("Recovered your Sealing Key."),
+                    Ok(None) => ui::note(
+                        "This Server needs access to the Sealing Key; ployz recover restores it.",
+                    ),
+                    Err(error) => {
+                        tracing::debug!(%error, "this Device's recovery copy didn't recover the key");
+                        ui::note(
+                            "This Server needs access to the Sealing Key; ployz recover restores it.",
+                        );
+                    }
+                }
                 None
             }
             None => None,
         };
+        let sealing = sealing(&mut ready).await?;
         let backup = match &code {
             Some(code) => Some(wrap_sealing_key(&mut ready, code).await?),
             None => None,
