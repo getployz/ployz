@@ -237,6 +237,10 @@ impl ServiceConfigGraph {
         &self.configs
     }
 
+    pub(crate) fn configs_mut(&mut self) -> &mut [ConfigSpec] {
+        &mut self.configs
+    }
+
     #[must_use]
     pub fn mounts(&self) -> &[ConfigMount] {
         &self.mounts
@@ -358,6 +362,10 @@ impl ServiceMountGraph {
     #[must_use]
     pub fn config_graph(&self) -> &ServiceConfigGraph {
         &self.configs
+    }
+
+    pub(crate) fn configs_mut(&mut self) -> &mut [ConfigSpec] {
+        self.configs.configs_mut()
     }
 
     /// These mounts with their Volume declarations replaced, admitted together with the

@@ -4,6 +4,7 @@ import { Clock, Effect, Option } from "effect";
 import type { MachineId } from "@ployz/sdk";
 import { machineTokenCurrent, parseMachineToken } from "#/modules/observe-ingest/machine-token";
 import { organizationOfSigningMachine, verifyManagementSignature } from "#/modules/observe-ingest/machine-signers.server";
+import { resolveServerOfflineIfActive } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
@@ -45,6 +46,7 @@ export const recordMachineSeen = Effect.fn("ObserveIngest.machineSeen")(function
       lt(organizationMachine.observeSeenAt, sql`${checkedNow()} - make_interval(secs => ${SEEN_GRANULARITY_SECONDS})`),
     ),
   ));
+  yield* resolveServerOfflineIfActive(sender.organizationId, sender.machineId);
 });
 
 /**

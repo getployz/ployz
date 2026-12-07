@@ -61,8 +61,7 @@ running if it's down or goes away. Their generated `ployz.app` addresses, and cu
 that CNAME to them, rely on Ployz's DNS; custom domains with
 [A records](../services/domains.md#point-dns-at-your-servers) pointing at your servers don't.
 
-The CLI and the software Ployz installs on your servers are Apache-2.0. The dashboard is
-AGPL-3.0, and you can [run it yourself](../self-hosting.md). The code is at
+Ployz is Apache-2.0, and you can [run the dashboard yourself](../self-hosting.md). The code is at
 [github.com/getployz/ployz](https://github.com/getployz/ployz).
 
 **Next:** [deploy your first app](quick-start.md).

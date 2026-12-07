@@ -132,8 +132,8 @@ const NETWORK_FILES = {
 /** Remote Reads a loader cannot prefetch, and what warms them instead. */
 const ON_DEMAND_READS = {
   recoveryAwaitedQueryOptions: "read only once a Server holds the key, by an owner or admin; the locked alert shows nothing until it lands",
-  passkeyRecoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
-  passkeyCopySetupQueryOptions: "read only once a Server holds a key, keyed by that key; nothing shows from it",
+  recoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
+  passkeyCopySetupQueryOptions: "read by the passkey list once it shows; the Add recovery copy offer appears once it lands",
   logHistoryStatusQueryOptions: "the Logs view reads it once mounted and polls it, and a log line never waits on it",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
   runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
@@ -155,6 +155,7 @@ const ON_DEMAND_READS = {
   agentThreadsOptions: "read when the agent opens, which every Organization page can do; no page owns it",
   trustAsksQueryOptions: "read by the Security page's ask list only for owners and admins, who are a subset of its readers",
   pendingProposalsOptions: "polled by the agent sidebar, which every Organization page mounts; no page owns it",
+  inboxNotificationsOptions: "polled by the top-bar Inbox button, which every Organization page mounts; no page owns it",
   proposalOptions: "a card's own proposal, named by the waiting list or this browser's Recent list",
   serviceMetricsQueryOptions: "asks every Server live, so a slow Server would hold the drawer open; the Monitoring tab waits on it instead",
   serverMetricsQueryOptions: "asks a Server live, so a slow Server would hold the page; each Servers list row reads its own Server after the list shows, and the Resources section waits on it",

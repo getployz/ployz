@@ -2,12 +2,14 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use super::{
-    Approver, AuthorityRefusal, MismatchField, Purpose, Signed, Statement, Timestamp,
+    AuthorityRefusal, MismatchField, Purpose, Signed, Statement, Timestamp,
     refusal::first_mismatch,
     scope::Ask,
-    trusted_key::{CredentialId, TrustedKeys, TrustedPasskey},
+    trusted_key::{CredentialId, TrustedKey, TrustedKeys},
 };
-use crate::{MachineId, PasskeyRecoveryKey, SealingPublicKey, WireGuardPublicKey};
+use crate::{
+    DeviceCode, DeviceKey, MachineId, RecoveryRecipient, SealingPublicKey, WireGuardPublicKey,
+};
 
 pub const MAX_LIFETIME_SECONDS: u64 = 600;
 const CLOCK_SKEW_SECONDS: u64 = 60;
@@ -37,8 +39,8 @@ impl UnixSeconds {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
 pub struct RecoveryDeclaration {
-    pub passkey: CredentialId,
-    pub recipient: PasskeyRecoveryKey,
+    pub holder: HolderRef,
+    pub recipient: RecoveryRecipient,
     pub sealing_key: SealingPublicKey,
     pub issued_at: UnixSeconds,
     pub expires_at: UnixSeconds,
@@ -50,8 +52,21 @@ impl Statement for RecoveryDeclaration {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HolderRef {
+    Passkey { credential_id: CredentialId },
+    Device { key: DeviceKey },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Declared {
+    pub declaration: RecoveryDeclaration,
+    pub holder: DeviceCode,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(deny_unknown_fields)]
-pub struct PasskeyRecover {
+pub struct Recover {
     pub machine: MachineId,
     pub wireguard_key: WireGuardPublicKey,
     pub sealing_key: SealingPublicKey,
@@ -59,7 +74,7 @@ pub struct PasskeyRecover {
     pub expires_at: UnixSeconds,
 }
 
-impl Statement for PasskeyRecover {
+impl Statement for Recover {
     const PURPOSE: Purpose = Purpose::Recovery;
     const TAKES_ASSERTION: bool = true;
 }
@@ -74,28 +89,28 @@ pub struct RecoveryFacts<'a> {
 pub fn verify_declaration(
     declaration: &Signed<RecoveryDeclaration>,
     facts: &RecoveryFacts<'_>,
-) -> Result<RecoveryDeclaration, AuthorityRefusal> {
-    let (body, passkey) = answered(declaration, facts.trusted)?;
+) -> Result<Declared, AuthorityRefusal> {
+    let (body, signer) = answered(declaration, facts.trusted)?;
     first_mismatch([
-        (
-            MismatchField::Passkey,
-            body.passkey == passkey.passkey.credential_id,
-        ),
+        (MismatchField::Signer, body.holder == signer.holder),
         (
             MismatchField::Cluster,
             body.sealing_key == facts.sealing_key,
         ),
     ])?;
     window(body.issued_at, body.expires_at, facts.now)?;
-    Ok(body)
+    Ok(Declared {
+        declaration: body,
+        holder: signer.code,
+    })
 }
 
 pub fn verify_recover(
-    recover: &Signed<PasskeyRecover>,
+    recover: &Signed<Recover>,
     machine: MachineId,
     wireguard_key: WireGuardPublicKey,
     facts: &RecoveryFacts<'_>,
-) -> Result<PasskeyRecover, AuthorityRefusal> {
+) -> Result<Recover, AuthorityRefusal> {
     let (body, _) = answered(recover, facts.trusted)?;
     first_mismatch([
         (MismatchField::ThisMachine, body.machine == machine),
@@ -112,36 +127,42 @@ pub fn verify_recover(
     Ok(body)
 }
 
-fn answered<'a, T: Statement>(
+struct Signer {
+    holder: HolderRef,
+    code: DeviceCode,
+}
+
+fn answered<T: Statement>(
     signed: &Signed<T>,
-    trusted: &'a TrustedKeys,
-) -> Result<(T, &'a TrustedPasskey), AuthorityRefusal> {
-    if !signed.signatures.is_empty() {
-        return Err(AuthorityRefusal::Mismatch {
-            field: MismatchField::Signer,
-        });
-    }
+    trusted: &TrustedKeys,
+) -> Result<(T, Signer), AuthorityRefusal> {
     if signed.proposal.is_some() {
         return Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Proposal,
         });
     }
-    let assertion = match signed.assertions.as_slice() {
-        [] => {
-            return Err(AuthorityRefusal::Unsigned {
-                purpose: T::PURPOSE,
-            });
-        }
-        [assertion] => assertion,
-        [_, _, ..] => {
+    let approver = match signed.approvers(trusted)?.as_slice() {
+        [approver] => approver.clone(),
+        _ => {
             return Err(AuthorityRefusal::Mismatch {
-                field: MismatchField::Passkey,
+                field: MismatchField::Signer,
             });
         }
     };
-    let passkey = trusted.passkey_approval(assertion, &signed.challenge())?;
-    trusted.covers(&Approver::Passkey(passkey.passkey.code()), Ask::Recovery)?;
-    Ok((signed.open()?, passkey))
+    trusted.covers(&approver, Ask::Recovery)?;
+    let unknown = || AuthorityRefusal::Mismatch {
+        field: MismatchField::Signer,
+    };
+    let signer = trusted.of(&approver).ok_or_else(unknown)?;
+    let holder = match signer {
+        TrustedKey::Device(key) => HolderRef::Device { key: *key },
+        TrustedKey::Passkey(held) => HolderRef::Passkey {
+            credential_id: held.passkey.credential_id.clone(),
+        },
+        TrustedKey::Grant(_) => return Err(unknown()),
+    };
+    let code = signer.code();
+    Ok((signed.open()?, Signer { holder, code }))
 }
 
 fn window(
@@ -165,3 +186,7 @@ fn window(
     }
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "recovery_tests.rs"]
+mod tests;

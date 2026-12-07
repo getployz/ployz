@@ -17,6 +17,11 @@ import { githubMembers } from "#/modules/config-store/store-sources.server";
 import { freshImages } from "#/modules/config-store/store-images.server";
 import { commandEnvironments, isResealPending, MAX_SHOWN_VIEWS } from "#/modules/config-store/store.contract";
 import { StoreRefused } from "#/lib/refusal";
+import {
+  serviceDomainResourceId,
+  syncServiceDomainNotifications,
+} from "#/modules/cluster-domain/domain-attention-notifications.server";
+import { resolveByResource, resolveNotificationsByPrefix } from "#/modules/notifications/notifications.server";
 import { type Access, requireAccess } from "#/modules/organization/access.server";
 import type { Permission } from "#/modules/organization/permissions";
 import { answerForSupport } from "#/modules/support-access/support-view";
@@ -200,6 +205,26 @@ const afterWrite = Effect.fn("ConfigStore.afterWrite")(function* (
   if (ADMITS.has(command.command)) {
     yield* dispatchAdmitted(organizationId, written, command.command === "start");
   }
+  if (command.command === "remove_domain" && written.written === "domain") {
+    if (written.domain.hostname !== null) {
+      yield* resolveByResource(organizationId, "domain", serviceDomainResourceId(written.environment.id, written.domain.hostname));
+    }
+    if (written.domain.kind === "generated") {
+      yield* resolveByResource(organizationId, "domain", serviceDomainResourceId(written.environment.id, written.domain.prefix));
+    }
+  } else if (written.written === "deployment" && written.remove && written.status === "applied") {
+    yield* resolveByResource(organizationId, "environment", written.environment_id);
+    yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${written.environment_id}`);
+    yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${written.environment_id}`);
+  } else if (written.written === "removal" && written.removal === "removing") {
+    for (const left of written.left) {
+      if (left.deployment?.status === "applied") {
+        yield* resolveByResource(organizationId, "environment", left.deployment.environment_id);
+        yield* resolveNotificationsByPrefix(organizationId, `deploy-failed:${left.deployment.environment_id}`);
+        yield* resolveNotificationsByPrefix(organizationId, `domain-attention:${left.deployment.environment_id}`);
+      }
+    }
+  }
   const sweepOwed = written.written === "deployment" ? written.remove && written.status === "applied"
     : written.written === "removal" ? written.removal === "removing" && written.left.some((left) => left.deployment?.status === "applied")
     : written.written === "automated" ? written.closing.length > 0
@@ -236,9 +261,26 @@ export const callStore = <C extends StoreCall>(
     }
     if (call.operation === "read") {
       const query = call.query;
-      if (query.query !== "sources") return { ok: true, value: yield* storeTry(() => store.read(organizationId, query, trusted)) };
-      const read = storeTry(() => store.read(organizationId, query, trusted));
-      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, read)) };
+      if (query.query !== "sources") {
+        const value = yield* storeTry(() => store.read(organizationId, query, trusted));
+        if (value.view === "domains" || value.view === "domain") {
+          const domains = value.view === "domains" ? value.domains : [value.domain];
+          yield* syncServiceDomainNotifications(organizationId, value.environment, domains, {
+            resolveServiceId: (serviceName) => storeTry(() => read({
+              query: "services",
+              environment: { project: value.environment.project, environment: value.environment.name },
+            })).pipe(
+              Effect.map((view) => view.services.find((service) => service.name === serviceName)?.id ?? null),
+              Effect.catch(() => Effect.succeed(null)),
+            ),
+          }).pipe(
+            Effect.catchCause((cause) => Effect.logWarning("Could not sync domain attention notifications.", cause)),
+          );
+        }
+        return { ok: true, value };
+      }
+      const readSources = storeTry(() => store.read(organizationId, query, trusted));
+      return { ok: true, value: yield* withGithub(organizationId, yield* freshImages(store, organizationId, readSources)) };
     }
     // Cloud sends every user's set, so a write by a user with none named is a defect, never a grant.
     if (userId !== null && gate.permissions === undefined) return yield* Effect.die("A user's Store write names no permissions");

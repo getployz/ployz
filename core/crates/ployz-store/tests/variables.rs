@@ -1157,6 +1157,8 @@ fn ployz_built_ins_cannot_be_set_but_port_can() {
     shop(&store);
     for name in [
         "PLOYZ_PRIVATE_DOMAIN",
+        "PLOYZ_PUBLIC_DOMAIN",
+        "ployz_public_domain",
         "ployz_service_name",
         "PLOYZ_SERVICE_ID",
     ] {

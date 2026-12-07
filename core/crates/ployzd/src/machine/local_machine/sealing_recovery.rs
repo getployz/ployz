@@ -7,16 +7,14 @@
 use std::io;
 
 use ployz_core::{
-    EnrollForRecoveryRequest, Enrolled, RECOVER_SEALING_KEY_WITH_PASSKEY_CAPABILITY,
-    RecoverSealingKeyRequest, RecoverSealingKeyWithPasskeyRequest, RecoveryCode, SealingKeyBackup,
-    SealingKeyRecovered, SealingKeyWrapped, SealingPublicKey,
-    WRAP_SEALING_KEY_FOR_PASSKEY_CAPABILITY, WrapSealingKeyForPasskeyRequest,
-    WrapSealingKeyForPasskeyResponse, WrapSealingKeyRequest,
+    EnrollForRecoveryRequest, Enrolled, RECOVER_WITH_COPY_CAPABILITY, RecoverSealingKeyRequest,
+    RecoverWithCopyRequest, RecoveryCode, SealingKeyBackup, SealingKeyRecovered, SealingKeyWrapped,
+    SealingPublicKey, WRAP_RECOVERY_COPY_CAPABILITY, WrapRecoveryCopyRequest,
+    WrapRecoveryCopyResponse, WrapSealingKeyRequest,
     authority::{
-        AuthorityRefusal, RecoveryFacts, Timestamp, trusted_key::Base64Url, verify_declaration,
-        verify_recover,
+        AuthorityRefusal, Declared, RecoveryFacts, Timestamp, verify_declaration, verify_recover,
     },
-    passkey_recovery,
+    recovery_copy,
     sealing_backup::{self, BackupError},
 };
 use thiserror::Error as ThisError;
@@ -53,15 +51,17 @@ pub enum Error {
         held: SealingPublicKey,
         recovered: SealingPublicKey,
     },
-    #[error("this Server copies or recovers its Sealing Key only for a passkey it trusts")]
+    #[error(
+        "this Server copies or recovers its Sealing Key only for a passkey or Device it trusts"
+    )]
     Refused {
         capability: &'static str,
         #[source]
         refusal: AuthorityRefusal,
     },
-    #[error("this passkey declared a newer recovery key for this Sealing Key")]
+    #[error("this key declared a newer recovery recipient for this Sealing Key")]
     Superseded,
-    #[error("the passkey's recovery key is not one a Sealing Key can be copied to")]
+    #[error("the declared recovery recipient is not one a Sealing Key can be copied to")]
     LowOrderRecipient,
     #[error("the Sealing Key handed to this Machine does not open as {0}")]
     HandOffUnopenable(SealingPublicKey),
@@ -138,10 +138,10 @@ impl LocalMachine {
         })
     }
 
-    pub(crate) async fn wrap_sealing_key_for_passkey(
+    pub(crate) async fn wrap_recovery_copy(
         &self,
-        WrapSealingKeyForPasskeyRequest { declaration }: WrapSealingKeyForPasskeyRequest,
-    ) -> Result<WrapSealingKeyForPasskeyResponse, super::Error> {
+        WrapRecoveryCopyRequest { declaration }: WrapRecoveryCopyRequest,
+    ) -> Result<WrapRecoveryCopyResponse, super::Error> {
         let record = self.record();
         let key = SealingKey::load(self.owner.data_dir())
             .map_err(Error::Unreadable)?
@@ -153,37 +153,40 @@ impl LocalMachine {
             sealing_key,
             now,
         };
-        let body = verify_declaration(&declaration, &facts).map_err(|refusal| Error::Refused {
-            capability: WRAP_SEALING_KEY_FOR_PASSKEY_CAPABILITY,
+        let Declared {
+            declaration,
+            holder,
+        } = verify_declaration(&declaration, &facts).map_err(|refusal| Error::Refused {
+            capability: WRAP_RECOVERY_COPY_CAPABILITY,
             refusal,
         })?;
         self.approvals
-            .keep_newest_declaration(&body.passkey, sealing_key, body.issued_at)
+            .keep_newest_declaration(holder, sealing_key, declaration.issued_at)
             .await?;
-        let copy = passkey_recovery::copy(key.secret(), &sealing_key, &body.recipient)
+        let copy = recovery_copy::copy(key.secret(), &sealing_key, &declaration.recipient)
             .map_err(|_| Error::LowOrderRecipient)?;
         tracing::info!(
             machine = %record.id(),
-            passkey = %String::from(Base64Url::from(body.passkey)),
+            %holder,
             %sealing_key,
-            "copied the Cluster's Sealing Key to a passkey"
+            "copied the Cluster's Sealing Key to a recovery holder"
         );
-        Ok(WrapSealingKeyForPasskeyResponse { copy })
+        Ok(WrapRecoveryCopyResponse { copy })
     }
 
-    pub(crate) async fn recover_sealing_key_with_passkey(
+    pub(crate) async fn recover_with_copy(
         &self,
-        request: RecoverSealingKeyWithPasskeyRequest,
+        request: RecoverWithCopyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
-        self.finish_mutation(move |local| async move {
-            local.recover_with_passkey_admitted(request).await
-        })
+        self.finish_mutation(
+            move |local| async move { local.recover_with_copy_admitted(request).await },
+        )
         .await
     }
 
-    async fn recover_with_passkey_admitted(
+    async fn recover_with_copy_admitted(
         &self,
-        RecoverSealingKeyWithPasskeyRequest { statement, sealed }: RecoverSealingKeyWithPasskeyRequest,
+        RecoverWithCopyRequest { statement, sealed }: RecoverWithCopyRequest,
     ) -> Result<SealingKeyRecovered, super::Error> {
         let expected = self.awaited_key().await?;
         let record = self.record();
@@ -200,13 +203,12 @@ impl LocalMachine {
             &facts,
         )
         .map_err(|refusal| Error::Refused {
-            capability: RECOVER_SEALING_KEY_WITH_PASSKEY_CAPABILITY,
+            capability: RECOVER_WITH_COPY_CAPABILITY,
             refusal,
         })?;
-        let key =
-            passkey_recovery::open_hand_off(&sealed, &expected, record.private_key().as_bytes())
-                .map(|secret| SealingKey::from_secret(*secret))
-                .map_err(|_| Error::HandOffUnopenable(expected))?;
+        let key = recovery_copy::open_hand_off(&sealed, &expected, record.private_key().as_bytes())
+            .map(|secret| SealingKey::from_secret(*secret))
+            .map_err(|_| Error::HandOffUnopenable(expected))?;
         if key.public_key() != expected {
             return Err(Error::HandOffUnopenable(expected).into());
         }

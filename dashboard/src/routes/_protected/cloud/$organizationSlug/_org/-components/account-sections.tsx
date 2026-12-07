@@ -26,10 +26,10 @@ import {
   type AccountSessionRow,
   type ConnectedAgentRow,
 } from "#/modules/account/account.collection";
-import { notificationSettingsQueryOptions, useSetNotificationChannel } from "#/modules/notifications/notifications.queries";
+import { notificationSettingsQueryOptions, useSetNotificationChannel, useSetNotificationInApp } from "#/modules/notifications/notifications.queries";
 import { formatRelativeTime } from "#/utils/relative-time";
 import { RelativeTime, useClockReadable } from "#/components/relative-time";
-import { NotificationsSection } from "./notifications-section";
+import { NotificationsSection } from "#/modules/notifications/notifications-section";
 import { calendarDay, useTimeZone } from "#/utils/time-zone";
 
 export function prefetchAccount(scope: CollectionScope) {
@@ -186,5 +186,10 @@ const agentLabel = (row: ConnectedAgentRow) => row.name ?? "Unnamed agent";
 function AccountNotificationsSection() {
   const { data: settings } = useSuspenseQuery(notificationSettingsQueryOptions());
   const setChannel = useSetNotificationChannel();
-  return <NotificationsSection settings={settings} onChange={(change) => setChannel.mutate(change)} />;
+  const setInApp = useSetNotificationInApp();
+  return (
+    <NotificationsSection settings={settings}
+      onInAppChange={(change) => setInApp.mutate(change)}
+      onChannelChange={(change) => setChannel.mutate(change)} />
+  );
 }

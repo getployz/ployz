@@ -105,7 +105,7 @@ pub(super) async fn connect_full(
     (access.connections, as_this_device) = as_device(access.connections, &key)?;
     access.connections = annotated(std::mem::take(&mut access.connections), &access);
     let connections = access.connections.clone();
-    dial(matches, access)
+    let mut client = dial(matches, access)
         .await
         .map_err(|error| {
             if as_this_device && refused_key(&error) {
@@ -117,7 +117,9 @@ pub(super) async fn connect_full(
         .map(|client| {
             client.with_full_routes(FullRoutes::from_cloud(connections, direct.is_some()))
         })
-        .ok_or_else(no_servers)
+        .ok_or_else(no_servers)?;
+    crate::recovery_copy::offer(&credential, &mut client, &config).await;
+    Ok(client)
 }
 
 /// A client entering by the first of `connections` that holds each one as the route the
@@ -283,13 +285,17 @@ async fn connect_or_none_held(
     match access(matches, context).await? {
         Access::Cloud(credential) => {
             let access = cloud::account::server_access(&credential, false).await?;
-            let dialed = match dial_held(matches, access).await {
+            let mut dialed = match dial_held(matches, access).await {
                 Err(error) if cleared_holder(&error) => {
                     let access = cloud::account::server_access(&credential, true).await?;
                     dial_held(matches, access).await?
                 }
                 dialed => dialed?,
             };
+            if let Some((client, _)) = dialed.as_mut() {
+                let config = super::config_path(matches)?;
+                crate::recovery_copy::offer(&credential, client, &config).await;
+            }
             Ok(dialed.map(|(client, held)| (client, Some(held))))
         }
         Access::Direct { signed_out } => Ok(Some((

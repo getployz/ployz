@@ -491,7 +491,7 @@ define_responses! {
     Enrolled(Enrolled) => "enrolled";
     SealingKeyWrapped(SealingKeyWrapped) => "sealing_key_wrapped";
     SealingKeyRecovered(SealingKeyRecovered) => "sealing_key_recovered";
-    WrapSealingKeyForPasskeyResponse(WrapSealingKeyForPasskeyResponse) => "sealing_key_copied";
+    WrapRecoveryCopyResponse(WrapRecoveryCopyResponse) => "sealing_key_copied";
     Registered(Registered) => "registered";
     SetManagementClientResponse(SetManagementClientResponse) => "management_client_set";
     DeviceSet(DeviceSet) => "device_set";

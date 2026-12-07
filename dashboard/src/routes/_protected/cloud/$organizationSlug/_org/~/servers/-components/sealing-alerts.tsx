@@ -26,7 +26,7 @@ import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readStartFreshFn, startFreshFn } from "#/modules/sealing/start-fresh.functions";
 import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { CopyUnopenable } from "#/modules/sealing/passkey-copy-crypto";
-import { passkeyRecoveryQueryOptions, type PasskeyRecovery } from "#/modules/sealing/passkey-copy.queries";
+import { recoveryQueryOptions, type Recovery } from "#/modules/sealing/recovery-copy.queries";
 import { recoveryAwaitedQueryOptions } from "#/modules/sealing/start-fresh.queries";
 import { recoverWithPasskeyCopy } from "#/modules/sealing/use-passkey-copy";
 
@@ -45,27 +45,30 @@ export function SealingAlerts({ organizationSlug, servers }: { organizationSlug:
 }
 
 function LockedAlert({ organizationSlug, onStart }: { organizationSlug: string; onStart: () => void }) {
-  const recovery = useQuery(passkeyRecoveryQueryOptions(organizationSlug)).data;
+  const recovery = useQuery(recoveryQueryOptions(organizationSlug)).data;
+  const passkey = recovery != null && recovery.copies.length > 0 ? recovery : null;
   return (
     <Alert>
       <KeyRoundIcon />
       <AlertTitle>Sealed values are locked</AlertTitle>
       <AlertDescription>
-        {recovery == null ? "Run " : "Recover with your passkey, or run "}
-        <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.
+        {passkey === null && recovery?.device === true
+          ? <>Run <code className="font-mono">ployz recover --connect ssh://USER@HOST</code> on your computer.</>
+          : <>{passkey === null ? "Run " : "Recover with your passkey, or run "}
+            <code className="font-mono">sudo ployz recover</code> on a server with your recovery code.</>}
       </AlertDescription>
       <AlertAction className="flex gap-2">
         <Button variant="outline" size="sm" onClick={onStart}>Start fresh</Button>
-        {recovery == null ? null : <RecoverButton organizationSlug={organizationSlug} recovery={recovery} />}
+        {passkey === null ? null : <RecoverButton organizationSlug={organizationSlug} recovery={passkey} />}
       </AlertAction>
     </Alert>
   );
 }
 
-function RecoverButton({ organizationSlug, recovery }: { organizationSlug: string; recovery: PasskeyRecovery }) {
+function RecoverButton({ organizationSlug, recovery }: { organizationSlug: string; recovery: Recovery }) {
   const queryClient = useQueryClient();
   const [pending, setPending] = useState(false);
-  async function recover(available: PasskeyRecovery) {
+  async function recover(available: Recovery) {
     setPending(true);
     try {
       await recoverWithPasskeyCopy(organizationSlug, available);

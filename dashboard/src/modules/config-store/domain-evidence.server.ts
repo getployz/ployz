@@ -33,6 +33,33 @@ const DomainCall = Schema.Union([
 ]);
 
 const AddDomainAnyHostname = Schema.Struct({ command: Schema.Literal("add_domain"), hostname: Schema.optional(Schema.Unknown) });
+const BatchCommands = Schema.Struct({ command: Schema.Literal("batch"), commands: Schema.Array(Schema.Unknown) });
+
+type StoreAsked = Extract<StoreCall, { operation: "read" }>["query"] | Extract<StoreCall, { operation: "write" }>["command"];
+
+/** Whether `asked` is a `batch` with at least one generated `add_domain` (`hostname` absent or null) and no custom `add_domain`. */
+function batchAddsGeneratedDomain(asked: StoreAsked): boolean {
+  const batch = Option.getOrUndefined(Schema.decodeUnknownOption(BatchCommands)(asked));
+  if (batch === undefined) return false;
+  let generated = false;
+  for (const inner of batch.commands) {
+    const add = Option.getOrUndefined(Schema.decodeUnknownOption(AddDomainAnyHostname)(inner));
+    if (add === undefined) continue;
+    if ((add.hostname ?? null) !== null) return false;
+    generated = true;
+  }
+  return generated;
+}
+
+/** External lookups `gatherDomainEvidence` performs; production defaults unless a test provides its own. */
+export const DomainEvidenceDeps = Context.Reference<{
+  readonly activeCloudflare: typeof activeCloudflare;
+  readonly loadClusterDomain: typeof loadClusterDomain;
+  readonly reserveClusterDomain: typeof reserveClusterDomain;
+  readonly requireClaimed: typeof requireClaimed;
+}>("ployz/DomainEvidenceDeps", {
+  defaultValue: () => ({ activeCloudflare, loadClusterDomain, reserveClusterDomain, requireClaimed }),
+});
 
 const nothing: ConfigDomainEvidence = { cluster_domain: null, certificates: null, ingress_addresses: [], lookups: [] };
 
@@ -60,7 +87,8 @@ type Cloudflare = Effect.Success<ReturnType<typeof activeCloudflare>>;
  */
 const clusterDomainOf = Effect.fn("ConfigStore.clusterDomainOf")(function* (organizationId: string, cloudflare: Cloudflare, reserve: boolean) {
   if (cloudflare !== null) return { name: cloudflare.zone, status: { kind: "ready" } } satisfies NonNullable<ConfigDomainEvidence["cluster_domain"]>;
-  return clusterDomain(reserve ? yield* reserveClusterDomain(organizationId) : yield* loadClusterDomain(organizationId));
+  const deps = yield* DomainEvidenceDeps;
+  return clusterDomain(reserve ? yield* deps.reserveClusterDomain(organizationId) : yield* deps.loadClusterDomain(organizationId));
 });
 
 /**
@@ -123,7 +151,8 @@ export const systemDomainEvidence = Effect.fn("ConfigStore.systemDomainEvidence"
 
 /** The Cluster Domain as Cloud knows it now, reserving none: null until a generated domain reserves one. */
 const clusterDomainNow = Effect.fn("ConfigStore.clusterDomainNow")(function* (organizationId: string) {
-  return yield* clusterDomainOf(organizationId, yield* activeCloudflare(organizationId), false);
+  const deps = yield* DomainEvidenceDeps;
+  return yield* clusterDomainOf(organizationId, yield* deps.activeCloudflare(organizationId), false);
 });
 
 /** A name that doesn't resolve answers nothing; any other failure (a timeout, SERVFAIL) is no answer at all. */
@@ -235,25 +264,32 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   organizationId: string,
   call: StoreCall,
   read: StoreRead,
+  options: { readonly freshObservation?: boolean } = {},
 ) {
+  const deps = yield* DomainEvidenceDeps;
   const asked = call.operation === "read" ? call.query : call.command;
   const adding = Option.getOrUndefined(Schema.decodeUnknownOption(AddDomainAnyHostname)(asked));
-  if ((adding?.hostname ?? null) !== null) yield* requireClaimed(organizationId, "add_domain");
+  if ((adding?.hostname ?? null) !== null) yield* deps.requireClaimed(organizationId, "add_domain");
+  const batchedGenerated = batchAddsGeneratedDomain(asked);
   const wanted = Option.getOrUndefined(Schema.decodeUnknownOption(DomainCall)(asked));
-  if (wanted === undefined) {
+  if (wanted === undefined && !batchedGenerated) {
     const checksNames = call.operation === "write" || call.query.query === "history_preview";
     return checksNames ? { ...nothing, cluster_domain: yield* clusterDomainNow(organizationId) } : nothing;
   }
-  const cloudflare = yield* activeCloudflare(organizationId);
+  const cloudflare = yield* deps.activeCloudflare(organizationId);
+  const editEvidence = (generates: boolean) => Effect.gen(function* () {
+    const edit: ConfigDomainEvidence = { ...nothing, cluster_domain: yield* clusterDomainOf(organizationId, cloudflare, generates) };
+    const published = yield* recentlyPublished(organizationId);
+    if (published) edit.published = published;
+    // Behind Cloudflare the zone is the user's own, so a custom domain may sit in it.
+    if (cloudflare !== null) edit.tunnel = { target: cloudflare.target, reached: [] };
+    return edit;
+  });
+  if (wanted === undefined) return yield* editEvidence(true);
   if ("command" in wanted) {
     if (wanted.command !== "admit") {
       const generates = wanted.command === "set_generated_domain" || (adding !== undefined && (adding.hostname ?? null) === null);
-      const edit: ConfigDomainEvidence = { ...nothing, cluster_domain: yield* clusterDomainOf(organizationId, cloudflare, generates) };
-      const published = yield* recentlyPublished(organizationId);
-      if (published) edit.published = published;
-      // Behind Cloudflare the zone is the user's own, so a custom domain may sit in it.
-      if (cloudflare !== null) edit.tunnel = { target: cloudflare.target, reached: [] };
-      return edit;
+      return yield* editEvidence(generates);
     }
     const domains = yield* storeTry(() => read({ query: "domains", environment: environmentOf(wanted.environment), service: null })).pipe(
       Effect.option,
@@ -269,7 +305,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   const query = call.operation === "read" ? call.query : null;
   if (query === null || (query.query !== "domains" && query.query !== "domain")) return named;
   const fresh = query.query === "domain";
-  const observed = yield* observeClusterRecently(organizationId, fresh);
+  const observed = yield* observeClusterRecently(organizationId, options.freshObservation ?? fresh);
   const evidence: ConfigDomainEvidence = { ...named, ...observed?.seen };
   // The Store's own rows name the custom hostnames this read judges; a read without evidence gathers none of its own.
   const rows = Option.getOrUndefined(yield* storeTry(() => read(query)).pipe(Effect.option));

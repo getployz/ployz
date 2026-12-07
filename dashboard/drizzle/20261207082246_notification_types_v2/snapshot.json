@@ -1,0 +1,88 @@
+{
+  "type": "diff",
+  "version": "10",
+  "dialect": "postgres",
+  "id": "4f26732a-c65f-4d99-b338-bee11213f7c2",
+  "prevIds": [
+    "86aa29bb-9dea-4095-bf23-27713bb5113c"
+  ],
+  "footprints": [
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification_preference"
+      ],
+      "writes": [
+        "s|ck|public.notification_preference.notification_preference_type_check"
+      ],
+      "reads": [
+        "n|tbl|public.notification_preference",
+        "n|sch|public",
+        "n|col|public.notification_preference.type",
+        "e|col|public.notification_preference.type"
+      ],
+      "sqlHash": "ca68134215ebc3c5"
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification"
+      ],
+      "writes": [
+        "s|ck|public.notification.notification_kind_check"
+      ],
+      "reads": [
+        "n|tbl|public.notification",
+        "n|sch|public",
+        "n|col|public.notification.kind",
+        "e|col|public.notification.kind"
+      ],
+      "sqlHash": "72e7c8db1ec89360"
+    },
+    {
+      "statementType": "alter_check",
+      "statementTarget": [
+        "table",
+        "public",
+        "notification"
+      ],
+      "writes": [
+        "s|ck|public.notification.notification_resource_kind_check"
+      ],
+      "reads": [
+        "n|tbl|public.notification",
+        "n|sch|public",
+        "n|col|public.notification.resource_kind",
+        "e|col|public.notification.resource_kind"
+      ],
+      "sqlHash": "c61b73162078ea01"
+    }
+  ],
+  "deltas": [
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notification_preference\",\"notification_preference_type_check\"]",
+      "set": {
+        "value": "\"type\" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space')"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notification\",\"notification_kind_check\"]",
+      "set": {
+        "value": "\"kind\" in ('uptime','deploy-failed','upgrade-failed','crash','server-offline','domain-attention','volume-space')"
+      }
+    },
+    {
+      "op": "alter",
+      "key": "checks\u0000[\"public\",\"notification\",\"notification_resource_kind_check\"]",
+      "set": {
+        "value": "\"resource_kind\" is null or \"resource_kind\" in ('service','environment','server','deployment','domain','volume')"
+      }
+    }
+  ]
+}

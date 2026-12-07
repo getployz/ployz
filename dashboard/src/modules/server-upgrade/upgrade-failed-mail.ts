@@ -23,7 +23,7 @@ export type UpgradeFailedMail = {
 const AFTER_SWAP = new Set(["activating", "restarting", "readiness"]);
 
 /** Where the Server was left, in the daemon's own terms: its failure text ends `; restored <v>` or `; restore failed: …`. */
-const whereLeft = ({ fromVersion, outcome, stage, error }: UpgradeFailure) => {
+export const whereLeft = ({ fromVersion, outcome, stage, error }: UpgradeFailure) => {
   const unchanged = fromVersion === "" ? "Nothing changed" : `Still on ${fromVersion}`;
   const swapped = stage !== null && AFTER_SWAP.has(stage);
   switch (outcome) {

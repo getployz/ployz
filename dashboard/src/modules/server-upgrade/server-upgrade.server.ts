@@ -5,6 +5,7 @@ import { and, desc, eq, gte, inArray, isNotNull, lt, ne, sql, type SQL } from "d
 import { Data, Effect, Schema } from "effect";
 import { PostHog } from "#/modules/analytics/posthog.server";
 import type { Actor } from "#/modules/identity/actor";
+import { resolveNotification } from "#/modules/notifications/notifications.server";
 import { organization } from "#/modules/organization/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
@@ -409,6 +410,9 @@ export const finishUpgradeAttempt = Effect.fn("ServerUpgrade.finish")(function* 
     endedAt: sql`now()`,
   }).where(and(attemptWhere(input.organizationId, input.attemptId), eq(serverUpgradeAttempt.outcome, "running"))).returning();
   if (row === undefined) return false;
+  if (input.outcome === "succeeded") {
+    yield* resolveNotification(input.organizationId, `upgrade-failed:${row.machineId}`);
+  }
   const properties: UpgradeEventProperties = {
     trigger: row.trigger,
     channel: row.channel,

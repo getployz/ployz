@@ -2,6 +2,7 @@ import "@tanstack/react-start/server-only";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { Effect, Schema } from "effect";
 import { appliedServices, environmentsWithServices, servicesAppliedBy } from "#/modules/config-store/store-places.server";
+import { resolveByResource } from "#/modules/notifications/notifications.server";
 import { Database } from "#/server/database.server";
 import { editUptimeCheckStatement } from "./incident-fence";
 import { type UptimeExpect, uptimeCheck } from "./tables";
@@ -79,8 +80,10 @@ export const syncUptimeChecks = Effect.fn("Uptime.sync")(function* (organization
     for (const check of existing) {
       const want = wanted.get(check.serviceId);
       wanted.delete(check.serviceId);
-      if (want === undefined) yield* drizzle.delete(uptimeCheck).where(eq(uptimeCheck.id, check.id));
-      else if (want.url !== check.url || want.expect !== check.expect) yield* updateUptimeCheck(check, want);
+      if (want === undefined) {
+        yield* drizzle.delete(uptimeCheck).where(eq(uptimeCheck.id, check.id));
+        yield* resolveByResource(organizationId, "service", check.serviceId, { kinds: ["uptime"] });
+      } else if (want.url !== check.url || want.expect !== check.expect) yield* updateUptimeCheck(check, want);
     }
     if (wanted.size > 0) {
       yield* drizzle.insert(uptimeCheck)

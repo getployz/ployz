@@ -7,7 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ployz_core::config::{ClientSealedValue, Replicas};
+use ployz_core::config::{ClientSealedValue, Generator, Replicas};
 use ployz_core::{Region, RegistryAuth, RpcError, SealedLogin, ServiceName};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -87,6 +87,44 @@ impl Edit {
                 service: &found.service,
                 key: &found.key,
                 text: found.secret.text(),
+            };
+            let Some(sealed) = seal(secret)? else {
+                continue;
+            };
+            let Some(slot) = found.origin.slot(&mut self.changes) else {
+                return Err(refuse(error::internal(
+                    "A secret's place in the edit moved",
+                )));
+            };
+            *slot = found.secret.sealed(&sealed);
+        }
+        Ok(())
+    }
+
+    /// Whether this edit carries a generated secret request (`{"secret": {"generate": true}}`),
+    /// or holds one in an edit the Store refuses.
+    #[must_use]
+    pub fn carries_generated_secret(&self) -> bool {
+        !matches!(self.generated_secrets(), Ok(found) if found.is_empty())
+    }
+
+    /// Each generated secret request this edit carries, replaced where the edit holds it
+    /// by what `seal` makes of it (with `generated` metadata preserved); `None` leaves
+    /// the request for the Store to generate and seal.
+    ///
+    /// # Errors
+    /// What `seal` refuses, and, through `refuse`, the Store's refusal of an edit or
+    /// value that holds a generated secret request.
+    pub fn map_generated_secrets<E>(
+        &mut self,
+        refuse: impl Fn(RpcError) -> E,
+        mut seal: impl FnMut(GeneratedSecret<'_>) -> Result<Option<ClientSealedValue>, E>,
+    ) -> Result<(), E> {
+        for found in self.generated_secrets().map_err(&refuse)? {
+            let secret = GeneratedSecret {
+                service: &found.service,
+                key: &found.key,
+                generator: found.secret.generator(),
             };
             let Some(sealed) = seal(secret)? else {
                 continue;
@@ -249,6 +287,47 @@ impl Edit {
         }
         Ok(found)
     }
+
+    fn generated_secrets(&self) -> Result<Vec<FoundGenerated>, RpcError> {
+        let holds = self.changes.iter().any(|change| match change {
+            Change::Set { value, .. } | Change::Patch { value, .. } => {
+                variables::holds_generated_secret(value)
+            }
+            Change::Unset { .. } | Change::Rename { .. } => false,
+        });
+        if !holds {
+            return Ok(Vec::new());
+        }
+        let mut found = Vec::new();
+        for (path, step, origin) in expand_from(&self.changes)? {
+            let (Some(Target::Variable(key)), Step::Set(value), Some(origin)) =
+                (path.target(), &step, origin)
+            else {
+                continue;
+            };
+            if !variables::holds_generated_secret(value) {
+                continue;
+            }
+            let Some(secret) = variables::new_generated_secret(key, value)? else {
+                continue;
+            };
+            found.push(FoundGenerated {
+                service: path.settings_of()?.clone(),
+                key: key.clone(),
+                secret,
+                origin,
+            });
+        }
+        Ok(found)
+    }
+}
+
+/// A generated secret request the Store reads from an edit, and where the edit holds it.
+struct FoundGenerated {
+    service: ServiceName,
+    key: VariableKey,
+    secret: variables::NewGeneratedSecret,
+    origin: Origin,
 }
 
 /// A new secret's plain text the Store reads from an edit, and where the edit holds it.
@@ -309,6 +388,38 @@ impl PlaintextSecret<'_> {
     pub fn admit(&self) -> Result<&str, RpcError> {
         variables::admit_secret(self.key, self.text)?;
         Ok(self.text)
+    }
+}
+
+/// A generated secret slot in an [`Edit`], for the Service and variable it lands in.
+pub struct GeneratedSecret<'edit> {
+    service: &'edit ServiceName,
+    key: &'edit VariableKey,
+    generator: &'edit Generator,
+}
+
+impl GeneratedSecret<'_> {
+    #[must_use]
+    pub const fn service(&self) -> &ServiceName {
+        self.service
+    }
+
+    #[must_use]
+    pub fn key(&self) -> &str {
+        self.key.as_str()
+    }
+
+    #[must_use]
+    pub const fn generator(&self) -> &Generator {
+        self.generator
+    }
+
+    /// Generate a fresh random value matching [`Self::generator`].
+    ///
+    /// # Errors
+    /// `unavailable` when there is no randomness to draw from.
+    pub fn generate(&self) -> Result<String, RpcError> {
+        variables::generate(self.generator)
     }
 }
 

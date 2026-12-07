@@ -38,9 +38,10 @@ pub(super) fn group(command: Command) -> Command {
 pub(super) fn recover_command(command: Command) -> Command {
     base(command, "Open the Sealing Key with a recovery code")
         .long_about(
-            "Asks for the recovery code without echoing it, or reads it from stdin with \
-             --code-stdin, and hands it to the Server's daemon. Runs on the Server or over \
-             --connect; never through Cloud.",
+            "Opens this computer's recovery copy when it holds one for the key the Server \
+             awaits. Otherwise asks for the recovery code without echoing it, or reads it \
+             from stdin with --code-stdin, and hands it to the Server's daemon. Runs on the \
+             Server or over --connect; never through Cloud.",
         )
         .arg(switch("code-stdin", None).help("Read the recovery code from stdin"))
 }
@@ -69,6 +70,21 @@ fn recover_from(root: &ArgMatches, stdin: impl Read, out: ui::Answer) -> Result<
         RECOVER_SEALING_KEY_CAPABILITY,
         "ployz recover",
     ))?;
+    if !matches.get_flag("code-stdin") {
+        match runtime.block_on(crate::recovery_copy::recover(
+            &mut client,
+            &config_path(matches)?,
+        )) {
+            Ok(Some(recovered)) => {
+                return out.fields(
+                    &json!({ "publicKey": recovered }),
+                    &Fields::new().field("Sealing key", recovered),
+                );
+            }
+            Ok(None) => {}
+            Err(error) => ui::warn(format!("{error}. Enter the recovery code instead.")),
+        }
+    }
     let code = read_code(matches, stdin)?;
     let again = Rerun::again(root);
     let recovered = match runtime.block_on(recover_with(&mut client, &code, None)) {

@@ -1180,44 +1180,44 @@ impl Client {
         to_json(&report)
     }
 
-    /// Ask `machine`, which holds the Sealing Key, to copy it to the recovery key a passkey
-    /// declares.
+    /// Ask `machine`, which holds the Sealing Key, to copy it to the recipient a trusted
+    /// passkey or Device declares.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] JSON payload when `request` is not a
-    /// WrapSealingKeyForPasskeyRequest, the session is closed, or the Machine refuses it.
-    #[napi(ts_return_type = "Promise<WrapSealingKeyForPasskeyResponse>")]
-    pub async fn wrap_sealing_key_for_passkey(
+    /// WrapRecoveryCopyRequest, the session is closed, or the Machine refuses it.
+    #[napi(ts_return_type = "Promise<WrapRecoveryCopyResponse>")]
+    pub async fn wrap_recovery_copy(
         &self,
         machine: String,
-        #[napi(ts_arg_type = "WrapSealingKeyForPasskeyRequest")] request: serde_json::Value,
+        #[napi(ts_arg_type = "WrapRecoveryCopyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let request = from_js(request).map_err(invalid_argument)?;
         let wrapped = self
             .inner
-            .wrap_sealing_key_for_passkey(&machine, request)
+            .wrap_recovery_copy(&machine, request)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&wrapped)
     }
 
-    /// Hand `machine`, which awaits the Sealing Key, the key a passkey's copy held.
+    /// Hand `machine`, which awaits the Sealing Key, the key a recovery copy held.
     ///
     /// # Errors
     ///
     /// Returns a generated [`RpcError`] JSON payload when `request` is not a
-    /// RecoverSealingKeyWithPasskeyRequest, the session is closed, or the Machine refuses it.
+    /// RecoverWithCopyRequest, the session is closed, or the Machine refuses it.
     #[napi(ts_return_type = "Promise<SealingKeyRecovered>")]
-    pub async fn recover_sealing_key_with_passkey(
+    pub async fn recover_with_copy(
         &self,
         machine: String,
-        #[napi(ts_arg_type = "RecoverSealingKeyWithPasskeyRequest")] request: serde_json::Value,
+        #[napi(ts_arg_type = "RecoverWithCopyRequest")] request: serde_json::Value,
     ) -> Result<serde_json::Value> {
         let request = from_js(request).map_err(invalid_argument)?;
         let recovered = self
             .inner
-            .recover_sealing_key_with_passkey(&machine, request)
+            .recover_with_copy(&machine, request)
             .await
             .map_err(rpc_to_napi)?;
         to_json(&recovered)
