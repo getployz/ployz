@@ -526,7 +526,9 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
                 "mirror",
                 format_args!(
                     "{} on {}: {}{size}",
-                    mirror.mirror, mirror.server, mirror.state
+                    mirror.mirror,
+                    mirror.server,
+                    mirror.shown()
                 ),
             );
         }
@@ -546,7 +548,16 @@ pub(super) fn inspect(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate
             );
         }
     }
-    out.fields(&value, &record)
+    let next = places
+        .as_ref()
+        .map(|places| places.pull_now(root, &listing.volume.name))
+        .unwrap_or_default();
+    out.reply(&value, || {
+        crate::ui::record(&record);
+        for next in &next {
+            crate::ui::hint(next);
+        }
+    })
 }
 
 pub(super) fn rename(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {

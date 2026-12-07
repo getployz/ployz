@@ -92,6 +92,23 @@ impl Rerun {
         rerun
     }
 
+    pub(crate) fn carrying(mut self, matches: &ArgMatches, ids: &[&str]) -> Self {
+        let leaf = super::leaf_matches(matches);
+        let carried: Vec<Given> = self
+            .levels()
+            .into_iter()
+            .flat_map(Command::get_arguments)
+            .filter(|arg| ids.contains(&arg.get_id().as_str()))
+            .filter_map(|arg| Given::read(arg, leaf))
+            .collect();
+        for carried in carried {
+            if !self.given.iter().any(|given| given.id == carried.id) {
+                self.given.push(carried);
+            }
+        }
+        self
+    }
+
     /// `words` alone, as a command line with nothing of its own to carry.
     #[cfg(test)]
     pub(crate) fn plain(words: &[&str]) -> Self {

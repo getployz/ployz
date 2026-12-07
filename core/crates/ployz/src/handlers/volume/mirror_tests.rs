@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use chrono::Utc;
 use ployz_core::{
-    BirthNonce, DeviceKey, DockerVolumeName, MachineId, MachineName, Namespace, RpcErrorCode,
+    BirthNonce, DeviceKey, DockerVolumeName, Hint, MachineId, MachineName, Namespace, RpcErrorCode,
     SealingPublicKey, SlotId, Snapshot, SnapshotGuid, VolumeCopy,
     authority::{
         MirrorEnd, MirrorStopFacts, Signer, SkippedHolder, Timestamp, TrustedKeys, mirror_stop,
@@ -233,6 +233,71 @@ fn a_mirror_reads_live_only_while_failover_would_take_over_from_it() {
             assert_eq!(placed, [shown], "{offered:?} {listed:?}");
             assert_eq!(places.protection().0, shown.0, "{offered:?} {listed:?}");
         }
+    }
+}
+
+#[test]
+fn the_pull_hint_parses_for_a_volume_named_like_a_mirror_subcommand() {
+    let mirror = pulled_at(Utc::now().timestamp() - 2 * 60, None);
+    let held = Seen {
+        id: mirror.to,
+        name: "web-2".to_owned(),
+        copy: Ok(None),
+        read: None,
+        pinned: None,
+    };
+    let root = crate::cli::command()
+        .try_get_matches_from([
+            "ployz", "volume", "mirror", "ls", "data", "--env", "staging",
+        ])
+        .unwrap();
+    for name in ["data", "ls", "rm"] {
+        let volume = ployz_store::VolumeName::parse(name).unwrap();
+        let mut places = Places {
+            server: Some("web-1".to_owned()),
+            machine: None,
+            in_use: Some("postgres".to_owned()),
+            usage: None,
+            warning: None,
+            mirrors: Vec::new(),
+            not_in_use: Vec::new(),
+            silent: Vec::new(),
+            handed_to: None,
+        };
+        sort(
+            &mut places,
+            &volume,
+            std::slice::from_ref(&held),
+            Some(std::slice::from_ref(&mirror)),
+            &[],
+        );
+        places.demote_unoffered(&[]);
+        let hints = places.pull_now(&root, &volume);
+        let [Hint::Next(line)] = hints.as_slice() else {
+            panic!("{name}: one hint");
+        };
+        let parsed = crate::cli::command()
+            .try_get_matches_from(shell_words::split(line).unwrap())
+            .unwrap_or_else(|error| panic!("{line}: {error}"));
+        let (_, volumes) = parsed.subcommand().unwrap();
+        let (sub, leaf) = volumes.subcommand().unwrap();
+        assert_eq!(sub, "mirror", "{line}");
+        assert!(leaf.subcommand().is_none(), "{line}");
+        assert_eq!(
+            leaf.get_one::<String>("volume").map(String::as_str),
+            Some(name),
+            "{line}"
+        );
+        assert_eq!(
+            leaf.get_one::<String>("to").map(String::as_str),
+            Some("web-2"),
+            "{line}"
+        );
+        assert_eq!(
+            leaf.get_one::<String>("env").map(String::as_str),
+            Some("staging"),
+            "{line}"
+        );
     }
 }
 

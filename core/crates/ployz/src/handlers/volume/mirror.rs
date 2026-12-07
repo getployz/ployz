@@ -262,6 +262,13 @@ fn takes_over(offered: &[FailoverChoice], machine: MachineId, slot: SlotId) -> b
         .any(|choice| choice.server == machine && choice.slot == slot && choice.blocked.is_none())
 }
 
+fn within_a_pull() -> String {
+    format!(
+        "next pull within {} min",
+        ployz_core::baton::MIRROR_PULL_EVERY.as_secs() / 60
+    )
+}
+
 fn not_ready() -> (String, Tone, Kind) {
     (
         "Not ready to take over".to_owned(),
@@ -508,11 +515,17 @@ pub(in crate::handlers) fn list(
         table.row([
             Cell::from(mirror.mirror.clone()),
             Cell::from(mirror.server.clone()),
-            Cell::status(mirror.state.clone(), mirror.tone),
+            Cell::status(mirror.shown(), mirror.tone),
             Cell::from(mirror.size_bytes.map(size).unwrap_or_default()),
         ]);
     }
-    out.list(&json!({ "volume": volume, "places": places }), &table)
+    let next = places.pull_now(root, &volume);
+    out.reply(&json!({ "volume": volume, "places": places }), || {
+        crate::ui::rows(&table);
+        for next in &next {
+            crate::ui::hint(next);
+        }
+    })
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -554,6 +567,16 @@ pub struct Placed {
     pub(in crate::handlers) tone: Tone,
     pub(in crate::handlers) kind: Kind,
     pub(in crate::handlers) size_bytes: Option<u64>,
+    pub(in crate::handlers) ready_when: Option<String>,
+}
+
+impl Placed {
+    pub(in crate::handlers) fn shown(&self) -> String {
+        match &self.ready_when {
+            Some(when) => format!("{} · {when}", self.state),
+            None => self.state.clone(),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, ts_rs::TS)]
@@ -584,6 +607,52 @@ impl Places {
         }
     }
 
+    fn say_when_ready(&mut self) {
+        if !self.pulls() {
+            return;
+        }
+        for placed in &mut self.mirrors {
+            if placed.kind == Kind::NotReady {
+                placed.ready_when = Some(within_a_pull());
+            }
+        }
+    }
+
+    fn pulls(&self) -> bool {
+        self.server.is_some() && self.in_use.is_some()
+    }
+
+    pub(in crate::handlers) fn pull_now(
+        &self,
+        matches: &ArgMatches,
+        volume: &ployz_store::VolumeName,
+    ) -> Vec<Hint> {
+        if !self.pulls() {
+            return Vec::new();
+        }
+        self.mirrors
+            .iter()
+            .filter(|placed| placed.kind == Kind::NotReady)
+            .map(|placed| {
+                Hint::Next(
+                    Rerun::then(
+                        matches,
+                        &[
+                            "volume",
+                            "mirror",
+                            "--to",
+                            &placed.server,
+                            "--",
+                            volume.as_str(),
+                        ],
+                    )
+                    .carrying(matches, &["project", "env"])
+                    .line(),
+                )
+            })
+            .collect()
+    }
+
     pub(in crate::handlers) fn used(&self) -> Option<String> {
         let usage = self.usage.as_ref()?;
         let of = usage
@@ -610,8 +679,8 @@ impl Places {
             .find(|mirror| matches!(mirror.tone, Tone::Bad))
             .or_else(|| self.mirrors.first());
         match (worst, self.mirrors.len()) {
-            (Some(mirror), 1) => (mirror.state.clone(), mirror.tone),
-            (Some(mirror), count) => (format!("{count} · {}", mirror.state), mirror.tone),
+            (Some(mirror), 1) => (mirror.shown(), mirror.tone),
+            (Some(mirror), count) => (format!("{count} · {}", mirror.shown()), mirror.tone),
             (None, _) => ("Not protected yet".to_owned(), Tone::Change),
         }
     }
@@ -715,6 +784,7 @@ pub(crate) async fn places(
             }
         });
     }
+    places.say_when_ready();
     places
 }
 
@@ -799,6 +869,7 @@ fn sort(
                     tone,
                     kind,
                     size_bytes: tracked.and_then(|mirror| mirror.size_bytes),
+                    ready_when: None,
                 });
             }
         }
@@ -835,6 +906,7 @@ fn sort(
             tone,
             kind,
             size_bytes: mirror.size_bytes,
+            ready_when: None,
         });
     }
 }
