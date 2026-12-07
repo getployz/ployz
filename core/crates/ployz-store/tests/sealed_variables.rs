@@ -794,6 +794,7 @@ fn sealing_targets_name_the_organization_the_environment_and_each_service_by_id(
             name: ServiceName::parse("web").unwrap(),
             service: Some(uuid(3).parse().unwrap()),
             image: Some("nginx:1".into()),
+            variables: Vec::new(),
         }]
     );
     let missing = store

@@ -1172,6 +1172,8 @@ fn ployz_built_ins_cannot_be_set_but_port_can() {
     assert!(refused.message.contains("use PORT"), "{refused:?}");
     set(&store, &[("web.env.PORT", json!("8080"))]).unwrap();
     assert_eq!(value(&store, "web.env.PORT"), json!("8080"));
+    let refused = set(&store, &[("web.env.port", json!("8081"))]).unwrap_err();
+    assert!(refused.message.contains("use PORT"), "{refused:?}");
 }
 
 fn notes(edited: &Edited) -> Vec<String> {

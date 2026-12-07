@@ -535,6 +535,9 @@ pub(crate) fn edit(
     refuse_twice(&steps, &environment)?;
     let mut notes = Vec::<SettingNote>::new();
     for (path, step) in &mut steps {
+        if let (Step::Set(_), Some(Target::Variable(key))) = (&*step, path.target()) {
+            variables::refuse_reserved(key)?;
+        }
         let existed = spell_as_stored(path, &environment, &mut notes)?;
         note_kept_case(path, step, existed, &environment, &mut notes);
     }

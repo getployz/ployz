@@ -224,6 +224,7 @@ export function diffVariables(
   /** Keys ticked Sealed: each line goes Sealed, as a create or an update, even when its value is unchanged. */
   sealed: ReadonlySet<string> = new Set(),
 ): RawEditorDiff {
+  const ticked = new Set([...sealed].map(variableNameFold));
   const editableCurrent = current.filter(isPlainVariable);
   const currentByKey = new Map(editableCurrent.map((v) => [variableNameFold(v.key), v]));
   const parsedKeys = new Set(parsed.map((p) => variableNameFold(p.key)));
@@ -233,12 +234,12 @@ export function diffVariables(
 
   for (const entry of parsed) {
     const existing = currentByKey.get(variableNameFold(entry.key));
-    const seal = sealed.has(entry.key) ? { sealed: true } : {};
+    const seal = ticked.has(variableNameFold(entry.key)) ? { sealed: true } : {};
     if (!existing) {
       creates.push({ key: entry.key, value: entry.value, ...seal });
       continue;
     }
-    if (existing.value.value === entry.value && !sealed.has(entry.key)) continue;
+    if (existing.value.value === entry.value && !ticked.has(variableNameFold(entry.key))) continue;
     updates.push({
       variableId: existing.id,
       key: existing.key,

@@ -66,9 +66,28 @@ pub struct SealingService {
     #[serde(default)]
     #[ts(optional)]
     pub image: Option<String>,
+    /// Its variables' names, as it spells them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub variables: Vec<String>,
 }
 
 impl SealingService {
+    /// `key` as Service `name` among `services` spells it: a value sealed binds that spelling.
+    #[must_use]
+    pub fn spelling<'a>(services: &'a [Self], name: &ServiceName, key: &'a str) -> &'a str {
+        services
+            .iter()
+            .find(|service| &service.name == name)
+            .and_then(|service| {
+                service
+                    .variables
+                    .iter()
+                    .find(|variable| variable.eq_ignore_ascii_case(key))
+            })
+            .map_or(key, String::as_str)
+    }
+
     /// The ID that a new secret `key` of Service `name` binds to, among the
     /// `services` of `environment`.
     ///
@@ -146,6 +165,11 @@ pub(crate) fn targets(
                             | ServiceSource::Git { .. }
                             | ServiceSource::ImageFrom { .. } => None,
                         },
+                        variables: service
+                            .variables
+                            .iter()
+                            .map(|variable| variable.key.clone())
+                            .collect(),
                     })
                 })
                 .collect::<Result<_, RpcError>>()?;

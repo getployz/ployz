@@ -364,7 +364,7 @@ fn parse(key: &VariableKey, value: Value) -> Result<(Option<Input>, Option<bool>
 /// Ployz provides these; a Service's own value would lie about its name and address.
 /// PORT is meant to be set. Only setting is refused, so an Environment that already
 /// holds one can still unset it.
-fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
+pub(crate) fn refuse_reserved(key: &VariableKey) -> Result<(), RpcError> {
     if key.as_str().eq_ignore_ascii_case("PORT") && key.as_str() != "PORT" {
         return Err(error::invalid(
             format!("{key} would be a second spelling of PORT; use PORT"),
@@ -448,7 +448,7 @@ pub(crate) fn rename(
                 .map(move |(file, _)| format!("{}/{file}", config.name))
         })
         .collect();
-    if !files.is_empty() {
+    if !files.is_empty() && !key.names(to.as_str()) {
         return Err(error::conflict(
             format!(
                 "{} references {service}.{key}; change those references first",

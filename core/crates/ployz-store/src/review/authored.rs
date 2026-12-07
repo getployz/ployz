@@ -382,7 +382,7 @@ impl Plan {
                     service
                         .variables
                         .iter()
-                        .find(|variable| variable.key == key.as_str())
+                        .find(|variable| key.names(&variable.key))
                 })
                 .cloned()
         };
@@ -397,11 +397,16 @@ impl Plan {
             defaults.description = None;
             before = Some(defaults);
         }
+        let stored = after
+            .as_ref()
+            .or(before.as_ref())
+            .map_or(key.as_str(), |variable| variable.key.as_str())
+            .to_owned();
         let mut effects = Vec::new();
         variable_changes(
             &mut effects,
             &node.id,
-            key.as_str(),
+            &stored,
             before.as_ref(),
             after.as_ref(),
             false,

@@ -242,6 +242,11 @@ describe("diffVariables", () => {
     expect(diff.updates).toEqual([{ variableId: "id-DATABASE_URL", key: "DATABASE_URL", value: "new" }]);
     expect(diff.deletes).toEqual([]);
   });
+
+  it("keeps a line ticked Sealed when only its key's case changes", () => {
+    const diff = diffVariables(parseEnvOk("APIKEY=s3cret"), [], new Set(["apiKey"]));
+    expect(diff.creates).toEqual([{ key: "APIKEY", value: "s3cret", sealed: true }]);
+  });
 });
 
 describe("findSealedVariableNameCollisions", () => {
