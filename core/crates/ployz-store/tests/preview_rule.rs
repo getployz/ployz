@@ -844,10 +844,44 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
             &Edit {
                 environment: at("staging"),
                 expect: None,
-                changes: vec![ployz_store::Change::Set {
-                    path: SettingPath::parse("db.env.WEBHOOK_URL").unwrap(),
-                    value: serde_json::json!("https://${{ web.PLOYZ_PUBLIC_DOMAIN }}/"),
+                changes: vec![
+                    ployz_store::Change::Set {
+                        path: SettingPath::parse("web.env.APP_URL").unwrap(),
+                        value: serde_json::json!("https://${{ PLOYZ_PUBLIC_DOMAIN }}/"),
+                    },
+                    ployz_store::Change::Set {
+                        path: SettingPath::parse("db.env.WEBHOOK_URL").unwrap(),
+                        value: serde_json::json!("https://${{ web.PLOYZ_PUBLIC_DOMAIN }}/"),
+                    },
+                ],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::CreateConfig {
+                id: ployz_store::ConfigId::parse("00000000-0000-7000-8000-000000000099").unwrap(),
+                environment: at("staging"),
+                name: ployz_core::ConfigName::parse("db-cfg").unwrap(),
+                mounts: vec![ployz_store::ConfigMountAt {
+                    service: ServiceName::parse("db").unwrap(),
+                    dir: "/etc/db".into(),
                 }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::PutConfigFile {
+                environment: at("staging"),
+                config: ployz_core::ConfigName::parse("db-cfg").unwrap(),
+                file: ployz_core::ConfigFileName::parse("public.txt").unwrap(),
+                content: "host=${{ web.PLOYZ_PUBLIC_DOMAIN }}".into(),
+                mode: None,
+                uid: None,
+                gid: None,
             },
         )
         .unwrap();
@@ -865,6 +899,17 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
         )
         .unwrap();
     let rule = sign_previews(&store, &who);
+    assert_eq!(
+        rule.service(&ServiceName::parse("web").unwrap())
+            .unwrap()
+            .policy
+            .as_ref()
+            .unwrap()
+            .args
+            .get("APP_URL")
+            .map(String::as_str),
+        Some("https://web-{preview-namespace}.acme.ployz.app/")
+    );
     store
         .system(
             &who.organization,
@@ -877,6 +922,12 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
     let claimed = store
         .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
         .unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
     let db = claimed
         .intent
         .target
@@ -885,8 +936,16 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
         .unwrap();
     let expected_url = format!("https://web-{}.acme.ployz.app/", claimed.intent.namespace);
     assert_eq!(
+        web.container.environment.get("APP_URL"),
+        Some(&EnvValue::Text(expected_url.clone()))
+    );
+    assert_eq!(
         db.container.environment.get("WEBHOOK_URL"),
         Some(&EnvValue::Text(expected_url))
+    );
+    assert_eq!(
+        db.configs()[0].content,
+        format!("host=web-{}.acme.ployz.app", claimed.intent.namespace).into_bytes()
     );
     let template =
         ployz_core::authority::preview_template(db, &claimed.intent.namespace, true).unwrap();

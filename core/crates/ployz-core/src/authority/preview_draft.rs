@@ -299,13 +299,14 @@ fn preview_service(
     sample: &Namespace,
     platform: &str,
 ) -> Result<RuleService, RuleDraftError> {
-    let policy = BuildPolicy::derive(
+    let policy = BuildPolicy::derive_preview(
         &source.root_dir,
         &source.build,
         spec,
         BTreeSet::from([platform.to_owned()]),
         PolicyCache::Off,
-    );
+        sample,
+    )?;
     let secrets = SealedRecord::of(spec)?
         .map(|record| SealedDigest::of(&record))
         .transpose()?;

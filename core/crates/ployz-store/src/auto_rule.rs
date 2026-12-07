@@ -817,13 +817,16 @@ fn previews_approve(
     });
     preview_template(spec, namespace, false).ok() == Some(approved.template)
         && secrets == Some(approved.secrets)
-        && BuildPolicy::derive(
+        && BuildPolicy::derive_preview(
             &source.root_dir,
             &source.build,
             spec,
             policy.platforms.clone(),
             policy.cache,
-        ) == *policy
+            namespace,
+        )
+        .as_ref()
+            == Ok(policy)
 }
 
 /// The Services a push of `rule`'s branch would deploy that the rule doesn't approve:

@@ -359,6 +359,48 @@ impl BuildPolicy {
             cache,
         }
     }
+
+    /// Like [`Self::derive`], for a preview rule in `namespace`: replaces `namespace`
+    /// with [`PREVIEW_NAMESPACE`] in plain build args so one signed policy covers every
+    /// preview.
+    ///
+    /// # Errors
+    /// Returns [`CanonicalError::Parse`] when any plain build arg already holds
+    /// [`PREVIEW_NAMESPACE`], keeping the rewrite one-to-one.
+    pub fn derive_preview(
+        root_dir: &str,
+        settings: &crate::config::ServiceBuildConfig,
+        service: &RequestedServiceSpec,
+        platforms: BTreeSet<String>,
+        cache: PolicyCache,
+        namespace: &Namespace,
+    ) -> Result<Self, CanonicalError> {
+        let mut policy = Self::derive(root_dir, settings, service, platforms, cache);
+        for (name, value) in &policy.args {
+            if name.contains(PREVIEW_NAMESPACE) || value.contains(PREVIEW_NAMESPACE) {
+                return Err(CanonicalError::Parse(format!(
+                    "a preview's build arg can't hold {PREVIEW_NAMESPACE}, which stands for its Namespace"
+                )));
+            }
+        }
+        let needle = namespace.as_str();
+        let mut normalized = BTreeMap::new();
+        for (name, value) in policy.args {
+            let key = if name.contains(needle) {
+                name.replace(needle, PREVIEW_NAMESPACE)
+            } else {
+                name
+            };
+            let val = if value.contains(needle) {
+                value.replace(needle, PREVIEW_NAMESPACE)
+            } else {
+                value
+            };
+            normalized.insert(key, val);
+        }
+        policy.args = normalized;
+        Ok(policy)
+    }
 }
 
 /// One Service a rule deploys on every push.
@@ -1552,6 +1594,18 @@ pub fn preview_template(
         .mount_graph
         .scope_to_namespace(namespace)
         .map_err(|error| CanonicalError::Parse(error.to_string()))?;
+    let placeholder_bytes = PREVIEW_NAMESPACE.as_bytes();
+    let namespace_bytes = namespace.as_str().as_bytes();
+    for config in spec.mount_graph.configs_mut() {
+        if contains_bytes(&config.content, placeholder_bytes) {
+            return Err(CanonicalError::Parse(format!(
+                "a preview's spec can't hold {PREVIEW_NAMESPACE}, which stands for its Namespace"
+            )));
+        }
+        if contains_bytes(&config.content, namespace_bytes) {
+            config.content = replace_bytes(&config.content, namespace_bytes, placeholder_bytes);
+        }
+    }
     let mut holds_placeholder = false;
     let digest = PayloadDigest::of_scoped(&spec, |value| {
         holds_placeholder = value.to_string().contains(PREVIEW_NAMESPACE);
@@ -1570,6 +1624,28 @@ pub fn preview_template(
         )));
     }
     Ok(digest)
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
+}
+
+fn replace_bytes(haystack: &[u8], needle: &[u8], replacement: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(haystack.len());
+    let mut index = 0;
+    while index < haystack.len() {
+        if haystack[index..].starts_with(needle) {
+            out.extend_from_slice(replacement);
+            index += needle.len();
+        } else {
+            out.push(haystack[index]);
+            index += 1;
+        }
+    }
+    out
 }
 
 fn placeholder(value: &mut Value, namespace: &str) {

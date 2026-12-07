@@ -401,7 +401,7 @@ fn public_domain_availability_and_producer_follow_routes() {
         target_port: None,
     });
     assert_eq!(public_domain(&saved.services[0]), Some("app.example.com"));
-    let compiled_public = compile_environment_intent("env-1", saved);
+    let compiled_public = compile_environment_intent("env-1", saved.clone());
     let producer = compiled_public
         .variable_producers
         .iter()
@@ -411,6 +411,33 @@ fn public_domain_availability_and_producer_follow_routes() {
         producer.value,
         SavedVariableValue::Literal {
             value: "app.example.com".into(),
+        }
+    );
+
+    // Legacy authored PLOYZ_PUBLIC_DOMAIN takes precedence over the built-in producer.
+    saved.services[0]
+        .variables
+        .push(ployz_core::config::SavedVariableIntent {
+            id: "var-legacy".into(),
+            key: PUBLIC_DOMAIN_KEY.into(),
+            description: None,
+            exported: false,
+            value: ployz_core::config::VariableValue::Plain {
+                text: ployz_core::config::PlainText::Literal("legacy.example.com".into()),
+                fingerprint: ployz_core::config::ValueFingerprint::parse("sha256:legacy").unwrap(),
+            },
+        });
+    let compiled_legacy = compile_environment_intent("env-1", saved);
+    let legacy_producers: Vec<_> = compiled_legacy
+        .variable_producers
+        .iter()
+        .filter(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+        .collect();
+    assert_eq!(legacy_producers.len(), 1);
+    assert_eq!(
+        legacy_producers[0].value,
+        SavedVariableValue::Literal {
+            value: "legacy.example.com".into(),
         }
     );
 }

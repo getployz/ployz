@@ -331,7 +331,9 @@ pub fn compile_environment_intent(
                 value: SavedVariableValue::Literal { value },
             });
         }
-        if let Some(hostname) = public_domain(service) {
+        if !service.variables.iter().any(|v| v.key == PUBLIC_DOMAIN_KEY)
+            && let Some(hostname) = public_domain(service)
+        {
             variable_producers.push(SavedVariableProducer {
                 owner_scope: "service".into(),
                 owner_id: service.id.clone(),

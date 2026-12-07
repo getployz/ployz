@@ -2180,7 +2180,7 @@ fn public_domain_resolves_with_custom_over_generated_precedence_and_across_servi
 
     // Custom domain takes precedence over the generated domain.
     store
-        .write_trusted(&who, &add(Some("app.example.com"), None), &cloud())
+        .write_trusted(&who, &add(Some("zz.example.com"), None), &cloud())
         .unwrap();
     admit(&store, &who, 3, &cloud()).unwrap();
     let claimed = store.claim(&deployment(3), &runner).unwrap();
@@ -2198,15 +2198,15 @@ fn public_domain_resolves_with_custom_over_generated_precedence_and_across_servi
         .unwrap();
     assert_eq!(
         web.container.environment["WEBHOOK_URL"],
-        ployz_core::EnvValue::Text("https://app.example.com/".into())
+        ployz_core::EnvValue::Text("https://zz.example.com/".into())
     );
     assert_eq!(
         worker.container.environment["WEB_URL"],
-        ployz_core::EnvValue::Text("https://app.example.com".into())
+        ployz_core::EnvValue::Text("https://zz.example.com".into())
     );
     assert_eq!(
         worker.configs()[0].content,
-        b"url=https://app.example.com/hook"
+        b"url=https://zz.example.com/hook"
     );
 }
 
