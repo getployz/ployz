@@ -317,6 +317,27 @@ pub fn kept_point<I: Ids>(
     }
 }
 
+#[must_use]
+pub fn failed_steps<I: Ids>(passing: &Passing<I>, stopped: bool) -> Steps<I> {
+    let held = &passing.held;
+    let points: Option<Vec<_>> = held
+        .volumes
+        .iter()
+        .map(|mount| {
+            mount
+                .point
+                .clone()
+                .map(|point| (mount.volume.clone(), point))
+        })
+        .collect();
+    match points {
+        Some(newest) if stopped && held.started.is_empty() && passing.pass.to == To::Itself => {
+            Steps::Done { newest }
+        }
+        _ => Steps::Failed { stopped },
+    }
+}
+
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum Steps<I: Ids> {
     /// Every Container stopped, every leaving Volume is read-only, and each Volume the
@@ -609,7 +630,10 @@ mod tests {
         baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
     };
 
-    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, kept_point, take};
+    use super::{
+        Start, StartRefused, Starter, Steps, Take, TakeRefused, admit_start, failed_steps,
+        kept_point, take,
+    };
 
     #[test]
     fn a_pass_keeps_the_point_of_a_volume_not_written_beside_one_that_was() {
@@ -642,6 +666,25 @@ mod tests {
             .map(|mount| kept_point(&held, mount, &[written]))
             .collect();
         assert_eq!(points, vec![None, Some(SnapshotGuid::new(9))]);
+        let passing = ployz_core::baton::Passing {
+            pass: ployz_core::baton::Pass {
+                signed: false,
+                number: held.number,
+                to: ployz_core::baton::To::Itself,
+                run: held.owner.clone(),
+                volumes: Vec::new(),
+            },
+            held,
+        };
+        assert_eq!(
+            failed_steps(&passing, true),
+            Steps::Done {
+                newest: vec![
+                    (written, SnapshotGuid::new(7)),
+                    (unlanded, SnapshotGuid::new(9))
+                ],
+            }
+        );
     }
 
     #[test]

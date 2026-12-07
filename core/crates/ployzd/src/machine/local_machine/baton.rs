@@ -15,7 +15,7 @@ use ployz_core::{
 use ployz_decide::{
     baton::{
         Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        kept_point, point_written_before_start, restart_after, take,
+        failed_steps, kept_point, point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -422,12 +422,7 @@ impl LocalMachine {
             return Steps::Failed { stopped: true };
         };
         let mut newest = Vec::new();
-        let failed = if passing.held.started.is_empty() && fixed.len() == passing.held.volumes.len()
-        {
-            Steps::Done { newest: fixed }
-        } else {
-            Steps::Failed { stopped: true }
-        };
+        let failed = failed_steps(passing, true);
         for mount in &passing.held.volumes {
             if let Some(point) = kept_point(&passing.held, mount, &written) {
                 newest.push((mount.volume, point));
@@ -1117,7 +1112,7 @@ impl LocalMachine {
                             .iter()
                             .any(|origin| origins.contains(origin))
                 });
-                let ended = end_pass(passing, &Steps::Failed { stopped });
+                let ended = end_pass(passing, &failed_steps(passing, stopped));
                 lifecycle.keep_baton(birth, &ended).await?;
                 tracing::warn!(?birth, stopped, "ended a pass a daemon stop interrupted");
             }

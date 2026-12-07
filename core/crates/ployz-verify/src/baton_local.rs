@@ -665,7 +665,8 @@ impl Model for BatonLocal {
                 }
                 if Self::passing(&state).is_some() {
                     let stopped = state.running() == 0;
-                    Self::end(&mut state, &Steps::Failed { stopped });
+                    let passing = Self::passing(&state)?.clone();
+                    Self::end(&mut state, &baton::failed_steps(&passing, stopped));
                     state.seen.finished_at_start = true;
                 }
                 let held: Vec<Held<Local>> = state.record.held().cloned().into_iter().collect();
