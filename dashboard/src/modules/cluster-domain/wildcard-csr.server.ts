@@ -13,7 +13,7 @@ const oid = (hex: string) => Buffer.from(`06${(hex.length / 2).toString(16).padS
 
 const EXTENSION_REQUEST = oid("2a864886f70d01090e"); // 1.2.840.113549.1.9.14
 const SUBJECT_ALT_NAME = oid("551d11"); // 2.5.29.17
-const ECDSA_WITH_SHA384 = sequence(oid("2a8648ce3d040303")); // 1.2.840.10045.4.3.3
+const ECDSA_WITH_SHA384 = sequence(oid("2a8648ce3d040303"));
 
 const pem = (label: string, body: Buffer) =>
   `-----BEGIN ${label}-----\n${body.toString("base64").match(/.{1,64}/gu)?.join("\n")}\n-----END ${label}-----\n`;
