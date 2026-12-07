@@ -46,7 +46,7 @@ pub(crate) fn planned(
                 PlannedVolume {
                     name: volume.name.clone(),
                     unborn: held.unborn(&volume.resource_id),
-                    moved: held.moves(volume),
+                    moved: held.moves(&intent.volumes, volume),
                 },
             ))
         })
@@ -67,13 +67,20 @@ pub(crate) fn drop_stranded_moves(
         return Ok(());
     }
     let held = Held::read(tx, environment, intent)?;
+    let stranded: BTreeSet<String> = intent
+        .volumes
+        .iter()
+        .filter(|volume| {
+            volume
+                .restored_from
+                .as_ref()
+                .is_some_and(|from| from.moved.is_some())
+                && !held.moves(&intent.volumes, volume)
+        })
+        .map(|volume| volume.resource_id.clone())
+        .collect();
     for volume in &mut intent.volumes {
-        if volume
-            .restored_from
-            .as_ref()
-            .is_some_and(|from| from.moved.is_some())
-            && !held.moves(volume)
-        {
+        if stranded.contains(&volume.resource_id) {
             volume.restored_from = None;
         }
     }
@@ -307,10 +314,37 @@ impl Held {
             && !self.applied.contains(volume)
     }
 
-    fn moves(&self, volume: &SavedVolumeIntent) -> bool {
-        volume
-            .restored_from
-            .as_ref()
-            .is_some_and(|from| from.moved.is_some() && !self.unborn(&from.volume))
+    fn moves(&self, volumes: &[SavedVolumeIntent], volume: &SavedVolumeIntent) -> bool {
+        let mut volume = volume;
+        for _ in 0..volumes.len() {
+            let Some(from) = volume
+                .restored_from
+                .as_ref()
+                .filter(|from| from.moved.is_some())
+            else {
+                return false;
+            };
+            let born_together = match (
+                self.born.get(&from.volume),
+                self.born.get(&volume.resource_id),
+            ) {
+                (Some(source), Some(target)) => source.made_at == target.made_at,
+                _ => false,
+            };
+            if born_together {
+                return false;
+            }
+            if !self.unborn(&from.volume) {
+                return true;
+            }
+            let Some(source) = volumes
+                .iter()
+                .find(|source| source.resource_id == from.volume)
+            else {
+                return false;
+            };
+            volume = source;
+        }
+        false
     }
 }

@@ -10729,6 +10729,15 @@ fn signed_web(store: &ConfigStore, who: &Actor) -> ployz_store::PostedVersion {
 /// [`signed_web`], minting a Volume a staged move fills as an ordinary new one unless
 /// `moving`.
 fn signed_web_moving(store: &ConfigStore, who: &Actor, moving: bool) -> ployz_store::PostedVersion {
+    signed(store, who, moving, &["web"]).remove(0)
+}
+
+fn signed(
+    store: &ConfigStore,
+    who: &Actor,
+    moving: bool,
+    services: &[&str],
+) -> Vec<ployz_store::PostedVersion> {
     use ployz_core::BirthNonce;
     use ployz_core::authority::{PayloadDigest, Timestamp, birth};
     let plan = plan_at(store, who, EnvironmentRef::default());
@@ -10742,24 +10751,30 @@ fn signed_web_moving(store: &ConfigStore, who: &Actor, moving: bool) -> ployz_st
         BirthNonce::from_bytes([4; 16])
     })
     .unwrap();
-    let mut web = target
-        .into_iter()
-        .find(|spec| spec.name.as_str() == "web")
-        .unwrap();
-    web.container.image = P1.to_owned();
-    ployz_store::PostedVersion {
-        statement: statement(
-            ("shop-production", "web"),
-            PayloadDigest::of(&web, &plan.namespace).unwrap(),
-            now,
-        ),
-        pin: Some(ployz_store::TagPin {
-            tag: "nginx:1".to_owned(),
-            image: P1.to_owned(),
-        }),
-        births: birth::carried(&web, &minted),
-        source: None,
-    }
+    services
+        .iter()
+        .map(|service| {
+            let mut spec = target
+                .iter()
+                .find(|spec| spec.name.as_str() == *service)
+                .unwrap()
+                .clone();
+            spec.container.image = P1.to_owned();
+            ployz_store::PostedVersion {
+                statement: statement(
+                    ("shop-production", service),
+                    PayloadDigest::of(&spec, &plan.namespace).unwrap(),
+                    now,
+                ),
+                pin: Some(ployz_store::TagPin {
+                    tag: "nginx:1".to_owned(),
+                    image: P1.to_owned(),
+                }),
+                births: birth::carried(&spec, &minted),
+                source: None,
+            }
+        })
+        .collect()
 }
 
 /// Each Service the plan says a person's Deploy must sign, and why.
@@ -11726,18 +11741,12 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
     assert!(again.unborn && again.moved, "{again:?}");
 }
 
-#[test]
-fn a_move_with_nothing_left_after_a_forget_is_born_new() {
-    const MOVED: &str = "00000000-0000-4000-8000-000000000019";
-    let (store, who) = shop();
-    data_volume(&store, &who);
-    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
-    apply(&store, 1);
+fn stage_web_move(store: &ConfigStore, who: &Actor, id: &str) -> ployz_core::DockerVolumeName {
     store
         .write(
-            &who,
+            who,
             &ployz_store::StageMove {
-                id: ployz_store::VolumeId::parse(MOVED).unwrap(),
+                id: ployz_store::VolumeId::parse(id).unwrap(),
                 environment: EnvironmentRef::default(),
                 service: ServiceName::parse("web").unwrap(),
                 volume: None,
@@ -11748,10 +11757,10 @@ fn a_move_with_nothing_left_after_a_forget_is_born_new() {
             },
         )
         .unwrap();
-    let declared = ployz_core::DockerVolumeName::for_resource(MOVED).unwrap();
-    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&declared].clone();
-    assert!(planned().unborn && planned().moved, "{:?}", planned());
+    ployz_core::DockerVolumeName::for_resource(id).unwrap()
+}
 
+fn forget(store: &ConfigStore, who: &Actor) {
     store
         .system(
             &who.organization,
@@ -11759,8 +11768,37 @@ fn a_move_with_nothing_left_after_a_forget_is_born_new() {
             &Trusted::default(),
         )
         .unwrap();
+}
+
+#[test]
+fn a_move_with_nothing_left_after_a_forget_is_born_new() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    set(&store, &who, "api.mounts.data", json!("/srv"));
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+    assert!(planned().unborn && planned().moved, "{:?}", planned());
+
+    forget(&store, &who);
     let after = planned();
     assert!(after.unborn && !after.moved, "{after:?}");
-    admit_signed(&store, &who, 2, vec![signed_web(&store, &who)]);
+    admit_signed(&store, &who, 2, signed(&store, &who, true, &["web", "api"]));
+    assert!(!planned().moved, "{:?}", planned());
     assert!(apply(&store, 2).moves.is_empty());
+}
+
+#[test]
+fn a_move_from_an_undeployed_move_still_moves() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    let again = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000029");
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&again].clone();
+    assert!(planned().unborn && planned().moved, "{:?}", planned());
+    forget(&store, &who);
+    assert!(!planned().moved, "{:?}", planned());
 }
