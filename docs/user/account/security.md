@@ -16,6 +16,9 @@ Security asks each of your servers what it trusts while the page is open.
 One list of what your servers accept as you: your passkeys first, then the computers you approved.
 Each row says **Passkey** or **Computer** and shows which servers trust it.
 
+Your servers check that someone was at your passkey, not who: if your passkey allows a plain click or
+touch, that's enough to approve. Recovering the Sealing Key still asks your passkey to verify you.
+
 Each passkey you added is listed by the code `ployz device ls` shows, with which servers trust it:
 
 - **Trusted on every server**, or **Trusted on web-1** when you have one server.

@@ -79,8 +79,6 @@ If you can reach one of these with less privilege, it's in scope at a higher sev
 - **Anyone logged into one Server reaches the whole cluster.** That includes root and users in the `ployz` group. Each Server holds the cluster's sealing key and can approve a device on the other Servers. If you don't trust someone with your whole cluster, don't give them a login on any of its Servers.
 - **A Git Service's image is whatever your own Server, or GitHub Actions in your repository, builds from the signed commit and recipe.** Floating base-image tags and package registries are trusted at build time.
 - **An Organization's containers reach each other.** On its private network, every container can reach the Organization's other services, preview environments included.
-- **Approving needs your passkey, not a fingerprint or PIN.** Servers check that someone was present at the passkey, not that it verified who. Where your passkey allows a plain click or touch, anyone at your unlocked computer with your password manager open, or holding your security key, can approve as you. Recovering the Sealing Key still asks your passkey to verify you.
-- **Recovering in the dashboard trusts Ployz Cloud to name the Server.** Recover seals the Sealing Key to the Server key Ployz Cloud gives the dashboard, and your passkey approves those same terms. Someone who controls Cloud while you click **Recover** can give it their own key and read the Sealing Key. If you suspect Cloud, recover with `ployz recover` on your computer instead.
 - **Approving is your call.** If you sign or approve a change that runs hostile code, Ployz runs it.
 
 ## Severity
