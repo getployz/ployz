@@ -320,14 +320,40 @@ fn a_generated_secret_is_sealed_to_the_cluster_and_refused_without_a_server() {
 }
 
 #[test]
-fn a_client_sealed_generated_secret_replaces_plaintext_and_keeps_an_existing_sealed_secret() {
+fn a_client_sealed_generated_secret_respects_fill_vs_replace_and_keeps_sealed() {
     let store = backend::open();
     shop(&store);
     set(&store, "web.env.PASSWORD", json!("plain-before"));
     assert_eq!(value(&store, "web.env.PASSWORD"), json!("plain-before"));
 
+    // A delayed dashboard fill (generated without replace) keeps a newer plaintext literal.
+    let mut delayed_fill = password(9);
+    delayed_fill["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    let skipped = edit(&store, "web.env.PASSWORD", delayed_fill).unwrap();
+    assert!(staged(&skipped).is_empty(), "{skipped:?}");
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!("plain-before"));
+
+    // replace without generated, or non-boolean replace, is refused.
+    let mut bad_replace = password(8);
+    bad_replace["secret"]["replace"] = json!(true);
+    assert_eq!(
+        edit(&store, "web.env.PASSWORD", bad_replace)
+            .unwrap_err()
+            .code,
+        RpcErrorCode::InvalidArgument
+    );
+    let mut bad_type = password(8);
+    bad_type["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    bad_type["secret"]["replace"] = json!("yes");
+    assert_eq!(
+        edit(&store, "web.env.PASSWORD", bad_type).unwrap_err().code,
+        RpcErrorCode::InvalidArgument
+    );
+
+    // An explicit client-sealed generate (replace: true) replaces plaintext with the sealed secret.
     let mut first = password(1);
     first["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    first["secret"]["replace"] = json!(true);
     let edited = edit(&store, "web.env.PASSWORD", first).unwrap();
     assert_eq!(staged(&edited), ["web.env.PASSWORD"]);
     assert_eq!(value(&store, "web.env.PASSWORD"), json!({ "secret": true }));
@@ -335,6 +361,7 @@ fn a_client_sealed_generated_secret_replaces_plaintext_and_keeps_an_existing_sea
     // A retried client-sealed generate keeps the sealed value already stored.
     let mut second = password(2);
     second["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    second["secret"]["replace"] = json!(true);
     let retried = edit(&store, "web.env.PASSWORD", second).unwrap();
     assert!(staged(&retried).is_empty(), "{retried:?}");
     let claimed = claim(&store);

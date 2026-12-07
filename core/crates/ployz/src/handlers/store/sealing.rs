@@ -640,6 +640,12 @@ mod tests {
             let generated = secret
                 .remove("generated")
                 .map(|v| v.as_str().unwrap().to_owned());
+            let replace = secret.remove("replace");
+            if generated.is_some() {
+                assert_eq!(replace, Some(json!(true)));
+            } else {
+                assert_eq!(replace, None);
+            }
             let value: ClientSealedValue = serde_json::from_value(Value::Object(secret)).unwrap();
             let identity = SealedIdentity {
                 organization: org.to_owned(),

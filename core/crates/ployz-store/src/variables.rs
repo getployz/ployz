@@ -64,15 +64,33 @@ impl fmt::Display for VariableKey {
     }
 }
 
+/// How a client-sealed generated secret treats an existing value.
+enum GeneratedWrite {
+    /// Dashboard fill (`generated` without `replace`): fills only a new or `Pending` value
+    /// so a delayed fill never overwrites a value set since.
+    FillPending(Generator),
+    /// Explicit generated write (`generated` with `replace: true`, from CLI sealing `generate`):
+    /// replaces plaintext and `Pending` values while keeping an existing `Sealed` value on retry.
+    ReplaceUnsealed(Generator),
+}
+
+impl GeneratedWrite {
+    fn into_generator(self) -> Generator {
+        match self {
+            Self::FillPending(generator) | Self::ReplaceUnsealed(generator) => generator,
+        }
+    }
+}
+
 /// What a new value asks for.
 enum Input {
     Text(String),
     /// `{"secret": true}` or `{"secret": false}`: keep the stored secret.
     Keep,
     Seal(String),
-    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ...}}`: a value the
-    /// browser sealed for this Environment, stored as it came, with how it made it.
-    ClientSealed(ClientSealedValue, Option<Generator>),
+    /// `{"secret": {"sealedFor": ..., "value": ..., "generated"?: ..., "replace"?: true}}`:
+    /// a value sealed on the client for this Environment, with optional generator metadata.
+    ClientSealed(ClientSealedValue, Option<GeneratedWrite>),
     /// `{"secret": {"generate": true | "${{ secret(…) }}"}}`: a random secret, unless a
     /// sealed one is stored already.
     Generate(Generator),
@@ -261,15 +279,21 @@ pub(crate) fn set(
         (Some(Input::Seal(_)), _) => {
             return Err(sealer.refuse(key.as_str(), invalid(key, client_sealed::PLAINTEXT_REFUSED)));
         }
-        // A generated secret never rotates a sealed secret that referrers or a database
-        // already use: two browsers filling Pending, or a retried create or edit, keep it.
-        // Plain text and Pending values are replaced by the new sealed secret.
-        (Some(Input::ClientSealed(_, Some(_))), Some(current))
+        // A made value fills only a new or Pending one: two browsers filling it, or a
+        // stale fill over a value set since, keeps what is already stored.
+        (Some(Input::ClientSealed(_, Some(GeneratedWrite::FillPending(_)))), Some(current))
+            if !matches!(current.value, VariableValue::Pending { .. }) =>
+        {
+            kept(current)
+        }
+        // An explicit client-sealed generate never rotates a sealed secret that referrers
+        // or a database already use, while replacing plain text and Pending values.
+        (Some(Input::ClientSealed(_, Some(GeneratedWrite::ReplaceUnsealed(_)))), Some(current))
             if matches!(current.value, VariableValue::Sealed { .. }) =>
         {
             kept(current)
         }
-        (Some(Input::ClientSealed(value, generator)), _) => {
+        (Some(Input::ClientSealed(value, generated)), _) => {
             let receiver = client_sealed::Receiver {
                 environment: &environment.summary.id,
                 service: environment.service(service)?,
@@ -280,7 +304,7 @@ pub(crate) fn set(
                 VariableValue::Sealed {
                     ciphertext: Some(sealed.value),
                     fingerprint: made_fingerprint(sealed.fingerprint),
-                    generator,
+                    generator: generated.map(GeneratedWrite::into_generator),
                 },
                 None,
             )
@@ -816,12 +840,13 @@ impl NewGeneratedSecret {
         &self.generator
     }
 
-    /// The value that asks [`set`] for `sealed` in place of `{"generate": true}`,
-    /// preserving the generator metadata and exported flag.
+    /// The value that asks [`set`] for `sealed` in place of `{"generate": ...}`,
+    /// preserving the generator metadata, overwrite semantics, and exported flag.
     pub(crate) fn sealed(&self, sealed: &ClientSealedValue) -> Value {
         let mut sealed = serde_json::to_value(sealed).expect("a client-sealed value is JSON");
         if let Some(fields) = sealed.as_object_mut() {
             fields.insert("generated".into(), json!(self.generator.to_string()));
+            fields.insert("replace".into(), json!(true));
         }
         match self.exported {
             Some(exported) => json!({ "value": { "secret": sealed }, "exported": exported }),
@@ -964,8 +989,25 @@ fn input(key: &VariableKey, value: Value) -> Result<Input, RpcError> {
                             })
                     })
                     .transpose()?;
+                let replace = sealed
+                    .remove("replace")
+                    .map(|replace| {
+                        replace
+                            .as_bool()
+                            .ok_or_else(|| invalid(key, "replace takes a boolean"))
+                    })
+                    .transpose()?
+                    .unwrap_or(false);
+                let generated = match (generator, replace) {
+                    (Some(generator), true) => Some(GeneratedWrite::ReplaceUnsealed(generator)),
+                    (Some(generator), false) => Some(GeneratedWrite::FillPending(generator)),
+                    (None, true) => {
+                        return Err(invalid(key, "replace requires generated"));
+                    }
+                    (None, false) => None,
+                };
                 serde_json::from_value(Value::Object(sealed))
-                    .map(|value| Input::ClientSealed(value, generator))
+                    .map(|value| Input::ClientSealed(value, generated))
                     .map_err(|_| {
                         invalid(key, "expected sealedFor and a value sealed in the browser")
                     })
