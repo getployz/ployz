@@ -2715,7 +2715,6 @@ fn a_deployed_volume_grows_as_a_run_and_never_shrinks() {
         &mut cloud,
     );
     grown.ok();
-    drop(cloud);
     let [
         Action::Volume {
             run: VolumeRun::Resize { maximum_bytes },
@@ -2806,7 +2805,6 @@ fn a_restore_takes_a_server_or_a_snapshot_and_a_snapshot_rolls_back() {
         &mut cloud,
     )
     .ok();
-    drop(cloud);
 
     let [
         Action::Volume {
