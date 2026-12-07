@@ -992,7 +992,6 @@ pub(crate) fn ingress_incomplete(plan: &EnrollPlan, error: Error) -> Error {
     )
 }
 
-/// The first Server's result. Saved Environments reach it only from a signed deploy.
 fn founder_result(
     machine: &Machine,
     founding: bool,
