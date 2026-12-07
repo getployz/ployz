@@ -15,9 +15,10 @@ import { incompleteKeys } from "#/modules/runtime/runtime-view";
 import { Database } from "#/server/database.server";
 
 export const SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS = 5 * 60_000;
+export const SERVER_OFFLINE_SWEEP_BATCH_LIMIT = 500;
 
 export const serverOfflineDedupeKey = (machineId: string) => `server-offline:${machineId}`;
-export const serverHeartbeatOfflineDedupeKey = (machineId: string) => `server-offline:heartbeat:${machineId}`;
+const legacyServerHeartbeatDedupeKey = (machineId: string) => `server-offline:heartbeat:${machineId}`;
 
 const loadOrganizationSlug = Effect.fn("ServerOfflineNotifications.loadOrgSlug")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
@@ -80,12 +81,16 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
 
   for (const server of offline) {
     const dedupeKey = serverOfflineDedupeKey(server.machineId);
+    const legacyKey = legacyServerHeartbeatDedupeKey(server.machineId);
     const title = `${server.name} is offline`;
     const body = server.unanswered
       ? "Ployz Cloud can't reach this server's daemon."
       : "This server stopped answering cluster gossip.";
     const existing = active.get(dedupeKey);
     if (existing !== undefined && existing.severity === "destructive" && existing.title === title && existing.body === body) {
+      if (active.has(legacyKey)) {
+        yield* resolveNotification(organizationId, legacyKey, now);
+      }
       continue;
     }
     if (generation !== undefined) {
@@ -111,17 +116,17 @@ export const syncServerOfflineNotifications = Effect.fn("ServerOfflineNotificati
       countMode: "keep",
       now,
     });
-    const heartbeatKey = serverHeartbeatOfflineDedupeKey(server.machineId);
-    if (active.has(heartbeatKey)) {
-      yield* resolveNotification(organizationId, heartbeatKey, now);
+    if (active.has(legacyKey)) {
+      yield* resolveNotification(organizationId, legacyKey, now);
     }
     emitted += 1;
   }
 
   for (const machineId of online) {
-    const dedupeKey = serverOfflineDedupeKey(machineId);
-    if (!active.has(dedupeKey)) continue;
-    resolved += yield* resolveNotification(organizationId, dedupeKey, now);
+    for (const dedupeKey of [serverOfflineDedupeKey(machineId), legacyServerHeartbeatDedupeKey(machineId)]) {
+      if (!active.has(dedupeKey)) continue;
+      resolved += yield* resolveNotification(organizationId, dedupeKey, now);
+    }
   }
 
   return { emitted, resolved };
@@ -132,28 +137,45 @@ export const resolveServerOfflineIfActive = Effect.fn("ServerOfflineNotification
   machineId: string,
   now = new Date(),
 ) {
-  return yield* resolveNotificationIfActive(organizationId, serverHeartbeatOfflineDedupeKey(machineId), now);
+  const canonical = yield* resolveNotificationIfActive(organizationId, serverOfflineDedupeKey(machineId), now);
+  const legacy = yield* resolveNotificationIfActive(organizationId, legacyServerHeartbeatDedupeKey(machineId), now);
+  return canonical + legacy;
 });
-
-type SilentServerRow = {
-  readonly organizationId: string;
-  readonly organizationSlug: string;
-  readonly machineId: MachineId;
-  readonly machineName: string | null;
-};
 
 export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSilent")(function* (
   now = new Date(),
   thresholdMs = SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS,
+  batchLimit = SERVER_OFFLINE_SWEEP_BATCH_LIMIT,
 ) {
+  const limit = Math.max(0, Math.trunc(batchLimit));
+  if (limit === 0) return 0;
   const { drizzle } = yield* Database;
   const cutoff = new Date(now.getTime() - thresholdMs).toISOString();
-  const silent = yield* drizzle.execute<SilentServerRow>(sql`
+  const at = now.toISOString();
+  const rows = yield* drizzle.execute<{ id: string }>(sql`
+    insert into notification (
+      organization_id, kind, dedupe_key, severity, status, title, body, target,
+      resource_kind, resource_id, count, auto_resolve_at, created_at, updated_at
+    )
     select
-      m.organization_id as "organizationId",
-      o.slug as "organizationSlug",
-      m.machine_id as "machineId",
-      m.machine_name as "machineName"
+      m.organization_id,
+      'server-offline',
+      'server-offline:' || m.machine_id,
+      'destructive',
+      'active',
+      coalesce(nullif(m.machine_name, ''), m.machine_id) || ' is offline',
+      'This server hasn''t sent a heartbeat recently.',
+      jsonb_build_object(
+        'kind', 'server',
+        'organizationSlug', o.slug,
+        'machineId', m.machine_id
+      ),
+      'server',
+      m.machine_id,
+      1,
+      null,
+      ${at}::timestamptz,
+      ${at}::timestamptz
     from organization_machine m
     join organization o on o.id = m.organization_id
     where m.observe_seen_at is not null
@@ -167,49 +189,11 @@ export const sweepSilentServers = Effect.fn("ServerOfflineNotifications.sweepSil
           and n.resource_id = m.machine_id
           and n.status = 'active'
       )
+    order by m.observe_seen_at asc, m.organization_id asc, m.machine_id asc
+    limit ${limit}
+    on conflict (organization_id, dedupe_key) where status = 'active'
+    do nothing
+    returning id
   `, "objects");
-
-  if (silent.length === 0) return 0;
-
-  const at = now.toISOString();
-  let inserted = 0;
-  for (const row of silent) {
-    const name = row.machineName || row.machineId;
-    const dedupeKey = serverHeartbeatOfflineDedupeKey(row.machineId);
-    const targetJson = JSON.stringify({
-      kind: "server",
-      organizationSlug: row.organizationSlug,
-      machineId: row.machineId,
-    });
-    const rows = yield* drizzle.execute<{ id: string }>(sql`
-      insert into notification (
-        organization_id, kind, dedupe_key, severity, status, title, body, target,
-        resource_kind, resource_id, count, auto_resolve_at, created_at, updated_at
-      )
-      select
-        m.organization_id, 'server-offline', ${dedupeKey}, 'destructive', 'active',
-        ${`${name} is offline`}, 'This server hasn''t sent a heartbeat recently.', ${targetJson}::jsonb,
-        'server', m.machine_id, 1, null, ${at}::timestamptz, ${at}::timestamptz
-      from organization_machine m
-      where m.organization_id = ${row.organizationId}::uuid
-        and m.machine_id = ${row.machineId}
-        and m.observe_seen_at is not null
-        and m.observe_seen_at <= ${cutoff}::timestamptz
-        and not exists (
-          select 1
-          from notification n
-          where n.organization_id = m.organization_id
-            and n.kind = 'server-offline'
-            and n.resource_kind = 'server'
-            and n.resource_id = m.machine_id
-            and n.status = 'active'
-        )
-      on conflict (organization_id, dedupe_key) where status = 'active'
-      do nothing
-      returning id
-    `, "objects");
-    inserted += rows.length;
-  }
-
-  return inserted;
+  return rows.length;
 });
