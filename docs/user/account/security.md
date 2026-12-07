@@ -38,6 +38,11 @@ When no device of yours is trusted, choose **No trusted device? Add it on each s
 for the `sudo ployz key add pk1_…` command to run on each server. See
 [Add a passkey](../servers/manage-servers.md#add-a-passkey).
 
+With no trusted device, choose **Ask to be trusted**. Your organization's owners and admins see
+your passkey on their Security page under **Waiting for trust**, and the row says **Waiting for an
+owner or admin** until one of them trusts it. A deploy or approval your servers refuse because they
+don't trust your passkey shows the same command and button.
+
 The list checks again every few seconds until every server trusts each passkey.
 
 ## Devices

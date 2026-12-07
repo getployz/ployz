@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { Schema } from "effect";
-import { beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey } from "#/modules/passkeys/passkeys.server";
+import { askTrust, beginPasskeyRegistration, finishPasskeyRegistration, listPasskeys, ownPasskeys, readInstallKey, trustAsks } from "#/modules/passkeys/passkeys.server";
 import { Effect } from "effect";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
@@ -33,3 +33,17 @@ export const installKeyServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(InOrganization))
   .handler(({ context, data }) => runActor(context, readInstallKey(context.actor, data.organizationSlug)));
+
+const PasskeyCode = Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/));
+
+/** Asks the Organization's owners and admins to trust one of your passkeys. */
+export const askTrustServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, code: PasskeyCode })))
+  .handler(({ context, data }) => runActor(context, askTrust(context.actor, data.organizationSlug, data.code)));
+
+/** Members' passkeys waiting for an owner or admin to trust them. */
+export const trustAsksServerFn = createServerFn({ method: "GET" })
+  .middleware(authenticated)
+  .validator(strictValidator(InOrganization))
+  .handler(({ context, data }) => runActor(context, trustAsks(context.actor, data.organizationSlug)));

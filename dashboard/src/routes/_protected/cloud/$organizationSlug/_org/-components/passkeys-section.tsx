@@ -12,6 +12,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "#/component
 import { Skeleton } from "#/components/ui/skeleton";
 import { Spinner } from "#/components/ui/spinner";
 import { AddPasskeyFailed } from "#/modules/passkeys/add-passkey-failed";
+import { AskToBeTrusted } from "#/modules/passkeys/ask-trust";
 import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import type { SecurityFrom } from "#/modules/passkeys/passkey-trouble";
 import { useAddPasskey } from "#/modules/passkeys/use-add-passkey";
@@ -48,7 +49,7 @@ function MemberKeys({ organizationSlug, from }: { organizationSlug: string; from
           : null}
         {failure === null ? null : <AddPasskeyFailed message={failure} />}
         <AfterLiveTrustRead organizationSlug={organizationSlug}>
-          {(view) => <PasskeyList view={view} onAdd={() => add.mutate()} adding={add.isPending} />}
+          {(view) => <PasskeyList organizationSlug={organizationSlug} view={view} onAdd={() => add.mutate()} adding={add.isPending} />}
         </AfterLiveTrustRead>
       </SettingsSection>
       <SettingsSection id="devices" title="Devices"
@@ -82,7 +83,7 @@ function KeysError({ reset }: ErrorComponentProps) {
   );
 }
 
-export function PasskeyList({ view, onAdd, adding = false }: { view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
+export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: { organizationSlug: string; view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
   if (view.passkeys.length === 0) {
     return (
       <SettingsEmpty title="No passkey yet"
@@ -104,7 +105,7 @@ export function PasskeyList({ view, onAdd, adding = false }: { view: PasskeysVie
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)
-            ? <PasskeyTrustSteps passkey={passkey} from={view.approveFrom} />
+            ? <PasskeyTrustSteps organizationSlug={organizationSlug} passkey={passkey} from={view.approveFrom} />
             : null}
         </SettingsListItem>
       ))}
@@ -185,7 +186,7 @@ function UntrustedServers({ servers }: { servers: readonly ServerAnswer[] }) {
   );
 }
 
-function PasskeyTrustSteps({ passkey, from }: { passkey: PasskeyRow; from: PasskeysView["approveFrom"] }) {
+function PasskeyTrustSteps({ organizationSlug, passkey, from }: { organizationSlug: string; passkey: PasskeyRow; from: PasskeysView["approveFrom"] }) {
   return (
     <div className="flex flex-col gap-2 pt-2">
       <p className="text-sm text-muted-foreground">
@@ -206,6 +207,7 @@ function PasskeyTrustSteps({ passkey, from }: { passkey: PasskeyRow; from: Passk
           </Collapsible>
         )
         : null}
+      <AskToBeTrusted organizationSlug={organizationSlug} passkey={passkey} />
     </div>
   );
 }

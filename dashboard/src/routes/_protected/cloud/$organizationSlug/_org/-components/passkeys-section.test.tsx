@@ -2,7 +2,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { Suspense } from "react";
+import { Suspense, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import * as passkeyFunctions from "#/modules/passkeys/passkeys.functions";
@@ -61,7 +61,7 @@ it.each([
     challenge: "AA", user: { id: "AA", name: "ada@example.com", displayName: "Ada" }, rp: { name: "Ployz" }, pubKeyCredParams: [],
   }));
   vi.spyOn(passkeyFunctions, "finishPasskeyServerFn").mockImplementation(finish);
-  const trusted = (code: string) => ({ code, checkCode: `${code}xxxxxxxxxx`, installLine: `pk1_${code}`, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, servers: [{ server: "web-1", approval: { by: "server" as const } }] });
+  const trusted = (code: string) => ({ code, checkCode: `${code}xxxxxxxxxx`, installLine: `pk1_${code}`, account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, asked: false, servers: [{ server: "web-1", approval: { by: "server" as const } }] });
   let answerFirst = () => {};
   await renderAs("member",
     // The page's first read, still waiting on a Server when the new passkey is filed.
@@ -81,10 +81,13 @@ it("hides passkeys from a support visit without asking for them", async () => {
   expect(list).not.toHaveBeenCalled();
 });
 
+const renderList = (list: ReactNode) =>
+  render(<QueryClientProvider client={new QueryClient()}>{list}</QueryClientProvider>);
+
 it("gives one command that approves a passkey on every server, from the device of yours they trust", () => {
-  const passkey = { code: "q3x7mfk2pa", checkCode: "q3x7m-fk2pa-b4c5d-e6f7g", installLine: "pk1_q3x7m", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false };
+  const passkey = { code: "q3x7mfk2pa", checkCode: "q3x7m-fk2pa-b4c5d-e6f7g", installLine: "pk1_q3x7m", account: "ada@example.com", createdAt: "2026-11-07T09:00:00.000Z", recovery: false, asked: false };
   const servers = Array.from({ length: 91 }, (_, index) => ({ server: `web-${index}`, approval: null }));
-  render(<PasskeyList view={{
+  renderList(<PasskeyList organizationSlug="acme" view={{
     observed: true,
     approveFrom: { device: "dddddddddd", lastActiveAt: "2026-11-07T08:00:00.000Z" },
     passkeys: [{ ...passkey, servers }],
@@ -96,7 +99,7 @@ it("gives one command that approves a passkey on every server, from the device o
   expect(screen.queryByText("web-1")).toBeNull();
   cleanup();
 
-  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
+  renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: null },
   ] }], devices: [] }} />);
@@ -104,7 +107,7 @@ it("gives one command that approves a passkey on every server, from the device o
   expect(screen.getByText("Approve it from a device your servers trust:")).toBeDefined();
   cleanup();
 
-  render(<PasskeyList view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
+  renderList(<PasskeyList organizationSlug="acme" view={{ observed: true, approveFrom: null, passkeys: [{ ...passkey, servers: [
     { server: "web-1", approval: { by: "server" } },
     { server: "web-2", approval: { by: "device", code: "dddddddddd" } },
   ] }], devices: [] }} />);
