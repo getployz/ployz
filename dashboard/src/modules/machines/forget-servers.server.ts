@@ -73,12 +73,20 @@ export const RUNNING_WITHIN_SECONDS = 600;
 
 export const runningServers = Effect.fn("ForgetServers.running")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
+  yield* drizzle.select({ id: organizationMachine.machineId }).from(organizationMachine)
+    .where(eq(organizationMachine.organizationId, organizationId)).for("update");
   const rows = yield* drizzle.select({ id: organizationMachine.machineId, name: organizationMachine.machineName }).from(organizationMachine)
     .where(and(
       eq(organizationMachine.organizationId, organizationId),
       gt(organizationMachine.observeSeenAt, sql`${checkedNow()} - make_interval(secs => ${RUNNING_WITHIN_SECONDS})`),
     ));
   return rows.map((row) => row.name ?? row.id).sort();
+});
+
+const stillRunning = (running: string[]) => refused({
+  code: "conflict",
+  message: `Your Servers are still running (${running.join(", ")}), but Ployz Cloud can’t reach them. Check that they can reach relay.ployz.dev.`,
+  details: { running },
 });
 
 /** A Server that just answered says its name at once; one that doesn't still counts as answering. */
@@ -127,10 +135,7 @@ const check = Effect.fn("ForgetServers.checkReach")(function* (forgetter: Forget
     return { result: refused({ code: "conflict", message, details: { answered } }), seen };
   }
   const running = yield* runningServers(forgetter.organizationId);
-  if (running.length > 0) {
-    const message = `Your Servers are still running (${running.join(", ")}), but Ployz Cloud can’t reach them. Check that they can reach relay.ployz.dev.`;
-    return { result: refused({ code: "conflict", message, details: { running } }), seen };
-  }
+  if (running.length > 0) return { result: stillRunning(running), seen };
   const servers = reached.flatMap((server): ObservedServer[] => server.reach === "answered" ? [] : [{ ...server, reach: server.reach }]);
   const store = yield* cloudStore;
   const volumes = yield* storeTry(() => store.appliedVolumes(forgetter.organizationId));
@@ -183,7 +188,8 @@ export const forgetServers = Effect.fn("ForgetServers.forget")(function* (
     const gated = yield* gate(checked.value);
     if (!gated.ok) return refused(gated.refusal);
   }
-  const forgotten = yield* forgetCluster(forgetter.organizationId, seen);
+  const forgotten = yield* forgetCluster(forgetter.organizationId, seen, runningServers(forgetter.organizationId));
+  if (forgotten.kind === "running") return stillRunning(forgotten.running);
   if (forgotten.kind === "changed") {
     return refused({ code: "conflict", message: "Your Servers changed while Cloud tried them. Try again.", details: null });
   }

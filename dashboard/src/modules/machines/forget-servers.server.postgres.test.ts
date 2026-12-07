@@ -96,6 +96,15 @@ it.live("Forget Servers refuses while a Server Cloud can't reach still reports t
     expect(yield* drizzle.select().from(organizationMachine)).toHaveLength(1);
 
     yield* drizzle.update(organizationMachine).set({ observeSeenAt: new Date(Date.now() - 3_600_000) });
+    const reportsWhileAsked = () => drizzle.update(organizationMachine).set({ observeSeenAt: new Date() }).pipe(
+      Effect.as({ ok: true as const }),
+      Effect.orDie,
+    );
+    expect(yield* forgetServers({ userId, organizationId: ORGANIZATION }, reportsWhileAsked))
+      .toMatchObject({ ok: false, refusal: { code: "conflict", details: { running: ["machine-1"] } } });
+    expect(yield* drizzle.select().from(organizationPairing)).toHaveLength(1);
+
+    yield* drizzle.update(organizationMachine).set({ observeSeenAt: new Date(Date.now() - 3_600_000) });
     expect(yield* forgetServers({ userId, organizationId: ORGANIZATION })).toMatchObject({ ok: true });
   }).pipe(Effect.provide(services));
 }), 60_000);

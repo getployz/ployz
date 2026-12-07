@@ -225,13 +225,19 @@ const lockCluster = Effect.fn("PairingRemoval.lockCluster")(function* (organizat
  * Store commits `cluster_forgotten` on its own and it is idempotent, so if the Cloud-row transaction then fails, running
  * Forget Servers again finishes it.
  */
-export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function* (organizationId: string, seen: ClusterSeen) {
+export const forgetCluster = Effect.fn("PairingRemoval.forgetCluster")(function* <E, R>(
+  organizationId: string,
+  seen: ClusterSeen,
+  running: Effect.Effect<string[], E, R>,
+) {
   const database = yield* Database;
   return yield* database.transaction(Effect.gen(function* () {
     const now = yield* lockCluster(organizationId);
     if (now.seen.generation !== seen.generation || now.seen.servers.join() !== seen.servers.join()) {
       return { kind: "changed" as const };
     }
+    const stillRunning = yield* running;
+    if (stillRunning.length > 0) return { kind: "running" as const, running: stillRunning };
     const written = yield* storeSystem(organizationId, { event: "cluster_forgotten" });
     const { drizzle } = yield* Database;
     yield* drizzle.delete(organizationMachine).where(eq(organizationMachine.organizationId, organizationId));

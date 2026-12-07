@@ -69,7 +69,8 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
 function ForgetUnlessRunning({ organizationSlug }: { organizationSlug: string }) {
   const [forgetting, setForgetting] = useState(false);
   const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
-  const running = useQuery(runningServersQueryOptions(organizationSlug)).data;
+  const read = useQuery(runningServersQueryOptions(organizationSlug));
+  const running = read.isFetchedAfterMount && !read.isError ? read.data : undefined;
   const noneRunning = running?.length === 0;
   if (!noneRunning) {
     return (
