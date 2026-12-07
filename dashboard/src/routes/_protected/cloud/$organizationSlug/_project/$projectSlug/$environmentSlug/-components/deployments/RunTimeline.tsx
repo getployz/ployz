@@ -5,8 +5,13 @@ import { ArrowLeftIcon, ChevronRightIcon, GlobeIcon, Maximize2Icon, Minimize2Ico
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import { toErrorMessage } from "#/lib/error-message";
+import { Spinner } from "#/components/ui/spinner";
 import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
+import { useMemberGate } from "#/modules/organization/members.queries";
+import { refusalFor } from "#/modules/organization/permissions";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
+import { useKeptApproval, volumeProblem } from "#/modules/volumes/approval";
 import { useRetireOldCopy } from "#/modules/volumes/volumes.queries";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { cn } from "#/lib/utils";
@@ -275,15 +280,32 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
 
 function OldCopyRetire({ old }: { old: OldCopy }) {
   const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const gate = useMemberGate(organizationSlug, "servers:operate", refusalFor("servers:operate"));
   const retire = useRetireOldCopy(organizationSlug);
+  const approval = useKeptApproval<string>();
+  const [state, setState] = useState<{ retired: boolean; busy: boolean; problem: Problem | null }>({ retired: false, busy: false, problem: null });
   const { machine_id: machine, birth, number, branch } = old.copy;
+  async function run() {
+    setState({ retired: false, busy: true, problem: null });
+    try {
+      await approval.run(`${machine}/${number}`, { approve: () => retire.approve({ machine, birth, number, branch }), send: retire.send });
+      setState({ retired: true, busy: false, problem: null });
+    } catch (error) {
+      setState({ retired: false, busy: false, problem: volumeProblem(error, "Couldn't retire it. Try again.") });
+    }
+  }
   return (
-    <Alert variant={retire.isSuccess ? "default" : "destructive"}>
-      <AlertTitle>{retire.isSuccess ? `Retired on ${old.copy.on}` : `${old.text}.`}</AlertTitle>
-      {retire.isError ? <AlertDescription>{toErrorMessage(retire.error, "Couldn't retire it. Try again.")}</AlertDescription> : null}
-      {retire.isSuccess ? null : (
+    <Alert variant={state.retired ? "default" : "destructive"}>
+      <AlertTitle>{state.retired ? `Retired on ${old.copy.on}` : `${old.text}.`}</AlertTitle>
+      {state.problem === null || state.problem.cancelled === true ? null : (
+        <AlertDescription><ProblemAlert problem={state.problem} organizationSlug={organizationSlug} from="volume" /></AlertDescription>
+      )}
+      {state.retired ? null : (
         <AlertAction>
-          <Button variant="outline" size="sm" disabled={retire.isPending} onClick={() => retire.mutate({ machine, birth, number, branch })}>Retire</Button>
+          <Button variant="outline" size="sm" disabled={state.busy || !gate.allowed} title={gate.reason} onClick={() => void run()}>
+            {state.busy ? <Spinner data-icon="inline-start" /> : null}
+            {approval.sending ? "Retiring…" : approval.retrying ? "Try again" : "Retire"}
+          </Button>
         </AlertAction>
       )}
     </Alert>

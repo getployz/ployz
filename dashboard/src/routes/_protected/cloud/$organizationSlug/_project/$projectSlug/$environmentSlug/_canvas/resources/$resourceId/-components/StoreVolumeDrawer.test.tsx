@@ -5,7 +5,7 @@ import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet
 import type { ReactNode } from "react";
 import { Schema } from "effect";
 import type { ConfigQuery, ConfigView, ConfigWritten, MachineId, ServiceListing, VolumeListing } from "@ployz/sdk";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as scopes from "#/collections/use-collection-scope";
 import { asTestDouble } from "#/lib/test-double";
 import * as mounts from "./StoreMounts";
@@ -20,6 +20,7 @@ import * as copies from "./StoreVolumeCopies";
 import { StoreVolumeDrawer } from "./StoreVolumeDrawer";
 import { volumeSearchSchema } from "./volume-pages";
 import * as runs from "#/modules/volume-run/volume-run.functions";
+import * as members from "#/modules/organization/members.queries";
 import type { CopyHolder } from "#/modules/volume-placement/resize-check";
 import type { VolumeRunView } from "#/modules/volume-run/volume-run";
 import { run } from "#/modules/volume-run/volume-run.test-fixture";
@@ -27,6 +28,7 @@ import { run } from "#/modules/volume-run/volume-run.test-fixture";
 const environment = { project: "shop", environment: "production" };
 const env = { id: "env", ...environment, name: "production", revision: 1 };
 
+beforeEach(() => { vi.spyOn(members, "useMemberGate").mockReturnValue({ allowed: true, reason: undefined }); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 type CopiesData = ReturnType<typeof copies.useVolumeCopies>;

@@ -55,6 +55,7 @@ const SPINNER_FILES = {
   "components/ui/sonner.tsx": "promise toasts for writes",
   "components/confirm-dialog.tsx": "confirm in flight",
   "components/deletion-dialog.tsx": "deletion in flight",
+  "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/deployments/RunTimeline.tsx": "a Retire waiting on the identity step, then on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-trash-section.tsx": "a Trash restore waiting on the identity step, then on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/pending-joins.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
