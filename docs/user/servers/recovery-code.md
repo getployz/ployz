@@ -91,7 +91,8 @@ and the dashboard says "Add a server to set sealed values.", both before and aft
    since Ployz won't forget a server that still answers.
 2. [Forget your servers](manage-servers.md#forget-servers-you-deleted).
 3. On the server you keep, start Ployz with `sudo systemctl start ployz.socket ployz` and add it
-   again with `--reset`, as in
+   again: run `ployz server add --command --reset`, then the line it prints at a terminal on the
+   server, as in
    [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
 4. Run `ployz recover` on it, then add the others.
 
@@ -139,7 +140,8 @@ again.
   forget a server that still answers. Then
   [forget your servers](manage-servers.md#forget-servers-you-deleted) once more and add one
   again. It starts with a new key and a new code, as above. To add the same server again, first
-  start Ployz on it with `sudo systemctl start ployz.socket ployz`, then add `--reset`, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
+  start Ployz on it with `sudo systemctl start ployz.socket ployz`, then run the line
+  `ployz server add --command --reset` prints, as in [The server is already initialised](../troubleshooting/servers.md#the-server-is-already-initialised).
 - **You had a code but lost it.** The values you sealed are gone for good. A new server's sealed
   values stay locked without that code, and forgetting it again doesn't help.
   [Start fresh](#start-fresh) and set every sealed value again. Rotate the code while you still

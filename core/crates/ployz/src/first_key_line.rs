@@ -131,6 +131,8 @@ fn confirm(held: &FirstKey, line: &LineKey) -> Result<(), Failure> {
     let Ok(tty) = OpenOptions::new().read(true).write(true).open(TTY) else {
         return Err(no_terminal());
     };
+    rustix::termios::tcflush(&tty, rustix::termios::QueueSelector::IFlush)
+        .map_err(|_| no_terminal())?;
     let mut out = &tty;
     write!(
         out,
