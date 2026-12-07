@@ -545,10 +545,11 @@ const revisionOf = (version: string | null | undefined) => Number(/^(\d+):/u.exe
  * are redeemed. Every other answer is the Store's own.
  */
 const pendingCopy = (store: ConfigStore, diff: DiffView) => {
-  const answers = { pending: true, loss: false, effect: true, afterEdit: undefined as (() => Promise<unknown>) | undefined };
+  const answers = { pending: true, loss: false, effect: true, afterEdit: undefined as (() => Promise<unknown>) | undefined, beforeDiff: undefined as (() => Promise<unknown>) | undefined };
   const read = store.read.bind(store);
   const write = store.write.bind(store);
-  vi.spyOn(store, "read").mockImplementation((organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
+  vi.spyOn(store, "read").mockImplementation(async (organization: string, query: ConfigQuery, trusted?: ConfigTrusted) => {
+    if (query.query === "diff") await answers.beforeDiff?.();
     if (!answers.pending || query.query !== "plan") return read(organization, query, trusted);
     return Promise.reject(new RpcError({ code: "invalid_argument", message: "web.PASSWORD has no value yet.", details: {
       variable: "web.PASSWORD", environment: ENVIRONMENT, pending: [{ service: "web", id: SERVICE, key: "PASSWORD", generated: "password" }],
@@ -675,6 +676,20 @@ it.live("a Deploy waiting on a Pending value reads as denied once another edit l
     expect(yield* cluster(filledBy(owner, filled))).toMatchObject({ ok: true });
     expect(midFill).toMatchObject({ status: "presented" });
     expect(yield* provided(askedStanding(agent, filled))).toMatchObject({ status: "presented" });
+
+    answers.pending = true;
+    const raced = linkedId(yield* cluster(linkDeploy(agent, admitDeploy(production, "00000000-0000-4000-8000-00000000b3b2"))));
+    let reached = () => {};
+    const atDiff = new Promise<void>((resolve) => { reached = resolve; });
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    answers.beforeDiff = async () => { answers.beforeDiff = undefined; reached(); await held; };
+    const reader = Effect.runPromise(provided(askedStanding(agent, raced)));
+    yield* Effect.promise(() => atDiff);
+    let raceRead: unknown;
+    answers.afterEdit = async () => { answers.afterEdit = undefined; release(); raceRead = await reader; };
+    expect(yield* cluster(filledBy(owner, raced, undefined, [{ op: "set", path: envPath("web", "PASSWORD"), value: "made while read" }]))).toMatchObject({ ok: true });
+    expect(raceRead).toMatchObject({ status: "presented" });
   }));
 
 it.live("a second approval page that loaded before the first page's fill resumes that fill and makes no password of its own", () =>

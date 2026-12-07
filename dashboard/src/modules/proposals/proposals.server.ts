@@ -138,11 +138,17 @@ const denyOvertaken = Effect.fn("Proposals.denyOvertaken")(function* (rows: read
       );
       versions.set(key, current);
     }
-    const ownFill = filled ?? filling;
-    if (current === null || namesReview(current, asked) || (ownFill !== undefined && namesReview(current, moved(asked, ownFill) ?? asked))) return row;
+    if (current === null || namesReview(current, asked)) return row;
+    const standing = current;
+    const reaches = (own: number | undefined) => own !== undefined && namesReview(standing, moved(asked, own) ?? asked);
+    if (reaches(filled)) return row;
+    const deploy = sql`${operationProposals.steps}->0->'deploy'`;
     const [denied] = yield* drizzle.update(operationProposals).set({ status: "denied", reason: DEPLOY_MOVED, decidedAt: sql`now()`, updatedAt: sql`now()` }).where(and(
       eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"),
-      sql`${operationProposals.steps}->0->'deploy'->'command'->>'version' = ${asked}`,
+      sql`${deploy}->'command'->>'version' = ${asked}`,
+      sql`${deploy}->'filled' is not distinct from to_jsonb(${filled ?? null}::int)`,
+      sql`${deploy}->'filling' is not distinct from to_jsonb(${filling ?? null}::int)`,
+      reaches(filling) ? sql`${operationProposals.updatedAt} < now() - interval '1 minute'` : undefined,
     )).returning();
     return denied ?? (yield* readRow(row.organizationId, row.id)) ?? row;
   }));
