@@ -85,6 +85,7 @@ pub enum MoveRefusal {
         service: QualifiedService,
         volume: ServiceVolumeReference,
         to: Option<MachineName>,
+        to_id: Box<ployz_core::MachineId>,
     },
     #[error(
         "{service} bind-mounts a path on {from}, so its copies stay there; deploy it without the bind mount to move it"
@@ -333,6 +334,7 @@ pub(crate) fn plan(
                     volume: volume.reference.clone(),
                     service,
                     to: unique_name(snapshot, &to.machine),
+                    to_id: Box::new(to.machine.id),
                 },
                 None => MoveRefusal::Stays {
                     service,

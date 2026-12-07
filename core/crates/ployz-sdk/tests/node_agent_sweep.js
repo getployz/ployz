@@ -17,7 +17,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ployz-sdk-sweep-"));
 fs.copyFileSync(path.join(pkg, "index.js"), path.join(dir, "index.js"));
 fs.copyFileSync(path.join(pkg, "runtime-logs.js"), path.join(dir, "runtime-logs.js"));
 fs.copyFileSync(path.join(pkg, "wrap.js"), path.join(dir, "wrap.js"));
-fs.copyFileSync(addon, path.join(dir, "ployz-sdk.node"));
+require("./place-addon.js")(addon, dir);
 const sdk = require(dir);
 
 const ORG = "acme";

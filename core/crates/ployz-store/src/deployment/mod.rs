@@ -2040,7 +2040,7 @@ pub(crate) fn reserve_namespace(
     Ok(namespace)
 }
 
-fn kept_namespace(
+pub(crate) fn kept_namespace(
     tx: &mut dyn Tx,
     environment: &EnvironmentSummary,
 ) -> Result<Option<Namespace>, RpcError> {

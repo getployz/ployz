@@ -1,3 +1,4 @@
+pub(crate) mod baton_gate;
 mod checks;
 mod create;
 mod doors;
@@ -477,7 +478,7 @@ impl ContainerRuntime {
             sealing: settings.sealing.clone(),
         };
         let images = Images::new(docker.clone());
-        let volumes = Volumes::new(docker.clone());
+        let volumes = Volumes::new(docker.clone(), specs.clone());
         let doors = Doors::new(docker.clone(), observation.clone());
         let lifecycle = Lifecycle {
             docker: docker.clone(),
@@ -1599,6 +1600,9 @@ pub enum Error {
         /// The running holder's Service, or its Docker name when Ployz didn't make it.
         holder: String,
     },
+    /// A Baton record here governs the Container's Volumes and doesn't let it start.
+    #[error("{0}")]
+    BatonRefused(String),
     /// The volume plugin did not say which origin a Provisioned Volume carries.
     #[error("could not read which data Volume '{name}' holds")]
     VolumeOriginUnread {
@@ -1792,6 +1796,7 @@ impl Error {
             | Self::ForeignVolume { .. }
             | Self::VolumeNotWritable(_)
             | Self::VolumeHeld { .. }
+            | Self::BatonRefused(_)
             | Self::VolumeInUse { .. }
             | Self::SlotNameOccupied(_)
             | Self::RotationMoved(_)

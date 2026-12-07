@@ -11,12 +11,14 @@
 pub mod admission;
 pub mod birth;
 pub mod canonical;
+pub mod confirmation;
 pub mod copy;
 pub mod coverage;
 pub mod deploy;
 pub mod join;
 pub mod key;
 pub mod keys;
+pub mod mirror_stop;
 mod open;
 pub mod preview_draft;
 pub mod private_access;
@@ -24,6 +26,7 @@ pub mod proposal;
 pub mod recovery;
 pub mod refusal;
 pub mod removal;
+pub mod retire;
 pub mod rule;
 pub mod rule_draft;
 pub mod scope;
@@ -42,7 +45,11 @@ pub use birth::{
     PlannedVolume, PlannedVolumes, StorageView, Unknown,
 };
 pub use canonical::{CanonicalError, Timestamp};
-pub use copy::{CopyFacts, CopyStep, CopyVerified, CopyWindow};
+pub use confirmation::{
+    ConfirmationDraft, ConfirmationFacts, ConfirmationStep, ConfirmationTerms,
+    ConfirmationVerified, ConfirmationWindow, ConfirmedMirror, ConfirmedVolume, SkippedHolder,
+};
+pub use copy::{CopyDraft, CopyFacts, CopyStep, CopyTerms, CopyVerified, CopyWindow};
 pub use deploy::{ApprovedChange, PayloadDigest};
 pub use join::{JoinApproval, Member, PasskeyJoinDraft};
 pub use key::{
@@ -52,6 +59,9 @@ pub use key::{
 pub use keys::{
     Approver, KeySignature, OwnPrompt, Purpose, Signed, Signer, SignerKey, SigningPublicKey,
     Statement,
+};
+pub use mirror_stop::{
+    MirrorEnd, MirrorStopDraft, MirrorStopFacts, MirrorStopStep, MirrorStopTerms,
 };
 pub use preview_draft::{PreviewBasis, PreviewSummary};
 pub use private_access::{
@@ -65,6 +75,7 @@ pub use recovery::{
 };
 pub use refusal::{AuthorityRefusal, MismatchField};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};
+pub use retire::{RetireDraft, RetireFacts, RetireStep, RetireTerms};
 pub use rule::{
     AttestKey, AutoDeployRule, BuildClaim, BuildPolicy, BuildStage, BuiltImageDigest,
     ChargedAuthority, CommitApproval, CommitAuthority, CommitSha, GithubClaims, GithubSource,

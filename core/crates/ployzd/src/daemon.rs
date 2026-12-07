@@ -402,6 +402,16 @@ impl Daemon {
         let closes = serving_local.clone();
         tokio::spawn(async move { closes.resume_preview_closes().await });
         tokio::spawn(serving_local.clone().sweep_images_hourly(shutdown.clone()));
+        let (boot_passed, boot_wait) = crate::boot_pass::boot_pass_signal();
+        if !matches!(config.containers, ContainerMode::Absent) {
+            tokio::spawn(
+                serving_local
+                    .clone()
+                    .watch_batons(shutdown.clone(), boot_wait),
+            );
+            tokio::spawn(serving_local.clone().snapshot_hourly(shutdown.clone()));
+            tokio::spawn(serving_local.clone().mirror_pulls(shutdown.clone()));
+        }
         tokio::spawn(crate::storage::sweep_trash_hourly(
             plugin.clone(),
             shutdown.clone(),
@@ -552,6 +562,7 @@ impl Daemon {
                 .await
             };
             let boot_pass = async {
+                let passed = boot_passed;
                 if !participation.wait().await? {
                     return Ok(());
                 }
@@ -574,7 +585,11 @@ impl Daemon {
                         () = shutdown.cancelled() => {}
                         ((), ()) = async {
                             tokio::join!(
-                                crate::boot_pass::run(boot, first_synced, published_routes),
+                                async {
+                                    crate::boot_pass::run(boot, first_synced, published_routes)
+                                        .await;
+                                    passed.pass();
+                                },
                                 restores,
                             )
                         } => {}

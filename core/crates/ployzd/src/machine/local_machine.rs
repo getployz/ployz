@@ -86,11 +86,13 @@ pub(crate) type PeerInspect = std::sync::Arc<
 >;
 
 mod admission;
+mod baton;
 mod bound;
 mod call;
 mod departure;
 mod enroll;
 mod membership;
+mod mirror;
 mod order;
 pub(crate) use membership::RuntimeTelemetry;
 use membership::machine_rtts;
@@ -252,6 +254,14 @@ pub enum Error {
     TrashRefused(ployz_core::authority::AuthorityRefusal),
     #[error("This Server removes another only with your approval: {0}")]
     RemovalRefused(ployz_core::authority::AuthorityRefusal),
+    /// Device enforcement refused an Operator's stop or forget of a Mirror without a
+    /// person's approval of removing that Mirror.
+    #[error("This Server removes a mirror only with your approval: {0}")]
+    MirrorStopRefused(ployz_core::authority::AuthorityRefusal),
+    #[error("This Server starts past a Server that isn't answering only with your approval: {0}")]
+    ConfirmationRefused(ployz_core::authority::AuthorityRefusal),
+    #[error("This Server stops an old copy for good only with your approval: {0}")]
+    RetireRefused(ployz_core::authority::AuthorityRefusal),
     #[error("ployz.machine.join.device-approval.v1 needs a signed join approval: {0}")]
     JoinRefused(ployz_core::authority::AuthorityRefusal),
     #[error("could not keep the record of join approvals")]

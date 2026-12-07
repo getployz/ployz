@@ -7,6 +7,13 @@ export type {
   AutoDeployRule,
   BuildPolicy,
   CommitApproval,
+  ConfirmationDraft,
+  ConfirmationStep,
+  ConfirmationTerms,
+  ConfirmedMirror,
+  ConfirmedVolume,
+  CopyDraft,
+  CopyTerms,
   GithubSource,
   JoinApproval,
   Passkey,
@@ -25,6 +32,9 @@ export type {
   RemovalApproval,
   RemovalTerms,
   RegistrySource,
+  RetireDraft,
+  RetireStep,
+  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleServiceSummary,
@@ -32,8 +42,10 @@ export type {
   RuleSource,
   RuleSummary,
   RuleTerms,
+  ServiceBirth,
   Signed,
   SignerKey,
+  SkippedHolder,
   SourceNeed,
   SourceSummary,
   StepDigest,
@@ -41,6 +53,9 @@ export type {
   TrashAction,
   TrashApproval,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopStep,
+  MirrorStopTerms,
   VersionsDraft,
   VersionStep,
 } from "./generated/payloads";
@@ -48,6 +63,10 @@ export type {
 import type {
   ClientSealedValue,
   CommitApproval,
+  ConfirmationDraft,
+  ConfirmationTerms,
+  CopyDraft,
+  CopyTerms,
   HeldContainer,
   JoinApproval,
   MachineDetails,
@@ -67,6 +86,8 @@ import type {
   RegistryAuth,
   RegistrySource,
   RemovalTerms,
+  RetireDraft,
+  RetireTerms,
   RuleDraft,
   RuleImageView,
   RuleSourceView,
@@ -77,6 +98,8 @@ import type {
   Signed,
   SourceNeed,
   TrashTerms,
+  MirrorStopDraft,
+  MirrorStopTerms,
   VersionsDraft,
 } from "./generated/payloads";
 
@@ -126,6 +149,39 @@ export function passkeyRecoverBody(recover: PasskeyRecover): string;
  * Servers run. Throws an Error for malformed terms.
  */
 export function removalApprovalBody(terms: Omit<RemovalTerms, "operation"> & { operation: string }): string;
+
+/**
+ * The removal of the Mirror `terms.slot` of `terms.volume` on `terms.mirror_machine`, as the one step of a bundle a passkey
+ * answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since the epoch): the bundle to
+ * answer and the step body both Servers are handed with it. Throws an Error for malformed terms.
+ */
+export function mirrorStopStep(terms: MirrorStopTerms): MirrorStopDraft;
+
+/**
+ * A start of `terms.service` on `terms.target` past `terms.skipped`, a Server that holds its Baton and can't answer, as the
+ * one step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the target is handed with it. Each of `terms.volumes` starts at its
+ * point; one with `mirror` lands from that Mirror on the target first. Writes after each point may be lost. Throws an Error
+ * for malformed terms.
+ */
+export function confirmationStep(terms: ConfirmationTerms): ConfirmationDraft;
+
+/**
+ * A Retire of `terms.machine`, a Server a confirmation went past, for `terms.birth` at Baton `terms.number`, as the one
+ * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the Server is handed with it. What runs there on the Service's
+ * volumes stops for good. Throws an Error for malformed terms.
+ */
+export function retireStep(terms: RetireTerms): RetireDraft;
+
+/**
+ * A restore of the point `terms.point` of `terms.source` into the new Volume `terms.into` on `terms.machine`, as the one
+ * step of a bundle a passkey answers under `terms.operation`, open from `issued_at` to `expires_at` (milliseconds since
+ * the epoch): the bundle to answer and the step body the Server is handed with it. `terms.birth.nonce` is 16 random
+ * bytes from this browser. Send it with `volumeSwitch(machine, { command: "seed_copy", payload })`, then write
+ * `record_restore` with the signed step once the Server answers. Throws an Error for malformed terms.
+ */
+export function copyStep(terms: CopyTerms): CopyDraft;
 
 /**
  * The waiting `join` as the one step of a bundle a passkey answers under `operation`, open from `issuedAt` to `expiresAt`

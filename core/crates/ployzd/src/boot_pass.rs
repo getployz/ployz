@@ -26,6 +26,34 @@ use crate::{
 };
 
 pub(crate) const BOOT_PASS_WAIT: Duration = ployz_core::ACK_WAIT;
+
+pub(crate) struct BootPassGuard(watch::Sender<bool>);
+
+pub(crate) struct BootPassWait(watch::Receiver<bool>);
+
+pub(crate) fn boot_pass_signal() -> (BootPassGuard, BootPassWait) {
+    let (sender, receiver) = watch::channel(false);
+    (BootPassGuard(sender), BootPassWait(receiver))
+}
+
+impl BootPassGuard {
+    pub(crate) fn pass(&self) {
+        self.0.send_replace(true);
+    }
+}
+
+impl Drop for BootPassGuard {
+    fn drop(&mut self) {
+        self.pass();
+    }
+}
+
+impl BootPassWait {
+    pub(crate) async fn passed(&self) {
+        let mut passed = self.0.clone();
+        let _ = passed.wait_for(|passed| *passed).await;
+    }
+}
 const PEER_TIMEOUT: Duration = Duration::from_secs(2);
 const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PEER_RETRY: Duration = Duration::from_secs(1);

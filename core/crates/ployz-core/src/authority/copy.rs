@@ -16,15 +16,17 @@ use super::{
     canonical::Timestamp,
     keys::{Purpose, Signed, SignerKey, Statement},
     open::{bundle_window, open_approval},
-    proposal::{ProposalRef, StepBody, StepDigest, StepKind, listed_step},
+    proposal::{
+        ProposalApproval, ProposalRef, ProposalStep, StepBody, StepDigest, StepKind, listed_step,
+    },
     refusal::{AuthorityRefusal, MismatchField, first_mismatch},
     scope::Ask,
     trusted_key::TrustedKeys,
     validity::CLOCK_SKEW_MILLIS,
 };
 use crate::{
-    DockerVolumeName, MachineId, Namespace, SealingPublicKey, SeedVolumeRequest, SnapshotGuid,
-    VolumeBirth, VolumeOrigin,
+    DockerVolumeName, MachineId, Namespace, OperationId, SealingPublicKey, SeedVolumeRequest,
+    SnapshotGuid, VolumeBirth, VolumeOrigin,
 };
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -71,6 +73,92 @@ impl StepBody for CopyStep {
     }
     fn ask(&self) -> Ask<'_> {
         Ask::Copy
+    }
+}
+
+/// What a client knows when it drafts a restore: the point it copies, from the snapshot
+/// list, and the new Volume, from the staged restore.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CopyTerms {
+    pub cluster: SealingPublicKey,
+    pub namespace: Namespace,
+    pub machine: MachineId,
+    pub source: DockerVolumeName,
+    /// The birth the source's points carry; none for data from before births.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_birth: Option<VolumeBirth>,
+    pub point: SnapshotGuid,
+    pub taken_at: Timestamp,
+    pub into: DockerVolumeName,
+    pub birth: VolumeBirth,
+    pub operation: OperationId,
+    pub issued_at: Timestamp,
+    pub expires_at: Timestamp,
+}
+
+/// The step body the Server is handed, and the bundle a passkey answers, each canonical.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct CopyDraft {
+    pub step: String,
+    pub bundle: String,
+}
+
+impl CopyStep {
+    /// The restore `terms` names as step 0 of a bundle `signer` signs.
+    ///
+    /// # Errors
+    /// Returns a source birth that has no canonical form.
+    pub fn drafted(
+        terms: &CopyTerms,
+        signer: SignerKey,
+    ) -> Result<(Self, ProposalApproval), super::canonical::CanonicalError> {
+        let body = Self {
+            cluster: terms.cluster,
+            namespace: terms.namespace.clone(),
+            proposal: ProposalRef {
+                operation: terms.operation,
+                index: 0,
+            },
+            signer,
+            machine: terms.machine,
+            source: terms.source.clone(),
+            origin: match &terms.source_birth {
+                Some(birth) => VolumeOrigin::of(birth)?,
+                None => VolumeOrigin::legacy(&terms.source),
+            },
+            point: terms.point,
+            taken_at: terms.taken_at,
+            into: terms.into.clone(),
+            birth: terms.birth.clone(),
+        };
+        let bundle = ProposalApproval {
+            cluster: terms.cluster,
+            environment: terms.namespace.clone(),
+            operation: terms.operation,
+            steps: vec![ProposalStep {
+                index: 0,
+                kind: StepKind::Copy,
+                digest: StepDigest::of(&super::canonical::to_canonical(&body)?),
+            }],
+            issued_at: terms.issued_at,
+            expires_at: terms.expires_at,
+            signer,
+        };
+        Ok((body, bundle))
+    }
+
+    /// The restore `terms` names as step 0 of a bundle a passkey answers.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_step(terms: &CopyTerms) -> Result<CopyDraft, super::canonical::CanonicalError> {
+        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
+        Ok(CopyDraft {
+            step: super::canonical::to_canonical(&body)?,
+            bundle: super::canonical::to_canonical(&bundle)?,
+        })
     }
 }
 

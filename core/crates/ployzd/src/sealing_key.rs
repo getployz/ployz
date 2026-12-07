@@ -235,6 +235,70 @@ impl SealingKey {
         mac.verify_slice(built.mac.as_bytes()).is_ok()
     }
 
+    pub(crate) fn receipt(
+        &self,
+        birth: ployz_core::baton::ServiceBirth,
+        receipt: ployz_core::baton::Receipt<ployz_core::baton::MachineIds>,
+    ) -> Option<ployz_core::baton::BatonReceipt> {
+        use hkdf::hmac::Mac as _;
+        let input = ployz_core::baton::BatonReceipt::input(&birth, &receipt).ok()?;
+        let mut mac = self.baton_mac();
+        mac.update(&input);
+        Some(ployz_core::baton::BatonReceipt {
+            birth,
+            receipt,
+            mac: hex::encode(mac.finalize().into_bytes()),
+        })
+    }
+
+    pub(crate) fn made_receipt(&self, receipt: &ployz_core::baton::BatonReceipt) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::baton::BatonReceipt::input(&receipt.birth, &receipt.receipt)
+        else {
+            return false;
+        };
+        let Ok(tag) = hex::decode(&receipt.mac) else {
+            return false;
+        };
+        let mut mac = self.baton_mac();
+        mac.update(&input);
+        mac.verify_slice(&tag).is_ok()
+    }
+
+    pub(crate) fn stamp(
+        &self,
+        baton: ployz_core::baton::MirrorBaton,
+    ) -> Option<ployz_core::baton::StampedBaton> {
+        use hkdf::hmac::Mac as _;
+        let input = ployz_core::baton::StampedBaton::input(&baton).ok()?;
+        let mut mac = self.baton_mac();
+        mac.update(&input);
+        Some(ployz_core::baton::StampedBaton {
+            baton,
+            mac: ployz_core::baton::BatonMac(mac.finalize().into_bytes().into()),
+        })
+    }
+
+    pub(crate) fn made_stamp(&self, stamped: &ployz_core::baton::StampedBaton) -> bool {
+        use hkdf::hmac::Mac as _;
+        let Ok(input) = ployz_core::baton::StampedBaton::input(&stamped.baton) else {
+            return false;
+        };
+        let mut mac = self.baton_mac();
+        mac.update(&input);
+        mac.verify_slice(&stamped.mac.0).is_ok()
+    }
+
+    fn baton_mac(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
+        use hkdf::hmac::Mac as _;
+        let mut key = Zeroizing::new([0; 32]);
+        hkdf::Hkdf::<sha2_0_10::Sha256>::new(None, &self.0)
+            .expand(separation::BATON_MAC_KEY, key.as_mut())
+            .expect("32 bytes is a valid HKDF-SHA256 output length");
+        hkdf::hmac::Hmac::<sha2_0_10::Sha256>::new_from_slice(key.as_ref())
+            .expect("HMAC takes a key of any length")
+    }
+
     fn source_build(&self) -> hkdf::hmac::Hmac<sha2_0_10::Sha256> {
         use hkdf::hmac::Mac as _;
         let mut key = Zeroizing::new([0; 32]);

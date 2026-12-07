@@ -70,7 +70,8 @@ export const stepNames = {
   starting: ["Start copies", false], health_check: ["Health checks", true], waiting_for_new_routes: ["Wait for new routes", true],
   waiting_for_switch: ["Wait for the switch", true], switching_traffic: ["Switch traffic", false],
   waiting_for_old_routes: ["Wait for old routes", true], stopping_old: ["Stop old copies", false],
-  checking_ingress: ["Check ingress", false], recording: ["Save results", true],
+  checking_ingress: ["Check ingress", false], recording: ["Save results", true], catching_up: ["Catch up", false],
+  moving: ["Move", false],
 } satisfies Record<StepName, readonly [string, boolean]>;
 
 /** Whether this build knows how to draw `name`: a newer runner's step reads as unrecognized, or as a name older code never saw. */

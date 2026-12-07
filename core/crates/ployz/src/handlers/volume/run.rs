@@ -257,6 +257,26 @@ impl MirrorName {
         }
     }
 
+    pub(crate) fn named(
+        volumes: &[VolumeName],
+        mirror: &str,
+        on: Option<&str>,
+    ) -> Result<Self, Error> {
+        let Some(server) = on else {
+            return Self::resolve(volumes, mirror);
+        };
+        let volume = volumes
+            .iter()
+            .find(|volume| volume.as_str() == mirror)
+            .ok_or_else(|| {
+                Error::not_found(format!("No Volume {mirror} is here."))
+                    .hint(Hint::valid(volumes.iter().map(ToString::to_string)))
+            })?;
+        let slot = MachineName::parse(server)
+            .map_err(|_| Error::usage(format!("{server} isn't a Server name.")))?;
+        Ok(Self::new(volume, &slot))
+    }
+
     /// Split `text` at the one Volume of `volumes` it starts with.
     pub(crate) fn resolve(volumes: &[VolumeName], text: &str) -> Result<Self, Error> {
         let mut found = volumes.iter().filter_map(|volume| {
@@ -409,7 +429,7 @@ pub(super) fn wait_flag() -> clap::Arg {
 
 pub(crate) fn mirror_command(command: Command) -> Command {
     store::scoped(command
-            .about("Copy a Volume read-only onto another Server (Ployz Cloud); `mirror rm` deletes one")
+            .about("Copy a Volume read-only onto another Server; `mirror ls` lists them, `mirror rm` deletes one")
             .args_conflicts_with_subcommands(true)
             .subcommand_negates_reqs(true),
     )
@@ -424,11 +444,16 @@ pub(crate) fn mirror_command(command: Command) -> Command {
 }
 
 pub(crate) fn remove_mirror_command(command: Command) -> Command {
-    store::scoped(command.about("Delete a Volume's Mirror (Ployz Cloud)"))
+    store::scoped(command.about("Delete a Volume's Mirror"))
         .arg(
             positional("mirror", true)
                 .value_name("VOLUME-SERVER")
-                .help("The Mirror, named by its Volume and Server, like data-web-2"),
+                .help("The Mirror, named by its Volume and Server, like data-web-2; or the Volume, with --on"),
+        )
+        .arg(
+            value("on", None)
+                .value_name("SERVER")
+                .help("The Server that holds the Mirror"),
         )
         .arg(
             value("confirm", None)
@@ -530,6 +555,9 @@ pub(crate) fn mirror(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate:
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let to = server_name(matches, "to")?;
+    if let Backend::Local(..) = store::store(root)?.backend() {
+        return super::mirror::add(root, out, &to);
+    }
     start_located(root, out, &volume, RunAsk::Mirror { to })
 }
 
@@ -693,7 +721,6 @@ pub(crate) fn remove_mirror(
     let confirm = matches.get_one::<String>("confirm").cloned();
     let if_old_copy = matches.get_flag("if-old-copy");
     let store = store::store(root)?;
-    cloud(store.backend())?;
     let listed = store.read(&VolumesQuery {
         environment: store::environment(matches)?,
     })?;
@@ -702,7 +729,15 @@ pub(crate) fn remove_mirror(
         .iter()
         .map(|listing| listing.volume.name.clone())
         .collect();
-    let MirrorName { volume, slot } = MirrorName::resolve(&names, &mirror)?;
+    let MirrorName { volume, slot } = MirrorName::named(
+        &names,
+        &mirror,
+        matches.get_one::<String>("on").map(String::as_str),
+    )?;
+    if let Backend::Local(..) = store.backend() {
+        return super::mirror::remove(root, out, &volume, &slot);
+    }
+    cloud(store.backend())?;
     let found = located(&store, matches, &volume)?;
     let ask = if if_old_copy {
         RunAsk::DeleteOldCopy { slot, confirm }

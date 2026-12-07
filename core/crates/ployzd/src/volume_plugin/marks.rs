@@ -102,6 +102,22 @@ pub(super) enum Mark {
     /// promote writes it just before `ployz:epoch`, set or cleared.
     Image,
     Generation,
+    /// On a root a Writer promote made of a copy: its data arrived outside a hand-over and
+    /// a Copy step, so a Baton's first start refuses it.
+    Arrived,
+    /// On a slot parent a Mirror start made, set as ZFS makes it: the request id that
+    /// started it. It goes with the slot into the Trash, where a late start finds it and
+    /// answers that the Mirror was stopped ([`super::mirror`]).
+    MirrorRequest,
+    /// On a slot parent a Mirror start made: the management address of the Server that
+    /// writes the Volume, the only one that may ask the slot to pull.
+    MirrorHome,
+    /// On a slot parent a Mirror start made: `<newest> <why>`, the point the slot held
+    /// when its last pull failed (`-` for none) and why. It stops counting once a later
+    /// point lands.
+    MirrorLag,
+    MirrorBaton,
+    LandedBaton,
 }
 
 impl Mark {
@@ -131,6 +147,12 @@ impl Mark {
             Self::TrashRestored => "ployz:trash-restored",
             Self::Image => "ployz:image",
             Self::Generation => "ployz:generation",
+            Self::Arrived => "ployz:arrived",
+            Self::MirrorRequest => "ployz:mirror-request",
+            Self::MirrorHome => "ployz:mirror-home",
+            Self::MirrorLag => "ployz:mirror-lag",
+            Self::MirrorBaton => "ployz:mirror-baton",
+            Self::LandedBaton => "ployz:landed-baton",
         }
     }
 }
@@ -408,7 +430,7 @@ impl Marks<'_> {
     /// The slot's `fs` takes a writer's marks before the rename that makes it the root:
     /// `ployz:pulled` goes, `ployz:seed` goes whenever the slot carries it, `ployz:image`
     /// becomes `image` ([`Self::record_image`]), `ployz:epoch` becomes `epoch`, and
-    /// `ployz:promote` is set unless the slot was cut. The reads sit between the writes,
+    /// `ployz:promote` is set unless the slot was cut, and `ployz:arrived` is set. The reads sit between the writes,
     /// as the plugin ran them before this type, and each follows the write before it.
     pub(super) async fn promote_slot(
         &self,
@@ -419,6 +441,7 @@ impl Marks<'_> {
         self.apply(&[
             Write::Inherit(Mark::Pulled),
             Write::Set(Mark::Generation, generation.to_string()),
+            Write::on(Mark::Arrived),
         ])
         .await?;
         if self.is_set(Mark::Seed).await? {

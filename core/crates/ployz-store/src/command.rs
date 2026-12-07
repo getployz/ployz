@@ -31,8 +31,10 @@ pub use crate::settings::edit::{
 };
 pub use crate::typed_address::Instead;
 pub use crate::volume::{
-    CreateVolume, Mount, RemoveVolume, RenameVolume, SetVolumeSharedWrites, SetVolumeStorage,
-    VolumeStaged, VolumeSummary,
+    CreateVolume, DEFAULT_MOVE_DOWNTIME_SECS, FailoverRecorded, Mount, RecordFailover,
+    RecordRestore, RecordStartAnyway, RemoveVolume, RenameVolume, RestoreStaged, RestoreVolume,
+    SetVolumeSharedWrites, SetVolumeStorage, StageMove, StartAnywayRecorded, VolumeStaged,
+    VolumeSummary,
 };
 
 use crate::error;
@@ -147,6 +149,11 @@ in_environment!(
     CreateService,
     crate::CreateGitService,
     CreateVolume,
+    StageMove,
+    RestoreVolume,
+    RecordRestore,
+    RecordFailover,
+    RecordStartAnyway,
     CreateConfig,
     PutConfigFile,
     RemoveConfigFile,
@@ -363,6 +370,37 @@ commands! {
         needs ChangesStage
         agent [volume_add]
         => crate::volume::create_volume(tx, who, c, trusted);
+    /// Stage a stateful Service's move to another Server with its data: a new Volume the
+    /// next Deploy fills from the Mirror there, mounted where the old one was.
+    StageMove(StageMove) -> Volume(VolumeStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ChangesStage
+        agent none "A move is staged from the CLI or the dashboard."
+        => crate::volume::stage_move(tx, who, c, trusted);
+    /// Stage a restore of a Volume's point into a new Volume on the Server that holds it,
+    /// mounted where the old one was unless kept as new.
+    RestoreVolume(RestoreVolume) -> Restored(RestoreStaged)
+        keyed [c.id.as_str()] if crate::replay::same_environment
+        needs ChangesStage
+        agent none "A restore is staged from the CLI or the dashboard."
+        => crate::volume::stage_restore(tx, who, c, trusted);
+    /// Record a staged restore's Restore step once it landed, so a Deploy can mount it.
+    RecordRestore(RecordRestore) -> Volume(VolumeStaged)
+        needs ChangesStage
+        agent none "A restore is recorded by the client that sent its step."
+        => crate::volume::record_restore(tx, who, c, trusted);
+    /// Record a failover once its target took the Service and landed its Volumes, so a
+    /// Deploy starts the Service there.
+    RecordFailover(RecordFailover) -> FailedOver(FailoverRecorded)
+        needs ChangesStage
+        agent none "A failover is recorded by the client that sent its confirmation."
+        => crate::volume::failover::record_failover(tx, who, c, trusted);
+    /// Record a Start anyway once the Server that handed a Service on took it back on its
+    /// own Volumes, so a Deploy starts the Service there again.
+    RecordStartAnyway(RecordStartAnyway) -> StartedAnyway(StartAnywayRecorded)
+        needs ChangesStage
+        agent none "A Start anyway is recorded by the client that sent its confirmation."
+        => crate::volume::failover::record_start_anyway(tx, who, c, trusted);
     /// Change a draft Volume's storage; a deployed Managed Volume resizes through
     /// `ployz volume set --size` instead.
     SetVolumeStorage(SetVolumeStorage) -> Volume(VolumeStaged)
@@ -617,6 +655,8 @@ batch_commands! {
     CreateService(CreateService);
     /// See [`Command::CreateVolume`].
     CreateVolume(CreateVolume);
+    StageMove(StageMove);
+    RestoreVolume(RestoreVolume);
     /// See [`Command::CreateConfig`].
     CreateConfig(CreateConfig);
     /// See [`Command::PutConfigFile`].
@@ -678,10 +718,6 @@ macro_rules! written {
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
         #[serde(tag = "written", rename_all = "snake_case")]
         #[ts(rename = "ConfigWritten")]
-        #[expect(
-            clippy::large_enum_variant,
-            reason = "one per command, serialized at once: boxing a Deployment saves nothing"
-        )]
         pub enum Written {
             $($(#[doc = $doc])* $variant($answer),)*
         }
@@ -709,6 +745,9 @@ written! {
     ServiceRemoved(ServiceStaged),
     /// A Volume was created or its draft storage changed.
     Volume(VolumeStaged),
+    Restored(RestoreStaged),
+    FailedOver(FailoverRecorded),
+    StartedAnyway(StartAnywayRecorded),
     /// A Volume was removed from Working State.
     VolumeRemoved(VolumeStaged),
     VolumeRenamed(VolumeStaged),
@@ -818,6 +857,9 @@ touched! {
     EnvironmentCreated => |it| [Touched::Config(&it.environment.id)];
     ServiceStaged => |it| [Touched::Config(&it.environment.id)];
     VolumeStaged => |it| [Touched::Config(&it.environment.id)];
+    RestoreStaged => |it| [Touched::Config(&it.environment.id)];
+    FailoverRecorded => |it| [Touched::Config(&it.environment.id)];
+    StartAnywayRecorded => |it| [Touched::Config(&it.environment.id)];
     ConfigStaged => |it| [Touched::Config(&it.environment.id)];
     Edited => |it| [Touched::Config(&it.environment.id)];
     Published => |it| [Touched::Config(&it.environment.id)];

@@ -112,6 +112,36 @@ impl CopyLifecycle for Recording {
 }
 
 impl DeployOperations for Recording {
+    async fn baton_status(
+        &self,
+        machine_id: &MachineId,
+    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
+        self.fake.baton_status(machine_id).await
+    }
+
+    async fn mirror_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::MirrorVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+        self.fake.mirror_volume(machine_id, request).await
+    }
+
+    async fn baton_hand(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::BatonHandRequest,
+    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
+        self.fake.baton_hand(machine_id, request).await
+    }
+    async fn snapshot_volume(
+        &self,
+        machine_id: &MachineId,
+        request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        self.fake.snapshot_volume(machine_id, request).await
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,

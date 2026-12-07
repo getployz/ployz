@@ -1009,7 +1009,8 @@ impl Checked {
     /// start is also refused when the admission kept with the
     /// Container no longer stands here, as [`Standing::admits`] decides, and when this
     /// Machine kept no admission for it. Docker's start refuses it beside another running
-    /// holder of its Provisioned Volume, as [`crate::docker::holder::start`] decides.
+    /// holder of its Provisioned Volume, as [`crate::docker::holder::start`] decides. A
+    /// Container the Baton governs starts only as [`Self::admit_baton`] decides for `run`.
     ///
     /// # Errors
     /// Returns [`Error::DeployRefused`] for a refused start, [`Error::ApprovalRecord`]
@@ -1019,6 +1020,7 @@ impl Checked {
         &self,
         containers: &ContainerRuntime,
         id: &ContainerId,
+        run: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<(), Error> {
         if let Some(preview) = containers
             .lifecycle()
@@ -1048,6 +1050,7 @@ impl Checked {
                 return Err(Error::DeployRefused(refusal));
             }
         }
+        self.admit_baton(containers, id, run).await?;
         containers
             .lifecycle()
             .start_unless(id, |inspected| {
@@ -1072,9 +1075,10 @@ impl Checked {
         &self,
         containers: &ContainerRuntime,
         id: &ContainerId,
+        run: Option<&ployz_core::DeploymentLogId>,
     ) -> Result<(), Error> {
         self.refuse_operator_hook(id).await?;
-        self.start_checked(containers, id).await
+        self.start_checked(containers, id, run).await
     }
 
     /// A hook runs once, when it is created: no Operator starts one this Machine already

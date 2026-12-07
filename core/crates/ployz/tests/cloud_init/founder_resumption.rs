@@ -172,6 +172,7 @@ async fn resumed_founder_converges_before_pairing_and_final_completion() {
                 ployz_core::ResolvedUpdateConfig {
                     order: ployz_core::UpdateOrder::StopFirst,
                     monitor_millis: None,
+                    snapshot_before_start: Vec::new(),
                 },
             )
             .expect("volume graph is scoped"),

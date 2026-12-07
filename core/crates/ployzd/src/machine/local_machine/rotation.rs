@@ -469,6 +469,7 @@ impl LocalMachine {
                         if !super::is_running(&runtime) {
                             return Ok(Written::NotRunning(runtime));
                         }
+                        local.mark_served(containers, &id).await?;
                     }
                     turn.write(&to, mark.as_ref()).await?;
                     Ok(Written::Wrote)
@@ -903,14 +904,20 @@ pub(super) async fn start_fenced(
 ) -> Result<Option<ContainerRefusal>, Error> {
     let containers = local.docker()?;
     let turn = containers.lifecycle().rotation_turn(id).await?;
-    match decide(turn.rotation(), &RotationWant::In { run }, expect) {
+    match decide(
+        turn.rotation(),
+        &RotationWant::In { run: run.clone() },
+        expect,
+    ) {
         Checked::Refused(refusal) => return Ok(Some(refusal)),
         Checked::Met | Checked::Allowed(_) => {}
     }
     if let Some(refusal) = super::restored_start(local, service, id, acting).await? {
         return Ok(Some(refusal));
     }
-    local.start_checked(containers, id).await?;
+    local
+        .start_checked(containers, id, acting.or(run.as_ref()))
+        .await?;
     drop(turn);
     Ok(None)
 }

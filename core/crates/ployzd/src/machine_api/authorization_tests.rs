@@ -587,6 +587,20 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
             json!({"name": "app_data", "incarnation": "zfs:7", "force": false}),
         ),
         (ployz_core::LIST_TRASH_CAPABILITY, _) => unary::<op::ListTrash>(json!({})),
+        (ployz_core::BATON_STATUS_CAPABILITY, _) => unary::<op::BatonStatus>(json!({})),
+        (ployz_core::LIST_SNAPSHOTS_CAPABILITY, _) => {
+            unary::<op::ListSnapshots>(json!({"name": "app_data"}))
+        }
+        (ployz_core::BATON_HAND_CAPABILITY, _) => unary::<op::BatonHand>(json!({
+            "ask": {"kind": "pass", "volume": "0000000000000000000000000000000000000000000000000000000000000000",
+                "number": 1, "to": "00000000000000000000000000000000", "run": "here-0000000000000000", "successor": []},
+        })),
+        (ployz_core::MIRROR_VOLUME_CAPABILITY, _) => unary::<op::MirrorVolume>(json!({
+            "name": "app_data", "ask": {"kind": "list"},
+        })),
+        (ployz_core::SNAPSHOT_VOLUME_CAPABILITY, _) => unary::<op::SnapshotVolume>(json!({
+            "name": "app_data", "ask": {"kind": "manual", "request": "r1"},
+        })),
         (ployz_core::RESTORE_TRASH_CAPABILITY, _) => {
             unary::<op::RestoreTrash>(json!({"id": "a".repeat(26)}))
         }

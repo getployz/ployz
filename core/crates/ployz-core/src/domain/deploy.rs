@@ -320,6 +320,10 @@ pub struct DeployIntent {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<DockerVolumeName, MachineId>>", optional)]
     pub first_copies: BTreeMap<DockerVolumeName, MachineId>,
+    /// Each new Volume a staged move fills from another, by its Docker name.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<DockerVolumeName, VolumeMove>>", optional)]
+    pub moves: BTreeMap<DockerVolumeName, VolumeMove>,
     /// The Cluster Domain generated domains live under. Ployz Cloud publishes DNS for
     /// every hostname one label under it, so messages never ask for a record there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -364,6 +368,7 @@ impl DeployIntent {
             volume_names: BTreeMap::new(),
             deployed_volumes: BTreeSet::new(),
             first_copies: BTreeMap::new(),
+            moves: BTreeMap::new(),
             cluster_domain: None,
         }
     }
@@ -422,6 +427,12 @@ impl DeployIntent {
         first_copies: BTreeMap<DockerVolumeName, MachineId>,
     ) -> Self {
         self.first_copies = first_copies;
+        self
+    }
+
+    #[must_use]
+    pub fn with_moves(mut self, moves: BTreeMap<DockerVolumeName, VolumeMove>) -> Self {
+        self.moves = moves;
         self
     }
 
@@ -728,6 +739,44 @@ pub struct ReplacementOperation {
     pub spec: ResolvedServiceSpec,
     /// Skip waiting on container health after the replacement starts.
     pub skip_health_monitor: bool,
+    /// A move: the old Container runs on another Server, and its data Volume reaches
+    /// `machine_id` through that Server's Mirror there, under the Baton.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub hand_over: Option<HandOver>,
+}
+
+impl ReplacementOperation {
+    #[must_use]
+    pub fn old_machine(&self) -> MachineId {
+        self.hand_over
+            .as_ref()
+            .map_or(self.machine_id, |hand_over| hand_over.from)
+    }
+}
+
+/// A stateful Service's move to the Server of its Mirror, stop-first.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct HandOver {
+    pub from: MachineId,
+    /// The old Volume, which stays there Not in use.
+    pub old_volume: DockerVolumeName,
+    pub new_volume: DockerVolumeName,
+    /// The longest gap the move may estimate before it stops the old Container.
+    pub max_downtime_secs: u32,
+    pub keep_mirror: bool,
+    /// The new copy's Volumes, prepared on `machine_id` once the new Volume landed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prepare: Option<crate::ServiceStorageSpec>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
+pub struct VolumeMove {
+    pub from: DockerVolumeName,
+    pub to: MachineId,
+    pub max_downtime_secs: u32,
+    pub keep_mirror: bool,
 }
 
 /// What a running Container takes from its new spec without a restart.
@@ -1200,6 +1249,51 @@ pub enum ObservationGapReason {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum DeployWarning {
+    /// A stateful Service moved to another Server: how long it was down, beside the
+    /// estimate the move went on, and whether a Mirror of its new Volume is starting.
+    Moved {
+        service: ServiceName,
+        to: String,
+        down_ms: u64,
+        estimated_ms: u64,
+        /// The old Server, by name, starting a Mirror of the new Volume.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        mirror_on: Option<String>,
+    },
+    /// A move went back: its new copy never took traffic and the old one serves again.
+    /// The new copy's Volume stays on the new Server, not in use.
+    WentBack {
+        service: ServiceName,
+        on: String,
+        left_on: String,
+        volume: String,
+        /// What the new copy wrote after the move; none when its Server didn't say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        written_bytes: Option<u64>,
+    },
+    /// A Server a confirmation went past, or one it handed the Service to on the old line,
+    /// still holds an old copy's Baton, so that copy may run beside the new one. Retire on
+    /// it, signed by a person, stops it for good.
+    OldCopy {
+        service: ServiceName,
+        /// The Server, by name.
+        on: String,
+        machine_id: MachineId,
+        birth: crate::baton::ServiceBirth,
+        /// The Baton number it holds, or the last one seen there when it isn't answering.
+        #[ts(type = "number")]
+        number: u64,
+        /// It didn't answer this plan, so what it holds now is unknown.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        unanswered: bool,
+        /// Its Server keeps the copy stopped, since a holder it reached listed it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        #[ts(as = "Option<bool>", optional)]
+        held_back: bool,
+    },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
         /// Machine with limited remaining capacity.
@@ -1330,6 +1424,13 @@ pub enum DeployWarning {
     /// name it: another Config Store, or a direct Deploy, put it there. A Deploy
     /// admitted with `--no-prune` keeps it; any other full Deploy removes it.
     NotInStore { service: QualifiedService },
+    /// The snapshot `service` asks for of `of`'s Volumes before its new Containers start
+    /// wasn't taken, and the Deploy went on without it.
+    SnapshotMissed {
+        service: ServiceName,
+        of: ServiceName,
+        reason: String,
+    },
     /// A warning introduced after this build.
     #[serde(other)]
     Unrecognized,
@@ -1392,6 +1493,10 @@ impl DeployWarning {
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
+            | Self::SnapshotMissed { .. }
+            | Self::Moved { .. }
+            | Self::WentBack { .. }
+            | Self::OldCopy { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1420,6 +1525,10 @@ impl DeployWarning {
             | Self::MovedOff { .. }
             | Self::CopiesShare { .. }
             | Self::NotInStore { .. }
+            | Self::SnapshotMissed { .. }
+            | Self::Moved { .. }
+            | Self::WentBack { .. }
+            | Self::OldCopy { .. }
             | Self::Unrecognized => None,
         }
     }
@@ -1428,6 +1537,25 @@ impl DeployWarning {
 impl Display for DeployWarning {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Moved { service, to, down_ms, estimated_ms, mirror_on } => {
+                let secs = |ms: &u64| ms.div_ceil(1000);
+                write!(f, "{service} moved to {to}: down {} s, estimated {} s.", secs(down_ms), secs(estimated_ms))?;
+                match mirror_on {
+                    Some(on) => write!(f, " Its new volume isn't protected yet: {on} is starting a mirror of it."),
+                    None => f.write_str(" Its new volume isn't protected yet: add a mirror to protect it."),
+                }
+            }
+            Self::WentBack { service, on, left_on, volume, written_bytes } => {
+                write!(f, "{service} went back to {on}. Its copy on {left_on} never took traffic, and its data stays there as {volume}, not in use.")?;
+                match written_bytes {
+                    Some(0) => Ok(()),
+                    Some(bytes) => write!(f, " That copy wrote {} MiB after the move; none of it is on {on}.", bytes.div_ceil(1 << 20)),
+                    None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
+                }
+            }
+            Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
+            Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),
+            Self::OldCopy { service, on, .. } => write!(f, "In use by an old {service} on {on}. Retire it there to stop it for good."),
             Self::StorageHeadroom { machine_id, remaining_bytes } => write!(f, "Machine {machine_id} has only {remaining_bytes} bytes of disk headroom after storage preparation and the OS reserve"),
             Self::RetiredDiskDisclaimer => f.write_str("Storage admission covers provisioned Volumes; image pulls and application writes may need additional disk space."),
             Self::ObservationFailed { kind, machine_id, machine_name, message, gap } => match (gap, machine_name) {
@@ -1553,6 +1681,14 @@ impl Display for DeployWarning {
                 };
                 write!(f, ": {copies} copies share {machine}, {why}")
             }
+            Self::SnapshotMissed {
+                service,
+                of,
+                reason,
+            } => write!(
+                f,
+                "{service}: started without a snapshot of {of} first: {reason}."
+            ),
             Self::Unrecognized => f.write_str(
                 "This deploy has a warning this version of Ployz can't show. Upgrade Ployz to see it.",
             ),
@@ -1586,12 +1722,14 @@ pub enum MachineAction {
     PullImage,
     ListContainers,
     ReadRoutes,
+    MoveVolume,
 }
 
 impl Display for MachineAction {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.write_str(match self {
             Self::PrepareVolumes => "prepare Volumes",
+            Self::MoveVolume => "move the Volume",
             Self::CreateContainer => "create Container",
             Self::StartContainer => "start Container",
             Self::InspectContainer => "inspect Container",
@@ -1791,6 +1929,12 @@ pub enum ExecutionError {
     TakenBack {
         service: ServiceName,
         cause: Box<ExecutionError>,
+    },
+    /// A move refused before anything changed, or one that couldn't finish.
+    #[error("{failure}")]
+    Move {
+        service: ServiceName,
+        failure: String,
     },
     #[error("deploy cancelled")]
     Cancelled,

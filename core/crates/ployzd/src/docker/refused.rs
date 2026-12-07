@@ -60,6 +60,16 @@ impl Lifecycle {
         failed
     }
 
+    /// Whether its Volume's storage refused `container_id`'s last start, whatever its restart
+    /// policy.
+    pub(crate) async fn storage_refused(
+        &self,
+        container_id: &ContainerId,
+    ) -> Result<bool, super::Error> {
+        let inspected = self.observation.ensure_managed(container_id).await?;
+        Ok(storage_refused(&inspected))
+    }
+
     pub(crate) async fn managed_at_rest(&self) -> Result<Vec<ContainerId>, super::Error> {
         Ok(self
             .docker
@@ -72,11 +82,14 @@ impl Lifecycle {
 }
 
 fn refused_by_storage(inspected: &Inspected) -> bool {
-    !inspected.never_restarts()
-        && inspected.start_error().is_some_and(|error| {
-            error.contains(&mutation::Error::Busy.to_string())
-                || error.contains(crate::dataset_layout::MOUNT_ROOT)
-                || (error.contains("/VolumeDriver.")
-                    && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\"")))
-        })
+    !inspected.never_restarts() && storage_refused(inspected)
+}
+
+fn storage_refused(inspected: &Inspected) -> bool {
+    inspected.start_error().is_some_and(|error| {
+        error.contains(&mutation::Error::Busy.to_string())
+            || error.contains(crate::dataset_layout::MOUNT_ROOT)
+            || (error.contains("/VolumeDriver.")
+                && error.contains(&format!("driver \"{PROVISIONED_VOLUME_DRIVER}\"")))
+    })
 }

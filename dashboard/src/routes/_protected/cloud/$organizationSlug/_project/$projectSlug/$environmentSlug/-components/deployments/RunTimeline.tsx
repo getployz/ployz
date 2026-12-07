@@ -1,15 +1,20 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { useParams } from "@tanstack/react-router";
 import type { DeploymentView, NodeOutcome } from "@ployz/sdk";
 import { ArrowLeftIcon, ChevronRightIcon, GlobeIcon, Maximize2Icon, Minimize2Icon, ServerIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { DeploymentStatusIcon } from "#/components/deployment-status-icon";
+import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
+import { toErrorMessage } from "#/lib/error-message";
+import { ENVIRONMENT_ROUTE_FROM } from "#/lib/environment-routes";
+import { useRetireOldCopy } from "#/modules/volumes/volumes.queries";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "#/components/ui/tabs";
 import { cn } from "#/lib/utils";
 import { rowLabel, rowLight, type RunGraph, type RunNode } from "#/modules/config-store/deployments/run-graph";
 import {
   formatTook, makeRunTimeline, runTicks, spanNames, stepNames, waits, type RunTimeline as Timeline, type Step,
 } from "#/modules/config-store/deployments/run-steps";
-import { makeRunWaterfall, runGroups, type RunGroup, type RunRow } from "#/modules/config-store/deployments/run-waterfall";
+import { makeRunWaterfall, runGroups, type OldCopy, type RunGroup, type RunRow } from "#/modules/config-store/deployments/run-waterfall";
 import { RunNodeBody, ServiceLogs, runNodeIcons, runNodeKinds, runNodeStatus } from "./RunPanel";
 
 const groupNames = { problems: "Problems", running: "Running", queued: "Queued", done: "Done", other: "Didn't run" } satisfies Record<RunGroup, string>;
@@ -190,7 +195,8 @@ function RowIcon({ row }: { row: RunRow }) {
 function Row({ row, timeline, selected, onSelect }: { row: RunRow; timeline: Timeline; selected: boolean; onSelect: () => void }) {
   const spans = timeline.work.get(row.id)?.spans ?? [];
   const failed = row.kind === "node" && row.node.light === "failed";
-  const line = failed ? row.label : row.warnings[0];
+  const old = row.oldCopies[0]?.text;
+  const line = failed ? row.label : old ?? row.warnings[0];
   const Kind = row.kind === "node" && row.node.type !== "service" ? runNodeIcons[row.node.type] : null;
   return (
     <li className="border-b">
@@ -203,7 +209,7 @@ function Row({ row, timeline, selected, onSelect }: { row: RunRow; timeline: Tim
         <Track timeline={timeline}>{spans.map((span) => <Bar key={span.start} {...span} timeline={timeline} failed={failed} />)}</Track>
         {row.kind === "node" && spans.length ? <Took seconds={work(timeline, row)} open={spans.some((span) => span.open)} muted /> : <span />}
       </button>
-      {line ? <p className={cn("truncate px-3 pb-1.5 pl-8 text-xs", failed ? "text-destructive" : "text-warning")}>{line}</p> : null}
+      {line ? <p className={cn("truncate px-3 pb-1.5 pl-8 text-xs", failed || old !== undefined ? "text-destructive" : "text-warning")}>{line}</p> : null}
     </li>
   );
 }
@@ -231,6 +237,11 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
           {full ? null : <Button variant="ghost" size="icon" className="canvas-inspector-close" aria-label="Close" onClick={onClose}><XIcon /></Button>}
         </div>
       </div>
+      {row.oldCopies.length ? (
+        <div className="flex shrink-0 flex-col gap-2 border-b px-4 py-3">
+          {row.oldCopies.map((old) => <OldCopyRetire key={`${old.copy.machine_id}:${old.copy.number}`} old={old} />)}
+        </div>
+      ) : null}
       {row.warnings.length ? (
         <div className="flex shrink-0 flex-col gap-1 border-b px-4 py-3">
           {row.warnings.map((warning) => (
@@ -259,6 +270,23 @@ function Panel({ deployment, row, timeline, full, onFull, onClose }: {
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto"><RunNodeBody deployment={deployment} node={node} /></div>
       ) : null}
     </div>
+  );
+}
+
+function OldCopyRetire({ old }: { old: OldCopy }) {
+  const { organizationSlug } = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const retire = useRetireOldCopy(organizationSlug);
+  const { machine_id: machine, birth, number } = old.copy;
+  return (
+    <Alert variant={retire.isSuccess ? "default" : "destructive"}>
+      <AlertTitle>{retire.isSuccess ? `Retired on ${old.copy.on}` : `${old.text}.`}</AlertTitle>
+      {retire.isError ? <AlertDescription>{toErrorMessage(retire.error, "Couldn't retire it. Try again.")}</AlertDescription> : null}
+      {retire.isSuccess ? null : (
+        <AlertAction>
+          <Button variant="outline" size="sm" disabled={retire.isPending} onClick={() => retire.mutate({ machine, birth, number })}>Retire</Button>
+        </AlertAction>
+      )}
+    </Alert>
   );
 }
 

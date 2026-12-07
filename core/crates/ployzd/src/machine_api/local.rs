@@ -357,6 +357,11 @@ impl MachineRpc for MachineService {
         prune_images,
         list_kept_volumes,
         remove_kept_volumes,
+        baton_status,
+        snapshot_volume,
+        list_snapshots,
+        mirror_volume,
+        baton_hand,
         set_ingress_doors,
         set_private_access,
     }
@@ -1438,6 +1443,13 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
                 "ployz server rm from an approved device, or remove the Server in the dashboard with your passkey",
             ),
         )),
+        LocalMachineError::MirrorStopRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::MIRROR_VOLUME_CAPABILITY).next(
+                "ployz volume mirror rm from the full-access CLI, or Remove in the dashboard with your passkey",
+            ),
+        )),
         LocalMachineError::RuleGrantRefused(_)
         | LocalMachineError::RuleProofRefused(_)
         | LocalMachineError::RuleHeadUnread(_) => Err(build_refused(
@@ -1448,6 +1460,11 @@ fn local_failure(error: LocalMachineError) -> Result<RpcError, Status> {
             tonic::Code::PermissionDenied,
             &error,
             &Gate::new(ployz_core::KEY_STEP_CAPABILITY),
+        )),
+        LocalMachineError::ConfirmationRefused(_) | LocalMachineError::RetireRefused(_) => Err(gated(
+            tonic::Code::PermissionDenied,
+            &error,
+            &Gate::new(ployz_core::BATON_HAND_CAPABILITY),
         )),
         LocalMachineError::CopyRefused(_) => Err(gated(
             tonic::Code::PermissionDenied,

@@ -185,6 +185,9 @@ pub struct LowerDeploymentVolume {
     /// The Server an earlier Deployment chose for its first copy. Written only when set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub first_copy: Option<crate::MachineId>,
+    /// A staged move fills it from this Volume, by resource ID. Written only when set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub moved_from: Option<(String, crate::config::Moved)>,
     /// Shared Writes were on when the Deploy was admitted, so each Container that mounts
     /// it may run beside another on its Server. Written only when set.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -275,9 +278,29 @@ pub fn lower_deployment(input: LowerDeploymentInput) -> Result<DeployIntent, Con
         .volumes
         .iter()
         .filter_map(|volume| {
-            let machine = volume.first_copy?;
+            let machine = volume
+                .first_copy
+                .or_else(|| volume.moved_from.as_ref().map(|(_, moved)| moved.to))?;
             let name = crate::DockerVolumeName::for_resource(&volume.volume_resource_id).ok()?;
             Some((namespace.volume_name(&name), machine))
+        })
+        .collect();
+    let moves = input
+        .volumes
+        .iter()
+        .filter_map(|volume| {
+            let (from, moved) = volume.moved_from.as_ref()?;
+            let name = crate::DockerVolumeName::for_resource(&volume.volume_resource_id).ok()?;
+            let from = crate::DockerVolumeName::for_resource(from).ok()?;
+            Some((
+                namespace.volume_name(&name),
+                crate::VolumeMove {
+                    from: namespace.volume_name(&from),
+                    to: moved.to,
+                    max_downtime_secs: moved.max_downtime_secs,
+                    keep_mirror: moved.keep_mirror,
+                },
+            ))
         })
         .collect();
     let mut target: Vec<RequestedServiceSpec> = Vec::new();
@@ -321,6 +344,7 @@ pub fn lower_deployment(input: LowerDeploymentInput) -> Result<DeployIntent, Con
     .with_volume_names(volume_names)
     .with_deployed_volumes(deployed_volumes)
     .with_first_copies(first_copies)
+    .with_moves(moves)
     .with_cluster_domain(input.cluster_domain))
 }
 
@@ -485,6 +509,7 @@ fn lower_snapshot(
         update: UpdateConfig {
             order: config.update_order.map(Into::into),
             monitor_millis: None,
+            snapshot_before_start: config.snapshot_before_start.clone(),
         },
     };
     spec.container.stop_signal = stop_signal

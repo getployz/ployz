@@ -193,6 +193,9 @@ pub enum MismatchField {
     TrashEntries,
     /// What a Trash approval lets the Machine do.
     TrashAction,
+    /// The Volume, slot and Servers a Mirror's removal names.
+    Mirror,
+    Confirmation,
 }
 
 impl MismatchField {
@@ -289,6 +292,8 @@ impl MismatchField {
             Self::CopyDestination => "the new Volume",
             Self::TrashEntries => "the Trash entries",
             Self::TrashAction => "a Trash action",
+            Self::Mirror => "the mirror",
+            Self::Confirmation => "the Servers and volumes to start on",
         }
     }
 
@@ -405,7 +410,9 @@ impl MismatchField {
             | Self::RestorePoint
             | Self::CopyDestination
             | Self::TrashEntries
-            | Self::TrashAction => return None,
+            | Self::TrashAction
+            | Self::Mirror
+            | Self::Confirmation => return None,
         })
     }
 
@@ -526,7 +533,9 @@ impl MismatchField {
             | Self::RestorePoint
             | Self::CopyDestination
             | Self::TrashEntries
-            | Self::TrashAction => return None,
+            | Self::TrashAction
+            | Self::Mirror
+            | Self::Confirmation => return None,
         })
     }
 }

@@ -1,0 +1,12 @@
+import type { ConfirmationTerms, MachineId } from "@ployz/sdk";
+import { confirmationStep } from "@ployz/sdk/authority";
+import { signStep, VolumeNotApproved } from "#/modules/volumes/approval";
+
+export const lossSeconds = (terms: ConfirmationTerms) => Math.min(...terms.volumes.map((volume) => Math.floor(volume.taken_at / 1000)));
+
+export async function approvedConfirmation(terms: ConfirmationTerms, shown: { readonly service: string; readonly target: MachineId; readonly lossSeconds: number }): Promise<string> {
+  if (terms.service !== shown.service || terms.target !== shown.target || terms.volumes.length === 0 || lossSeconds(terms) !== shown.lossSeconds) {
+    throw new VolumeNotApproved("What your servers hold changed. Review it again.");
+  }
+  return JSON.stringify(await signStep(confirmationStep(terms)));
+}

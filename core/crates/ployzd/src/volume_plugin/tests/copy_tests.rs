@@ -547,6 +547,7 @@ async fn the_writer_route_promotes_a_pulled_slot() {
         [
             "zfs inherit ployz:pulled tank/ployz-mirror/data/fs",
             "zfs set ployz:generation=1 tank/ployz-mirror/data/fs",
+            "zfs set ployz:arrived=on tank/ployz-mirror/data/fs",
             "zfs set ployz:epoch=2 tank/ployz-mirror/data/fs",
             "zfs set ployz:promote=on tank/ployz-mirror/data/fs",
             "zfs rename tank/ployz-mirror/data/fs tank/ployz/data",
@@ -564,6 +565,37 @@ async fn the_writer_route_promotes_a_pulled_slot() {
     let before = commands(&test);
     assert_eq!(post(&socket, "/Volume.Copy.Writer", request).await, reply);
     assert!(effects(&commands(&test)[before.len()..]).is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn only_a_root_this_ployz_promoted_from_a_copy_is_arrived() {
+    let test = test_dir();
+    let (socket, server) = slot(&test, &[("f-1", 13)]);
+    let promoted = post(
+        &socket,
+        "/Volume.Copy.Writer",
+        json!({"name": "data", "at": "13", "epoch": 2}),
+    )
+    .await;
+    assert_eq!(
+        promoted.pointer("/Ok/kind"),
+        Some(&json!("root")),
+        "{promoted}"
+    );
+    assert_eq!(
+        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+        json!({"Ok": true})
+    );
+    server.abort();
+
+    let test = test_dir();
+    set_property(&test, ROOT, "ployz:generation", "3");
+    let (socket, server) = writer(&test, &[("f-1", 13)]);
+    assert_eq!(
+        post(&socket, "/Ployz.Volume.Arrived", json!({"name": "data"})).await,
+        json!({"Ok": false})
+    );
     server.abort();
 }
 
@@ -4441,6 +4473,10 @@ impl crate::volume_send::Recipients for SendsToAll {
         _: std::net::IpAddr,
     ) -> std::result::Result<bool, crate::machine::LocalMachineError> {
         Ok(true)
+    }
+
+    fn made_stamp(&self, _: &ployz_core::baton::StampedBaton) -> bool {
+        true
     }
 }
 

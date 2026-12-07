@@ -3,10 +3,9 @@ import { Position } from "@xyflow/react";
 import type { DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { serviceChanges } from "#/modules/config-store/store-services";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
-import { COPY_CARD_GAP, COPY_CARD_WIDTH, HANG_HEIGHT, SERVICE_NODE_WIDTH, SERVICE_NODE_HEIGHT, SERVICE_NODE_SIZE, VOLUME_TRAY_HEIGHT } from "./constants";
+import { SERVICE_NODE_WIDTH, SERVICE_NODE_HEIGHT, SERVICE_NODE_SIZE, VOLUME_TRAY_HEIGHT } from "./constants";
 import { placeNewNodes } from "../../-utils/node-placement";
 import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
-import { hangingCopies, type VolumeCopies } from "#/modules/volume-copies/volume-copies";
 import type {
   CanvasResourceNode,
   CanvasStoreServiceNode,
@@ -34,7 +33,7 @@ const handles = (height: number) => [
  * `diff` stages that Service's mount of it; `unmounted`, the Volumes no Service here mounts, which stay nodes of their own.
  */
 export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name">[], volumes: readonly VolumeListing[], diff: DiffView,
-  replicasOf: (service: string) => number = () => 1, copies: ReadonlyMap<string, VolumeCopies> = new Map()) {
+  replicasOf: (service: string) => number = () => 1) {
   const names = new Set(services.map((service) => service.name));
   const mounted = volumes.map((volume) => ({ volume, by: [...new Set(volume.mounts.map((mount) => mount.service))].filter((name) => names.has(name)) }));
   return {
@@ -43,24 +42,18 @@ export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name
       const changes = serviceChanges(diff, service.id);
       return [service.id, mounted.flatMap(({ volume, by }): MountedVolume[] => by.includes(service.name)
         ? [{ volume, sharedWith: by.filter((name) => name !== service.name), mountChanged: changes.has(mountSetting(volume.name)),
-          writers: volumeWriters(volume, replicasOf).total, copies: copies.get(volume.id) ?? null }] : [])];
+          writers: volumeWriters(volume, replicasOf).total }] : [])];
     })),
     unmounted: mounted.flatMap(({ volume, by }) => by.length === 0 ? [volume] : []),
   };
 }
 
-type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "copies" | "arriving">>;
+type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
 
-/** A node grows by its trays and the row of copies under them; placing one keeps clear of each node's whole height. */
 function nodeSizes(store: CanvasStore) {
   const trayCount = new Map(store.services.map(({ service, trays, configTrays }) => [service.id, trays.length + configTrays.length]));
-  const hangOf = hangByNode(store);
   return {
-    hangOf,
-    sizeOf: (id: string) => ({
-      ...SERVICE_NODE_SIZE,
-      height: SERVICE_NODE_HEIGHT + (trayCount.get(id) ?? 0) * VOLUME_TRAY_HEIGHT + (hangOf.has(id) ? HANG_HEIGHT : 0),
-    }),
+    sizeOf: (id: string) => ({ ...SERVICE_NODE_SIZE, height: SERVICE_NODE_HEIGHT + (trayCount.get(id) ?? 0) * VOLUME_TRAY_HEIGHT }),
   };
 }
 
@@ -106,7 +99,7 @@ export function buildStoreNodes(
   canvasPositions: CanvasPosition[],
   environmentId: string,
 ): CanvasResourceNode[] {
-  const { sizeOf, hangOf } = nodeSizes(store);
+  const { sizeOf } = nodeSizes(store);
   const positions = new Map([...canvasPositions, ...canvasPlacements(store, canvasPositions)]
     .map((position) => [canvasPositionKey(position), { x: position.x, y: position.y }]));
   // Every node drawn is placed, stored or new, so a missing place is a node this function forgot to list.
@@ -125,7 +118,7 @@ export function buildStoreNodes(
         id: service.service.id,
         type: "storeService",
         position: place("service", service.service.id),
-        data: { ...service, hang: hangOf.get(service.service.id) ?? [], resourceType: "service", resourceId: service.service.id, environmentId },
+        data: { ...service, resourceType: "service", resourceId: service.service.id, environmentId },
       } satisfies CanvasStoreServiceNode;
     }),
     ...store.unmountedVolumes.map((volume) => {
@@ -136,7 +129,7 @@ export function buildStoreNodes(
         id: volume.id,
         type: "storeVolume",
         position: place("volume", volume.id),
-        data: { volume, hang: hangOf.get(volume.id) ?? [], resourceType: "volume", resourceId: volume.id, environmentId },
+        data: { volume, resourceType: "volume", resourceId: volume.id, environmentId },
       } satisfies CanvasStoreVolumeNode;
     }),
     ...store.unmountedConfigs.map((config) => ({
@@ -163,24 +156,6 @@ export function buildStoreNodes(
 export function arrivingNodes(arriving: readonly Arriving[], answered: readonly { id: string }[]): ArrivingNode[] {
   const ids = new Set(answered.map((listing) => listing.id));
   return arriving.flatMap(({ node, id, name }) => node !== "domain" && !ids.has(id) ? [{ node, id, name }] : []);
-}
-
-/** The copies of each Volume with any to hang, keyed by the node that shows the Volume: its first Service's, else its own. */
-export function hangByNode(store: Pick<StoreCanvas, "services"> & Partial<Pick<StoreCanvas, "copies">>) {
-  const byNode = new Map<string, VolumeCopies[]>();
-  for (const [volumeId, copies] of store.copies ?? []) {
-    if (hangingCopies(copies).length === 0) continue;
-    const shownBy = store.services.find(({ trays }) => trays.some((tray) => tray.volume.id === volumeId))?.service.id ?? volumeId;
-    byNode.set(shownBy, [...byNode.get(shownBy) ?? [], copies]);
-  }
-  return byNode;
-}
-
-/** How far a node's row of copies reaches past each side of its card, centred under it. */
-export function hangOverhang(hang: readonly VolumeCopies[]) {
-  const cards = hang.reduce((sum, copies) => sum + hangingCopies(copies).length, 0);
-  const width = cards * COPY_CARD_WIDTH + Math.max(0, cards - 1) * COPY_CARD_GAP;
-  return Math.max(0, (width - SERVICE_NODE_WIDTH) / 2);
 }
 
 export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 65%, var(--background))";

@@ -352,6 +352,26 @@ const ABOVE_FLOOR: &[(&str, &str)] = &[
         "refused legibly: callers send it without checking, and an older daemon refuses the unknown call, naming the capability",
     ),
     (
+        "ployz.volume.mirror.v1",
+        "refused legibly: names the Server that can't hold or send the Mirror, and why",
+    ),
+    (
+        "ployz.baton.hand.v1",
+        "refused legibly: only a deploy's runner hands a Baton, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
+        "ployz.volume.snapshot.list.v1",
+        "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
+        "ployz.volume.snapshot.v1",
+        "refused legibly: a person's snapshot names the Server that refuses it; a Deploy's asked-for snapshot warns and goes on",
+    ),
+    (
+        "ployz.baton.status.v1",
+        "refused legibly: only a person reads it, and an older daemon refuses the unknown call, naming the capability",
+    ),
+    (
         "ployz.machine.join.device-approval.v1",
         "falls back: an older daemon never refuses Register with it, so the join proceeds unsigned as before",
     ),

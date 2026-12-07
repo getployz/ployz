@@ -1235,6 +1235,22 @@ impl ReplicaEmitter<'_> {
                 });
             }
             Replica::Replace { old, pre_stops } => {
+                let running = &old.as_observation().resolved_spec;
+                let (had, wants) = (
+                    governed_count(running.volume_graph(), &running.container.shared_writes),
+                    governed_count(requested.volume_graph(), &requested.container.shared_writes),
+                );
+                if matches!(requested.mode, ServiceMode::Replicated { .. })
+                    && had > 0
+                    && wants > 0
+                    && had != wants
+                {
+                    return Err(PlanError::StatefulVolumeCount {
+                        service: requested.name.clone(),
+                        running: had,
+                        wanted: wants,
+                    });
+                }
                 for container_id in pre_stops {
                     sockets.release(machine_id, container_id);
                     operations.push(DeployOperation::StopContainer {
@@ -1253,6 +1269,7 @@ impl ReplicaEmitter<'_> {
                         determine_update_order(Some(old), requested),
                     ),
                     skip_health_monitor: options.skip_health_monitor,
+                    hand_over: None,
                 }));
             }
             Replica::Create => {
@@ -1877,6 +1894,18 @@ fn replicated_operation(
     }
 }
 
+fn governed_count(
+    graph: &ployz_core::ServiceVolumeGraph,
+    shared: &BTreeSet<ployz_core::ServiceVolumeReference>,
+) -> usize {
+    graph
+        .mounted_provisioned_volumes()
+        .filter(|volume| !shared.contains(&volume.reference))
+        .filter_map(|volume| volume.source.docker_volume_name())
+        .collect::<BTreeSet<_>>()
+        .len()
+}
+
 /// A host port the current Container holds forces stop-first over any order but
 /// `rolling`; a stateful Volume picks stop-first only when no order is given.
 fn determine_update_order(
@@ -1968,6 +1997,7 @@ fn resolve(
             ResolvedUpdateConfig {
                 order,
                 monitor_millis: requested.update.monitor_millis,
+                snapshot_before_start: requested.update.snapshot_before_start.clone(),
             },
         )
         .expect("volume graph is scoped")

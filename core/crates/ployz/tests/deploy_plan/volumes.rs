@@ -4343,3 +4343,167 @@ fn two_services_swapping_volumes_are_refused_with_the_reason() {
         "Volume logs can't move from worker to db in the same Deploy: worker takes Volume data from db; remove it from worker and deploy, then add it to db"
     );
 }
+
+#[test]
+fn a_staged_move_hands_over_even_onto_a_server_holding_a_stopped_copy() {
+    let mut moved = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    add_named_volume(&mut moved, "data-2");
+    make_provisioned(&mut moved, "data-2", 1_073_741_824);
+    let mut running = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    add_named_volume(&mut running, "data");
+    make_provisioned(&mut running, "data", 1_073_741_824);
+    let mut earlier = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    add_named_volume(&mut earlier, "data-1");
+    make_provisioned(&mut earlier, "data-1", 1_073_741_824);
+    let provisioned = |(machine, logical): (char, &str)| {
+        let mut volume = observed_volume(machine_id(machine), logical);
+        volume.options = BTreeMap::from([("size".into(), "1073741824b".into())]);
+        volume.storage = DockerVolumeStorageObservation::Provisioned {
+            mountpoint: MachinePath::parse(format!("/var/lib/ployz-volumes/app_{logical}"))
+                .unwrap(),
+            bound_bytes: NonZeroU64::new(1_073_741_824).unwrap(),
+            used_bytes: 0,
+            role: None,
+            slot_role: None,
+        };
+        volume
+    };
+    let source = container('b', '1', &running, &service_id('a'));
+    let mut stopped = container('c', '2', &earlier, &service_id('a')).into_parts();
+    stopped.runtime = ContainerRuntimeObservation::Exited { code: 255 };
+    let stopped = ContainerObservation::try_from(stopped).unwrap();
+    let staged = |requested: &RequestedServiceSpec| {
+        let mut intent = DeployIntent::apply_all(
+            Namespace::parse("app").unwrap(),
+            [requested],
+            PlanOptions::default(),
+        );
+        intent
+            .first_copies
+            .insert(app_volume("data-2"), machine_id('2'));
+        intent.moves.insert(
+            app_volume("data-2"),
+            ployz_core::VolumeMove {
+                from: app_volume("data"),
+                to: machine_id('2'),
+                max_downtime_secs: 20,
+                keep_mirror: false,
+            },
+        );
+        intent
+    };
+    let intent = staged(&moved);
+    let machines = || {
+        ['1', '2'].map(|hex| {
+            let mut observed = machine(hex, "fixture");
+            observed.storage = Some(MachineStorageObservation::Ready);
+            observed
+        })
+    };
+
+    for (case, leftover) in [
+        ("no copy there", None),
+        ("a stopped copy there", Some(&stopped)),
+    ] {
+        let preview = preview_deploy(
+            &intent,
+            &DeploySnapshot {
+                machines: machines().to_vec(),
+                containers: [Some(&source), leftover]
+                    .into_iter()
+                    .flatten()
+                    .cloned()
+                    .collect(),
+                volume_snapshot: VolumeSnapshot::try_from_observations(
+                    [Some(('1', "data")), leftover.map(|_| ('2', "data-1"))]
+                        .into_iter()
+                        .flatten()
+                        .map(provisioned)
+                        .collect::<Vec<_>>(),
+                )
+                .expect("valid Volume Snapshot fixture"),
+                ..storage_snapshot()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{case}: {error}"));
+        let planned = operations(&preview);
+        let handed = planned.iter().position(|operation| {
+            matches!(
+                operation,
+                DeployOperation::ReplaceContainer(ReplacementOperation {
+                    machine_id: to,
+                    old_container_id,
+                    hand_over: Some(hand_over),
+                    ..
+                }) if *to == machine_id('2')
+                    && *old_container_id == container_id('b')
+                    && hand_over.from == machine_id('1')
+                    && hand_over.prepare.is_some()
+            )
+        });
+        assert!(handed.is_some(), "{case}: {planned:?}");
+        assert!(
+            !planned.iter().any(|operation| matches!(
+                operation,
+                DeployOperation::PrepareVolumes { specs, .. } if specs.iter().any(|spec| spec
+                    .volume_graph()
+                    .mounted_provisioned_volumes()
+                    .filter_map(|volume| volume.source.docker_volume_name())
+                    .any(|name| *name == app_volume("data-2")))
+            )),
+            "{case} makes the new Volume fresh: {planned:?}"
+        );
+        let removed = planned.iter().position(|operation| {
+            matches!(
+                operation,
+                DeployOperation::RemoveContainer { machine_id: on, container_id: removed, .. }
+                    if *on == machine_id('2') && *removed == container_id('c')
+            )
+        });
+        assert_eq!(
+            removed.is_some_and(|removed| Some(removed) < handed),
+            leftover.is_some(),
+            "{case}: {planned:?}"
+        );
+    }
+
+    let landed = container('d', '2', &moved, &service_id('a'));
+    let mut updated = moved.clone();
+    updated.container.image = "ghcr.io/getployz/api:2".into();
+    for (case, requested) in [
+        ("an unchanged Deploy", &moved),
+        ("an image update", &updated),
+    ] {
+        let intent = staged(requested).with_deployed_volumes([app_volume("data-2")].into());
+        let preview = preview_deploy(
+            &intent,
+            &DeploySnapshot {
+                machines: machines().to_vec(),
+                containers: vec![landed.clone()],
+                volume_snapshot: VolumeSnapshot::try_from_observations(vec![provisioned((
+                    '2', "data-2",
+                ))])
+                .expect("valid Volume Snapshot fixture"),
+                ..storage_snapshot()
+            },
+        )
+        .unwrap_or_else(|error| panic!("{case} after the move: {error}"));
+        let planned = operations(&preview);
+        assert!(
+            !planned.iter().any(|operation| matches!(
+                operation,
+                DeployOperation::ReplaceContainer(ReplacementOperation {
+                    hand_over: Some(_),
+                    ..
+                })
+            )),
+            "{case} after the move: {planned:?}"
+        );
+    }
+}

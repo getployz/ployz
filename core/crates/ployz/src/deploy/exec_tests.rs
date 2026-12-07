@@ -1759,6 +1759,48 @@ impl CopyLifecycle for Scripted {
 }
 
 impl DeployOperations for Scripted {
+    async fn baton_status(
+        &self,
+        _machine_id: &MachineId,
+    ) -> Result<ployz_core::baton::BatonStatus, RpcError> {
+        Err(RpcError::new(
+            ployz_core::RpcErrorCode::Unsupported,
+            "no Baton in this script",
+        ))
+    }
+
+    async fn mirror_volume(
+        &self,
+        _machine_id: &MachineId,
+        _request: ployz_core::baton::MirrorVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeMirrors, RpcError> {
+        Err(RpcError::new(
+            ployz_core::RpcErrorCode::Unsupported,
+            "no Mirror in this script",
+        ))
+    }
+
+    async fn baton_hand(
+        &self,
+        _machine_id: &MachineId,
+        _request: ployz_core::baton::BatonHandRequest,
+    ) -> Result<ployz_core::baton::BatonHanded, RpcError> {
+        Err(RpcError::new(
+            ployz_core::RpcErrorCode::Unsupported,
+            "no Baton in this script",
+        ))
+    }
+    async fn snapshot_volume(
+        &self,
+        _machine_id: &MachineId,
+        _request: ployz_core::baton::SnapshotVolumeRequest,
+    ) -> Result<ployz_core::baton::VolumeSnapshotTaken, RpcError> {
+        Err(RpcError::new(
+            ployz_core::RpcErrorCode::Unsupported,
+            "no snapshot in this script",
+        ))
+    }
+
     async fn prepare_volumes(
         &self,
         machine_id: &MachineId,
@@ -1924,6 +1966,7 @@ fn replacement(
         old_container_id: *old_container_id,
         spec,
         skip_health_monitor: false,
+        hand_over: None,
     })
 }
 

@@ -892,6 +892,10 @@ fn unchecked(row: &Row, frame: &Frame, left: &BTreeMap<&ContainerId, &str>) -> B
             | DeployWarning::MovedOff { .. }
             | DeployWarning::CopiesShare { .. }
             | DeployWarning::NotInStore { .. }
+            | DeployWarning::SnapshotMissed { .. }
+            | DeployWarning::Moved { .. }
+            | DeployWarning::WentBack { .. }
+            | DeployWarning::OldCopy { .. }
             | DeployWarning::Unrecognized => None,
         })
         .filter(|machine| !named.contains(machine.as_str()))
@@ -1446,6 +1450,10 @@ fn notices(frame: &Frame, settled: bool, printed: &NoticeHistory) -> Vec<String>
                     | DeployWarning::MovedOff { .. }
                     | DeployWarning::CopiesShare { .. }
                     | DeployWarning::NotInStore { .. }
+                    | DeployWarning::SnapshotMissed { .. }
+                    | DeployWarning::Moved { .. }
+                    | DeployWarning::WentBack { .. }
+                    | DeployWarning::OldCopy { .. }
                     | DeployWarning::Unrecognized => None,
                 })
                 .collect::<BTreeSet<_>>();

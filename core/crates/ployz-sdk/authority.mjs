@@ -1,4 +1,4 @@
-import { auto_deploy_rule_end_body, commit_approval_body, device_code, install_key, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, version_steps } from '#wasm';
+import { auto_deploy_rule_end_body, commit_approval_body, confirmation_step, copy_step, device_code, install_key, mirror_stop_step, passkey_check_code, passkey_code, passkey_device_step, passkey_join_step, passkey_recover_body, preview_rule_body, private_access_approval_body, recovery_declaration_body, removal_approval_body, retire_step, seal_login, seal_platform, seal_value, sealed_value_problem, reopens as reopens_branch, source_need, trash_approval_body, version_steps } from '#wasm';
 
 export function autoDeployRuleEndBody(view, terms) {
   return JSON.parse(auto_deploy_rule_end_body(JSON.stringify({ view, rule: terms.rule, issued_at: terms.issued_at, signer: terms.signer })));
@@ -28,6 +28,22 @@ export function trashApprovalBody(terms) {
 
 export function removalApprovalBody(terms) {
   return removal_approval_body(JSON.stringify(terms));
+}
+
+export function mirrorStopStep(terms) {
+  return JSON.parse(mirror_stop_step(JSON.stringify(terms)));
+}
+
+export function confirmationStep(terms) {
+  return JSON.parse(confirmation_step(JSON.stringify(terms)));
+}
+
+export function retireStep(terms) {
+  return JSON.parse(retire_step(JSON.stringify(terms)));
+}
+
+export function copyStep(terms) {
+  return JSON.parse(copy_step(JSON.stringify(terms)));
 }
 
 export function recoveryDeclarationBody(declaration) {

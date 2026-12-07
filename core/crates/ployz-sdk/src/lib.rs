@@ -856,6 +856,199 @@ impl Client {
         switched.map_err(call_to_napi)
     }
 
+    /// Where each of `volumes` lives, exactly as `ployz volume ls --json` says it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volumes` is not a
+    /// `PlacesQuery` list, the session is closed, or the Cluster's rows can't be read.
+    #[napi(ts_return_type = "Promise<Places[]>")]
+    pub async fn volume_places(
+        &self,
+        #[napi(ts_arg_type = "readonly PlacesQuery[]")] volumes: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let volumes: Vec<sdk::PlacesQuery> = from_js(volumes).map_err(invalid_argument)?;
+        let places = self
+            .inner
+            .volume_places(volumes)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&places)
+    }
+
+    /// Start a Mirror of `volume` on the Server `to`, its Machine ID or else its name; its
+    /// first copy goes on in the background.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or a Server refuses.
+    #[napi(ts_return_type = "Promise<MirrorAdded>")]
+    pub async fn add_mirror(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+        to: String,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let added = self
+            .inner
+            .add_mirror(volume, &to)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&added)
+    }
+
+    /// Stop the Mirror of `volume` on the Server `server`, its Machine ID or else its name;
+    /// its copy goes to that Server's Trash. `approval` is the person's signed removal step a Management Client
+    /// needs; the Servers refuse a removal from one without it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<MirrorRemoved>")]
+    pub async fn remove_mirror(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+        server: String,
+        #[napi(ts_arg_type = "Signed | null")] approval: Option<serde_json::Value>,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let approval = approval
+            .map(from_js)
+            .transpose()
+            .map_err(invalid_argument)?;
+        let removed = self
+            .inner
+            .remove_mirror(volume, &server, approval)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&removed)
+    }
+
+    /// Each Server that could start `volume`'s Service from its Mirror past a Server that
+    /// isn't answering, newest point first, with what a confirmation names for it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `volume` is not a `PlacesQuery`,
+    /// the session is closed, or the Servers can't be listed.
+    #[napi(ts_return_type = "Promise<FailoverChoice[]>")]
+    pub async fn failover_choices(
+        &self,
+        #[napi(ts_arg_type = "PlacesQuery")] volume: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let volume: sdk::PlacesQuery = from_js(volume).map_err(invalid_argument)?;
+        let choices = self
+            .inner
+            .failover_choices(volume)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&choices)
+    }
+
+    /// The terms a person signs to start a Service again on the Server that handed it to
+    /// one that went silent (`StartAnywayQuery`), on its own Volumes at the points it gave
+    /// them at, read from that Server's record of the pass. Sign them with
+    /// the config wasm's `confirmation_step`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `query` is not a
+    /// `StartAnywayQuery`, the session is closed, the Server can't be asked, or it handed no
+    /// Service on exactly these Volumes to another Server.
+    #[napi(ts_return_type = "Promise<ConfirmationTerms>")]
+    pub async fn start_anyway_terms(
+        &self,
+        #[napi(ts_arg_type = "StartAnywayQuery")] query: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let query: sdk::StartAnywayQuery = from_js(query).map_err(invalid_argument)?;
+        let terms = self
+            .inner
+            .start_anyway_terms(query)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&terms)
+    }
+
+    /// Hand a person's signed confirmation (`confirmationStep`, answered by a passkey) to
+    /// the Server it names as its target: it takes the Service past the Server that isn't
+    /// answering and lands each Volume from its Mirror. A Deploy then starts it there.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `ConfirmationStep`, the session is closed, or the target refuses it.
+    #[napi(ts_return_type = "Promise<ConfirmedStart>")]
+    pub async fn confirm_start(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let confirmed = self.inner.confirm_start(step).await.map_err(rpc_to_napi)?;
+        to_json(&confirmed)
+    }
+
+    /// Hand a person's signed Retire to the Server it names, a Server a confirmation went
+    /// past: what runs there on the Service's Volumes stops, and they stay read-only, Not
+    /// in use.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `step` is not a signed
+    /// `RetireStep`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<Retired>")]
+    pub async fn retire(
+        &self,
+        #[napi(ts_arg_type = "Signed")] step: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let step = from_js(step).map_err(invalid_argument)?;
+        let retired = self.inner.retire(step).await.map_err(rpc_to_napi)?;
+        to_json(&retired)
+    }
+
+    /// Take a person's snapshot of a Volume on `machine`, the Server that writes it.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `request` is not a
+    /// `SnapshotVolumeRequest`, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<VolumeSnapshotTaken>")]
+    pub async fn snapshot_volume(
+        &self,
+        machine: String,
+        #[napi(ts_arg_type = "SnapshotVolumeRequest")] request: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let request = from_js(request).map_err(invalid_argument)?;
+        let taken = self
+            .inner
+            .snapshot_volume(&machine, request)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&taken)
+    }
+
+    /// A Volume's snapshots on `machine`, the Server that writes it, newest first.
+    ///
+    /// # Errors
+    ///
+    /// Returns a generated [`RpcError`] JSON payload when `docker_volume` is not a Docker
+    /// Volume name, the session is closed, or the Server refuses.
+    #[napi(ts_return_type = "Promise<VolumeSnapshots>")]
+    pub async fn list_snapshots(
+        &self,
+        machine: String,
+        docker_volume: String,
+    ) -> Result<serde_json::Value> {
+        let name = ployz_core::DockerVolumeName::parse(&docker_volume).map_err(invalid_argument)?;
+        let listed = self
+            .inner
+            .list_snapshots(&machine, name)
+            .await
+            .map_err(rpc_to_napi)?;
+        to_json(&listed)
+    }
+
     /// Every copy of every Volume on the session's Servers, by role (`CopyObservation`),
     /// read over this session rather than a dial of its own. Servers that don't answer
     /// are named, never assumed empty.

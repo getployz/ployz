@@ -96,7 +96,8 @@ that, both replicas can be left in rotation; run the same command again to finis
 
 The move is refused, and nothing changes, when the server doesn't take services, can't be reached, or fits
 none of the service's rows, or when it has no room or a host port the service publishes is taken
-there. A service with a volume moves with its volume: `ployz volume move data --to s2`. An avoided
+there. A service with a volume moves with its data, on the next deploy. See
+[Move a volume](move-a-volume.md). An avoided
 server is no reason to refuse: the move goes ahead and says `web avoids spot=true; its copy went to s2 anyway`.
 
 In the dashboard, open the service and pick **Move to server…** from its **⋮** menu. Pick the server
@@ -235,7 +236,7 @@ To bring services back:
    [Old and new versions answer at once](../troubleshooting/deployments.md#old-and-new-versions-answer-at-once).
 3. If it's gone for good, [forget it](../servers/manage-servers.md#forget-a-server-that-is-gone)
    with **Forget server** on its page or `ployz server forget web-2`. Then bring
-   each of its volumes back from its mirror with **Use mirror** under the volume's **Copies**, see
+   each of its volumes back from its mirror with `ployz volume failover`, see
    [When its server goes down](volumes.md#when-its-server-goes-down), and the others from your
    backups.
 

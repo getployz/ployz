@@ -217,6 +217,9 @@ pub(crate) mod test_support {
             fake.record_image(request.get("image"));
         }
         let reply = fake.replies.lock().unwrap().get(&route).cloned();
+        let reply = reply.or_else(|| {
+            (route == crate::volume_copy::ARRIVED_ROUTE).then(|| serde_json::json!({"Ok": false}))
+        });
         match reply {
             Some(reply) => axum::Json(reply).into_response(),
             None => axum::Json(serde_json::json!({"Err": {

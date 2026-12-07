@@ -24,6 +24,7 @@ mod candidates;
 pub(super) mod capacity;
 #[cfg(test)]
 pub(super) mod ingress_repairs;
+mod moves;
 mod observation;
 mod placement;
 mod storage;
@@ -155,9 +156,85 @@ pub(super) struct Facts {
     /// that fails fails nothing else.
     pub(super) strays: BTreeMap<usize, ServiceName>,
     pub(super) handed_off: BTreeSet<(MachineId, QualifiedService, DeploymentLogId)>,
+    pub(super) handed_volumes:
+        BTreeMap<(MachineId, DeploymentLogId), Vec<ployz_core::VolumeOrigin>>,
+    pub(super) stranded: Vec<StrandedCopy>,
+    pub(super) copy_volumes: BTreeMap<ContainerId, Vec<ployz_core::VolumeOrigin>>,
     pub(super) skips_proxy_wait: BTreeMap<QualifiedService, super::cleanup::PlannedCopies>,
     pub(super) image_hints: crate::image::ImageHints,
     pub(super) chosen_ssh: BTreeMap<MachineId, crate::cli::Shown>,
+    pub(super) asked: BTreeMap<ServiceName, Asked>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct StrandedCopy {
+    pub(super) server: MachineId,
+    pub(super) service: QualifiedService,
+    pub(super) volumes: Vec<ployz_core::VolumeOrigin>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct Asked {
+    pub(super) volumes: Vec<AskedVolume>,
+    pub(super) unknown: Vec<ServiceName>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct AskedVolume {
+    pub(super) service: ServiceName,
+    pub(super) server: MachineId,
+    pub(super) volume: DockerVolumeName,
+}
+
+fn asked_snapshots(
+    intent: &DeployIntent,
+    snapshot: &DeploySnapshot,
+) -> BTreeMap<ServiceName, Asked> {
+    intent
+        .target
+        .iter()
+        .filter(|spec| !spec.update.snapshot_before_start.is_empty())
+        .map(|spec| {
+            let mut asked = Asked::default();
+            for of in &spec.update.snapshot_before_start {
+                if !intent.target.iter().any(|named| named.name == *of) {
+                    asked.unknown.push(of.clone());
+                    continue;
+                }
+                let held: BTreeSet<(MachineId, DockerVolumeName)> = snapshot
+                    .containers
+                    .iter()
+                    .filter(|copy| {
+                        copy.kind == ContainerKind::ServiceContainer
+                            && copy.namespace == intent.namespace
+                            && copy.resolved_spec.name == *of
+                            && super::is_active_runtime(&copy.runtime)
+                    })
+                    .flat_map(|copy| {
+                        copy.resolved_spec
+                            .volumes()
+                            .iter()
+                            .filter(|volume| {
+                                matches!(
+                                    volume.source.kind(),
+                                    ployz_core::RawVolumeSource::Provisioned { .. }
+                                )
+                            })
+                            .filter_map(|volume| volume.source.docker_volume_name())
+                            .map(|name| (copy.machine_id, name.clone()))
+                    })
+                    .collect();
+                asked
+                    .volumes
+                    .extend(held.into_iter().map(|(server, volume)| AskedVolume {
+                        service: of.clone(),
+                        server,
+                        volume,
+                    }));
+            }
+            (spec.name.clone(), asked)
+        })
+        .collect()
 }
 
 fn one_target_per_hostname(spec: &ResolvedServiceSpec) -> bool {
@@ -742,6 +819,7 @@ fn admit(intent: &DeployIntent, snapshot: &DeploySnapshot, mut planned: Planned)
     let budgets = std::mem::take(&mut planned.volumes.budgets);
     let mut plan = seal_plan(planned, snapshot, &intent.namespace);
     plan.registry_logins.clone_from(&intent.registry_logins);
+    plan.facts.asked = asked_snapshots(intent, snapshot);
     for storage in &budgets {
         let budget = &storage.budget;
         let remaining_bytes = budget
@@ -1069,8 +1147,46 @@ fn seal_plan(planned: Planned, snapshot: &DeploySnapshot, namespace: &Namespace)
                     Some((copy.machine_id, copy.identity(), copy.handed_off.clone()?))
                 })
                 .collect(),
+            handed_volumes: snapshot
+                .containers
+                .iter()
+                .filter(|copy| not_switched.holds(copy))
+                .filter_map(|copy| {
+                    Some((
+                        (copy.machine_id, copy.handed_off.clone()?),
+                        born_volumes(copy),
+                    ))
+                })
+                .collect(),
+            stranded: snapshot
+                .containers
+                .iter()
+                .filter(|copy| {
+                    copy.kind == ContainerKind::ServiceContainer
+                        && copy.namespace == *namespace
+                        && copy.handed_off.is_none()
+                        && copy.runtime.at_rest()
+                        && !snapshot.containers.iter().any(|other| {
+                            other.identity() == copy.identity() && other.runtime.is_running()
+                        })
+                })
+                .filter_map(|copy| {
+                    let volumes = born_volumes(copy);
+                    (!volumes.is_empty()).then(|| StrandedCopy {
+                        server: copy.machine_id,
+                        service: copy.identity(),
+                        volumes,
+                    })
+                })
+                .collect(),
+            copy_volumes: snapshot
+                .containers
+                .iter()
+                .map(|copy| (copy.container_id, born_volumes(copy)))
+                .collect(),
             image_hints: crate::image::ImageHints::Unread,
             chosen_ssh: BTreeMap::new(),
+            asked: BTreeMap::new(),
         },
         unasked_weighed,
     }
@@ -2035,6 +2151,8 @@ fn assemble_plan(
                 | PlanError::CopiesUnknown { .. }
                 | PlanError::VolumeHolderUnknown { .. }
                 | PlanError::VolumeServerTakesNoServices { .. }
+                | PlanError::StatefulVolumeCount { .. }
+                | PlanError::CannotMove { .. }
                 | PlanError::FirstCopyUnfit { .. }
                 | PlanError::RegionUnmatched { .. }
                 | PlanError::VolumeInSeveralRegions { .. }
@@ -2071,6 +2189,10 @@ fn assemble_plan(
                 ));
             }
         };
+        let operations =
+            moves::hand_over(intent, snapshot, spec, operations).map_err(|source| {
+                service_error(name_errors_with_service, spec.name.as_str(), source)
+            })?;
         // A Volume on a Server that didn't return its storage can't be budgeted there, so
         // only the Service mounting it waits; the rest of the Deploy goes ahead (bet 4).
         if blocks_unmountable && let Some(error) = silent_volume_server(&operations, snapshot) {
@@ -2131,6 +2253,7 @@ fn assemble_plan(
     warnings.extend(budget.placement.shared().cloned());
     let before_volumes = service_operations.len();
     let volumes = budget.volumes.finish(&mut service_operations)?;
+    moves::prepare_after_landing(&mut service_operations);
     let mut operations = service_operations;
     let prelude = operations.len() - before_volumes;
     let preserved_volumes = preserved_owned_volumes(&intent.namespace, &target, snapshot);
@@ -3451,6 +3574,15 @@ fn pre_deploy_operations(
             .collect(),
     });
     operations
+}
+
+fn born_volumes(copy: &ContainerObservation) -> Vec<ployz_core::VolumeOrigin> {
+    copy.resolved_spec
+        .volume_graph()
+        .mounted_volumes()
+        .filter_map(|volume| volume.source.birth())
+        .filter_map(|birth| ployz_core::VolumeOrigin::of(birth).ok())
+        .collect()
 }
 
 #[cfg(test)]

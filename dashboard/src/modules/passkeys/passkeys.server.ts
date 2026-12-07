@@ -260,6 +260,7 @@ export const trustedPasskeys = Effect.fn("Passkeys.trusted")(function* (organiza
       return [{ id: details.machine?.id ?? null, server: details.machine?.name ?? details.id, ...listed(details) }] satisfies ServerPasskeys[];
     }
     return yield* Effect.forEach(machines, ({ id, name }) => session.inspectMachine(id).pipe(
+      Effect.timeout(SERVER_REACH_TIMEOUT_MS),
       Effect.map((details): ServerPasskeys => ({ id, server: name, ...listed(details) })),
       Effect.orElseSucceed((): ServerPasskeys => ({ id, server: name, passkeys: null, keys: null })),
     ), { concurrency: "unbounded" });
