@@ -1028,7 +1028,14 @@ pub(in crate::handlers) fn retire(
     }
     let signer = device_signer(root)?;
     runtime.block_on(async {
-        let terms = crate::failover::retire_terms(&client, server, birth, (number, branch)).await?;
+        let terms = crate::failover::retire_terms(
+            &client,
+            server,
+            birth,
+            (number, branch),
+            old_writer.is_some(),
+        )
+        .await?;
         let (body, bundle) = RetireStep::drafted(&terms, SignerKey::Device(signer.public().into()))
             .map_err(Error::command)?;
         let step = Signed::proposed(

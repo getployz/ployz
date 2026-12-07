@@ -435,6 +435,7 @@ fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_i
         birth: birth(),
         number: 3,
         branch: None,
+        never_started: false,
     };
     let at_three = |branch| {
         Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
@@ -459,6 +460,23 @@ fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_i
     assert!(retire_on_line(&retired, &step).is_ok());
     let back = Some(ployz_core::authority::StepDigest::of("back to a"));
     assert!(retire_on_line(&at_three(back), &step).is_err());
+    let dropping = RetireStep {
+        never_started: true,
+        ..step
+    };
+    assert!(retire_on_line(&at_three(None), &dropping).is_err());
+    let unstarted = match at_three(None) {
+        Record::Held(held) => Record::Held(ployz_core::baton::Held {
+            never_started: true,
+            ..held
+        }),
+        Record::Passing(_) | Record::Passed(_) => unreachable!(),
+    };
+    assert!(retire_on_line(&unstarted, &dropping).is_ok());
+    if let Record::Passed(passed) = &mut retired {
+        passed.never_started = true;
+    }
+    assert!(retire_on_line(&retired, &dropping).is_ok());
 }
 
 #[test]

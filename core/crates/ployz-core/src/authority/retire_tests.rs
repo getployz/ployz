@@ -48,6 +48,7 @@ fn terms() -> RetireTerms {
         },
         number: 7,
         branch: None,
+        never_started: false,
         operation: OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
         issued_at: at(ISSUED),
         expires_at: at(ISSUED + WINDOW),

@@ -580,6 +580,7 @@ pub async fn retire_terms(
     server: MachineId,
     birth: ServiceBirth,
     (number, branch): (u64, Option<StepDigest>),
+    never_started: bool,
 ) -> Result<RetireTerms, RpcError> {
     let cluster = cluster_key(client, server, "This Server").await?;
     let issued_at = Timestamp::now();
@@ -590,6 +591,7 @@ pub async fn retire_terms(
         birth,
         number,
         branch,
+        never_started,
         operation: OperationId::parse(uuid::Uuid::new_v4().simple().to_string())
             .map_err(|error| RpcError::internal(error.to_string()))?,
         issued_at,

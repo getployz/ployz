@@ -28,6 +28,9 @@ pub struct RetireStep {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub branch: Option<StepDigest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub never_started: bool,
 }
 
 impl Statement for RetireStep {
@@ -67,6 +70,9 @@ pub struct RetireTerms {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub branch: Option<StepDigest>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(as = "Option<bool>", optional)]
+    pub never_started: bool,
     pub operation: OperationId,
     pub issued_at: Timestamp,
     pub expires_at: Timestamp,
@@ -96,6 +102,7 @@ impl RetireStep {
             birth: terms.birth.clone(),
             number: terms.number,
             branch: terms.branch,
+            never_started: terms.never_started,
         };
         let bundle = ProposalApproval {
             cluster: terms.cluster,

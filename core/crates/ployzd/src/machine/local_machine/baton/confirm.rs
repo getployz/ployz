@@ -645,6 +645,11 @@ fn retire_on_line(
                 .to_owned(),
         ));
     }
+    if body.never_started && !ployz_decide::baton::never_started(kept) {
+        return Err(refused(
+            "the service started on this Server since you checked, so it holds the newest data; check again".to_owned(),
+        ));
+    }
     Ok(())
 }
 

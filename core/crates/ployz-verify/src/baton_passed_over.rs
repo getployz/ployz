@@ -9,7 +9,7 @@ use ployz_core::baton::{
 };
 use ployz_decide::baton::{
     Begin, MarkAnswer, PassedOverMark, PeersSay, Start, Starter, Steps, Take, admit_start,
-    begin_pass, end_pass, listing_line, mark_answer, mark_holds, take,
+    begin_pass, end_pass, listing_line, mark_answer, mark_holds, never_started, take,
 };
 use serde::{Deserialize, Serialize};
 use stateright::{Model, Property};
@@ -201,7 +201,7 @@ impl State {
     }
 
     fn untouched(&self, model: BatonPassedOver, server: Server) -> bool {
-        let Some(Record::Held(held)) = self.record(server) else {
+        let Some(record @ Record::Held(held)) = self.record(server) else {
             return false;
         };
         let Some(line) = held.branch else {
@@ -212,7 +212,7 @@ impl State {
         } else if model.has(Change::OwnerIsTheTake) {
             held.owner == Run::Confirm(line) && held.started.is_empty() && !held.served
         } else {
-            held.never_started
+            never_started(record)
         }
     }
 
@@ -287,6 +287,7 @@ enum Change {
     FirstListing,
     OwnerIsTheTake,
     RetiredWriterHidesFailover,
+    DropAfterStart,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -418,6 +419,7 @@ impl BatonPassedOver {
         state.passes += 1;
         let host = state.host_mut(server);
         host.record = Some(Record::Held(held));
+        host.running = None;
         host.starting = Some((run, !gated.cleared.is_empty()));
         Some(())
     }
@@ -431,6 +433,14 @@ impl BatonPassedOver {
             number,
             branch: record.branch().copied(),
         };
+        if admit_start(
+            Some(&record),
+            &start(Starter::Run { number, run }, container),
+        )
+        .is_err()
+        {
+            return Some(());
+        }
         state.deployed_listed |= state.learned.iter().any(|(learner, line)| {
             *learner == server
                 && Some(*line) > container.branch
@@ -752,7 +762,7 @@ impl Model for BatonPassedOver {
                 actions.push(Action::Failover(server));
                 actions.push(Action::FailoverUnstarted(server));
             }
-            if state.confirmations < MAX_CONFIRMATIONS
+            if state.confirmations <= MAX_CONFIRMATIONS
                 && matches!(state.record(server), Some(Record::Passed(passed)) if passed.successor.is_none())
             {
                 actions.push(Action::KeepOld(server));
@@ -880,13 +890,17 @@ impl Model for BatonPassedOver {
                 let report = state.report.take()?;
                 state.dropped_past_retired = report.writer_retired;
                 let run = Run::Retire(report.number);
+                let unstarted = self.has(Change::DropAfterStart) || state.untouched(*self, server);
                 let Some(record) = Self::pass_at(&state, server, report.number, To::Nobody, run)
+                    .filter(|_| unstarted)
                 else {
                     state.event = Some(Event::DropRefused);
                     return Some(state);
                 };
                 state.passes += 1;
-                state.host_mut(server).record = Some(record);
+                let host = state.host_mut(server);
+                host.record = Some(record);
+                host.running = None;
                 state.sidelined.push(report.line);
                 state.event = Some(Event::Dropped);
             }
@@ -1151,6 +1165,14 @@ mod tests {
     fn never_started_is_a_fact_of_the_line_not_its_owner() {
         breaks(
             changed(Change::OwnerIsTheTake),
+            NEVER_SIDELINES_A_STARTED_LINE,
+        );
+    }
+
+    #[test]
+    fn dropping_a_failover_needs_it_still_never_started() {
+        breaks(
+            changed(Change::DropAfterStart),
             NEVER_SIDELINES_A_STARTED_LINE,
         );
     }

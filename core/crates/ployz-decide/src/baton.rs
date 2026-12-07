@@ -644,6 +644,15 @@ pub fn mark_holds<I: Ids>(marked: Option<&PassedOverMark<I>>, own: Option<&Recor
     })
 }
 
+#[must_use]
+pub const fn never_started<I: Ids>(record: &Record<I>) -> bool {
+    match record {
+        Record::Held(held) => held.never_started,
+        Record::Passing(passing) => passing.held.never_started,
+        Record::Passed(passed) => passed.never_started,
+    }
+}
+
 /// The branch of `holder`'s record when it holds or passes a line that lists `me` at a number
 /// `own` has not closed.
 #[must_use]

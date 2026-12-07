@@ -230,7 +230,11 @@ ployz volume retire data-2 --on web-3
 ployz volume start-anyway data --on web-1
 ```
 
-It starts from web-1's own data, so nothing is lost. Deploy next.
+It starts from web-1's own data, so nothing is lost. Deploy next. A deploy names this case too: `db's
+failover to web-3 never started, and its copy on web-1 was retired.`
+
+If the failover starts after you checked, web-3 refuses the retire, since it now holds the newest
+data.
 
 ### When a deploy handed it to a server that stopped answering
 
