@@ -4,6 +4,7 @@
 
 use std::fmt;
 
+use ployz_core::config::Generator;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -49,7 +50,8 @@ impl From<bool> for SecretCell {
 }
 
 /// What a write sends for a secret, the value of the `secret` key: `true` keeps the
-/// stored one, text seals a new one, `{"generate": true}` has the Store make one.
+/// stored one, text seals a new one, `{"generate": true}` or
+/// `{"generate": "${{ secret(…) }}"}` has the Store or client make one.
 ///
 /// It has no `Serialize` and its `Debug` hides the text, so the secret leaves it only
 /// through [`SecretInput::to_value`] and [`SecretInput::seal`].
@@ -57,7 +59,7 @@ impl From<bool> for SecretCell {
 pub enum SecretInput {
     Keep,
     Seal(String),
-    Generate,
+    Generate(Option<Generator>),
 }
 
 impl SecretInput {
@@ -68,11 +70,14 @@ impl SecretInput {
         match field {
             Value::Bool(true) => Some(Self::Keep),
             Value::String(text) => Some(Self::Seal(text.clone())),
-            Value::Object(asked)
-                if asked.len() == 1 && asked.get("generate") == Some(&Value::Bool(true)) =>
-            {
-                Some(Self::Generate)
-            }
+            Value::Object(asked) if asked.len() == 1 => match asked.get("generate") {
+                Some(Value::Bool(true)) => Some(Self::Generate(None)),
+                Some(Value::String(spec)) => Generator::parse(spec)
+                    .ok()
+                    .flatten()
+                    .map(|generator| Self::Generate(Some(generator))),
+                _ => None,
+            },
             Value::Null
             | Value::Bool(false)
             | Value::Number(_)
@@ -115,7 +120,7 @@ impl SecretInput {
     pub fn seal(&self) -> Option<&str> {
         match self {
             Self::Seal(text) => Some(text),
-            Self::Keep | Self::Generate => None,
+            Self::Keep | Self::Generate(_) => None,
         }
     }
 
@@ -126,7 +131,10 @@ impl SecretInput {
         match self {
             Self::Keep => json!({ "secret": true }),
             Self::Seal(text) => json!({ "secret": text }),
-            Self::Generate => json!({ "secret": { "generate": true } }),
+            Self::Generate(None) => json!({ "secret": { "generate": true } }),
+            Self::Generate(Some(generator)) => {
+                json!({ "secret": { "generate": generator.to_string() } })
+            }
         }
     }
 }
@@ -136,7 +144,10 @@ impl fmt::Debug for SecretInput {
         match self {
             Self::Keep => formatter.write_str("Keep"),
             Self::Seal(_) => formatter.write_str("Seal(..)"),
-            Self::Generate => formatter.write_str("Generate"),
+            Self::Generate(None) => formatter.write_str("Generate(default)"),
+            Self::Generate(Some(generator)) => {
+                formatter.debug_tuple("Generate").field(generator).finish()
+            }
         }
     }
 }
@@ -187,6 +198,7 @@ mod tests {
 
     #[test]
     fn an_input_reads_back_as_the_json_it_writes() {
+        let hex = ployz_core::config::Generator::new(64, "0-9a-f").unwrap();
         for (input, json) in [
             (SecretInput::Keep, json!({ "secret": true })),
             (
@@ -194,8 +206,12 @@ mod tests {
                 json!({ "secret": "s3" }),
             ),
             (
-                SecretInput::Generate,
+                SecretInput::Generate(None),
                 json!({ "secret": { "generate": true } }),
+            ),
+            (
+                SecretInput::Generate(Some(hex)),
+                json!({ "secret": { "generate": "${{ secret(64, \"0-9a-f\") }}" } }),
             ),
         ] {
             assert_eq!(input.to_value(), json);
@@ -212,6 +228,8 @@ mod tests {
             json!([true]),
             json!({}),
             json!({ "generate": false }),
+            json!({ "generate": "not-a-generator" }),
+            json!({ "generate": "${{ secret(1) }}" }),
             json!({ "generate": true, "length": 8 }),
             json!({ "sealedFor": "key" }),
         ] {
@@ -225,7 +243,13 @@ mod tests {
     fn only_text_seals() {
         assert!(SecretInput::Seal(String::new()).seals());
         assert_eq!(SecretInput::Seal("s3".to_owned()).seal(), Some("s3"));
-        for input in [SecretInput::Keep, SecretInput::Generate] {
+        for input in [
+            SecretInput::Keep,
+            SecretInput::Generate(None),
+            SecretInput::Generate(Some(
+                ployz_core::config::Generator::new(64, "0-9a-f").unwrap(),
+            )),
+        ] {
             assert!(!input.seals());
             assert_eq!(input.seal(), None);
         }

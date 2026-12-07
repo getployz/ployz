@@ -89,11 +89,15 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui
             name,
             volume_name,
         })?;
-        let batched = store.write(&Batch {
-            environment,
-            commands,
-            expect: None,
-        })?;
+        let batch = store.seal_batch(
+            Batch {
+                environment,
+                commands,
+                expect: None,
+            },
+            |error| store.fail(error),
+        )?;
+        let batched = store.write(&batch)?;
         created(batched.results).ok_or_else(|| {
             Error::coded(
                 ployz_core::RpcErrorCode::Internal,
