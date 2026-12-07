@@ -1,6 +1,7 @@
 import { type ReactNode, useRef, useState } from "react";
 import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { Spinner } from "#/components/ui/spinner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
 import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
@@ -27,7 +28,7 @@ class DeployNotSent extends Error {}
  */
 type Open = {
   ask: Ask; handles: readonly string[]; settle: (failed: Error | null) => void;
-  problem: Problem | null; stuck?: boolean; answer?: Answer;
+  problem: Problem | null; stuck?: "replan" | "cancel"; answer?: Answer;
 };
 
 /** Tells the person their Deploy went without the automatic deploy rule, and why. */
@@ -46,7 +47,7 @@ export function useDeployTap(organizationSlug: string) {
   const scope = useCollectionScope();
   const ownerOf = ownerLookup(scope.queryClient, organizationSlug);
   const [open, setOpen] = useState<Open | null>(null);
-  const [busy, setBusy] = useState<"passkey" | "deploying" | null>(null);
+  const [busy, setBusy] = useState<"passkey" | "planning" | "deploying" | null>(null);
   const [preparing, setPreparing] = useState(false);
   // The answer the caller's pending Volume-loss confirm holds, used once by its retry.
   const pending = useRef<Answered | null>(null);
@@ -146,20 +147,33 @@ export function useDeployTap(organizationSlug: string) {
   async function replan(current: Open, refusal: Problem) {
     // The reviewed version, so a plan that moved since takes the review path, never a direct admit.
     const prepared = await prepare(current.ask.command).catch(() => null);
-    if (prepared?.kind === "ask") return setOpen({ ...current, ask: prepared.ask, answer: undefined, problem: refusal });
+    if (prepared?.kind === "ask") {
+      return setOpen({ ...current, ask: prepared.ask, answer: undefined, stuck: undefined, problem: current.stuck === "replan" ? null : refusal });
+    }
     if (prepared?.kind === "stale") {
       await stale(current.ask.command);
       return close(current, new DeployNotSent());
     }
-    if (prepared?.kind !== "admit") return setOpen({ ...current, problem: prepared ?? refusal, stuck: true });
+    if (prepared?.kind !== "admit") return setOpen({ ...current, problem: prepared ?? refusal, stuck: "replan" });
     // A Deploy asked to sign the rule never goes on without it unseen: the person reads why and cancels.
-    if (current.ask.draft?.source !== undefined) return setOpen({ ...current, problem: refusal, stuck: true });
+    if (current.ask.draft?.source !== undefined) {
+      return setOpen({ ...current, problem: { ...refusal, message: `${refusal.message} Cancel, then deploy again.` }, stuck: "cancel" });
+    }
     try {
       await writer.commit(prepared.command, current.handles);
       close(current, null);
       warnHeld(prepared.held);
     } catch (error) {
       close(current, error instanceof Error ? error : new DeployNotSent());
+    }
+  }
+
+  async function again(current: Open) {
+    setBusy("planning");
+    try {
+      await replan(current, current.problem ?? { message: "Couldn't plan this deploy. Try again." });
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -172,9 +186,9 @@ export function useDeployTap(organizationSlug: string) {
       ask={open.ask}
       problem={open.problem === null ? null : <ProblemAlert problem={open.problem} organizationSlug={organizationSlug} from="deploy" />}
       busy={busy !== null}
-      stuck={open.stuck === true}
-      action={busy === "passkey" ? "Authenticating…" : busy === "deploying" ? "Deploying…" : open.answer !== undefined ? "Try again" : "Deploy"}
-      onApprove={() => void approve(open)}
+      stuck={open.stuck === "cancel"}
+      action={busy === "deploying" ? "Deploying…" : open.answer !== undefined || open.stuck === "replan" ? "Try again" : "Deploy"}
+      onApprove={() => void (open.stuck === "replan" ? again(open) : approve(open))}
       onCancel={() => close(open, new DeployNotSent())}
     />
   );
@@ -206,7 +220,10 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
         {problem}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
-          <AlertDialogAction ref={approveButton} disabled={busy || stuck} onClick={onApprove}>{action}</AlertDialogAction>
+          <AlertDialogAction ref={approveButton} disabled={busy || stuck} onClick={onApprove}>
+            {busy ? <Spinner data-icon="inline-start" /> : null}
+            {action}
+          </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

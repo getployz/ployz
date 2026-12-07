@@ -6,6 +6,7 @@ import { ProposalCard } from "#/components/agent-sidebar/proposal-card";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Skeleton } from "#/components/ui/skeleton";
+import { Spinner } from "#/components/ui/spinner";
 import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
@@ -24,6 +25,8 @@ import { warnHeld } from "./deploy-sheet";
 import { fillPending } from "./fill-pending";
 import { RuleSummaryList, ruleApproves, ruleSource } from "./rule-summary";
 import { ownerLookup, withdrawnFrom } from "./source-step";
+
+type Approval = { passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule; selected?: SignedPick[] };
 
 type Page =
   | { readonly kind: "reading" }
@@ -46,8 +49,9 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const sealer = useRef(useSealing(organizationSlug).sealer);
   const [page, setPage] = useState<Page>({ kind: "reading" });
   const [problem, setProblem] = useState<Problem | null>(null);
-  const [busy, setBusy] = useState<"passkey" | "sending" | null>(null);
+  const [busy, setBusy] = useState<"passkey" | "sending" | "denying" | null>(null);
   const [round, setRound] = useState(0);
+  const [kept, setKept] = useState<{ readonly prepared: Prepared; readonly approval: Approval } | null>(null);
   const step = proposal?.steps[0];
   const waiting = proposal?.status === "presented" && step !== undefined && isDeploy(step);
   const command = waiting ? step.deploy.command : null;
@@ -88,7 +92,7 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   }, [organizationSlug, id, command, steps, queryClient, round]);
 
   const deny = async () => {
-    setBusy("sending");
+    setBusy("denying");
     const answer = await decideProposal(organizationSlug, id, { reject: {} }).finally(() => setBusy(null));
     if (answer.ok) return await landProposal(queryClient, organizationSlug, id, answer.decided);
     setProblem(answer);
@@ -118,26 +122,33 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
   const places = command?.services?.length ? command.services.join(", ") : "every service";
   const summary = prepared.kind === "ask" ? prepared.ask.draft?.source?.summary : undefined;
   const stops = prepared.kind === "ask" && prepared.ask.draft !== null ? withdrawnFrom(prepared.ask.draft) : [];
+  const answered = kept?.prepared === prepared ? kept.approval : null;
   const approve = async () => {
     setProblem(null);
-    setBusy("passkey");
-    const answer = await askPasskey<{ passkey?: PasskeyAssertion; versions?: PostedVersion[]; rule?: SavedRule; selected?: SignedPick[] }>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
-    if (!answer.ok) {
-      setBusy(null);
-      return setProblem(answer.problem);
+    let approval = answered;
+    if (approval === null) {
+      setBusy("passkey");
+      const answer = await askPasskey<Approval>(() => prepared.kind === "ask" ? signVersions(prepared.ask) : signProposal(proposal));
+      if (!answer.ok) {
+        setBusy(null);
+        return setProblem(answer.problem);
+      }
+      approval = answer.value;
     }
     setBusy("sending");
     try {
-      const decided = await decideProposal(organizationSlug, id, { approve: answer.value });
+      const decided = await decideProposal(organizationSlug, id, { approve: approval });
       if (decided.ok) {
         warnHeld(prepared.kind === "admit" ? prepared.held : prepared.ask.held);
         return await landProposal(queryClient, organizationSlug, id, decided.decided);
       }
+      if (decided.unanswered === true) {
+        setKept({ prepared, approval });
+        return setProblem({ message: "Couldn't reach Ployz Cloud. Try again." });
+      }
       setProblem(decided);
       setPage({ kind: "reading" });
       setRound((current) => current + 1);
-    } catch {
-      setProblem({ message: "Couldn't reach Ployz Cloud. Try again." });
     } finally {
       setBusy(null);
     }
@@ -163,7 +174,8 @@ export function ApproveDeploy({ organizationSlug, id }: { organizationSlug: stri
       </CardContent>
       <CardFooter className="gap-2">
         <Button variant={destroys ? "destructive" : "default"} disabled={busy !== null} onClick={() => void approve()}>
-          {busy === "passkey" ? "Authenticating…" : busy === "sending" ? "Deploying…" : "Deploy"}
+          {busy === "passkey" || busy === "sending" ? <Spinner data-icon="inline-start" /> : null}
+          {busy === "sending" ? "Deploying…" : answered === null ? "Deploy" : "Try again"}
         </Button>
         <Button variant="outline" disabled={busy !== null} onClick={() => void deny()}>Deny</Button>
       </CardFooter>

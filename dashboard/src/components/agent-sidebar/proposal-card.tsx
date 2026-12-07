@@ -8,6 +8,7 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
 import { Spinner } from "#/components/ui/spinner";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
 import { askPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
@@ -107,18 +108,21 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
   );
 }
 
+type Approval = Extract<Parameters<typeof decideProposal>[2], { approve: unknown }>["approve"];
+
 function PendingProposal({ organizationSlug, proposal }: { organizationSlug: string; proposal: ProposalView }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [clicked, setClicked] = useState<"approve" | "deny" | null>(null);
   const [refused, setRefused] = useState<Problem | null>(null);
+  const [approvals] = useState(() => keptAnswer<Approval>());
+  const [unanswered, setUnanswered] = useState(false);
   const call = onlyCall(proposal);
   const losses = proposal.steps.flatMap((step, index) => stepLosses(step).map((loss, at) => ({ key: `${index}-${at}`, ...loss })));
   const destroys = losses.length > 0;
 
-  const decide = async (decision: Parameters<typeof decideProposal>[2]) => {
-    const answer = await decideProposal(organizationSlug, proposal.id, decision);
+  const land = (answer: Awaited<ReturnType<typeof decideProposal>>) => {
     setSending(false);
     if (answer.ok) return landProposal(queryClient, organizationSlug, proposal.id, answer.decided);
     setRefused(answer);
@@ -141,21 +145,30 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
       return setRefused({ message: restore.message });
     }
     const signed = await askPasskey(async () => {
-      if (restore !== null) {
-        // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
-        const operation = await statementOperation(await proposalStatement(proposal)) as OperationId;
-        return { copy: await restoreSignedWithProposal(queryClient, organizationSlug, restore.terms, operation) };
-      }
-      const removal = removes === null ? null
-        : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(await proposalStatement(proposal)));
-      return removal === null ? signProposal(proposal) : { removal };
+      const statement = await proposalStatement(proposal);
+      return approvals.of(statement, async () => {
+        if (restore !== null) {
+          // SAFETY: an OperationId is 32 lowercase hex digits, which a statement's operation is.
+          const operation = await statementOperation(statement) as OperationId;
+          return { copy: await restoreSignedWithProposal(queryClient, organizationSlug, restore.terms, operation) };
+        }
+        const removal = removes === null ? null
+          : await signRemovalInOrganization(queryClient, organizationSlug, removes, await statementOperation(statement));
+        return removal === null ? signProposal(proposal) : { removal };
+      });
     });
-    if (signed.ok) return decide({ approve: signed.value });
-    if (restore !== null) await unstageRollback(organizationSlug, proposal.id, restore.terms.into).catch(() => undefined);
-    setSending(false);
-    setRefused(signed.problem);
+    if (!signed.ok) {
+      if (restore !== null) await unstageRollback(organizationSlug, proposal.id, restore.terms.into).catch(() => undefined);
+      setSending(false);
+      return setRefused(signed.problem);
+    }
+    const answer = await decideProposal(organizationSlug, proposal.id, { approve: signed.value });
+    const lost = !answer.ok && answer.unanswered === true;
+    if (!answer.ok && !lost) approvals.drop();
+    setUnanswered(lost);
+    return land(answer);
   };
-  const deny = () => begin("deny") && decide(denial(reason));
+  const deny = async () => begin("deny") && land(await decideProposal(organizationSlug, proposal.id, denial(reason)));
 
   return (
     <Card state={destroys ? "destructive" : undefined} size="sm" aria-label={`${titleOf(proposal)} need approval`}>
@@ -202,7 +215,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         ) : (
           <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
             {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
-            {call === null ? "Approve all" : "Approve"}
+            {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
           </Button>
         )}
         <Button size="sm" variant="outline" disabled={sending} onClick={() => void deny()}>

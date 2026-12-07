@@ -511,7 +511,9 @@ deploys.
 **Deploy** at the bottom of an environment asks for your passkey once for the services it
 deploys. A dialog lists each service with what changes, and **Show** opens its
 image with its digest, variables, storage and settings. Ployz Cloud looks up the digest of each
-tag, so check it. **Deploy** signs them all in one prompt, and the deploy starts.
+tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your identity** card:
+one prompt covers them all, and the deploy starts. If your passkey doesn't answer, the card stays
+open so you can try again. **Cancel** on the card goes back to the dialog.
 
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
@@ -541,8 +543,8 @@ Deploy stops and says why, and deploys nothing, when:
 
 If your changes moved after you looked, Deploy asks nothing and says
 `Your changes moved since you looked. Check them, then deploy again.` If the Config Store refuses
-the signed deploy and your passkey must sign again, the sheet shows what you would sign now and
-offers **Sign and deploy again**. If no passkey is needed now, the deploy starts.
+the deploy, the dialog says why and shows the deploy as it is now. **Deploy** asks for your
+passkey again. If your servers can't be read just then, it offers **Try again**.
 **Cancel** deploys nothing and keeps your changes staged. A deploy that deletes data asks you to
 confirm that too, and your one prompt covers it. Cancel that and the next deploy asks for your
 passkey again.

@@ -213,7 +213,8 @@ already joined keeps its identity when you run `on` again with another key; to j
 tailnet, turn Private Access off first.
 
 A server runs a router only for a key your passkey or an approved device approved, so
-**Connect** asks for your passkey. `ployz private-access on` from a device that isn't approved is
+**Connect** asks for your passkey. If Ployz Cloud doesn't answer, **Try again** sends the same
+key without asking again. `ployz private-access on` from a device that isn't approved is
 refused. Turning Private Access off needs no approval.
 
 If the router a device uses stops, the device moves to another in about 16 seconds. It stays

@@ -172,7 +172,8 @@ settings change still asks on its own card.
 Approving any proposal takes one tap of your passkey, over every step the card shows, in order.
 Denying doesn't. The passkey must be one you added under **Security** that at least one
 of your servers trusts; before you have a server, any passkey you added works. If the steps change
-after the card drew them, nothing is approved, and you check the card again. So a signed-in
+after the card drew them, nothing is approved, and you check the card again. If Ployz Cloud
+doesn't answer, **Try again** doesn't ask for your passkey again. So a signed-in
 browser, or an agent's token, can't approve anything on its own.
 
 Your servers check the lines your passkey signs for a deploy themselves. For a restart, stop,
