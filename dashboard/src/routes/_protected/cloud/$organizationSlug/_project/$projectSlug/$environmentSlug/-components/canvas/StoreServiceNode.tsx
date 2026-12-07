@@ -1,4 +1,4 @@
-import { type MouseEvent, type ReactNode, Suspense, use, useId } from "react";
+import { type ReactNode, Suspense, use, useId } from "react";
 import type { DomainRow } from "@ployz/sdk";
 import { Handle, Position } from "@xyflow/react";
 import { CatchBoundary, Link, useHydrated, useLoaderData, useNavigate, useParams } from "@tanstack/react-router";
@@ -10,7 +10,7 @@ import { useRemoveStoreService } from "../../_canvas/services/$serviceId/-compon
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { ServiceContextMenu } from "./ServiceContextMenu";
 import { serviceIcon } from "./service-icon";
-import { DeployChip, STAGED_CLASSES, StatusLine } from "./node-status-view";
+import { DeployChip, IssuesBadge, STAGED_CLASSES, StatusLine } from "./node-status-view";
 import { chipWord, deployChip, issuesLabel, nodeIssues, nodeLabel, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord } from "./node-status";
 import { RuntimeLensContext } from "./RuntimeLensProvider";
 import { ServiceTrays } from "./VolumeTray";
@@ -70,12 +70,6 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
     </span>
   );
 
-  // An open uptime incident, or an OOM kill or restart: the ⚠ opens Monitoring, where the evidence and the fix are.
-  const openMonitoring = (event: MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    void navigate({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId: service.id }, search: { tab: "monitoring" } });
-  };
   // The card's name says its domain and the issues they add, so it's written where the domains land.
   const labelId = useId();
   const statusLine = (lineClassName?: string) => (
@@ -84,9 +78,9 @@ export function StoreServiceCard({ service, changeCount, runtimeIdentity, desire
         const issues = nodeIssues(status, domains, { unreachable, trouble });
         return <>
           <span id={labelId} hidden>
-            {nodeLabel(name, publicDomain(domains)?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues && issuesLabel(issues), unset)}
+            {nodeLabel(name, publicDomain(domains)?.hostname, chipWord(chip), chipWord(staged), statusWord(status), issues.length > 0 ? issuesLabel(issues) : null, unset)}
           </span>
-          <StatusLine status={status} issues={issues} onIssues={issues?.monitoring ? openMonitoring : undefined} className={lineClassName} />
+          <StatusLine status={status} className={lineClassName}><IssuesBadge issues={issues} serviceId={service.id} /></StatusLine>
         </>;
       }}
     </ServiceDomains>

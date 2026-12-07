@@ -1,7 +1,8 @@
 import type { DomainRow, Rollout, RowId, ServiceListing } from "@ployz/sdk";
 import { describe, expect, it } from "vitest";
 import type { RuntimeContainerRecord } from "#/modules/runtime/runtime.collection";
-import { chipWord, containerTrouble, deployChip, issuesLabel, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord, type RuntimeLens } from "./node-status";
+import { chipWord, containerTrouble, deployChip, issuesLabel, issuesTone, nodeLabel, nodeIssues, notSetLabel, publicDomain, runtimeLine, stagedChip, stagedSurface, statusWord, type RuntimeLens, type ServiceIssue } from "./node-status";
+import { issuesText } from "./node-status-view";
 
 const service: ServiceListing = { source: "image", change: null, applied: true, rollout: null, template: null, id: "web", row: "web:node" as RowId, name: "web", private_dns: "web" };
 /** A Service no Deploy confirmed yet. */
@@ -60,7 +61,7 @@ describe("runtimeLine", () => {
     const notSeen = { word: "Not seen running", tone: "quiet", down: false };
     expect(runtimeLine(service, runtime(container("exited"), container("restarting")), partial)).toMatchObject(notSeen);
     expect(runtimeLine(service, runtime({ ...container("exited"), runtime: { state: "exited", code: 0 } }), partial)).toMatchObject(notSeen);
-    expect(nodeIssues(runtimeLine(service, runtime(container("restarting")), partial), [])).toBeNull();
+    expect(nodeIssues(runtimeLine(service, runtime(container("restarting")), partial), [])).toEqual([]);
   });
 
   it("says Deployed, as with no record, for a record with no container while the evidence is incomplete, leftover hook or not", () => {
@@ -68,7 +69,7 @@ describe("runtimeLine", () => {
     const leftoverHook = { containers: [], hookContainers: [{ ...container("exited"), kind: "hook" }] };
     expect(runtimeLine(service, runtime(), partial)).toMatchObject({ word: "Deployed", tone: "quiet", down: false });
     expect(runtimeLine(service, leftoverHook, partial)).toMatchObject({ word: "Deployed", tone: "quiet", down: false });
-    expect(nodeIssues(runtimeLine(service, leftoverHook, partial), [])).toBeNull();
+    expect(nodeIssues(runtimeLine(service, leftoverHook, partial), [])).toEqual([]);
     expect(runtimeLine(service, leftoverHook, seen)).toMatchObject({ word: "Not running", tone: "bad", down: true });
   });
 
@@ -86,7 +87,7 @@ describe("runtimeLine", () => {
     expect(runtimeLine(fresh, null, seen).word).toBe("Not deployed");
     expect(runtimeLine({ ...service, source: "empty" }, null, seen).word).toBe("No source");
     expect(runtimeLine(fresh, null, watch({ status: "unreachable" })).word).toBe("Not deployed");
-    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toBeNull();
+    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toEqual([]);
   });
 
   it("says what runs for a new Service a failed Deploy still started", () => {
@@ -123,7 +124,7 @@ describe("runtimeLine", () => {
     for (const [rollout, word] of words) {
       const status = runtimeLine({ ...service, rollout }, runtime(), seen);
       expect(status).toMatchObject({ word, down: false });
-      expect(nodeIssues(status, [])).toBeNull();
+      expect(nodeIssues(status, [])).toEqual([]);
       expect(runtimeLine({ ...service, rollout }, runtime(exited(0)), seen)).toMatchObject({ word: "Stopped", tone: "bad", down: true });
       expect(runtimeLine({ ...service, rollout }, runtime(container("restarting")), seen)).toMatchObject({ word: "Crashed", down: true });
       expect(runtimeLine({ ...service, rollout }, runtime(container("running", "healthy")), seen)).toMatchObject({ word: "Online", tone: "ok" });
@@ -159,60 +160,72 @@ describe("runtimeLine", () => {
 
 describe("nodeIssues", () => {
   const domain = (status: DomainRow["status"], hostname: string | null = "acme.com") => ({ status, hostname });
+  const healthy = runtimeLine(service, runtime(container("running", "healthy")), seen);
+  const read = (issues: readonly ServiceIssue[]) => ({ text: issuesText(issues), label: issuesLabel(issues), tone: issuesTone(issues), tabs: issues.map((issue) => `${issue.label}:${issue.tab}`) });
 
-  it("counts what the user can fix, red when a Service is down", () => {
-    expect(nodeIssues(runtimeLine(service, runtime(container("exited")), seen), [domain("needs_attention")])).toEqual({ count: 2, tone: "bad", monitoring: false, lead: null });
-    expect(nodeIssues(runtimeLine(service, runtime(), seen), [])).toEqual({ count: 1, tone: "bad", monitoring: false, lead: null });
-    expect(nodeIssues(runtimeLine(service, runtime(container("running", "healthy")), seen), [domain("needs_attention"), domain("setting_up")]))
-      .toEqual({ count: 1, tone: "warn", monitoring: false, lead: null });
+  it("sends a Service that's down to the tab that says why, red", () => {
+    expect(read(nodeIssues(runtimeLine(service, runtime(container("exited")), seen), [])))
+      .toEqual({ text: "1", label: "1 issue", tone: "bad", tabs: ["Crashed:logs"] });
+    expect(read(nodeIssues(runtimeLine(service, runtime(), seen), [])))
+      .toEqual({ text: "1", label: "1 issue", tone: "bad", tabs: ["Not running:deployments"] });
+    expect(read(nodeIssues(runtimeLine(service, runtime(container("exited")), seen), [domain("needs_attention")])))
+      .toEqual({ text: "Domain +1", label: "Domain, 2 issues", tone: "bad", tabs: ["Crashed:logs", "Domain:settings"] });
   });
 
-  it("counts one amber warning for a failing healthcheck, however many replicas fail it", () => {
+  it("sends a domain needing attention to Settings, amber, and skips domains still setting up", () => {
+    expect(read(nodeIssues(healthy, [domain("needs_attention"), domain("setting_up")])))
+      .toEqual({ text: "Domain", label: "Domain, 1 issue", tone: "warn", tabs: ["Domain:settings"] });
+    expect(nodeIssues(healthy, [domain("needs_attention", null), domain("needs_attention", null)])).toHaveLength(2);
+  });
+
+  it("counts one amber warning for a failing healthcheck, however many replicas fail it, on Settings", () => {
     const failing = runtime(container("running", "failing"), container("running", "failing"));
-    expect(nodeIssues(runtimeLine(service, failing, seen), [])).toEqual({ count: 1, tone: "warn", monitoring: false, lead: "Check failing" });
-    expect(nodeIssues(runtimeLine(service, failing, seen), [domain("needs_attention")])).toEqual({ count: 2, tone: "warn", monitoring: false, lead: "Check failing" });
-    expect(nodeIssues(runtimeLine(service, failing, watch({ status: "unavailable" })), [])).toBeNull();
+    expect(read(nodeIssues(runtimeLine(service, failing, seen), [])))
+      .toEqual({ text: "Check failing", label: "Check failing, 1 issue", tone: "warn", tabs: ["Check failing:settings"] });
+    expect(read(nodeIssues(runtimeLine(service, failing, seen), [domain("needs_attention")])).tabs).toEqual(["Check failing:settings", "Domain:settings"]);
+    expect(nodeIssues(runtimeLine(service, failing, watch({ status: "unavailable" })), [])).toEqual([]);
   });
 
   it("counts nothing for a healthy, starting, new or empty Service, nor a grey word", () => {
-    expect(nodeIssues(runtimeLine(service, runtime(container("running", "not_configured")), seen), [domain("ready")])).toBeNull();
-    expect(nodeIssues(runtimeLine(service, runtime(container("running", "starting")), seen), [])).toBeNull();
-    expect(nodeIssues(runtimeLine(service, runtime(container("exited")), watch({ status: "unavailable" })), [])).toBeNull();
-    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toBeNull();
+    expect(nodeIssues(runtimeLine(service, runtime(container("running", "not_configured")), seen), [domain("ready")])).toEqual([]);
+    expect(nodeIssues(runtimeLine(service, runtime(container("running", "starting")), seen), [])).toEqual([]);
+    expect(nodeIssues(runtimeLine(service, runtime(container("exited")), watch({ status: "unavailable" })), [])).toEqual([]);
+    expect(nodeIssues(runtimeLine(fresh, null, seen), [])).toEqual([]);
   });
 
   describe("with an open uptime incident", () => {
-    const healthy = runtimeLine(service, runtime(container("running", "healthy")), seen);
-
-    it("adds one red issue named for it", () => {
-      expect(nodeIssues(healthy, [], { unreachable: "acme.com" })).toEqual({ count: 1, tone: "bad", monitoring: true, lead: "Unreachable" });
-      expect(nodeIssues(runtimeLine(service, runtime(container("running", "failing")), seen), [], { unreachable: "acme.com" })).toEqual({ count: 2, tone: "bad", monitoring: true, lead: "Unreachable" });
+    it("adds one red issue named for it, on Monitoring", () => {
+      expect(read(nodeIssues(healthy, [], { unreachable: "acme.com" })))
+        .toEqual({ text: "Unreachable", label: "Unreachable, 1 issue", tone: "bad", tabs: ["Unreachable:monitoring"] });
+      expect(read(nodeIssues(runtimeLine(service, runtime(container("running", "failing")), seen), [], { unreachable: "acme.com" })))
+        .toEqual({ text: "Unreachable +1", label: "Unreachable, 2 issues", tone: "bad", tabs: ["Unreachable:monitoring", "Check failing:settings"] });
     });
 
     it("adds nothing when the Service is already down", () => {
-      expect(nodeIssues(runtimeLine(service, runtime(), seen), [], { unreachable: "acme.com" })).toEqual({ count: 1, tone: "bad", monitoring: false, lead: null });
+      expect(read(nodeIssues(runtimeLine(service, runtime(), seen), [], { unreachable: "acme.com" })).tabs).toEqual(["Not running:deployments"]);
     });
 
-    it("shares one issue with a domain needing attention on the same hostname", () => {
-      expect(nodeIssues(healthy, [domain("needs_attention")], { unreachable: "acme.com" })).toEqual({ count: 1, tone: "bad", monitoring: false, lead: "Unreachable" });
-      expect(nodeIssues(healthy, [domain("needs_attention", "web.acme.ployz.app")], { unreachable: "acme.com" })).toEqual({ count: 2, tone: "bad", monitoring: true, lead: "Unreachable" });
+    it("is the issue of a domain needing attention on the same hostname, red, on Settings", () => {
+      expect(read(nodeIssues(healthy, [domain("needs_attention")], { unreachable: "acme.com" })))
+        .toEqual({ text: "Unreachable", label: "Unreachable, 1 issue", tone: "bad", tabs: ["Unreachable:settings"] });
+      expect(read(nodeIssues(healthy, [domain("needs_attention", "web.acme.ployz.app")], { unreachable: "acme.com" })).tabs)
+        .toEqual(["Unreachable:monitoring", "Domain:settings"]);
     });
   });
 
   describe("with an OOM kill or restart in the last hour", () => {
-    const healthy = runtimeLine(service, runtime(container("running", "healthy")), seen);
-
-    it("adds one amber issue named for it, which opens Monitoring", () => {
-      expect(nodeIssues(healthy, [], { trouble: "OOM" })).toEqual({ count: 1, tone: "warn", monitoring: true, lead: "OOM" });
+    it("adds one amber issue named for it, on Monitoring", () => {
+      expect(read(nodeIssues(healthy, [], { trouble: "OOM" })))
+        .toEqual({ text: "OOM", label: "OOM, 1 issue", tone: "warn", tabs: ["OOM:monitoring"] });
     });
 
-    it("counts beside a Service that's down, which stays red", () => {
-      expect(nodeIssues(runtimeLine(service, runtime(container("exited")), seen), [], { trouble: "Restarting" }))
-        .toEqual({ count: 2, tone: "bad", monitoring: true, lead: "Restarting" });
+    it("leads beside a Service that's down, which stays red, and beside an uptime incident", () => {
+      expect(read(nodeIssues(runtimeLine(service, runtime(container("exited")), seen), [], { trouble: "Restarting" })))
+        .toEqual({ text: "Restarting +1", label: "Restarting, 2 issues", tone: "bad", tabs: ["Crashed:logs", "Restarting:monitoring"] });
+      expect(read(nodeIssues(healthy, [], { trouble: "OOM", unreachable: "acme.com" })).text).toBe("OOM +1");
     });
   });
 });
-
 describe("containerTrouble", () => {
   const web1 = { id: "m1", name: "web-1" };
   const web2 = { id: "m2", name: "web-2" };
@@ -325,12 +338,11 @@ describe("notSetLabel", () => {
 
 describe("nodeLabel", () => {
   it("reads a node's name, then its card's words, skipping what it doesn't show", () => {
-    const issues = { count: 1, tone: "bad", monitoring: true, lead: "Unreachable" } as const;
+    const issues = nodeIssues(runtimeLine(service, runtime(container("running", "healthy")), seen), [], { unreachable: "acme.com" });
     expect(nodeLabel("api", chipWord({ kind: "queued" }), chipWord(stagedChip("update", 2)), "Can't reach servers", issuesLabel(issues), undefined))
       .toBe("api, Queued, 2 changes, Can't reach servers, Unreachable, 1 issue");
     expect(nodeLabel("redis", chipWord(null), null)).toBe("redis");
     expect(chipWord({ kind: "deploying", since: 0 })).toBe("Deploying");
-    expect(issuesLabel({ count: 2, tone: "warn", monitoring: false, lead: null })).toBe("2 issues");
   });
 
   it("reads the shimmer as Checking", () => {

@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
-import { waitFor } from "@testing-library/react";
-import { QueryClient, environmentManager } from "@tanstack/react-query";
+import { QueryClient, environmentManager, hashKey } from "@tanstack/react-query";
 import { createMemoryHistory, createRootRouteWithContext, createRouter } from "@tanstack/react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { orgStoreOptions } from "#/collections/org-store";
@@ -34,10 +33,19 @@ function setup(server: boolean) {
 
 it("waits for the Org Store during SSR", async () => {
   const test = setup(true);
-  const ensure = vi.spyOn(test.queryClient, "ensureQueryData");
+  // Resolves when the loader asks for the Org Store, however long a busy worker takes to get there.
+  const asked = new Promise<void>((done) => {
+    const ensureQueryData = test.queryClient.ensureQueryData.bind(test.queryClient);
+    vi.spyOn(test.queryClient, "ensureQueryData").mockImplementation((options) => {
+      if (hashKey(options.queryKey) === hashKey(test.options.queryKey)) done();
+      return ensureQueryData(options);
+    });
+  });
   let complete = false;
   const ready = test.router.load().then(() => { complete = true; });
-  await waitFor(() => expect(ensure).toHaveBeenCalledWith(expect.objectContaining({ queryKey: test.options.queryKey })));
+  await asked;
+  // oxlint-disable-next-line anti-slop/no-real-time-wait-in-tests -- yields one task, not the clock: a loader that didn't wait has finished by then.
+  await new Promise((next) => setTimeout(next, 0));
   expect(complete).toBe(false);
   test.resolve(true);
   await ready;

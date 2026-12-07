@@ -38,7 +38,7 @@ export function StoreConfigCard({ config, selected, className }: { config: Confi
               <DeployChip chip={chip} />
             </div>
           </CardHeader>
-          <CardContent><StatusLine status={NO_MOUNTS_CONFIGURED} issues={null} /></CardContent>
+          <CardContent><StatusLine status={NO_MOUNTS_CONFIGURED} /></CardContent>
         </Card>
       </Link>
     </ResourceGroupContextMenu>
