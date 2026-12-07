@@ -45,7 +45,6 @@ export const startAnywayTermsQuery = (organizationSlug: string, environment: Env
   staleTime: 10_000,
 });
 
-/** A start's approval as kept so far, and `sending` to hear when it goes to the Servers. */
 type Start = { progress: StartProgress; sending: () => void };
 
 export function useConfirmStart(organizationSlug: string, environment: EnvironmentRef, volumeId: string) {

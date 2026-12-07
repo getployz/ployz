@@ -28,15 +28,10 @@ export async function signStep(draft: { readonly step: Signed["body"]; readonly 
   }
 }
 
-/** A passkey's answer and when Servers stop taking it. */
 export type Approved<T> = { readonly approval: T; readonly expiresAt: number };
 
 export type Kept<T> = { held: (Approved<T> & { readonly what: string }) | null };
 
-/**
- * Sends the approval of `what`: the one `kept` holds while it is still good, so a try after a failed send carries the
- * same bytes and asks the person nothing, else a fresh one from `approve`.
- */
 export async function sendApproved<T, R>(kept: Kept<T>, what: string, steps: {
   readonly approve: () => Promise<Approved<T>>;
   readonly send: (approval: T, expiresAt: number) => Promise<R>;
@@ -50,7 +45,6 @@ export async function sendApproved<T, R>(kept: Kept<T>, what: string, steps: {
   return steps.send(kept.held.approval, kept.held.expiresAt);
 }
 
-/** One surface's approval, kept across its failed sends until `drop`: `retrying` once a send failed, `sending` while one runs. */
 export function useKeptApproval<T>() {
   const kept = useRef<Kept<T>>({ held: null });
   const [state, setState] = useState<"idle" | "sending" | "failed">("idle");
@@ -75,7 +69,6 @@ export function useKeptApproval<T>() {
   };
 }
 
-/** Why a Volume action didn't go through: a passkey's trouble as it is, and a Server's distrust of the passkey with its way on. */
 export function volumeProblem<T>(error: T, fallback: string): Problem {
   if (error instanceof PasskeyDeclined) return error.problem;
   return refusalProblem(markUntrusted(refusal("refused", toErrorMessage(error, fallback))));

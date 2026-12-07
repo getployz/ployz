@@ -1,6 +1,7 @@
 import type { Act, ConfigCommand, DestructiveEffect, JsonValue, ServerRef, ServiceVerb } from "@ployz/sdk";
 import { destroyedLine, type StoreReview } from "#/modules/deploy-approval/review";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
+import type { Permission } from "#/modules/organization/permissions";
 
 export const PROPOSAL_STATUSES = ["draft", "presented", "approved", "denied"] as const;
 export type ProposalStatus = (typeof PROPOSAL_STATUSES)[number];
@@ -41,7 +42,8 @@ export type DeployStep = {
  * operation, a published command or a Store write. `digest` is the plan the person approves, Cloud's operation digest
  * or the Store's `version:digest`: the call runs only while its plan still has that digest. `title` and `effects` are
  * what the card shows. `protected` marks one asked in a Protected Environment, which only someone who can protect it
- * approves. `started` is set once Cloud took it.
+ * approves. `lacks` marks a person's ask from the dashboard for what their role doesn't hold: only someone holding it
+ * approves, and the step runs as them. `started` is set once Cloud took it.
  */
 export type CallStep = {
   readonly verb: "call";
@@ -50,6 +52,7 @@ export type CallStep = {
   readonly effects: readonly DestructiveEffect[];
   readonly digest: string;
   readonly protected?: true;
+  readonly lacks?: Permission;
   readonly started?: true;
 };
 
@@ -77,7 +80,6 @@ export const rolledBack = (steps: readonly ProposalStep[]) => {
   return null;
 };
 
-/** Whether Servers check the approver's passkey for these steps, so approving them asks for it. */
 export const asksPasskey = (steps: readonly ProposalStep[]) => steps.some(isDeploy) || removedServer(steps) !== null || rolledBack(steps) !== null;
 
 /** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */

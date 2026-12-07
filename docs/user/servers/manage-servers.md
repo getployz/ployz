@@ -1170,6 +1170,12 @@ alone isn't enough here: the rerun with the old `ployz` puts the old daemon back
    mirror on another server isn't listed. A volume Docker made with no name shows as
    **Anonymous volume**. Type the server's name and click **Remove**.
 
+A member can't remove or forget a server, so the same dialog ends in **Ask to approve** instead.
+That files an approval request for exactly that removal and shows its link to send to an owner or
+admin. It waits in their agent sidebar under **Waiting on you**, asked by you from the dashboard.
+When one of them approves it with their passkey, the removal runs as them. Deny on your own
+request withdraws it. Your only server can't be asked for this way.
+
 Every server Ployz reaches the removed one through must run a Ployz that can forget servers. If
 one doesn't, the removal stops and says "Server removal needs a newer Ployz on web-1". Upgrade that
 server, then remove again.

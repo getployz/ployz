@@ -32,7 +32,6 @@ export type DeletionCallbacks<Evidence> = {
   /** Starts the deletion from the evidence shown. Resolves with a fresh check when the servers changed; the dialog asks again. */
   confirm: (evidence: Evidence) => Promise<void | DeletionCheck<Evidence>>;
 } | {
-  /** Asks the person to approve the evidence shown, and resolves with the call that starts the deletion. A call that fails is tried again with the same approval. */
   approve: (evidence: Evidence) => Promise<Deletes<Evidence>>;
 });
 
@@ -51,8 +50,9 @@ export type DeletionDialogProps<Evidence> = {
   items?: readonly DeletionItem[];
   /** Replaces "You're deleting from {place}:", given the items as listed now: empty until the check is in. */
   sentence?: (items: readonly DeletionItem[]) => ReactNode;
+  /** A sentence after the list, such as who must approve. */
+  note?: ReactNode;
   callbacks: DeletionCallbacks<Evidence>;
-  /** What a failed confirm shows in place of its message: `null` for nothing, `undefined` to keep the message. */
   failed?: (error: Error) => ReactNode | undefined;
 };
 
@@ -66,7 +66,7 @@ type Check<Evidence> = { status: "checking" } | { status: "ready"; evidence: Evi
 
 const FAILED = "Something went wrong. Try again.";
 
-function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel, pendingLabel = confirmLabel, items: known, sentence, callbacks, failed }:
+function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel, pendingLabel = confirmLabel, items: known, sentence, note, callbacks, failed }:
   Omit<DeletionDialogProps<Evidence>, "open">) {
   const inputId = useId();
   const [typed, setTyped] = useState("");
@@ -169,6 +169,7 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
           ) : null}
         </AlertDialogHeader>
         {items.length > 0 || check.status === "checking" ? <DeletionList items={items} fresh={fresh} checking={check.status === "checking"} /> : null}
+        {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
         <Field>
           {/* Inline text, not a flex row: a long name wraps instead of squeezing "Type" into "Typ e". */}
           <FieldLabel htmlFor={inputId} className="block w-full font-normal leading-relaxed">

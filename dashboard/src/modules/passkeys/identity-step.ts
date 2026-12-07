@@ -31,7 +31,6 @@ export function hostIdentityStep() {
   };
 }
 
-/** `prompt`'s answer, asked for once the person presses the identity card's button. With no card mounted it runs at once. */
 export function identityStep<T>(prompt: () => Promise<T>, retry: (error: Error) => Problem | null, cancelled: () => Error): Promise<T> {
   if (hosts === 0) return prompt();
   ask?.cancel();

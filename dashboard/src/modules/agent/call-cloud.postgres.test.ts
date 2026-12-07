@@ -15,7 +15,7 @@ import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { requestMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
 import { enqueueMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
-import { drainServer, forgetServer, forgetServerFromDashboard, removeServer } from "#/modules/operations/operations.server";
+import { askRemoval, drainServer, forgetServer, forgetServerFromDashboard, removeServer } from "#/modules/operations/operations.server";
 import { machineEnrollmentToken, machineRemoveAttempt, organizationMachine, serverDrainAttempt } from "#/modules/machines/tables";
 import { type Admission, attemptIdOf, bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -25,7 +25,9 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { operationProposals } from "#/modules/proposals/tables";
 import { organizationAsks } from "#/modules/policy/tables";
 import { OPERATION_MOVED } from "#/modules/operations/gate.server";
-import { session } from "#/modules/identity/tables";
+import { session, user } from "#/modules/identity/tables";
+import { member as organizationMember } from "#/modules/organization/tables";
+import { refusalFor } from "#/modules/organization/permissions";
 import { recordUpgradeAttempt } from "#/modules/server-upgrade/server-upgrade.server";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { ownedNamespaces } from "#/modules/config-store/store-namespaces.server";
@@ -991,6 +993,51 @@ describe("callCloud", () => {
       yield* drizzle.insert(operationProposals).values({ ...waiting, id: rolling, steps: [{ ...step, title: "Roll back data", call: { act: rollback } }] });
       expect(yield* approveSigned(person, rolling, false).pipe(cluster, Effect.provide(services))).toEqual({ ok: false, message: ROLLBACK_UNSIGNED });
       expect((yield* drizzle.select().from(operationProposals).where(eq(operationProposals.id, rolling)))[0]?.status).toBe("presented");
+    }));
+
+  it.live("files a member's Forget as a proposal that only an owner or admin approves, and it runs as them", () =>
+    Effect.gen(function* () {
+      const inngest = new Inngest({ id: "call-cloud-test" });
+      vi.spyOn(inngest, "send").mockResolvedValue({ ids: [] });
+      const services = yield* storeTestCloud({ inngest });
+      const ownerId = yield* seedStoreOrganization(ORGANIZATION).pipe(Effect.provide(services));
+      yield* enrollStoreServer(ORGANIZATION, { secret: "ppair_fixture_store", server: MACHINE }).pipe(Effect.provide(services));
+      const { drizzle } = yield* Database.pipe(Effect.provide(services));
+      const [person] = yield* drizzle.insert(user).values({ email: "mo@example.test", name: "Mo" }).returning();
+      const memberId = person?.id ?? expect.fail("no person");
+      yield* drizzle.insert(organizationMember).values({ userId: memberId, organizationId: ORGANIZATION, role: "member" });
+      const [signedIn] = yield* drizzle.insert(session).values({ userId: memberId, token: "member-session", expiresAt: new Date(Date.now() + 86_400_000) }).returning();
+      const asker: Caller = { ...member, userId: memberId, role: "member", via: "dashboard", credential: { kind: "session", id: signedIn?.id ?? expect.fail("no session") } };
+      const cluster = runtime({
+        status: "connected",
+        connected: asTestDouble<PloyzSession>()({
+          runtimeRows: () => Effect.succeed(asTestDouble<RuntimeView>()({
+            incomplete: [],
+            machines: [MACHINE, OTHER_MACHINE].map((id) => ({ membership: "up", heard: "answered", machine: { id, name: id === MACHINE ? "fra-1" : "fra-2", accepts_ingress: true, public_ip: "203.0.113.2", runtime: { running_builds: 0, daemon_version: "0.1.0" } } })),
+            services: [],
+            volumes: [],
+          })),
+        }),
+      }, []);
+
+      const { url } = yield* askRemoval(asker, MACHINE, null).pipe(cluster, Effect.provide(services));
+      const [row] = yield* drizzle.select().from(operationProposals);
+      expect(url).toContain(`/cloud/shop/approve/${row?.id}`);
+      expect(row).toMatchObject({ requestedByUserId: memberId, via: "dashboard", steps: [{ verb: "call", title: "Forget fra-1", lacks: "servers:remove" }] });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
+
+      const owner = { ...asker, userId: ownerId, role: "owner" as const };
+      expect(yield* Effect.flip(askRemoval(owner, MACHINE, null).pipe(cluster, Effect.provide(services)))).toMatchObject({ message: "You can do this yourself." });
+
+      const id = row?.id ?? expect.fail("nothing proposed");
+      const self = yield* approveSigned({ userId: memberId, organization: asker.organization }, id).pipe(cluster, Effect.provide(services));
+      expect(self).toEqual({ ok: false, message: refusalFor("servers:remove") });
+      expect((yield* drizzle.select().from(operationProposals))[0]?.status).toBe("presented");
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toEqual([]);
+
+      const approved = yield* approveSigned({ userId: ownerId, organization: asker.organization }, id).pipe(cluster, Effect.provide(services));
+      expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
+      expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: ownerId }]);
     }));
 
   for (const [title, others] of [
