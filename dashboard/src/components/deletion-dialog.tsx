@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useId, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 import { HardDriveIcon, LayersIcon, PackageIcon, ServerIcon, TriangleAlertIcon } from "lucide-react";
 import {
   AlertDialog,
@@ -19,14 +19,22 @@ import { Spinner } from "#/components/ui/spinner";
 import { useMinute } from "#/hooks/use-minute";
 import { toErrorMessage } from "#/lib/error-message";
 import type { DeletionCheck, DeletionItem } from "#/modules/config-store/deletion";
+import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
+import { PasskeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { lossMoment } from "#/utils/relative-time";
+
+type Deletes<Evidence> = () => Promise<void | DeletionCheck<Evidence>>;
 
 export type DeletionCallbacks<Evidence> = {
   /** Runs when the dialog opens: everything that goes, as the servers see it now. */
   load: () => Promise<DeletionCheck<Evidence>>;
+} & ({
   /** Starts the deletion from the evidence shown. Resolves with a fresh check when the servers changed; the dialog asks again. */
   confirm: (evidence: Evidence) => Promise<void | DeletionCheck<Evidence>>;
-};
+} | {
+  /** Asks the person to approve the evidence shown, and resolves with the call that starts the deletion. A call that fails is tried again with the same approval. */
+  approve: (evidence: Evidence) => Promise<Deletes<Evidence>>;
+});
 
 export type DeletionDialogProps<Evidence> = {
   open: boolean;
@@ -66,9 +74,11 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
   const [fresh, setFresh] = useState<ReadonlySet<string>>(new Set());
   const [changed, setChanged] = useState(false);
   const [check, setCheck] = useState<Check<Evidence>>({ status: "checking" });
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"approving" | "deleting" | null>(null);
   // Why the last confirm failed: what the servers reported still stands, so Delete stays for another try.
   const [failure, setFailure] = useState<ReactNode>(null);
+  const approved = useRef<Kept<Deletes<Evidence>> | null>(null);
+  const [again, setAgain] = useState(false);
   const loadOnOpen = useEffectEvent(() => reload(known));
 
   useEffect(() => {
@@ -92,32 +102,45 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
     }
   }
 
+  async function deletes(evidence: Evidence) {
+    if ("confirm" in callbacks) {
+      setPending("deleting");
+      return callbacks.confirm(evidence);
+    }
+    setPending("approving");
+    approved.current = await keptAnswer(approved.current, "", () => callbacks.approve(evidence));
+    setPending("deleting");
+    return approved.current.answer();
+  }
+
   async function confirm() {
-    if (check.status !== "ready" || typed !== place || pending) return;
-    setPending(true);
+    if (check.status !== "ready" || typed !== place || pending !== null) return;
     setFailure(null);
     try {
-      const again = await callbacks.confirm(check.evidence);
-      if (!again) {
+      const next = await deletes(check.evidence);
+      if (!next) {
         onOpenChange(false);
         return;
       }
       // The servers changed: what they show now needs reading, and typing, again.
-      show(again, items);
+      approved.current = null;
+      show(next, items);
       setTyped("");
       setChanged(true);
     } catch (error) {
+      if (error instanceof PasskeyDeclined) approved.current = null;
       const shown = error instanceof Error ? failed?.(error) : undefined;
       setFailure(shown === undefined ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(error, FAILED)}</p> : shown);
     } finally {
-      setPending(false);
+      setAgain(approved.current !== null);
+      setPending(null);
     }
   }
 
   return (
     <AlertDialog open onOpenChange={onOpenChange}>
       <AlertDialogContent
-        render={<form aria-busy={pending} onSubmit={(event) => { event.preventDefault(); void confirm(); }} />}
+        render={<form aria-busy={pending !== null} onSubmit={(event) => { event.preventDefault(); void confirm(); }} />}
         className="sm:max-w-md"
       >
         <AlertDialogHeader>
@@ -158,10 +181,10 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
             onChange={(event) => setTyped(event.target.value)} />
         </Field>
         <AlertDialogFooter>
-          <AlertDialogCancel type="button" disabled={pending}>Cancel</AlertDialogCancel>
-          <AlertDialogAction type="submit" variant="destructive" disabled={check.status !== "ready" || typed !== place || pending}>
-            {pending ? <Spinner data-icon="inline-start" /> : null}
-            {pending ? pendingLabel : confirmLabel}
+          <AlertDialogCancel type="button" disabled={pending !== null}>Cancel</AlertDialogCancel>
+          <AlertDialogAction type="submit" variant="destructive" disabled={check.status !== "ready" || typed !== place || pending !== null}>
+            {pending === null ? null : <Spinner data-icon="inline-start" />}
+            {pending === "deleting" ? pendingLabel : again ? "Try again" : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
