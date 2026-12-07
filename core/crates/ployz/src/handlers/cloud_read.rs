@@ -754,8 +754,6 @@ pub(super) fn processes(
     Ok(done)
 }
 
-/// A line for each Service whose containers all stopped without being asked to, naming
-/// how to start it again.
 fn not_running<'a>(
     answer: &'a ContainersAnswer,
     named: impl Fn(&'a ServiceName) -> &'a ServiceName,

@@ -30,7 +30,7 @@
       "title": "Search the Ployz docs"
     },
     {
-      "description": "Show an Environment: its Services with source and domains, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
+      "description": "Show an Environment: its Services with source, domains and the status the dashboard shows, Volumes, Configs, how many changes are staged, broken references, latest Deployment and what waits, and revision. Also lists every Project with its Environments, and Trash.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,

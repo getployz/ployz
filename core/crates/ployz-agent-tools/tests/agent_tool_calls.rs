@@ -1805,7 +1805,7 @@ fn an_undeployed_project_is_removed_in_one_call() {
 
 #[test]
 fn environment_show_says_which_services_run_as_the_servers_report_them() {
-    let (store, _) = deploying();
+    let store = deployed_shop();
     let shown = |state: &str, exit_code: Value, unanswered: Value, key: &str| {
         let mut cloud = |cloud: Cloud| match cloud {
             Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
@@ -1831,7 +1831,11 @@ fn environment_show_says_which_services_run_as_the_servers_report_them() {
             &mut cloud,
         )
         .ok();
-        shown["services"][0]["status"].clone()
+        shown["services"]
+            .as_array()
+            .and_then(|services| services.iter().find(|service| service["name"] == "web"))
+            .map(|web| web["status"].clone())
+            .unwrap_or_default()
     };
     assert_eq!(shown("running", Value::Null, json!([]), "show-1"), "online");
     assert_eq!(shown("exited", json!(130), json!([]), "show-2"), "crashed");
