@@ -26,6 +26,7 @@ use crate::EnvironmentId;
 use crate::followup::{FollowUp, Place};
 use crate::scope::Environment;
 use crate::sealing::plain_fingerprint;
+use crate::settings::SecretInput;
 use crate::typed_address::{self, Typed};
 use crate::{client_sealed, error};
 
@@ -786,6 +787,73 @@ fn holds_text(value: &Value) -> bool {
         Value::Object(fields) => fields.values().any(holds_text),
         Value::Array(items) => items.iter().any(holds_text),
         Value::Null | Value::Bool(_) | Value::Number(_) => false,
+    }
+}
+
+/// Whether `value` holds a generated secret request (`{"secret": {"generate": true}}`),
+/// anywhere in the JSON value.
+pub(crate) fn holds_generated_secret(value: &Value) -> bool {
+    match value {
+        Value::Object(fields) => fields.iter().any(|(field, value)| {
+            (field == "secret" && matches!(SecretInput::of(value), Some(SecretInput::Generate)))
+                || holds_generated_secret(value)
+        }),
+        Value::Array(items) => items.iter().any(holds_generated_secret),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => false,
+    }
+}
+
+/// A generated secret request, as [`set`] reads it from a value, and the exported
+/// flag asked beside it.
+pub(crate) struct NewGeneratedSecret {
+    generator: Generator,
+    exported: Option<bool>,
+}
+
+impl NewGeneratedSecret {
+    pub(crate) const fn generator(&self) -> &Generator {
+        &self.generator
+    }
+
+    /// The value that asks [`set`] for `sealed` in place of `{"generate": true}`,
+    /// preserving the generator metadata and exported flag.
+    pub(crate) fn sealed(&self, sealed: &ClientSealedValue) -> Value {
+        let mut sealed = serde_json::to_value(sealed).expect("a client-sealed value is JSON");
+        if let Some(fields) = sealed.as_object_mut() {
+            fields.insert("generated".into(), json!(self.generator.to_string()));
+        }
+        match self.exported {
+            Some(exported) => json!({ "value": { "secret": sealed }, "exported": exported }),
+            None => json!({ "secret": sealed }),
+        }
+    }
+}
+
+/// The generated secret `value` asks [`set`] to generate and seal as `key`, read as
+/// [`set`] reads it.
+///
+/// # Errors
+/// What [`set`] refuses in `value` before it reads Working State.
+pub(crate) fn new_generated_secret(
+    key: &VariableKey,
+    value: &Value,
+) -> Result<Option<NewGeneratedSecret>, RpcError> {
+    match parse(key, value.clone())? {
+        (Some(Input::Generate), exported) => Ok(Some(NewGeneratedSecret {
+            generator: crate::password_generator(),
+            exported,
+        })),
+        (
+            Some(
+                Input::Text(_)
+                | Input::Keep
+                | Input::Seal(_)
+                | Input::ClientSealed(..)
+                | Input::Generated(_),
+            )
+            | None,
+            _,
+        ) => Ok(None),
     }
 }
 

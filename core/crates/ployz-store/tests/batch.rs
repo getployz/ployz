@@ -8,10 +8,11 @@
 use ployz_core::config::VolumeKind;
 use ployz_core::{RpcErrorCode, ServiceName};
 use ployz_store::{
-    Actor, Batch, BatchCommand, Batched, Change, ConfigStore, CreateProject, CreateService,
-    CreateVolume, Edit, EnvironmentId, EnvironmentQuery, EnvironmentRef, Mount, OrganizationId,
-    ProjectId, ProjectName, ServiceLineageId, ServicesQuery, SettingPath, VolumeId, VolumeName,
-    VolumesQuery, Written,
+    Actor, AddDomain, Batch, BatchCommand, Batched, Change, ClusterDomain, ClusterDomainStatus,
+    ConfigStore, CreateProject, CreateService, CreateVolume, DomainEvidence, DomainName,
+    DomainsQuery, Edit, EnvironmentId, EnvironmentQuery, EnvironmentRef, Hostname, Mount,
+    OrganizationId, ProjectId, ProjectName, ServiceLineageId, ServicesQuery, SettingPath, Trusted,
+    VolumeId, VolumeName, VolumesQuery, Written,
 };
 use serde_json::{Value, json};
 
@@ -167,5 +168,123 @@ fn a_batch_is_refused_whole_unless_working_state_is_where_it_expects() {
     batch.expect = Some(ployz_store::Revision(9));
     let error = store.write(&who, &batch).unwrap_err();
     assert_eq!(error.code, RpcErrorCode::Conflict, "{error:?}");
+    assert!(services(&store, &who).is_empty());
+}
+
+#[test]
+fn a_batch_adds_a_generated_domain_after_creating_a_service_and_replays_idempotently() {
+    let (store, who) = shop();
+    let trusted = Trusted {
+        domains: DomainEvidence {
+            cluster_domain: Some(ClusterDomain {
+                name: Hostname::parse("acme.ployz.test").unwrap(),
+                status: ClusterDomainStatus::Ready,
+            }),
+            ..DomainEvidence::default()
+        },
+        ..Trusted::default()
+    };
+    let batch = Batch {
+        environment: EnvironmentRef::default(),
+        commands: vec![
+            BatchCommand::CreateService(CreateService {
+                id: ServiceLineageId::parse(uuid(10)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("web").unwrap(),
+                image: Some("nginx:1.27".into()),
+                template: None,
+            }),
+            BatchCommand::AddDomain(AddDomain {
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                hostname: None,
+                prefix: None,
+                port: Some(5678),
+            }),
+            BatchCommand::Edit(Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Patch {
+                    path: SettingPath::parse("web").unwrap(),
+                    value: json!({ "env": { "APP_ENV": "production" } }),
+                }],
+            }),
+        ],
+        expect: None,
+    };
+
+    let written = store.write_trusted(&who, &batch, &trusted).unwrap().results;
+    let [
+        Written::Service(_),
+        Written::DomainAdded(added),
+        Written::Edited(_),
+    ] = written.as_slice()
+    else {
+        panic!("unexpected batch results: {written:?}");
+    };
+    assert!(added.added);
+    assert_eq!(added.written.domain.port, Some(5678));
+    assert_eq!(
+        added.written.domain.name,
+        DomainName::Generated {
+            prefix: "web".into(),
+            hostname: Some("web.acme.ployz.test".into()),
+        }
+    );
+
+    let domains = store
+        .read_trusted(&who, &DomainsQuery::default(), &trusted)
+        .unwrap()
+        .domains;
+    assert_eq!(domains.len(), 1);
+    assert_eq!(domains[0].domain.name, added.written.domain.name);
+
+    // Retrying the same batch replays CreateService and keeps the existing generated domain.
+    let retried = store.write_trusted(&who, &batch, &trusted).unwrap().results;
+    let [
+        Written::Service(_),
+        Written::DomainAdded(retried_domain),
+        Written::Edited(_),
+    ] = retried.as_slice()
+    else {
+        panic!("unexpected retried batch results: {retried:?}");
+    };
+    assert!(!retried_domain.added);
+    assert_eq!(retried_domain.written.domain, added.written.domain);
+    assert_eq!(
+        store
+            .read_trusted(&who, &DomainsQuery::default(), &trusted)
+            .unwrap()
+            .domains
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn a_batch_refuses_a_custom_domain_and_rolls_back_earlier_commands() {
+    let (store, who) = shop();
+    let batch = Batch {
+        environment: EnvironmentRef::default(),
+        commands: vec![
+            BatchCommand::CreateService(CreateService {
+                id: ServiceLineageId::parse(uuid(11)).unwrap(),
+                environment: EnvironmentRef::default(),
+                name: ServiceName::parse("web").unwrap(),
+                image: Some("nginx:1.27".into()),
+                template: None,
+            }),
+            BatchCommand::AddDomain(AddDomain {
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                hostname: Some(Hostname::parse("app.example.com").unwrap()),
+                prefix: None,
+                port: None,
+            }),
+        ],
+        expect: None,
+    };
+    let error = store.write(&who, &batch).unwrap_err();
+    assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
     assert!(services(&store, &who).is_empty());
 }
