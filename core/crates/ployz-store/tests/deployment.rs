@@ -11790,15 +11790,59 @@ fn a_move_with_nothing_left_after_a_forget_is_born_new() {
 }
 
 #[test]
-fn a_move_from_an_undeployed_move_still_moves() {
+fn a_move_staged_before_a_forget_stays_forgotten_once_its_old_volume_deploys_again() {
     let (store, who) = shop();
     data_volume(&store, &who);
     admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
     apply(&store, 1);
-    stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
-    let again = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000029");
-    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&again].clone();
-    assert!(planned().unborn && planned().moved, "{:?}", planned());
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    set(&store, &who, "api.mounts.data", json!("/srv"));
     forget(&store, &who);
-    assert!(!planned().moved, "{:?}", planned());
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+
+    store
+        .write_trusted(
+            &who,
+            &Admit::Deploy(Deploy {
+                id: id(2),
+                environment: EnvironmentRef::default(),
+                services: vec![ServiceName::parse("api").unwrap()],
+                version: None,
+                upload: None,
+                accept_volume_loss: Vec::new(),
+                message: None,
+                prune: false,
+                no_prune: false,
+                versions: signed(&store, &who, true, &["api"]),
+                copies: Vec::new(),
+                recreate: Vec::new(),
+                rule: None,
+                at: Default::default(),
+                selected: Vec::new(),
+            }),
+            &Trusted::default(),
+        )
+        .unwrap();
+    apply(&store, 2);
+    assert!(planned().unborn && !planned().moved, "{:?}", planned());
+    admit_signed(&store, &who, 3, signed(&store, &who, true, &["web"]));
+    assert!(apply(&store, 3).moves.is_empty());
+}
+
+#[test]
+fn a_move_staged_with_no_forget_still_moves() {
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    let moved = stage_web_move(&store, &who, "00000000-0000-4000-8000-000000000019");
+    let planned = plan_at(&store, &who, EnvironmentRef::default()).volumes[&moved].clone();
+    assert!(planned.unborn && planned.moved, "{planned:?}");
+    admit_signed(
+        &store,
+        &who,
+        2,
+        vec![signed_web_moving(&store, &who, false)],
+    );
+    assert_eq!(apply(&store, 2).moves.len(), 1);
 }
