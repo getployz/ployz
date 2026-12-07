@@ -41,6 +41,7 @@ const ENVIRONMENT = "00000000-0000-4000-8000-00000000a803";
 const SERVICE = "00000000-0000-4000-8000-00000000a804";
 const DEPLOYMENT = "00000000-0000-4000-8000-00000000a805";
 const SHOP = { project: "shop", environment: "production" };
+const DEPLOY = { ...SHOP, request_key: "deploy-shop-1" };
 const MCP = `${origin}/mcp`;
 
 /** Form fields with the absent ones left out, as a client that omits a parameter sends them. */
@@ -517,7 +518,7 @@ it.live("a destroying Deploy waits on one approval link, and the person's approv
     const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
     const writes = vi.spyOn(shop.store, "write");
 
-    const asked = yield* agent.call("deploy", SHOP);
+    const asked = yield* agent.call("deploy", DEPLOY);
     expect(asked).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) } } });
     const id = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(asked.body).value.proposal_id;
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
@@ -542,12 +543,12 @@ it.live("a remote agent's restart runs at once, a stop it stages waits in the pr
     const answers: Array<unknown> = [];
     const call = (name: string, args: JsonObject) => agent.call(name, args).pipe(Effect.tap((answer) => Effect.sync(() => answers.push(answer))));
 
-    const single = yield* call("service_action", { ...SHOP, service: "web", action: "restart" });
+    const single = yield* call("service_action", { ...SHOP, service: "web", action: "restart", request_key: "restart-web-1" });
     expect(single).toMatchObject({ isError: false, body: { ok: true, value: { run: "restart web", state: "accepted" } } });
 
     const created = yield* call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }))(created.body).value.proposal_id;
-    expect(yield* call("service_action", { ...SHOP, service: "web", action: "stop", proposal })).toMatchObject({ isError: false, body: { ok: true } });
+    expect(yield* call("service_action", { ...SHOP, service: "web", action: "stop", proposal, request_key: "stop-web-1" })).toMatchObject({ isError: false, body: { ok: true } });
     const presented = yield* call("proposal_present", { proposal });
     expect(presented).toMatchObject({ isError: false, body: { ok: true, value: { proposal_id: proposal, url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\?chat=/) } } });
     expect(JSON.stringify(presented.body)).toContain("A human must approve it");
@@ -610,7 +611,7 @@ it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's ap
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const writes = vi.spyOn(shop.store, "write");
 
-    const answer = yield* agent.call("deploy", SHOP);
+    const answer = yield* agent.call("deploy", DEPLOY);
     const asked = askedOf(answer);
     expect(asked.elicitation).toEqual({ mode: "url", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\/[0-9a-f-]{36}$/), message: 'Approve "Deploy all services" in shop/production. Nothing runs until you do.' });
     expect(Object.keys(asked.sealed).sort()).toEqual(["input_digest", "proposal_id", "request_key", "tool"]);
@@ -618,7 +619,7 @@ it.live("a 2026-07-28 client that opens URLs is asked to open a held deploy's ap
     expect(JSON.stringify(answer)).not.toMatch(SECRET_KEY);
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
 
-    const declined = yield* agent.call("deploy", SHOP, { action: "decline", requestState: asked.requestState });
+    const declined = yield* agent.call("deploy", DEPLOY, { action: "decline", requestState: asked.requestState });
     expect(linkedOf(declined)).toEqual({ proposal_id: asked.sealed["proposal_id"], status: "presented", url: asked.elicitation.url });
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
     expect(yield* proposalCount(shop)).toBe(1);
@@ -630,8 +631,8 @@ it.live("accepting the ask runs nothing: the retry asks again until the person a
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const writes = vi.spyOn(shop.store, "write");
 
-    const first = askedOf(yield* agent.call("deploy", SHOP));
-    const again = askedOf(yield* agent.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    const first = askedOf(yield* agent.call("deploy", DEPLOY));
+    const again = askedOf(yield* agent.call("deploy", DEPLOY, { action: "accept", requestState: first.requestState }));
     expect(again.sealed).toEqual(first.sealed);
     expect(again.elicitation.url).toBe(first.elicitation.url);
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
@@ -643,7 +644,7 @@ it.live("accepting the ask runs nothing: the retry asks again until the person a
     expect(admitted(writes)).toEqual([{ approved: expect.any(String) }]);
     writes.mockClear();
 
-    const approved = yield* agent.call("deploy", SHOP, { action: "accept", requestState: again.requestState });
+    const approved = yield* agent.call("deploy", DEPLOY, { action: "accept", requestState: again.requestState });
     expect(linkedOf(approved)).toMatchObject({ proposal_id: id, status: "approved" });
     expect(admitted(writes).filter((approval) => approval !== "required")).toEqual([]);
     expect(yield* proposalCount(shop)).toBe(1);
@@ -654,14 +655,14 @@ it.live("a request state minted for another connection, or for other input, ride
     const shop = yield* shopCloud();
     const clientId = yield* registerAgent(shop);
     const agent = yield* modernAgentWith(shop, yield* connect(shop, clientId), true);
-    const first = askedOf(yield* agent.call("deploy", SHOP));
+    const first = askedOf(yield* agent.call("deploy", DEPLOY));
 
-    const reworded = askedOf(yield* agent.call("deploy", { ...SHOP, intent: "Ship the change." }, { action: "accept", requestState: first.requestState }));
+    const reworded = askedOf(yield* agent.call("deploy", { ...DEPLOY, request_key: "deploy-shop-2", intent: "Ship the change." }, { action: "accept", requestState: first.requestState }));
     expect(reworded.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
     expect(reworded.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
 
     const other = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
-    const borrowed = askedOf(yield* other.call("deploy", SHOP, { action: "accept", requestState: first.requestState }));
+    const borrowed = askedOf(yield* other.call("deploy", { ...DEPLOY, request_key: "deploy-shop-3" }, { action: "accept", requestState: first.requestState }));
     expect(borrowed.sealed["proposal_id"]).not.toBe(first.sealed["proposal_id"]);
     expect(borrowed.sealed["request_key"]).not.toBe(first.sealed["request_key"]);
     expect(yield* proposalCount(shop)).toBe(3);
@@ -673,7 +674,7 @@ it.live("presenting a staged proposal asks to open its approval page, and the re
     const agent = yield* modernAgentWith(shop, yield* connect(shop, yield* registerAgent(shop)), true);
     const created = yield* agent.call("proposal_create", SHOP);
     const proposal = Schema.decodeUnknownSync(Schema.Struct({ structuredContent: Schema.Struct({ value: Schema.Struct({ proposal_id: Schema.String }) }) }))(created).structuredContent.value.proposal_id;
-    expect(yield* agent.call("service_action", { ...SHOP, service: "web", action: "stop", proposal })).toMatchObject({ isError: false });
+    expect(yield* agent.call("service_action", { ...SHOP, service: "web", action: "stop", proposal, request_key: "stop-web-1" })).toMatchObject({ isError: false });
 
     const first = askedOf(yield* agent.call("proposal_present", { proposal }));
     expect(first.elicitation.url).toBe(`http://localhost:3000/cloud/shop/approve/${proposal}`);
@@ -692,11 +693,23 @@ it.live("a client that doesn't open URLs hears the held deploy's link as today, 
     const shop = yield* shopCloud();
     const token = yield* connect(shop, yield* registerAgent(shop));
     const modern = yield* modernAgentWith(shop, token, false);
-    const today = linkedOf(yield* modern.call("deploy", SHOP));
+    const today = linkedOf(yield* modern.call("deploy", DEPLOY));
     expect(today).toMatchObject({ status: "presented", url: expect.stringMatching(/^http:\/\/localhost:3000\/cloud\/shop\/approve\//) });
 
     const legacy = yield* agentWith(shop, token);
-    expect(yield* legacy.call("deploy", SHOP)).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented" } } });
+    expect(yield* legacy.call("deploy", { ...DEPLOY, request_key: "deploy-shop-2" })).toMatchObject({ isError: false, body: { ok: true, value: { status: "presented" } } });
+  }).pipe(Effect.scoped), 30_000);
+
+it.live("a keyed tool's call without a request key is refused naming request_key, so a resend of it can't run twice", () =>
+  Effect.gen(function* () {
+    const shop = yield* shopCloud();
+    const agent = yield* agentWith(shop, yield* connect(shop, yield* registerAgent(shop)));
+    const writes = vi.spyOn(shop.store, "write");
+    const resend = () => Effect.promise(() => agent.client.callTool({ name: "deploy", arguments: { intent: "Test the tool.", ...SHOP } }));
+    const unkeyed = { isError: true, structuredContent: { ok: false, refusal: { code: "invalid_argument", field: "request_key", writes: "none" } } };
+    expect([yield* resend(), yield* resend()]).toMatchObject([unkeyed, unkeyed]);
+    expect(writes).not.toHaveBeenCalled();
+    expect(yield* proposalCount(shop)).toBe(0);
   }).pipe(Effect.scoped), 30_000);
 
 it.live("a keyed create replays under the same request key, which the result and the response header name", () =>

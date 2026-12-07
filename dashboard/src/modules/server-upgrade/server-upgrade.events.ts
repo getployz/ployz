@@ -26,3 +26,7 @@ export const createCliServerUpgradeRequestedEvent = (data: typeof serverUpgradeR
   ({ id: `server-upgrade-${data.attemptId}`, ...serverUpgradeRequested.create(data) }) as const;
 
 export type ServerUpgradeRequestedEventData = typeof serverUpgradeRequested.schema.Type;
+
+/** A manual Rollout of every Server behind, sent once under the attempt its request key admitted. */
+export const createRolloutRequestedEvent = (data: Omit<typeof serverUpgradeRequested.schema.Type, "machineId" | "trigger" | "attemptId">, attemptId: string) =>
+  ({ id: `server-rollout-${attemptId}`, ...serverUpgradeRequested.create({ ...data, machineId: null, trigger: "manual" }) }) as const;

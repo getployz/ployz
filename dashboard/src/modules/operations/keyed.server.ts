@@ -16,8 +16,16 @@ const REQUEST_KEY = /^[A-Za-z0-9_-]{8,64}$/;
 export type OperationRequest<B> = { readonly tool: RequestScope; readonly key: string | null; readonly body: B };
 export type Admission = { readonly ok: true; readonly id: string } | { readonly ok: false; readonly refusal: StoreRefusal };
 type Refused = Extract<Admission, { ok: false }>;
+declare const ledgered: unique symbol;
+/** Marks the attempt the request-key ledger admitted or answered: only `admitOperation` and `replayed` make one. */
+export type Ledgered = { readonly ok: true; readonly id: string; readonly [ledgered]: true };
+/** The ledger's answer to one ask: the attempt its key holds, or why nothing was admitted. */
+export type Admitted = Ledgered | Refused;
 /** Writes the attempt under `attemptId` with its outbox event, or answers the active attempt it joins. */
 export type Admit<E, R> = (attemptId: string) => Effect.Effect<Admission, E, R>;
+
+// SAFETY: called only with the attempt id the ledger row holds or the one `admitOperation` just wrote under it.
+const ledger = (id: string) => ({ ok: true, id }) as Ledgered;
 
 class AdmissionRefused extends Data.TaggedError("AdmissionRefused")<{ readonly refused: Refused }> {}
 
@@ -36,9 +44,9 @@ export const bodyDigest = <B>(tool: RequestScope, body: B) =>
 export const attemptIdOf = (organizationId: string, tool: RequestScope, key: string) =>
   uuidFrom(`ployz.operation:${organizationId}:${tool}:${key}`);
 
-const replay = (stored: typeof operationRequest.$inferSelect, tool: RequestScope, digest: string): Admission =>
+const replay = (stored: typeof operationRequest.$inferSelect, tool: RequestScope, digest: string): Admitted =>
   stored.tool === tool && stored.digest === digest
-    ? { ok: true, id: stored.attemptId }
+    ? ledger(stored.attemptId)
     : refused("conflict", "This request key already names a different request. Send a new key.", { attempt: stored.attemptId });
 
 const storedRequest = (organizationId: string, key: string) =>
@@ -83,7 +91,7 @@ export const admitOperation = <B, E1, R1, E2, R2>(
       if (stored !== undefined) return replay(stored, tool, digest);
     }
     const planned = yield* plan;
-    if ("refusal" in planned) return planned;
+    if ("refusal" in planned) return planned satisfies Admitted;
     const attemptId = key === null ? crypto.randomUUID() : attemptIdOf(organizationId, tool, key);
     return yield* database.transaction(Effect.gen(function* () {
       const { drizzle } = yield* Database;
@@ -103,9 +111,9 @@ export const admitOperation = <B, E1, R1, E2, R2>(
         yield* drizzle.update(operationRequest).set({ attemptId: admitted.id })
           .where(and(eq(operationRequest.organizationId, organizationId), eq(operationRequest.requestKey, key)));
       }
-      return admitted;
+      return ledger(admitted.id);
     })).pipe(Effect.catchIf(
       (error): error is AdmissionRefused => error instanceof AdmissionRefused,
-      ({ refused }) => Effect.succeed<Admission>(refused),
+      ({ refused }) => Effect.succeed<Admitted>(refused),
     ));
   });

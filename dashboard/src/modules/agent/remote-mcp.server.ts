@@ -103,6 +103,14 @@ const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
   return { ...outcome, value: { ...value, message, url } };
 };
 
+/** A keyed tool's call without a request key: a resend of it couldn't be told from a new request, so nothing runs. */
+const UNKEYED = {
+  code: "invalid_argument",
+  message: "Send request_key: a key you make up once for this request (8 to 64 letters, digits, '-' or '_'), and send the same key if you retry it. Nothing ran.",
+  field: "request_key",
+  writes: "none",
+} as const satisfies JsonObject;
+
 const SERVER_VERSION = "1.0.0";
 
 const APPROVAL_PAGE = "approve";
@@ -217,6 +225,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
       const echo = elicits ? await echoed(asking.codec, ctx, tool.name, digest) : null;
       const waiting = echo !== null && (given.key === null || given.key === echo.request_key) ? echo : null;
       const answered = inputResponse(ctx.mcpReq.inputResponses, APPROVAL_PAGE);
+      if (tool.keyed && given.key === null && waiting === null) return reject(UNKEYED);
       const declined = waiting !== null && answered.kind === "elicit" && answered.action !== "accept";
       const key = waiting?.request_key ?? given.key ?? randomUUID();
       keys.push(key);

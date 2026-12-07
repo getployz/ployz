@@ -129,9 +129,31 @@ function drift(): string[] {
   return problems;
 }
 
+/** Each surface of an operation held under a request scope that carries no key its caller mints, nor says why it needs none. */
+function unkeyed(): string[] {
+  const problems: string[] = [];
+  const scopes = new Set<unknown>(REQUEST_SCOPES);
+  const keyed = new Set(Object.entries(OPERATIONS).flatMap(([name, { idempotency }]) => (scopes.has(idempotency) ? [name] : [])));
+  for (const [operation, definition] of Object.entries(OPERATION_PARITY)) {
+    if (!keyed.has(operation)) continue;
+    const { agent, ui } = definition.surfaces;
+    if ("tool" in agent && !CONFIG_STORE_TOOLS.has(agent.tool) && !fieldsOf("agent", agent).fields.includes("request_key")) {
+      problems.push(`${operation} agent: tool ${agent.tool} carries no request_key`);
+    }
+    if ("fn" in ui && !("unkeyed" in ui) && !fieldsOf("ui", ui).fields.includes("requestId")) {
+      problems.push(`${operation} ui: ${ui.fn}'s input carries no requestId; mint one per action or say why it is unkeyed`);
+    }
+  }
+  return problems;
+}
+
 describe("operation parity", () => {
   it("carries every option of every operation on each surface, or says why not, and leaves no surface field unclaimed", () => {
     expect(drift()).toEqual([]);
+  });
+
+  it("carries a request key the caller mints once on every surface of an operation held under a request scope", () => {
+    expect(unkeyed()).toEqual([]);
   });
 
   it("reads real surfaces, so a stale registry cannot pass by reading nothing", () => {

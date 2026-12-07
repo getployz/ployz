@@ -113,7 +113,7 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
             // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
             const stillHere = markHere();
             const approval = last ? undefined : approvalText(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
-            const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval } });
+            const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, requestId: crypto.randomUUID(), approval } });
             const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
               () => abort.signal.aborted || !stillHere());
             if (result === "aborted") return;

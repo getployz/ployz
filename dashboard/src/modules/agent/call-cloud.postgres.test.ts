@@ -13,9 +13,8 @@ import { type Caller, ciGrant, READ_GRANT, type TokenGrant } from "#/modules/ide
 import { forgetEmptiedPairing } from "#/modules/machines/pairing-removal.server";
 import { dropRemovedServer } from "#/modules/machines/pairing-release.server";
 import { requestMachineRemoveAttempt } from "#/modules/machines/machine-removal.repository";
-import { enqueueMachineRemove } from "#/modules/machines/machine-removal.server";
 import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
-import { drainServer, forgetServer, forgetServerFromDashboard, removeServer } from "#/modules/operations/operations.server";
+import { drainServer, forgetServer, forgetServerFromDashboard, removeServer, removeServerFromDashboard } from "#/modules/operations/operations.server";
 import { machineEnrollmentToken, machineRemoveAttempt, organizationMachine, serverDrainAttempt } from "#/modules/machines/tables";
 import { type Admission, attemptIdOf, bodyDigest } from "#/modules/operations/keyed.server";
 import { OPERATIONS } from "#/modules/operations/operations";
@@ -417,7 +416,7 @@ describe("callCloud", () => {
     }));
 
   const dashboardRuns = [
-    ["remove", (caller: Caller) => enqueueMachineRemove(caller, { organizationSlug: "shop", machineId: MACHINE, confirmDataLoss: [] })],
+    ["remove", (caller: Caller) => removeServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, [], "00000000-0000-4000-8000-0000000000aa", undefined)],
     ["forget", (caller: Caller) => forgetServerFromDashboard({ ...caller, via: "dashboard" }, MACHINE, "forget-1", undefined)],
   ] as const;
   for (const [verb, start] of dashboardRuns) {

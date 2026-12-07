@@ -24,7 +24,8 @@ import {
   listLatestServerUpgrades,
   readCliServerUpgrade,
   planCliServerUpgrade,
-  requestServerUpgrade,
+  planRollout,
+  startRollout,
   setServerUpgradeSettings,
 } from "#/modules/server-upgrade/server-upgrade.server";
 import { admitOperation } from "#/modules/operations/keyed.server";
@@ -949,15 +950,30 @@ describe("roll-out-server-upgrade", () => {
     });
   });
 
+  describe("Upgrade every Server behind, by request key", () => {
+    const behind = (key: string) => runEffect(admitOperation(
+      organizationId,
+      { tool: "server_upgrade", key, body: { behind: true, channel: null } },
+      Effect.map(planRollout(organizationId, undefined), (plan) => plan.ok ? startRollout({ organizationId, userId }, plan.value.servers.length) : plan),
+    ));
+    const rollout = (id: string) => [{ id: `server-rollout-${id}`, name: "server/upgrade.requested", data: { organizationId, machineId: null, trigger: "manual", userId } }];
+
+    it("queues one Rollout for a resent key and another for a new key", async () => {
+      const first = await behind("rollout-1");
+      const again = await behind("rollout-1");
+      if (!first.ok) throw new Error(first.refusal.message);
+      expect(again).toEqual(first);
+      expect(send.mock.calls).toEqual([rollout(first.id)]);
+
+      const other = await behind("rollout-2");
+      if (!other.ok) throw new Error(other.refusal.message);
+      expect(other.id).not.toBe(first.id);
+      expect(send.mock.calls).toEqual([rollout(first.id), rollout(other.id)]);
+    });
+  });
+
   it("an admin can Upgrade one Server or every Server behind, and a member reads each Server's latest attempt", async () => {
     await harness.pool.query(`update member set role = 'admin' where user_id = '${userId}'`);
-    await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId }));
-    await runEffect(requestServerUpgrade({ userId }, { organizationSlug: "acme", machineId: null }));
-    expect(send.mock.calls).toEqual([
-      [{ name: "server/upgrade.requested", data: { organizationId, machineId, trigger: "manual", userId } }],
-      [{ name: "server/upgrade.requested", data: { organizationId, machineId: null, trigger: "manual", userId } }],
-    ]);
-
     await rollOut();
     await harness.pool.query(`update member set role = 'member' where user_id = '${userId}'`);
     expect(await runEffect(listLatestServerUpgrades({ userId }, { organizationSlug: "acme" }))).toEqual({

@@ -47,7 +47,7 @@ export function useRequestUpgrade(
   const pending = usePendingUpgrade(newestAttemptId);
   const upgrade = () => {
     pending.start();
-    requestServerUpgradeServerFn({ data: { organizationSlug, machineId: server?.id ?? null } })
+    requestServerUpgradeServerFn({ data: { organizationSlug, machineId: server?.id ?? null, requestId: crypto.randomUUID() } })
       .catch(() => {
         pending.cancel();
         toast.error(server === null ? "Could not upgrade your servers" : `Could not upgrade ${server.name}`);

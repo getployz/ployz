@@ -9,7 +9,7 @@ use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    calls::{cli_answer, follow_run, refusable_operation, start_run},
+    calls::{cli_answer, follow_run, keyed_answer, refusable_operation, start_run},
     credential::Credential,
     reply::{StoreCallError, answer, refusal},
 };
@@ -207,15 +207,22 @@ pub(crate) struct Rollout {
     pub(crate) servers: Vec<BehindServer>,
 }
 
+/// Have Cloud upgrade every Server behind along `channel`, under `key`: every send
+/// of one command starts at most one Rollout.
 pub(crate) async fn upgrade_behind(
     credential: &Credential,
     channel: Option<&str>,
+    key: &str,
 ) -> Result<Rollout, StoreCallError> {
     let body = match channel {
         Some(channel) => serde_json::json!({ "channel": channel }),
         None => serde_json::json!({}),
     };
-    cli_answer(credential, Method::POST, "upgrade-servers", &body, None).await
+    let carried = Carried {
+        key: Some(key),
+        approval: None,
+    };
+    keyed_answer(credential, Method::POST, "upgrade-servers", &body, carried).await
 }
 
 #[derive(Deserialize)]

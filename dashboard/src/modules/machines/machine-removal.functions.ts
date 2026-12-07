@@ -7,12 +7,11 @@ import {
   LoadMachineDataLossInput,
 } from "#/modules/machines/machine-removal";
 import {
-  enqueueMachineRemove,
   signedRemoval,
   getMachineRemoveAttempt,
   loadMachineDataLoss,
 } from "#/modules/machines/machine-removal.server";
-import { forgetServerFromDashboard } from "#/modules/operations/operations.server";
+import { forgetServerFromDashboard, removeServerFromDashboard } from "#/modules/operations/operations.server";
 import {
   authenticated,
   callerMiddleware,
@@ -29,13 +28,14 @@ export const loadMachineDataLossServerFn = createServerFn({
     runActor(context, Effect.scoped(loadMachineDataLoss(context.actor, data))),
   );
 
+/** Removes a Server: the removal it started. */
 export const enqueueMachineRemoveServerFn = createServerFn({
   method: "POST",
 })
-  .middleware(authenticated)
-  .validator(strictValidator(EnqueueMachineRemoveInput))
+  .middleware([callerMiddleware(EnqueueMachineRemoveInput)])
   .handler(({ context, data }) =>
-    runActor(context, enqueueMachineRemove(context.actor, data)),
+    runActor(context, Effect.flatMap(signedRemoval(data.approval), (removal) =>
+      removeServerFromDashboard(context.caller, data.machineId, data.confirmDataLoss, data.requestId, removal ?? undefined))),
   );
 
 export const getMachineRemoveAttemptServerFn = createServerFn({

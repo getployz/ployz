@@ -13,7 +13,7 @@ import { requestCliServerDrain } from "#/modules/machines/server-drain.server";
 import type { ServerPolicyChange } from "#/modules/machines/server-policy";
 import { planKeyedServerPolicyChange } from "#/modules/machines/server-policy.server";
 import { drainRefusal, planClean, planDrain, planIngressOff, planRemove } from "#/modules/machines/server-operations.server";
-import { admitOperation, type Admission, bodyDigest, replayed } from "#/modules/operations/keyed.server";
+import { admitOperation, type Admission, type Admitted, bodyDigest, replayed } from "#/modules/operations/keyed.server";
 import { OPERATIONS, type RequestScope, VOLUME_ACTIONS, VOLUME_OPERATIONS } from "#/modules/operations/operations";
 import type { DataLossIdentity } from "#/modules/runtime/data-loss-identity";
 import { decide, kindOf, type Lands, landsIn, type Operation } from "#/modules/policy/decide";
@@ -21,7 +21,7 @@ import type { Permission } from "#/modules/organization/permissions";
 import { activeServiceAct, busyRefusal, requestServiceAct } from "#/modules/service-act/service-act.server";
 import { requestServiceMove, type ServiceMoveInput } from "#/modules/service-move/service-move.server";
 import { environmentAsks, environmentIdOf } from "#/modules/config-store/store-lookup.server";
-import { planCliServerUpgrade, requestRollout } from "#/modules/server-upgrade/server-upgrade.server";
+import { planCliServerUpgrade, planRollout, startRollout } from "#/modules/server-upgrade/server-upgrade.server";
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
@@ -93,7 +93,12 @@ export const refusedFor = (caller: Caller, requires: Permission, lands: Lands) =
     : refused({ code: "forbidden", message: decision.reason, details: { permission: requires } });
 };
 
-const holding = <A, E, R>(caller: Caller, action: Operation & keyof typeof OPERATIONS, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
+/** What a run of `K` may answer: one declaring a request scope succeeds only with the attempt the ledger admitted. */
+type Answer<K extends keyof typeof OPERATIONS> = (typeof OPERATIONS)[K]["idempotency"] extends RequestScope
+  ? Admitted | null
+  : unknown;
+
+const holding = <K extends Operation & keyof typeof OPERATIONS, A extends Answer<K>, E, R>(caller: Caller, action: K, environment: string | null | undefined, run: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const lands = landsIn(environment);
     const refusal = refusedFor(caller, OPERATIONS[action].requires, lands);
@@ -133,8 +138,27 @@ export const upgradeServer = (
       return yield* planCliServerUpgrade(actor(caller), input, serverName);
     })));
 
-export const upgradeBehind = (caller: Caller, channel: string | undefined) =>
-  holding(caller, "server.upgrade", undefined, requestRollout(caller, channel));
+/** Upgrades every Server behind along the Organization's Release Channel: the channel and the Servers behind it, with the attempt. */
+export const upgradeBehind = (caller: Caller, channel: string | undefined, call: OperationCall) =>
+  holding(caller, "server.upgrade", undefined, Effect.gen(function* () {
+    const plan = yield* planRollout(caller.organization.id, channel);
+    if (!plan.ok) return refused(plan.refusal);
+    const request = { tool: OPERATIONS["server.upgrade"].idempotency, key: call.key, body: { behind: true, channel: channel ?? null } };
+    const admission = yield* admitOperation(caller.organization.id, request, Effect.succeed(startRollout(actor(caller), plan.value.servers.length)));
+    return admission.ok ? { ...admission, value: plan.value } : admission;
+  }));
+
+/** The dashboard's Upgrade of Server `machineId`, or of every Server behind when it is null, keyed by `requestId`. */
+export const requestServerUpgrade = (caller: Caller, input: { readonly machineId: MachineId | null; readonly requestId: string }) =>
+  Effect.gen(function* () {
+    const refusal = refusedFor(caller, OPERATIONS["server.upgrade"].requires, "organization");
+    if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
+    const call = { key: input.requestId, approved: null };
+    const admission = input.machineId === null
+      ? yield* upgradeBehind(caller, undefined, call)
+      : yield* upgradeServer(caller, { machineId: input.machineId, channel: undefined }, call);
+    if (!admission.ok) return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
+  });
 
 export const setServer = (caller: Caller, machineId: MachineId, change: ServerPolicyChange, call: OperationCall) =>
   holding(caller, "server.set", undefined, admitOperation(caller.organization.id, { tool: OPERATIONS["server.set"].idempotency, key: call.key, body: { machineId, change } }, Effect.gen(function* () {
@@ -172,6 +196,19 @@ export const forgetServerFromDashboard = (caller: Caller, machineId: MachineId, 
     if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
     const admission = yield* forgetServer(caller, machineId, { key, approved: null, removal });
     if (admission === null) return yield* new NotFound({ message: "The server was not found." });
+    if (admission.ok) return { id: admission.id };
+    return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
+  });
+
+/** The dashboard's Remove of Server `machineId`, losing the Volumes its dialog `confirmed`: answers the removal's id. */
+export const removeServerFromDashboard = (
+  caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[], key: string, removal: Signed | undefined,
+) =>
+  Effect.gen(function* () {
+    const refusal = refusedFor(caller, OPERATIONS["server.remove"].requires, "organization");
+    if (refusal !== null) return yield* new Forbidden({ message: refusal.refusal.message, userFacing: true });
+    const admission = yield* removeServer(caller, machineId, confirmed, { key, approved: null, removal });
+    if (admission === null) return yield* new NotFound({ message: "The Server was not found." });
     if (admission.ok) return { id: admission.id };
     return yield* new Conflict({ userFacing: true, message: admission.refusal.message });
   });

@@ -9,8 +9,8 @@ import {
 import {
   channelRelease,
   listLatestServerUpgrades,
-  requestServerUpgrade,
 } from "#/modules/server-upgrade/server-upgrade.server";
+import { requestServerUpgrade } from "#/modules/operations/operations.server";
 import { Validation } from "#/server/public-error";
 import { authenticated, callerMiddleware, OrganizationSlugInput, runActor, strictValidator } from "#/server/tanstack";
 
@@ -26,9 +26,8 @@ export const readChannelReleaseServerFn = createServerFn({ method: "GET" })
   .handler(({ context, data }) => runActor(context, channelRelease(data.channel, data.line)));
 
 export const requestServerUpgradeServerFn = createServerFn({ method: "POST" })
-  .middleware(authenticated)
-  .validator(strictValidator(RequestServerUpgradeInput))
-  .handler(({ context, data }) => runActor(context, requestServerUpgrade(context.actor, data)));
+  .middleware([callerMiddleware(RequestServerUpgradeInput)])
+  .handler(({ context, data }) => runActor(context, requestServerUpgrade(context.caller, data)));
 
 export const setServerUpgradeSettingsServerFn = createServerFn({ method: "POST" })
   .middleware([callerMiddleware(SetServerUpgradeSettingsInput)])

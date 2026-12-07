@@ -26,8 +26,11 @@ type Surfaces<O extends string> = {
   /** `ployz` through `/api/cli`: `:id` is the route's id segment, the rest are body fields. */
   readonly cli: { readonly route: string; readonly body: Struct | null; readonly options: Carries<O> } | Absent;
   readonly agent: { readonly tool: string; readonly selects?: string; readonly options: Carries<O> } | Absent;
-  /** The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate. */
-  readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly options: Carries<O> } | Absent;
+  /**
+   * The dashboard's server fn and the input it validates. `ungated` says why it skips the approval gate, and `unkeyed`
+   * why it carries no request key under the operation's request scope.
+   */
+  readonly ui: { readonly fn: string; readonly input: Struct; readonly ungated?: string; readonly unkeyed?: string; readonly options: Carries<O> } | Absent;
 };
 
 type Operation<F extends Schema.Struct.Fields> = {
@@ -213,6 +216,7 @@ export const OPERATION_PARITY = {
         fn: "requestServerPolicyChangeServerFn",
         input: RequestServerPolicyChangeInput,
         ungated: "The human is the one changing the Server.",
+        unkeyed: "It sets the values the person picked, so a resend sets the same values again.",
         options: {
           server: { via: "machineId" },
           acceptsBuilds: { via: "change" },
@@ -239,6 +243,7 @@ export const OPERATION_PARITY = {
         fn: "removeNamespaceServerFn",
         input: RemoveNamespaceInput,
         ungated: "The human confirms in the page's own dialog.",
+        unkeyed: "It removes the Namespace while the dialog waits and queues nothing, so a resend finds nothing left to remove.",
         options: { namespace: { via: "namespace" }, acceptLoss: { via: "confirmDataLoss" } },
       },
     },
@@ -273,6 +278,7 @@ export const OPERATION_PARITY = {
       ui: {
         fn: "refreshMirrorServerFn",
         input: VolumeInput,
+        unkeyed: "Sync now hands each mirror its next pull while the page waits and queues nothing, one sync of a Volume at a time; a resend hands the same or a newer one.",
         options: {
           volume: { via: "volumeId" },
           environment: { via: "environment" },
@@ -336,6 +342,7 @@ export const OPERATION_PARITY = {
         fn: "deleteCopyServerFn",
         input: DeleteCopyInput,
         ungated: "The human confirms in the page's own dialog.",
+        unkeyed: "It deletes only the copy the dialog showed, so a resend finds that copy gone or its delete holding the Volume, and is refused.",
         options: {
           volume: { via: "volumeId" },
           environment: { via: "environment" },
@@ -401,6 +408,7 @@ export const OPERATION_PARITY = {
       ui: {
         fn: "stageRestoreServerFn",
         input: StageRestoreInput,
+        unkeyed: "Restoring a point into a new volume is off: it refuses before it changes anything.",
         options: { volume: { via: "volumeId" }, environment: { via: "environment" }, guid: { via: "guid" }, name: { via: "name" }, at: { via: "at" } },
       },
     },

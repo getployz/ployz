@@ -8,7 +8,7 @@ import type { Actor } from "#/modules/identity/actor";
 import { organization } from "#/modules/organization/tables";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { sendInngestEvent } from "#/modules/inngest/client";
-import { type ServerUpgradeRequestedEventData, createCliServerUpgradeRequestedEvent, serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
+import { type ServerUpgradeRequestedEventData, createCliServerUpgradeRequestedEvent, createRolloutRequestedEvent, serverUpgradeRequested } from "#/modules/server-upgrade/server-upgrade.events";
 import { enqueueEvent } from "#/modules/inngest/outbox.server";
 import { isBuilding, serverStatus, sortServers } from "#/modules/machines/server-status";
 import { requireAccess } from "#/modules/organization/access.server";
@@ -26,7 +26,6 @@ import {
   releaseFromPointer,
   releaseLine,
   serverUpgradeSettings,
-  type RequestServerUpgradeInput,
   type ServerUpgradeSettingsChange,
   UPGRADE_OBSERVATION_LIMIT_MS,
   type UpgradeTrigger,
@@ -154,19 +153,6 @@ export const listLatestServerUpgrades = Effect.fn("ServerUpgrade.listLatest")(fu
 });
 
 /** Upgrade and Try again on a Server page, Upgrade on the Servers page. The rollout run records each attempt. */
-export const requestServerUpgrade = Effect.fn("ServerUpgrade.request")(function* (
-  actor: Actor,
-  input: RequestServerUpgradeInput,
-) {
-  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:operate");
-  yield* sendInngestEvent(serverUpgradeRequested.create({
-    organizationId: organization.id,
-    machineId: input.machineId,
-    trigger: "manual",
-    userId: actor.userId,
-  }));
-});
-
 const openSession = Effect.fn("ServerUpgrade.openSession")(function* (organizationId: string) {
   const session = yield* (yield* OrganizationRuntime).open(organizationId);
   if (session.status !== "connected") {
@@ -595,18 +581,19 @@ export const planCliServerUpgrade = Effect.fn("ServerUpgrade.planCli")(function*
   });
 });
 
-export const requestRollout = Effect.fn("ServerUpgrade.requestRollout")(function* (
-  caller: Actor & { readonly organization: { readonly id: string; readonly slug: string } },
-  asked: string | undefined,
-) {
-  const channel = yield* organizationReleaseChannel(caller.organization.id);
+/** The Release Channel and every Server a manual Rollout along it would upgrade, or the refusal when `asked` names another. */
+export const planRollout = Effect.fn("ServerUpgrade.planRollout")(function* (organizationId: string, asked: string | undefined) {
+  const channel = yield* organizationReleaseChannel(organizationId);
   if (asked !== undefined && asked !== channel) return channelMismatch(channel, asked);
-  const read = yield* serversBehind(caller.organization.id, "manual", channel).pipe(Effect.catchIf(unreadable, () => Effect.succeed(null)));
+  const read = yield* serversBehind(organizationId, "manual", channel).pipe(Effect.catchIf(unreadable, () => Effect.succeed(null)));
   if (read === null) return { ok: false, refusal: { code: "unavailable", message: "Couldn't read your servers or the Release Channel, so nothing was upgraded. Try again.", details: null } } as const satisfies { ok: false; refusal: StoreRefusal };
-  const servers = read;
-  if (servers.length > 0) yield* requestServerUpgrade(caller, { organizationSlug: caller.organization.slug, machineId: null });
-  return { ok: true, value: { channel, servers } } as const;
+  return { ok: true, value: { channel, servers: read } } as const;
 });
+
+/** Admitted, queues one manual Rollout in the same commit, keyed by its attempt; with no Server `behind`, it queues none. */
+export const startRollout = (caller: { readonly organizationId: string; readonly userId: string }, behind: number) => (attemptId: string) =>
+  (behind === 0 ? Effect.void : enqueueEvent(createRolloutRequestedEvent({ organizationId: caller.organizationId, userId: caller.userId }, attemptId)))
+    .pipe(Effect.as({ ok: true, id: attemptId } as const));
 
 export const readCliServerUpgrade = Effect.fn("ServerUpgrade.readCli")(function* (organizationId: string, attemptId: string) {
   const { drizzle } = yield* Database;
