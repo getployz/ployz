@@ -246,7 +246,7 @@ export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor
     };
   });
   return {
-    asks: asks.filter(({ servers: answers }) => answers.length === 0 || answers.some(({ approval }) => approval === null)),
+    asks: asks.filter(({ servers: answers }) => answers.length === 0 || answers.some(({ approval }) => approval === null || approval === "unanswered")),
     terms: cluster === null ? null : { cluster, members: servers.flatMap(({ member }) => member ?? []) },
   };
 });
@@ -285,10 +285,13 @@ export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
     const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
     return yield* session.trustKey(input.step);
   })).pipe(Effect.mapError(() => new PasskeyRefused({ message: "Couldn't reach your servers. Try again." })));
+  if (answers.length === 0) return yield* new PasskeyRefused({ message: "Couldn't reach your servers. Try again." });
   const server = (machine: string) => names.get(machine) ?? machine;
   const trusted = answers.flatMap((answer) => answer.answer === "set" ? [server(answer.machine)] : []);
   const refused = answers.flatMap((answer) => answer.answer === "refused" ? [{ server: server(answer.machine), reason: answer.reason }] : []);
-  if (refused.length === 0) {
+  const after = refused.length === 0 ? (yield* trustedPasskeys(organization.id)) ?? [] : [];
+  const everywhere = after.length > 0 && after.every(({ passkeys }) => passkeys !== null && approvalOf(passkeys, input.code) !== null);
+  if (everywhere) {
     yield* drizzle.delete(passkeyTrustAsk).where(and(
       eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code),
     ));
