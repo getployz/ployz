@@ -2,7 +2,7 @@ import "@tanstack/react-start/server-only";
 import type { ConfigStore, DeploymentStep } from "@ployz/sdk";
 import { Effect, Option } from "effect";
 import { cloudStore, deployDialOf, refusedWith, storeTry } from "#/modules/config-store/store-sdk.server";
-import { callStore, readStore, requestChecks } from "#/modules/config-store/config-store.server";
+import { requestChecks } from "#/modules/config-store/config-store.server";
 import { cancelStoreGithubBuilds, newerAttempt } from "#/modules/config-store/store-github-builds.server";
 import { fromGithub, pinStoreSources, sourceIdentity, SourceUnreadable } from "#/modules/config-store/store-sources.server";
 import { deploymentRun } from "#/modules/config-store/tables";
@@ -21,7 +21,6 @@ import type { GithubApi } from "#/modules/github/github-observation.api";
 import type { AppConfig } from "#/server/config.server";
 import type { SecretEncryption } from "#/utils/encrypted-secret.server";
 import type { CloudStore } from "#/modules/config-store/store-sdk.server";
-import { admitDeploy } from "./admit-deploy";
 
 /** What Cloud's Store workers need from Cloud. */
 export type StoreServices = AppConfig | Database | SecretEncryption | GithubApi | GithubSources | GithubAuthority | CloudStore | InngestClient | OrganizationRuntime | Polar;
@@ -283,27 +282,4 @@ export const unclaimedStoreDeployments = Effect.fn("StoreDeployment.unclaimed")(
   return unclaimed.filter((found) => !held.has(found.environment)).map((found): ConfigDeploymentAdmittedEventData => ({
     organizationId: found.organization, environmentId: found.environment, deploymentId: found.deployment, trigger: "user",
   }));
-});
-
-/** The Organization's Environments with published (Saved) state: what a first Server runs as soon as it joins. */
-export const publishedEnvironments = Effect.fn("StoreDeployment.published")(function* (organizationId: string) {
-  const { projects } = yield* readStore(organizationId, { query: "projects" });
-  const environments = projects.flatMap((project) => project.environments.map((environment) => ({ project: project.name, environment })));
-  const saved = yield* Effect.forEach(environments, (environment) =>
-    readStore(organizationId, { query: "diff", environment }).pipe(Effect.map((diff) => diff.saved === null ? [] : [environment])));
-  return saved.flat();
-});
-
-/**
- * Deploy `environment` to the Organization's first Server as Deployment `id`, as its Deploy button would; no member
- * admits it and nothing uploads. `services` narrows it to those Services, as the Deploy button's "only these" does;
- * empty deploys the whole Environment. A refusal (a Deploy that would delete data asks first) leaves it for the user.
- */
-export const deployToFirstServer = Effect.fn("StoreDeployment.deployToFirstServer")(function* (
-  organizationId: string, environment: { project: string; environment: string }, id: string, services: readonly string[] = [],
-) {
-  const result = yield* callStore(organizationId, null, { operation: "write", command: admitDeploy(environment, id, { services }) });
-  if (result.ok) return { admitted: true };
-  yield* Effect.logInfo(`Not deploying ${environment.project}/${environment.environment} to the first Server: ${result.refusal.message}`);
-  return { refused: result.refusal.code, message: result.refusal.message };
 });

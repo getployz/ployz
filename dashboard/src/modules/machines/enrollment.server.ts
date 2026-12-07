@@ -1098,9 +1098,8 @@ export const completeMachineEnrollment = Effect.fn(
     // completion never sees the founder's IP, and the hourly sync covers a lost event.
     yield* requestClusterDomainSync(token.organizationId);
     yield* recordJoined(input.token, machineId, { founder: true });
-    // Its published Environments deploy to it, durably: a retried completion sends this again, and Inngest runs it once.
     yield* sendInngestEvent(configFirstServerJoined.create({ organizationId: token.organizationId, machineId })).pipe(
-      Effect.catch((error) => Effect.logWarning("Deploying to the first Server was not requested; its Deploy button does it.", error)),
+      Effect.catch((error) => Effect.logWarning("The first Server's join was not announced.", error)),
     );
     return { machineId, recoveryBackupDigest };
   },

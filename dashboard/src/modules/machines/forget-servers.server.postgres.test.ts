@@ -1,18 +1,14 @@
 import { createHash } from "node:crypto";
 import { it } from "@effect/vitest";
-import { InngestTestEngine } from "@inngest/test";
 import type { Client, ConfigCommand, MachineId, MachineName } from "@ployz/sdk";
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import * as TestClock from "effect/testing/TestClock";
-import { Inngest } from "inngest";
 import { expect } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { createDeployToFirstServer } from "#/modules/config-store/store-deployment.inngest";
 import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { user } from "#/modules/identity/tables";
 import { member } from "#/modules/organization/tables";
 import { organizationCloudflareIngress } from "#/modules/ingress/tables";
-import { configFirstServerJoined } from "#/modules/config-store/config-store.events";
 import { rustMachineIdSchema } from "#/lib/schema";
 import { CLUSTER_UNREACHABLE, enrollMachine, hashEnrollmentToken } from "#/modules/machines/enrollment.server";
 import { checkForgetServers, FORGET_CLUSTER_BUDGET_MS, forgetServers } from "#/modules/machines/forget-servers.server";
@@ -23,7 +19,6 @@ import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.serv
 import { makePloyzLayer } from "#/modules/runtime/ployz.server";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { Database } from "#/server/database.server";
-import { makeInngestEffectRunner } from "#/modules/inngest/run.server";
 import { enrollStoreServer, seedStoreOrganization, storeTestCloudWith } from "#/test/store-cloud";
 import { SecretEncryption } from "#/utils/encrypted-secret.server";
 import { withRows } from "#/test/organization-runtime";
@@ -137,7 +132,7 @@ it.live("Forget Servers answers within its Cluster time, and aborts the connecti
   }).pipe(Effect.provide(services));
 }), 60_000);
 
-it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server founds a new Cluster that redeploys", () => Effect.gen(function* () {
+it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server founds a new Cluster", () => Effect.gen(function* () {
   const services = yield* cloud(false);
   yield* Effect.gen(function* () {
     const { userId, store } = yield* seeded();
@@ -204,14 +199,6 @@ it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server
       encryptedCapability: encryption.encrypt("ployz1:new"), isDialEntry: true,
     });
 
-    // Its join redeploys the published Environment: nothing asks to delete data the old Servers took.
-    const runner: Parameters<typeof createDeployToFirstServer>[1] =
-      makeInngestEffectRunner((program) => Effect.runPromise(program.pipe(Effect.provide(services))));
-    const joined = yield* Effect.promise(() => new InngestTestEngine({
-      function: createDeployToFirstServer(new Inngest({ id: "forget-servers-test" }), runner),
-      events: [configFirstServerJoined.create({ organizationId: ORGANIZATION, machineId: "1".repeat(32) })],
-    }).execute());
-    expect(joined.result).toEqual([{ environment: "shop/production", admitted: true }]);
   }).pipe(Effect.provide(services));
 }), 60_000);
 
