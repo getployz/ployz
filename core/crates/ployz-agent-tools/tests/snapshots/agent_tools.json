@@ -4,7 +4,7 @@
   "title": "Ployz",
   "tools": [
     {
-      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/overview, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
+      "description": "Search the Ployz docs, or read one page. A search returns the closest sections, each with path, heading and excerpt. A page returns its Markdown. Pages: production-checklist, self-hosting, account/{account,agent-sidebar,connect-an-agent,notifications,organizations,permissions,security,try-without-an-account}, builds/{build-resources-and-cache,overview,railpack-and-dockerfiles,where-builds-run}, cli/{overview,templates}, deploy/{deployments,docker-image,github,history-and-rollback,zero-downtime}, environments/{environments,preview-environments}, getting-started/{introduction,quick-start,the-basics}, observe/{activity,analytics,logs,metrics,uptime}, servers/{add-a-server,manage-servers,recovery-code}, services/{cloudflare-tunnel,configs,databases,domains,mirror-a-volume,move-a-volume,private-networking,regions,restore-a-volume,scaling,services,settings,variables,volumes}, troubleshooting/{app-not-reachable,builds,deployments,servers,trace,volumes}.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -1129,6 +1129,130 @@
       },
       "read_only": false,
       "title": "Remove a Service"
+    },
+    {
+      "description": "List embedded application and database templates.",
+      "destructive": false,
+      "gate": "never",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "category": {
+            "description": "Optional category filter, e.g. `database`.",
+            "examples": [
+              "database"
+            ],
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "name": "template_list",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": true,
+      "title": "List templates"
+    },
+    {
+      "description": "Show a template's services, volumes, routes, and inputs.",
+      "destructive": false,
+      "gate": "never",
+      "idempotent": true,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "template": {
+            "description": "Template ID, e.g. `n8n` or `postgres`.",
+            "examples": [
+              "n8n"
+            ],
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "name": "template_show",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": true,
+      "title": "Show a template"
+    },
+    {
+      "description": "Stage a template's Services, Volumes, Configs, and generated domains in one batch.",
+      "destructive": false,
+      "gate": "never",
+      "idempotent": false,
+      "input_schema": {
+        "additionalProperties": false,
+        "properties": {
+          "domains": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "description": "Per-member domain overrides: `generated` or `none`.",
+            "type": "object"
+          },
+          "environment": {
+            "description": "Environment name, e.g. `staging`. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "expect_revision": {
+            "description": "The revision from your last read. Fails if the Environment changed since.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "inputs": {
+            "additionalProperties": true,
+            "default": {},
+            "description": "Non-secret template inputs by key.",
+            "type": "object"
+          },
+          "name": {
+            "description": "Optional prefix for staged Service, Volume, and Config names.",
+            "examples": [
+              "my-n8n"
+            ],
+            "minLength": 1,
+            "type": "string"
+          },
+          "project": {
+            "description": "Project name. Defaults to the one you are in.",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
+            "type": "string"
+          },
+          "template": {
+            "description": "Template ID, e.g. `n8n` or `postgres`.",
+            "examples": [
+              "n8n"
+            ],
+            "minLength": 1,
+            "type": "string"
+          }
+        },
+        "required": [
+          "template"
+        ],
+        "type": "object"
+      },
+      "name": "template_install",
+      "open_world": false,
+      "output_schema": {
+        "type": "object"
+      },
+      "read_only": false,
+      "title": "Install a template"
     },
     {
       "description": "Check one public domain right now: its Service, port and status (ready, setting_up or needs_attention). When it is not ready, it says why and lists any DNS records still to create.",

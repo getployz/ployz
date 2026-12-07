@@ -54,7 +54,7 @@ def after_merge(paths):
 # dependencies, the docs ployz-agent-tools embeds, and one fixture.
 STORE_INPUTS = (
     "core/crates/ployz-store/", "core/crates/ployz-agent-tools/", "core/crates/ployz-core/", "core/crates/ployz-decide/",
-    "docs/user/",
+    "docs/user/", "templates/compiled/",
     "core/crates/ployz/tests/fixtures/published-manifest.json",
 )
 
@@ -86,6 +86,10 @@ def select_normal(paths):
             selected |= RUST
             continue
         if path.endswith(".md") or path.startswith(("docs/", ".agents/", ".claude/", ".cursor/", "core/site/")):
+            continue
+        # ployz-store embeds templates/compiled/, which flows into Rust and Cloud SDK.
+        if path.startswith("templates/"):
+            selected |= RUST | {"cloud", "macos-cli"}
             continue
         # The minter imports nothing from the rest of the repository.
         if path.startswith("minter/"):

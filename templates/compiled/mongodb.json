@@ -1,0 +1,68 @@
+{
+  "appVersion": "8.0",
+  "category": "database",
+  "description": "Document database with persistent volume and exported connection variables.",
+  "icon": "mongodb",
+  "id": "mongodb",
+  "name": "MongoDB",
+  "schema": 1,
+  "services": [
+    {
+      "env": {
+        "MONGOHOST": {
+          "exported": true,
+          "value": "${{ PLOYZ_PRIVATE_DOMAIN }}"
+        },
+        "MONGOPASSWORD": {
+          "exported": true,
+          "value": "${{ MONGO_INITDB_ROOT_PASSWORD }}"
+        },
+        "MONGOPORT": {
+          "exported": true,
+          "value": "27017"
+        },
+        "MONGOUSER": {
+          "exported": true,
+          "value": "${{ MONGO_INITDB_ROOT_USERNAME }}"
+        },
+        "MONGO_INITDB_ROOT_PASSWORD": {
+          "exported": true,
+          "value": "${{ secret(32, \"a-zA-Z\") }}"
+        },
+        "MONGO_INITDB_ROOT_USERNAME": {
+          "exported": true,
+          "value": "mongo"
+        },
+        "MONGO_URL": {
+          "exported": true,
+          "value": "mongodb://${{ MONGO_INITDB_ROOT_USERNAME }}:${{ MONGO_INITDB_ROOT_PASSWORD }}@${{ PLOYZ_PRIVATE_DOMAIN }}:27017"
+        }
+      },
+      "healthcheck": {
+        "command": "mongosh --quiet --host 127.0.0.1 --eval \"db.adminCommand('ping').ok\" | grep -q 1"
+      },
+      "key": "mongodb",
+      "source": {
+        "image": "mongo:8.0",
+        "kind": "image"
+      },
+      "startCommand": "docker-entrypoint.sh mongod --ipv6 --bind_ip ::,0.0.0.0 --setParameter diagnosticDataCollectionEnabled=false",
+      "template": {
+        "id": "mongodb",
+        "version": 1
+      }
+    }
+  ],
+  "version": 1,
+  "volumes": [
+    {
+      "key": "mongodb-data",
+      "mounts": [
+        {
+          "path": "/data/db",
+          "service": "mongodb"
+        }
+      ]
+    }
+  ]
+}
