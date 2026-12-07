@@ -11,8 +11,8 @@ use ployz_core::{
     image_registry, is_image_reference, login_host, seal_login, seal_value,
 };
 use ployz_store::{
-    Ask as _, Edit, EnvironmentSummary, SealingService, SealingTargetsQuery, SealingTargetsView,
-    SecretValue, SyncChanges, View,
+    Ask as _, Batch, BatchCommand, Edit, EnvironmentSummary, SealingService, SealingTargetsQuery,
+    SealingTargetsView, SecretValue, SyncChanges, View,
 };
 use serde::Deserialize;
 use uuid::Uuid;
@@ -77,7 +77,7 @@ impl Store<'_> {
         let refused = |error| fail(StoreCallError::Refused(error));
         // A login this CLI can't read is refused here, so its text never leaves.
         let logins = edit.carries_plaintext_login().map_err(refused)?;
-        if !edit.carries_plaintext_secret() && !logins {
+        if !edit.carries_plaintext_secret() && !edit.carries_generated_secret() && !logins {
             return Ok(edit);
         }
         let query = SealingTargetsQuery::Edit {
@@ -95,41 +95,86 @@ impl Store<'_> {
             return Err(unexpected("an Edit's targets"));
         };
         let environment_id = bound(&environment)?;
-        edit.map_plaintext_secrets(refused, |secret| {
-            let service =
-                SealingService::bind(&services, &environment, secret.service(), secret.key())
-                    .map_err(refused)?;
-            let identity = SealedIdentity {
-                organization: organization.clone(),
-                environment: environment_id,
-                service,
-            };
-            let plaintext = secret.admit().map_err(refused)?;
-            seal(&recipient, &identity, secret.key(), plaintext).map(Some)
-        })?;
-        edit.map_plaintext_logins(refused, |service, set, login| {
-            // Docker sends a login only with a username, so one without would pull as
-            // if there were none.
-            if login.username.is_none() {
-                return Err(Error::usage(format!(
-                    "{service}.registryCredential needs a username: \
-                     set {service}.registryCredential --secret --username octo"
-                )));
-            }
-            let named = services
-                .iter()
-                .find(|target| &target.name == service)
-                .and_then(|target| target.image.as_deref());
-            let host = login_host_for(service, set, registry, named)?;
-            seal_login(&recipient, &host, &login).map_err(|error| {
-                Error::caused(
-                    RpcErrorCode::Internal,
-                    format!("{service}.registryCredential: could not seal the credentials"),
-                    error,
-                )
-            })
-        })?;
+        let context = SealingContext {
+            recipient: &recipient,
+            organization: &organization,
+            environment_id,
+            environment: &environment,
+            services: &services,
+        };
+        seal_edit_in(&mut edit, &context, registry, &refused)?;
         Ok(edit)
+    }
+
+    /// `batch` with every plaintext secret, generated secret, and plaintext registry
+    /// login inside its [`BatchCommand::Edit`] commands sealed client-side, when it goes
+    /// through Cloud. Fetches [`SealingTargetsQuery::Edit`] at most once per call and
+    /// binds newly created Services from [`BatchCommand::CreateService`] to their
+    /// pre-minted IDs.
+    ///
+    /// # Errors
+    /// As [`Self::seal_edit`].
+    pub(crate) fn seal_batch(
+        &self,
+        mut batch: Batch,
+        fail: impl Fn(StoreCallError) -> Error,
+    ) -> Result<Batch, Error> {
+        let refused = |error| fail(StoreCallError::Refused(error));
+        let mut needs_sealing = false;
+        for command in &batch.commands {
+            let BatchCommand::Edit(edit) = command else {
+                continue;
+            };
+            // Check every Edit's logins before returning or querying, so malformed logins
+            // never leave this computer.
+            let logins = edit.carries_plaintext_login().map_err(&refused)?;
+            if edit.carries_plaintext_secret() || edit.carries_generated_secret() || logins {
+                needs_sealing = true;
+            }
+        }
+        if !needs_sealing {
+            return Ok(batch);
+        }
+        let query = SealingTargetsQuery::Edit {
+            environment: batch.environment.clone(),
+        };
+        let Some((recipient, targets)) = self.ready(&query, &fail)? else {
+            return Ok(batch);
+        };
+        let SealingTargetsView::Edit {
+            organization,
+            environment,
+            mut services,
+        } = targets
+        else {
+            return Err(unexpected("an Edit's targets"));
+        };
+        let environment_id = bound(&environment)?;
+        for command in &mut batch.commands {
+            match command {
+                BatchCommand::CreateService(create) => {
+                    if !services.iter().any(|target| target.name == create.name) {
+                        services.push(SealingService {
+                            name: create.name.clone(),
+                            service: Uuid::parse_str(create.id.as_str()).ok(),
+                            image: create.image.clone(),
+                        });
+                    }
+                }
+                BatchCommand::Edit(edit) => {
+                    let context = SealingContext {
+                        recipient: &recipient,
+                        organization: &organization,
+                        environment_id,
+                        environment: &environment,
+                        services: &services,
+                    };
+                    seal_edit_in(edit, &context, None, &refused)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(batch)
     }
 
     /// `request` with each plain-text value sealed for the receiver's Service its row
@@ -233,6 +278,77 @@ impl Store<'_> {
             }
         }
     }
+}
+
+struct SealingContext<'a> {
+    recipient: &'a SealingPublicKey,
+    organization: &'a str,
+    environment_id: Uuid,
+    environment: &'a EnvironmentSummary,
+    services: &'a [SealingService],
+}
+
+fn seal_edit_in(
+    edit: &mut Edit,
+    context: &SealingContext<'_>,
+    registry: Option<&str>,
+    refused: &impl Fn(ployz_core::RpcError) -> Error,
+) -> Result<(), Error> {
+    edit.map_plaintext_secrets(refused, |secret| {
+        let service = SealingService::bind(
+            context.services,
+            context.environment,
+            secret.service(),
+            secret.key(),
+        )
+        .map_err(refused)?;
+        let identity = SealedIdentity {
+            organization: context.organization.to_owned(),
+            environment: context.environment_id,
+            service,
+        };
+        let plaintext = secret.admit().map_err(refused)?;
+        seal(context.recipient, &identity, secret.key(), plaintext).map(Some)
+    })?;
+    edit.map_generated_secrets(refused, |secret| {
+        let service = SealingService::bind(
+            context.services,
+            context.environment,
+            secret.service(),
+            secret.key(),
+        )
+        .map_err(refused)?;
+        let identity = SealedIdentity {
+            organization: context.organization.to_owned(),
+            environment: context.environment_id,
+            service,
+        };
+        let plaintext = secret.generate().map_err(refused)?;
+        seal(context.recipient, &identity, secret.key(), &plaintext).map(Some)
+    })?;
+    edit.map_plaintext_logins(refused, |service, set, login| {
+        // Docker sends a login only with a username, so one without would pull as
+        // if there were none.
+        if login.username.is_none() {
+            return Err(Error::usage(format!(
+                "{service}.registryCredential needs a username: \
+                 set {service}.registryCredential --secret --username octo"
+            )));
+        }
+        let named = context
+            .services
+            .iter()
+            .find(|target| &target.name == service)
+            .and_then(|target| target.image.as_deref());
+        let host = login_host_for(service, set, registry, named)?;
+        seal_login(context.recipient, &host, &login).map_err(|error| {
+            Error::caused(
+                RpcErrorCode::Internal,
+                format!("{service}.registryCredential: could not seal the credentials"),
+                error,
+            )
+        })
+    })
 }
 
 /// The registry host to seal `service`'s login for: that of `set`, the image this edit
@@ -362,5 +478,276 @@ mod tests {
         assert_eq!(host, "ghcr.io");
         assert!(!question.contains("acme"), "{question}");
         assert!(question.chars().all(|c| !c.is_control()), "{question}");
+    }
+
+    #[test]
+    fn seal_batch_seals_generated_and_plaintext_secrets_across_new_and_existing_services_in_one_round_trip()
+     {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use ployz_core::Keypair;
+        use ployz_core::config::ClientSealedValue;
+        use ployz_store::{
+            Change, CreateService, DATABASE_PASSWORD, EnvironmentId, EnvironmentName,
+            EnvironmentRef, ProjectName, Revision, SecretInput, ServiceLineageId, SettingPath,
+        };
+        use serde_json::{Value, json};
+
+        let keypair = Keypair::generate();
+        let public = keypair.public();
+        let org = "org-1";
+        let env_id = Uuid::parse_str("00000000-0000-4000-8000-000000000010").unwrap();
+        let existing_id = Uuid::parse_str("00000000-0000-4000-8000-000000000020").unwrap();
+        let created_id = Uuid::parse_str("00000000-0000-4000-8000-000000000030").unwrap();
+
+        let queries = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&queries);
+        let url = crate::cloud::account::testing::fake_cloud(move |route, _body| {
+            assert_eq!(route, "POST /api/config/sealing");
+            seen.fetch_add(1, Ordering::SeqCst);
+            let targets = View::SealingTargets(SealingTargetsView::Edit {
+                organization: org.to_owned(),
+                environment: EnvironmentSummary {
+                    id: EnvironmentId::parse(env_id.to_string()).unwrap(),
+                    project: ProjectName::parse("shop").unwrap(),
+                    name: EnvironmentName::parse("production").unwrap(),
+                    revision: Revision(1),
+                },
+                services: vec![SealingService {
+                    name: ServiceName::parse("api").unwrap(),
+                    service: Some(existing_id),
+                    image: Some("ghcr.io/acme/api:1".to_owned()),
+                }],
+            });
+            (
+                200,
+                json!({
+                    "state": "ready",
+                    "publicKey": public,
+                    "targets": targets,
+                }),
+            )
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        Pins::beside(&config)
+            .set(
+                org,
+                sealing_pin::Pin {
+                    public_key: public,
+                    server: ployz_core::MachineName::parse("server-1").unwrap(),
+                },
+            )
+            .unwrap();
+        let root = crate::cli::command()
+            .try_get_matches_from([
+                "ployz",
+                "--ployz-config",
+                config.to_str().unwrap(),
+                "service",
+                "add",
+                "db",
+            ])
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = Store::for_test(
+            Backend::Cloud(runtime, crate::cloud::account::testing::token(&url)),
+            &root,
+        );
+
+        let batch = Batch {
+            environment: EnvironmentRef::default(),
+            commands: vec![
+                BatchCommand::CreateService(CreateService {
+                    id: ServiceLineageId::parse(created_id.to_string()).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse("db").unwrap(),
+                    image: Some("postgres:18".to_owned()),
+                    template: None,
+                }),
+                BatchCommand::Edit(Edit {
+                    environment: EnvironmentRef::default(),
+                    expect: None,
+                    changes: vec![Change::Patch {
+                        path: SettingPath::parse("db").unwrap(),
+                        value: json!({
+                            "env": {
+                                "POSTGRES_PASSWORD": {
+                                    "value": SecretInput::Generate.to_value(),
+                                    "exported": true,
+                                },
+                                "API_TOKEN": SecretInput::Seal("super-secret-plaintext".to_owned()).to_value(),
+                            }
+                        }),
+                    }],
+                }),
+                BatchCommand::Edit(Edit {
+                    environment: EnvironmentRef::default(),
+                    expect: None,
+                    changes: vec![
+                        Change::Set {
+                            path: SettingPath::parse("api.env.WEBHOOK_SECRET").unwrap(),
+                            value: SecretInput::Seal("another-plaintext".to_owned()).to_value(),
+                        },
+                        Change::Set {
+                            path: SettingPath::parse("api.env.AUTO_SECRET").unwrap(),
+                            value: SecretInput::Generate.to_value(),
+                        },
+                    ],
+                }),
+            ],
+            expect: None,
+        };
+
+        let sealed = store.seal_batch(batch, |e| store.fail(e)).unwrap();
+        assert_eq!(queries.load(Ordering::SeqCst), 1);
+
+        let wire = serde_json::to_string(&sealed).unwrap();
+        assert!(!wire.contains("super-secret-plaintext"), "{wire}");
+        assert!(!wire.contains("another-plaintext"), "{wire}");
+        assert!(!wire.contains("\"generate\""), "{wire}");
+
+        let open = |slot: &Value, service: Uuid| -> (String, Option<String>) {
+            let mut secret = slot["secret"].as_object().unwrap().clone();
+            let generated = secret
+                .remove("generated")
+                .map(|v| v.as_str().unwrap().to_owned());
+            let value: ClientSealedValue = serde_json::from_value(Value::Object(secret)).unwrap();
+            let identity = SealedIdentity {
+                organization: org.to_owned(),
+                environment: env_id,
+                service,
+            };
+            (keypair.open(&identity, &value).unwrap(), generated)
+        };
+
+        let BatchCommand::Edit(db_edit) = &sealed.commands[1] else {
+            panic!("expected db edit");
+        };
+        let Change::Patch {
+            value: db_patch, ..
+        } = &db_edit.changes[0]
+        else {
+            panic!("expected db patch");
+        };
+        assert_eq!(
+            db_patch["env"]["POSTGRES_PASSWORD"]["exported"],
+            json!(true)
+        );
+        let (db_pass, db_gen) = open(&db_patch["env"]["POSTGRES_PASSWORD"]["value"], created_id);
+        assert_eq!(db_pass.len(), 32);
+        assert!(
+            db_pass.chars().all(|c| c.is_ascii_alphabetic()),
+            "{db_pass}"
+        );
+        assert_eq!(db_gen.as_deref(), Some(DATABASE_PASSWORD));
+
+        let (api_token, token_gen) = open(&db_patch["env"]["API_TOKEN"], created_id);
+        assert_eq!(api_token, "super-secret-plaintext");
+        assert_eq!(token_gen, None);
+
+        let BatchCommand::Edit(api_edit) = &sealed.commands[2] else {
+            panic!("expected api edit");
+        };
+        let Change::Set {
+            value: webhook_val, ..
+        } = &api_edit.changes[0]
+        else {
+            panic!("expected webhook set");
+        };
+        let (webhook, webhook_gen) = open(webhook_val, existing_id);
+        assert_eq!(webhook, "another-plaintext");
+        assert_eq!(webhook_gen, None);
+
+        let Change::Set {
+            value: auto_val, ..
+        } = &api_edit.changes[1]
+        else {
+            panic!("expected auto set");
+        };
+        let (auto_pass, auto_gen) = open(auto_val, existing_id);
+        assert_eq!(auto_pass.len(), 32);
+        assert_eq!(auto_gen.as_deref(), Some(DATABASE_PASSWORD));
+    }
+
+    #[test]
+    fn seal_batch_skips_sealing_query_without_secrets_and_leaves_local_backend_untouched() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use ployz_store::{
+            Actor, Change, ConfigStore, EnvironmentRef, OrganizationId, SealingKey, SecretInput,
+            SettingPath,
+        };
+        use serde_json::json;
+
+        let queries = Arc::new(AtomicUsize::new(0));
+        let seen = Arc::clone(&queries);
+        let url = crate::cloud::account::testing::fake_cloud(move |_route, _body| {
+            seen.fetch_add(1, Ordering::SeqCst);
+            (500, json!({ "error": "should not be called" }))
+        });
+        let root = crate::cli::command()
+            .try_get_matches_from(["ployz", "service", "add", "web"])
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let cloud_store = Store::for_test(
+            Backend::Cloud(runtime, crate::cloud::account::testing::token(&url)),
+            &root,
+        );
+
+        let plain = Batch {
+            environment: EnvironmentRef::default(),
+            commands: vec![BatchCommand::Edit(Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse("web.env.NODE_ENV").unwrap(),
+                    value: json!("production"),
+                }],
+            })],
+            expect: None,
+        };
+        let sealed = cloud_store
+            .seal_batch(plain.clone(), |e| cloud_store.fail(e))
+            .unwrap();
+        assert_eq!(sealed, plain);
+        assert_eq!(queries.load(Ordering::SeqCst), 0);
+
+        // Local backend leaves generated secrets untouched for the in-process Store.
+        let local_store = Store::for_test(
+            Backend::Local(
+                Arc::new(
+                    ConfigStore::open("sqlite::memory:", SealingKey::new(&[7_u8; 32]).unwrap())
+                        .unwrap(),
+                ),
+                Actor::system(OrganizationId::parse("local").unwrap()),
+            ),
+            &root,
+        );
+        let generated = Batch {
+            environment: EnvironmentRef::default(),
+            commands: vec![BatchCommand::Edit(Edit {
+                environment: EnvironmentRef::default(),
+                expect: None,
+                changes: vec![Change::Set {
+                    path: SettingPath::parse("db.env.POSTGRES_PASSWORD").unwrap(),
+                    value: SecretInput::Generate.to_value(),
+                }],
+            })],
+            expect: None,
+        };
+        let local_result = local_store
+            .seal_batch(generated.clone(), |e| local_store.fail(e))
+            .unwrap();
+        assert_eq!(local_result, generated);
     }
 }
