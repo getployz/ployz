@@ -992,8 +992,7 @@ pub(crate) fn ingress_incomplete(plan: &EnrollPlan, error: Error) -> Error {
     )
 }
 
-/// The first Server's result. Founding it, Cloud deploys the Organization's saved
-/// Environments to it, as Deployments admitted after this returns.
+/// The first Server's result. Saved Environments reach it only from a signed deploy.
 fn founder_result(
     machine: &Machine,
     founding: bool,
@@ -1003,10 +1002,10 @@ fn founder_result(
     for passkey in passkeys {
         ui::stream(format_args!("Your servers trust passkey {passkey}."));
     }
-    let next = founding.then_some("ployz deployment ls");
+    let next = founding.then_some("ployz deploy");
     if founding {
         ui::stream(format_args!(
-            "Initialised Server {}; Cloud now deploys any saved Environments to it.",
+            "Initialised Server {}. To deploy saved Environments to it, run ployz deploy or press Deploy in Ployz Cloud.",
             machine.name
         ));
     } else {
@@ -1015,7 +1014,6 @@ fn founder_result(
     let mut result = serde_json::json!({
         "server": super::output::server_json(machine),
         "founded": founding,
-        "deploys_saved_environments": founding,
         "trusted_passkeys": passkeys,
         "next": next,
     });
@@ -1042,7 +1040,7 @@ fn founder_result(
         }
     }
     if let Some(next) = next {
-        ui::hint(&Hint::Inspect(next.to_owned()));
+        ui::hint(&Hint::Next(next.to_owned()));
     }
     Ok(result)
 }
