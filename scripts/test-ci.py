@@ -18,6 +18,8 @@ class CiTest(unittest.TestCase):
         cases = [
             (["core/DESIGN.md"], {"contracts"}),
             (["docs/user/services/domains.md"], {"contracts", "rust-lint", "rust-tests"}),
+            (["templates/catalog/n8n.ts"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
+            (["templates/compiled/n8n.json"], {"contracts", "rust-lint", "rust-tests", "cloud"}),
             (["docs/readme/platforms.svg"], {"contracts"}),
             (["core/relay/iroh-relay.toml"], {"contracts"}),
             (["dashboard/src/app.tsx"], {"contracts", "cloud"}),
@@ -86,6 +88,7 @@ class CiTest(unittest.TestCase):
 
     def test_store_postgres_reruns_only_when_its_inputs_change(self):
         for paths in [["core/crates/ployz-store/src/lib.rs"], ["core/crates/ployz-core/src/rpc.rs"], ["core/crates/ployz-decide/src/github_build.rs"], ["docs/user/services/domains.md"],
+                      ["templates/compiled/n8n.json"],
                       ["core/crates/ployz/tests/fixtures/published-manifest.json"], ["core/Cargo.lock"], [".github/workflows/ci.yml"], ["unknown.config"]]:
             with self.subTest(paths=paths):
                 self.assertTrue(ci["store_postgres"](paths))
