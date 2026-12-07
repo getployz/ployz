@@ -3,22 +3,27 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { EnvironmentRef, VolumeListing } from "@ployz/sdk";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "#/components/ui/alert";
 import { Button } from "#/components/ui/button";
-import { FieldError } from "#/components/ui/field";
 import { Spinner } from "#/components/ui/spinner";
+import type { RoleGate } from "#/modules/organization/members.queries";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
+import type { Signed } from "@ployz/sdk";
+import { type Kept, sendApproved, volumeProblem } from "#/modules/volumes/approval";
 import { restoreSource } from "#/modules/volumes/places";
 import { approvedRestore } from "#/modules/volumes/restore";
 import { placesQuery, snapshotsQuery, useRestoreProgress, useRestoreRun } from "#/modules/volumes/volumes.queries";
 
-export function VolumeRestore({ organizationSlug, environment, volume, volumes }: {
+export function VolumeRestore({ organizationSlug, environment, volume, volumes, gate }: {
   organizationSlug: string;
   environment: EnvironmentRef;
   volume: VolumeListing;
   volumes: readonly VolumeListing[];
+  gate: RoleGate;
 }) {
   const queryClient = useQueryClient();
   const progress = useRestoreProgress(organizationSlug, volume.id);
   const run = useRestoreRun(organizationSlug, environment);
-  const [error, setError] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Problem | null>(null);
   const restore = volume.restore;
   const source = volumes.find((other) => other.name === restore?.from) ?? null;
   const { data: read } = useQuery(placesQuery(organizationSlug, environment));
@@ -43,22 +48,25 @@ export function VolumeRestore({ organizationSlug, environment, volume, volumes }
   const names = restore.source !== undefined && restore.into !== undefined && restore.birth !== undefined
     ? { source: restore.source, into: restore.into, birth: restore.birth } : null;
   const ready = names !== null && namespace !== null && machine !== null && point !== null;
-  const shown = error ?? progress.error;
+  const { failed } = progress;
+  const shown = problem ?? (failed === null ? null : volumeProblem(failed.error, "Your servers didn't answer."));
   return <Alert>
     <AlertTitle>Not restored yet</AlertTitle>
     <AlertDescription>
       From {from}. A deploy waits until it lands.
-      {shown ? <FieldError>{shown}</FieldError> : null}
+      {shown === null ? null : <ProblemAlert problem={shown} organizationSlug={organizationSlug} from="volume" />}
     </AlertDescription>
-    {ready ? <AlertAction><Button variant="outline" size="sm" onClick={() => {
-      setError(null);
+    {ready ? <AlertAction><Button variant="outline" size="sm" disabled={!gate.allowed} title={gate.reason} onClick={() => {
+      setProblem(null);
       const terms = {
         namespace, machine, source: names.source, into: names.into, birth: names.birth,
         point: { guid: point.guid, takenAtSeconds: point.created_unix_seconds }, sourceBirth: restore.source_birth ?? null,
       };
-      approvedRestore(queryClient, organizationSlug, terms)
-        .then((step) => run.mutate({ volumeId: volume.id, terms, step }))
-        .catch((failed: Error) => setError(failed.message));
-    }}>Restore</Button></AlertAction> : null}
+      const kept: Kept<Signed> = { held: failed === null ? null : { approval: failed.run.step, expiresAt: failed.run.expiresAt, what: JSON.stringify(failed.run.terms) } };
+      sendApproved(kept, JSON.stringify(terms), {
+        approve: () => approvedRestore(queryClient, organizationSlug, terms),
+        send: async (step, expiresAt) => run.mutate({ volumeId: volume.id, terms, step, expiresAt }),
+      }).catch((refused: Error) => setProblem(volumeProblem(refused, "Your servers didn't answer.")));
+    }}>{failed === null ? "Restore" : "Try again"}</Button></AlertAction> : null}
   </Alert>;
 }

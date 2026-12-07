@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { toErrorMessage } from "#/lib/error-message";
 import type { MachineId, Placed, Places } from "@ployz/sdk";
 import { MoreHorizontalIcon, PlusIcon } from "lucide-react";
 import { ConfirmDialog } from "#/components/confirm-dialog";
@@ -10,21 +9,28 @@ import { FieldError } from "#/components/ui/field";
 import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle } from "#/components/ui/item";
 import { Spinner } from "#/components/ui/spinner";
 import { cn } from "#/lib/utils";
+import type { RoleGate } from "#/modules/organization/members.queries";
+import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import type { Problem } from "#/modules/passkeys/passkey-trouble";
+import { type Approved, useKeptApproval, volumeProblem } from "#/modules/volumes/approval";
 import { DOT_CLASSES, notInUseOn, placeLook, usedText } from "#/modules/volumes/places";
 import type { VolumePlaces } from "#/modules/volumes/volumes.queries";
 
 export type VolumeServer = { readonly id: MachineId; readonly name: string; readonly offline: boolean };
 
-export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMirror }: {
+export function VolumeMirrors({ organizationSlug, volumeName, places, servers, addMirror, removeMirror, removeGate }: {
+  organizationSlug: string;
   volumeName: string;
   places: VolumePlaces;
   servers: readonly VolumeServer[];
   addMirror: { run: (to: string) => Promise<void>; pending: boolean };
-  removeMirror: { run: (mirror: Placed) => Promise<void>; pending: boolean };
+  removeMirror: { approve: (mirror: Placed) => Promise<Approved<string>>; send: (mirror: Placed, approval: string) => Promise<void> };
+  removeGate: RoleGate;
 }) {
   const [removing, setRemoving] = useState<Placed | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [removeError, setRemoveError] = useState<string | null>(null);
+  const [removeProblem, setRemoveProblem] = useState<Problem | null>(null);
+  const removal = useKeptApproval<string>();
   if (places.status === "loading") return <Empty variant="placeholder"><EmptyDescription>Waiting for your servers.</EmptyDescription></Empty>;
   if (places.status === "unread") return <Empty variant="placeholder"><EmptyDescription>{places.message}</EmptyDescription></Empty>;
   if (places.places === null) return <Empty variant="placeholder"><EmptyDescription>Deploy first.</EmptyDescription></Empty>;
@@ -52,8 +58,9 @@ export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMi
               <DropdownMenuTrigger render={<Button variant="ghost" size="icon-sm" aria-label={`${mirror.server} actions`} />}>
                 <MoreHorizontalIcon />
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem variant="destructive" onClick={() => setRemoving(mirror)}>Remove mirror</DropdownMenuItem>
+              <DropdownMenuContent align="end" className="min-w-56">
+                {removeGate.allowed ? null : <DropdownMenuGroup><DropdownMenuLabel>{removeGate.reason}</DropdownMenuLabel></DropdownMenuGroup>}
+                <DropdownMenuItem variant="destructive" disabled={!removeGate.allowed} onClick={() => setRemoving(mirror)}>Remove mirror</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </ItemActions>
@@ -88,20 +95,24 @@ export function VolumeMirrors({ volumeName, places, servers, addMirror, removeMi
       </DropdownMenuContent>
     </DropdownMenu> : null}
     {error ? <FieldError>{error}</FieldError> : null}
-    <ConfirmDialog open={removing !== null} onOpenChange={(open) => { if (!open) { setRemoving(null); setRemoveError(null); } }} variant="destructive"
-      title="Remove mirror" actionLabel="Remove" pendingLabel="Authenticating"
-      description={removing ? <>
-        <p>{`${volumeName}'s mirror on ${removing.server} will move to ${removing.server}'s Trash.`}</p>
-        {removeError ? <FieldError>{removeError}</FieldError> : null}
-      </> : null}
+    <ConfirmDialog open={removing !== null} variant="destructive"
+      onOpenChange={(open) => {
+        if (open) return;
+        setRemoving(null);
+        setRemoveProblem(null);
+        removal.drop();
+      }}
+      title="Remove mirror" actionLabel={removal.retrying ? "Try again" : "Remove"} pendingLabel={removal.sending ? "Removing…" : undefined}
+      description={removing ? `${volumeName}'s mirror on ${removing.server} moves to ${removing.server}'s Trash.` : null}
+      failure={removeProblem === null ? null : <ProblemAlert problem={removeProblem} organizationSlug={organizationSlug} from="volume" />}
       onConfirm={async () => {
         if (removing === null) return;
-        setRemoveError(null);
+        setRemoveProblem(null);
         try {
-          await removeMirror.run(removing);
+          await removal.run(removing.slot, { approve: () => removeMirror.approve(removing), send: (approval) => removeMirror.send(removing, approval) });
           setRemoving(null);
         } catch (failed) {
-          setRemoveError(toErrorMessage(failed, "Your servers didn't answer."));
+          setRemoveProblem(volumeProblem(failed, "Your servers didn't answer."));
         }
       }} />
   </div>;
