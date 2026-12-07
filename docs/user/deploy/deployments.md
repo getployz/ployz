@@ -386,13 +386,11 @@ deploy stops before it signs:
 ```text
 error: api has a staged change at api.startCommand. CI and agent keys ship only the images --image names, so deploy it from a Device or discard it first. Nothing signed or deployed.
 next: ployz discard api.startCommand --project shop --env production
-retry: ployz deploy web --image web=ghcr.io/acme/web:4f2c1d9 --approve link
 ```
 
-Deploy that change from a device, discard it with the command `next:` names, or run the deploy
-again with `--approve link`: it prints a link for a person to approve with their passkey, and
-waits for them. Discarding drops the change for everyone in the environment. `--forget-older`
-always needs a device.
+The deploy exits 1 and asks nobody to approve it, since an approval would ship that change too.
+Deploy the change from a device, or discard it with the command `next:` names. Discarding drops
+the change for everyone in the environment. `--forget-older` always needs a device.
 
 If you set an image with `ployz set web.image=...`, deploy it with `--image web=...` in the same
 command: a deploy that ships a saved image `--image` doesn't name stops before it signs. A service

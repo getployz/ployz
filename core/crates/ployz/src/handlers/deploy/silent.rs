@@ -568,6 +568,10 @@ impl Refused {
         again: Rerun,
         environment: Option<&EnvironmentSummary>,
     ) -> Error {
+        let staged = match typed(matches).is_ok_and(|typed| !typed.is_empty()) {
+            true => RpcErrorCode::Conflict,
+            false => RpcErrorCode::ConfirmationRequired,
+        };
         let on_device = |service: &ServiceName| {
             Hint::Next(super::super::store::next(
                 matches,
@@ -584,7 +588,7 @@ impl Refused {
                 json!({ "service": service }),
             ),
             Self::Unnamed { service, image } => Error::detailed(
-                RpcErrorCode::ConfirmationRequired,
+                staged,
                 format!(
                     "{service}'s saved image isn't in its last approved version. Name it with \
                      --image. Nothing signed or deployed."
@@ -614,7 +618,7 @@ impl Refused {
                     None => super::super::store::next(matches, &["discard", path]),
                 };
                 Error::detailed(
-                    RpcErrorCode::ConfirmationRequired,
+                    staged,
                     format!(
                         "{node} has a staged change{at}. CI and agent keys ship only the \
                          images --image names, so deploy it from a Device or {discarded} first. \

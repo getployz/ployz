@@ -19,6 +19,7 @@ import {
   fillDeploy,
   createProposal,
   decideProposal,
+  askedStanding,
   getProposal,
   MISMATCHED_APPROVAL,
   MISMATCHED_DEVICE,
@@ -461,6 +462,22 @@ it.live("an agent's Deploy becomes one proposal with one link, and one person's 
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: expect.stringMatching(/^(accepted|running)$/) }], deployment: expect.any(Number) } });
     yield* provided(Effect.flatMap(Database, ({ drizzle }) => drizzle.execute(sql`update config_deployment set status = 'applied' where organization_id = ${ORGANIZATION} and id <> ${DEPLOYMENT}`)));
     expect(yield* provided(proposalStatus(owner, id))).toMatchObject({ ok: true, value: { steps: [{ state: "done" }] } });
+  }));
+
+it.live("a Deploy overtaken by another reads as denied to the one who asked and leaves the list before anyone opens it", () =>
+  Effect.gen(function* () {
+    const { call, cluster, provided, owner, agent, write, admitted } = yield* deployable();
+    const { proposal_id: first } = linkOf(yield* call("deploy", {}));
+    const { proposal_id: overtaken } = linkOf(yield* call("deploy", {}));
+    const { proposal_id: edited } = linkOf(yield* call("deploy", {}));
+    expect(yield* cluster(approveSigned(owner, first))).toMatchObject({ ok: true, proposal: { status: "approved" } });
+    expect(yield* provided(askedStanding(agent, overtaken))).toMatchObject({ status: "denied", reason: DEPLOY_MOVED });
+    expect(yield* provided(proposalStatus(owner, overtaken))).toMatchObject({ ok: true, value: { status: "denied", withdrawn: false } });
+    yield* write({ command: "edit", environment: production, expect: null, changes: [{ op: "set", path: "web.replicas", value: 2 }] });
+    expect(yield* provided(pendingProposals(ORGANIZATION))).toEqual([]);
+    expect(yield* provided(askedStanding(agent, edited))).toMatchObject({ status: "denied", reason: DEPLOY_MOVED });
+    expect(yield* admitted(overtaken)).toBe(0);
+    expect(yield* admitted(edited)).toBe(0);
   }));
 
 it.live("an Environment edited after the link was made is denied at the tap and admits nothing", () =>
