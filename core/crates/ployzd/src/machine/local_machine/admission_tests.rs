@@ -812,6 +812,73 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     );
 }
 
+/// A copy put back in place of the one a stateful Service ran on is not the data its
+/// Baton last stopped on, so the Baton retires as for a delete and the next start takes
+/// a fresh genesis instead of refusing that point forever.
+#[tokio::test]
+async fn a_trash_restore_in_place_of_a_copy_retires_its_baton() {
+    use ployz_core::baton::{Held, MachineIds, Mount, Number, Record, ServiceBirth};
+    let fixture = fixture().await;
+    let dir = crate::test_dir::TestDir::new("replace-trash");
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let name = ployz_core::DockerVolumeName::parse("app_data").unwrap();
+    let origin = VolumeOrigin::legacy(&name);
+    let (runtime, _docker) =
+        crate::docker::test_support::fake_runtime_with(Default::default()).await;
+    let birth = ServiceBirth {
+        namespace: app(),
+        made_at: ployz_core::authority::Timestamp::from_millis(1).unwrap(),
+        nonce: ployz_core::BirthNonce::from_bytes([3; 16]),
+    };
+    let held: Record<MachineIds> = Record::Held(Held {
+        number: Number(4),
+        branch: None,
+        owner: ployz_core::DeploymentLogId::parse("r1").unwrap(),
+        volumes: vec![Mount {
+            volume: origin,
+            point: Some(ployz_core::SnapshotGuid::new(9)),
+        }],
+        started: Vec::new(),
+        skipped: Vec::new(),
+        fault: None,
+        served: true,
+        service: None,
+        moved: false,
+    });
+    runtime.lifecycle().keep_baton(&birth, &held).await.unwrap();
+    let plugin = crate::storage::test_support::FakePlugin::default();
+    let id = "c".repeat(26);
+    let replaced = "d".repeat(26);
+    plugin.reply(
+        crate::volume_copy::TRASH_LIST_ROUTE,
+        json!({"Ok": {"entries": [{"id": id, "place": "root", "name": name,
+            "origin": origin, "trashed_at": 0, "expires_at": 0, "used_bytes": 0}]}}),
+    );
+    plugin.reply(
+        crate::volume_copy::TRASH_RESTORE_ROUTE,
+        json!({"Ok": {"id": id, "name": name, "place": "root",
+            "state": {"kind": "restored", "epoch": 1}, "replaced": replaced}}),
+    );
+    let (served, _server) = plugin.serve(&dir.0);
+    let machine = fixture
+        .machine
+        .clone()
+        .with_containers(Some(runtime.clone()))
+        .with_plugin(served);
+    let request = ployz_core::RestoreTrashRequest {
+        id: ployz_core::TrashId::parse(&id).unwrap(),
+        promote: false,
+        replace: Some(ployz_core::Replace::Empty),
+        approval: None,
+    };
+    machine.restore_trash(&request).await.unwrap();
+    let batons = runtime.lifecycle().batons().await.unwrap();
+    assert!(
+        crate::docker::baton_gate::naming(&batons, &[origin]).is_none(),
+        "{batons:?}"
+    );
+}
+
 /// A Device's approval to empty `ids` in the Trash of `machine`, signed just now.
 fn trash_approval(
     fixture: &Fixture,

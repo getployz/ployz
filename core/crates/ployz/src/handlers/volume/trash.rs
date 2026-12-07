@@ -274,7 +274,11 @@ async fn restore_replacing(
     let restored = restore_on(root, server, id, Some(replace)).await;
     let started = change(&control, server, &held, ContainerAction::Start).await;
     match (restored, started) {
-        (Ok(restored), started) => started.map(|()| restored),
+        (Ok(restored), Ok(())) => Ok(restored),
+        (Ok(restored), Err(start)) => {
+            crate::ui::warn(start.report().message);
+            Ok(restored)
+        }
         (Err(error), Ok(())) => Err(error),
         (Err(error), Err(start)) => {
             crate::ui::warn(start.report().message);

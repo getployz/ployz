@@ -328,17 +328,24 @@ impl LocalMachine {
                 })
             })?;
         let name = entry.name.clone();
+        let origin = entry.origin;
         let request = request.clone();
         switch
             .finish_detached(move |switch| async move {
                 switch.open_preview_arrival(&name).await?;
-                switch
+                let restored: ployz_core::TrashRestored = switch
                     .volume_verb(
                         "RestoreTrash",
                         crate::volume_copy::TRASH_RESTORE_ROUTE,
                         &request,
                     )
-                    .await
+                    .await?;
+                if restored.replaced.is_some()
+                    && let Some(origin) = origin
+                {
+                    switch.retire_deleted(origin).await;
+                }
+                Ok(restored)
             })
             .await
     }
