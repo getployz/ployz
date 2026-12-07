@@ -15,7 +15,7 @@ use ployz_core::{
 use ployz_decide::{
     baton::{
         Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        restart_after, take,
+        keeps_points, restart_after, take, written_since_point,
     },
     snapshots,
 };
@@ -123,7 +123,9 @@ impl LocalMachine {
                 record = self
                     .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
-            } else if held.owner != run {
+            } else if held.owner != run
+                || written_since_point(held, &self.written_since_points(&governed, held).await?)
+            {
                 record = self
                     .pass_itself(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
@@ -393,7 +395,19 @@ impl LocalMachine {
             .iter()
             .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
             .collect();
-        if passing.held.started.is_empty() && fixed.len() == passing.held.volumes.len() {
+        let written = match self.written_since_points(governed, &passing.held).await {
+            Ok(written) => written,
+            Err(error) => {
+                tracing::warn!(service = %governed.service, error = %inline(&error), "a pass couldn't tell whether its Volumes were written since their points");
+                passing
+                    .held
+                    .volumes
+                    .iter()
+                    .map(|mount| mount.volume)
+                    .collect()
+            }
+        };
+        if keeps_points(passing, &written) {
             return Steps::Done { newest: fixed };
         }
         let keep: Vec<SnapshotGuid> = fixed.iter().map(|(_, point)| *point).collect();
@@ -431,6 +445,39 @@ impl LocalMachine {
             }
         }
         Steps::Done { newest }
+    }
+
+    async fn written_since_points(
+        &self,
+        governed: &Governed,
+        held: &Held<MachineIds>,
+    ) -> Result<Vec<VolumeOrigin>, Error> {
+        let keep: Vec<SnapshotGuid> = held
+            .volumes
+            .iter()
+            .filter_map(|mount| mount.point)
+            .collect();
+        let mut written = Vec::new();
+        for mount in held.volumes.iter().filter(|_| held.started.is_empty()) {
+            let (Some(point), Some((_, name))) = (
+                mount.point,
+                governed
+                    .volumes
+                    .iter()
+                    .find(|(origin, _)| *origin == mount.volume),
+            ) else {
+                continue;
+            };
+            if self
+                .take_and_prune(name, None, keep.clone())
+                .await?
+                .written
+                .contains(&point)
+            {
+                written.push(mount.volume);
+            }
+        }
+        Ok(written)
     }
 
     async fn take_and_prune(
