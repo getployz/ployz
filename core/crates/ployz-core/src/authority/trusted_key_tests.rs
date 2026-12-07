@@ -179,13 +179,7 @@ fn each_spoiled_part_of_an_assertion_is_refused_by_name() {
             },
             MismatchField::RelyingParty,
         ),
-        (
-            Answer {
-                flags: 0,
-                ..HONEST
-            },
-            MismatchField::UserPresence,
-        ),
+        (Answer { flags: 0, ..HONEST }, MismatchField::UserPresence),
     ];
     for (answer, field) in cases {
         assert_eq!(
