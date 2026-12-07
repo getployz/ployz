@@ -58,6 +58,8 @@ mod selected_commit;
 #[cfg(test)]
 mod service_floor;
 #[cfg(test)]
+mod session_version;
+#[cfg(test)]
 mod sign_in_store;
 #[cfg(test)]
 mod stop_first_restore;

@@ -36,9 +36,18 @@ pub enum Cap {
     Key,
     /// Admit a Machine, or turn Private Access on.
     Join,
+    /// Take a Server out of its Cluster.
+    Remove,
 }
 
-const CAPS: [Cap; 5] = [Cap::Spec, Cap::HostReach, Cap::Exec, Cap::Key, Cap::Join];
+const CAPS: [Cap; 6] = [
+    Cap::Spec,
+    Cap::HostReach,
+    Cap::Exec,
+    Cap::Key,
+    Cap::Join,
+    Cap::Remove,
+];
 
 /// A set of caps. It travels as a sorted list of names, and a name this build doesn't
 /// know is dropped, which only narrows.
@@ -47,7 +56,7 @@ const CAPS: [Cap; 5] = [Cap::Spec, Cap::HostReach, Cap::Exec, Cap::Key, Cap::Joi
 pub struct CapSet(u8);
 
 impl CapSet {
-    pub const ALL: Self = Self(0b1_1111);
+    pub const ALL: Self = Self(0b11_1111);
 
     #[must_use]
     pub fn of(caps: &[Cap]) -> Self {
@@ -111,6 +120,8 @@ pub enum KeyKind {
     FullCli,
     Ci,
     Agent,
+    /// A browser's key a passkey granted for one short session.
+    Session,
 }
 
 impl KeyKind {
@@ -119,7 +130,10 @@ impl KeyKind {
         match self {
             Self::FullCli => CapSet::ALL,
             Self::Person => CapSet::ALL.without(Cap::Exec),
-            Self::Ci | Self::Agent => CapSet(1 << Cap::Spec as u8),
+            Self::Ci | Self::Agent => CapSet(CapSet::bit(Cap::Spec)),
+            Self::Session => CapSet(
+                CapSet::bit(Cap::Spec) | CapSet::bit(Cap::HostReach) | CapSet::bit(Cap::Remove),
+            ),
         }
     }
 
@@ -138,6 +152,7 @@ impl fmt::Display for KeyKind {
             Self::FullCli => "full CLI",
             Self::Ci => "CI",
             Self::Agent => "agent",
+            Self::Session => "session",
         })
     }
 }
@@ -264,6 +279,12 @@ impl Ask<'_> {
         }
     }
 
+    /// Whether a session may sign this. Everything else asks the passkey itself.
+    #[must_use]
+    pub const fn in_session(self) -> bool {
+        matches!(self, Self::Version { forgets: false, .. } | Self::Removal)
+    }
+
     const fn caps(self) -> CapSet {
         CapSet(match self {
             Self::Version {
@@ -279,7 +300,8 @@ impl Ask<'_> {
             | Self::Confirmation
             | Self::Retire => CapSet::bit(Cap::Spec),
             Self::Key | Self::Recovery => CapSet::bit(Cap::Key),
-            Self::Join | Self::PrivateAccess | Self::Removal => CapSet::bit(Cap::Join),
+            Self::Join | Self::PrivateAccess => CapSet::bit(Cap::Join),
+            Self::Removal => CapSet::bit(Cap::Remove),
         })
     }
 }
@@ -320,7 +342,7 @@ pub(super) enum Denied {
 /// passkey, which holds its kind's ceiling over the whole Cluster and every Volume. A grant
 /// signs only a version that forgets nothing, of a Service one of its places holds.
 pub(super) fn allows(kind: KeyKind, grant: Option<&Grant>, ask: Ask<'_>) -> Result<(), Denied> {
-    if !ask.caps().within(kind.ceiling()) {
+    if !ask.caps().within(kind.ceiling()) || (kind == KeyKind::Session && !ask.in_session()) {
         return Err(Denied::Out);
     }
     let Some(grant) = grant else {

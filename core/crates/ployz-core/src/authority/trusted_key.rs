@@ -20,6 +20,7 @@ use url::Url;
 use super::{
     Approver, AuthorityRefusal, SigningPublicKey,
     scope::{Ask, Denied, Grant, KeyKind, KeyScope, Reach, TrustedGrant},
+    session::SessionClock,
 };
 use crate::{CheckCode, ClientKey, DeviceCode, DeviceKey, QualifiedService, ValueError};
 
@@ -540,6 +541,9 @@ impl TrustedKey {
                 self.signing_key() == Some(*key)
             }
             (Self::Passkey(held), Approver::Passkey(code)) => held.passkey.code() == *code,
+            (Self::Passkey(held), Approver::Session(session)) => {
+                held.passkey.code() == session.passkey
+            }
             _ => false,
         }
     }
@@ -550,6 +554,7 @@ impl TrustedKey {
 #[derive(Clone, Debug, Default)]
 pub struct TrustedKeys {
     keys: Vec<TrustedKey>,
+    session: Option<SessionClock>,
 }
 
 impl TrustedKeys {
@@ -577,6 +582,15 @@ impl TrustedKeys {
                 .chain(passkeys.into_iter().map(TrustedKey::Passkey))
                 .chain(grants.into_iter().map(TrustedKey::Grant))
                 .collect(),
+            session: None,
+        }
+    }
+
+    #[must_use]
+    pub fn with_session_clock(self, clock: SessionClock) -> Self {
+        Self {
+            session: Some(clock),
+            ..self
         }
     }
 
@@ -619,7 +633,7 @@ impl TrustedKeys {
             .any(|device| ClientKey::from(device) == *remote)
     }
 
-    /// The trusted key that approved as `by`.
+    /// The trusted key that approved as `by`: for a session, the passkey that granted it.
     #[must_use]
     pub fn of(&self, by: &Approver) -> Option<&TrustedKey> {
         self.keys.iter().find(|key| key.approves_as(by))
@@ -639,8 +653,13 @@ impl TrustedKeys {
     pub fn covers(&self, by: &Approver, ask: Ask<'_>) -> Result<(), AuthorityRefusal> {
         let key = self.of(by).ok_or(match by {
             Approver::Signing(key) => AuthorityRefusal::UnknownKey { key: *key },
-            Approver::Passkey(_) => AuthorityRefusal::UnknownPasskey,
+            Approver::Passkey(_) | Approver::Session(_) => AuthorityRefusal::UnknownPasskey,
         })?;
+        if let Approver::Session(session) = by {
+            super::scope::allows(KeyKind::Session, None, ask)
+                .map_err(|_| AuthorityRefusal::OutsideSession { what: ask.what() })?;
+            return session.holds(self.session.as_ref());
+        }
         super::scope::allows(key.kind(), key.grant(), ask).map_err(|denied| match denied {
             Denied::Out => AuthorityRefusal::OutOfScope {
                 code: key.code(),

@@ -105,6 +105,7 @@ mod preview_close;
 mod private_access;
 mod register;
 mod reserved;
+mod session_end;
 pub(crate) use admission::{Admit, AdmittedBy, AdmittedSpec, KeptSelected};
 #[cfg(test)]
 pub(crate) use bound::STOP_WITHIN;
@@ -252,8 +253,10 @@ pub enum Error {
     /// person's approval of those entries on this Server.
     #[error("This Server restores or empties its Trash only with your approval: {0}")]
     TrashRefused(ployz_core::authority::AuthorityRefusal),
-    #[error("This Server removes another only with your approval: {0}")]
+    #[error("{}", removal_refusal(.0))]
     RemovalRefused(ployz_core::authority::AuthorityRefusal),
+    #[error("This Server ends a session only at its own key's word: {0}")]
+    SessionRefused(ployz_core::authority::AuthorityRefusal),
     /// Device enforcement refused an Operator's stop or forget of a Mirror without a
     /// person's approval of removing that Mirror.
     #[error("This Server removes a mirror only with your approval: {0}")]
@@ -1029,6 +1032,20 @@ pub(super) fn held_key(
         return None;
     }
     SealingKey::observe(owner.data_dir()).and_then(KeyFile::held)
+}
+
+fn removal_refusal(refusal: &ployz_core::authority::AuthorityRefusal) -> String {
+    use ployz_core::authority::AuthorityRefusal;
+    if let AuthorityRefusal::Expired = refusal {
+        return "This approval expired. Remove the server again.".to_owned();
+    }
+    if let AuthorityRefusal::SessionNotStarted = refusal {
+        return "This server's clock is behind the session that approved this removal. Remove the server again.".to_owned();
+    }
+    if let AuthorityRefusal::SessionEnded = refusal {
+        return "The session that approved this removal ended. Remove the server again.".to_owned();
+    }
+    format!("This Server removes another only with your approval: {refusal}")
 }
 
 #[cfg(test)]

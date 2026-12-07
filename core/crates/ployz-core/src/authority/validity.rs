@@ -30,6 +30,36 @@ pub fn verify_within(
     now: Timestamp,
     max_lifetime: u64,
 ) -> Result<(), AuthorityRefusal> {
+    verify_with_grace(issued_at, expires_at, now, max_lifetime, CLOCK_SKEW_MILLIS)
+}
+
+/// [`verify`] with no tolerance on either side: refused when `issued_at` is past `now`
+/// or `now` is past `expires_at`, so the interval never outlasts its lifetime on this
+/// Machine's clock.
+///
+/// # Errors
+/// As [`verify`].
+pub fn verify_strict(
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+    now: Timestamp,
+) -> Result<(), AuthorityRefusal> {
+    verify_with_grace(issued_at, expires_at, now, MAX_LIFETIME_MILLIS, 0)?;
+    if issued_at > now {
+        return Err(AuthorityRefusal::Mismatch {
+            field: MismatchField::IssueTime,
+        });
+    }
+    Ok(())
+}
+
+fn verify_with_grace(
+    issued_at: Timestamp,
+    expires_at: Timestamp,
+    now: Timestamp,
+    max_lifetime: u64,
+    grace: u64,
+) -> Result<(), AuthorityRefusal> {
     if expires_at < issued_at || expires_at.as_millis() - issued_at.as_millis() > max_lifetime {
         return Err(AuthorityRefusal::Mismatch {
             field: MismatchField::Lifetime,
@@ -40,7 +70,7 @@ pub fn verify_within(
             field: MismatchField::IssueTime,
         });
     }
-    if now > expires_at.plus(CLOCK_SKEW_MILLIS) {
+    if now > expires_at.plus(grace) {
         return Err(AuthorityRefusal::Expired);
     }
     Ok(())

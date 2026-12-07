@@ -25,6 +25,7 @@ pub mod rotation;
 pub mod route_rounds;
 pub mod rule_mark;
 pub mod service_floor;
+pub mod session_version;
 pub mod snapshots;
 pub mod standing;
 pub mod volume_admit;

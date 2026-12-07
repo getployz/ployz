@@ -53,6 +53,14 @@ pub enum AuthorityRefusal {
     RetiredBuilder { sha: String },
     #[error("the approval expired")]
     Expired,
+    #[error("a session may not approve {what}; approve it with the passkey")]
+    OutsideSession { what: &'static str },
+    #[error("the session was ended")]
+    SessionEnded,
+    #[error("the session starts after this Server's clock")]
+    SessionNotStarted,
+    #[error("this Server takes no session's signature for this request")]
+    SessionNotTaken,
     #[error("this Machine holds no Sealing Key, so it cannot tell which Cluster was approved")]
     NoClusterIdentity,
     #[error("this GitHub token already minted a Build Grant; a build asks for a new one")]
@@ -196,6 +204,9 @@ pub enum MismatchField {
     /// The Volume, slot and Servers a Mirror's removal names.
     Mirror,
     Confirmation,
+    Session,
+    /// A statement a session signed outside the session's window.
+    SessionTime,
 }
 
 impl MismatchField {
@@ -294,6 +305,8 @@ impl MismatchField {
             Self::TrashAction => "a Trash action",
             Self::Mirror => "the mirror",
             Self::Confirmation => "the Servers and volumes to start on",
+            Self::Session => "a session",
+            Self::SessionTime => "a time outside its session",
         }
     }
 
@@ -412,7 +425,9 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation => return None,
+            | Self::Confirmation
+            | Self::Session
+            | Self::SessionTime => return None,
         })
     }
 
@@ -535,7 +550,9 @@ impl MismatchField {
             | Self::TrashEntries
             | Self::TrashAction
             | Self::Mirror
-            | Self::Confirmation => return None,
+            | Self::Confirmation
+            | Self::Session
+            | Self::SessionTime => return None,
         })
     }
 }

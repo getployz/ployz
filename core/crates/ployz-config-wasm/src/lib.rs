@@ -7,8 +7,9 @@ use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
     JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
     PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
-    RemovalApproval, RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SignerKey,
-    Timestamp, TrashApproval, TrashTerms, version_draft, version_draft::VersionsAsked,
+    RemovalApproval, RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SessionGrant,
+    SessionTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
+    version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -230,6 +231,19 @@ pub fn removal_approval_body(input: &str) -> Result<String, JsError> {
     let terms: RemovalTerms =
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&RemovalApproval::drafted(&terms))
+        .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The grant a passkey answers to start a session for a browser's key, in canonical form, by
+/// the ployz-core code the Servers run.
+///
+/// # Errors
+/// Rejects malformed terms.
+#[wasm_bindgen]
+pub fn session_grant_body(input: &str) -> Result<String, JsError> {
+    let terms: SessionTerms =
+        serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&SessionGrant::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
 }
 
