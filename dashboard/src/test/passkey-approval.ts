@@ -29,7 +29,7 @@ export type TestPasskey = ReturnType<typeof testPasskey>;
 
 /** `passkey`'s answer to `challenge` for a page at `rp`. */
 export function answer(passkey: { readonly credentialId: string; readonly privateKey: KeyObject }, challenge: Uint8Array, rp: { readonly id: string; readonly origin: string }): PasskeyAssertion {
-  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(0x05), Buffer.alloc(4)]);
+  const authenticatorData = Buffer.concat([createHash("sha256").update(rp.id).digest(), Buffer.of(0x01), Buffer.alloc(4)]);
   const clientData = Buffer.from(JSON.stringify({ type: "webauthn.get", challenge: Buffer.from(challenge).toString("base64url"), origin: rp.origin, crossOrigin: false }));
   const signature = sign("sha256", Buffer.concat([authenticatorData, createHash("sha256").update(clientData).digest()]), { key: passkey.privateKey, dsaEncoding: "der" });
   return {

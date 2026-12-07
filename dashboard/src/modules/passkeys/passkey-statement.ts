@@ -51,7 +51,6 @@ export type OnlyPasskey = { readonly credentialId: string; readonly code: string
 
 export type PrfAnswer = { readonly assertion: PasskeyAssertion; readonly prf: Uint8Array<ArrayBuffer> | null };
 
-/** One user-verified passkey prompt answering `challenge`, as Servers check it, offering only `only` when given. */
 export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only: readonly OnlyPasskey[] | undefined, prfSalt: Uint8Array<ArrayBuffer>): Promise<PrfAnswer>;
 export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
 export async function passkeyAnswer(
@@ -61,7 +60,7 @@ export async function passkeyAnswer(
   const extensions = prfSalt === undefined ? undefined : { prf: { eval: { first: prfSalt } } };
   // SAFETY: a `publicKey` get request answers with a public key credential, or null.
   const credential = await navigator.credentials.get({
-    publicKey: { challenge, rpId: location.hostname, userVerification: "required", timeout: 60_000, allowCredentials, extensions },
+    publicKey: { challenge, rpId: location.hostname, userVerification: prfSalt === undefined ? "discouraged" : "required", timeout: 60_000, allowCredentials, extensions },
   }) as PublicKeyCredential | null;
   if (credential === null) throw new PasskeyDeclined({ message: UNANSWERED, passkey: "unanswered" });
   if (only !== undefined && !only.some((passkey) => base64url(credential.rawId) === passkey.credentialId)) {

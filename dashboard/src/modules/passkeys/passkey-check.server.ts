@@ -24,7 +24,6 @@ const ClientData = Schema.fromJsonString(Schema.Struct({
 const decodeClientData = Schema.decodeUnknownOption(ClientData);
 
 const USER_PRESENT = 0x01;
-const USER_VERIFIED = 0x04;
 
 /** The key a Server stores as a public key Node can verify with. */
 const publicKeyOf = (key: PasskeyKey) => {
@@ -35,7 +34,7 @@ const publicKeyOf = (key: PasskeyKey) => {
 };
 
 /**
- * Whether `assertion` is `key`'s user-verified answer to `challenge`, made on `rp`'s origin: the check a Server runs
+ * Whether `assertion` is `key`'s answer to `challenge`, made on `rp`'s origin: the check a Server runs
  * in `Passkey::verify_assertion`.
  */
 export function answers(key: PasskeyKey, assertion: PasskeyAssertion, challenge: Uint8Array, rp: { readonly id: string; readonly origin: string }) {
@@ -47,7 +46,7 @@ export function answers(key: PasskeyKey, assertion: PasskeyAssertion, challenge:
   const data = Buffer.from(assertion.authenticator_data, "base64url");
   const flags = data[32];
   if (flags === undefined || !data.subarray(0, 32).equals(createHash("sha256").update(rp.id).digest())) return false;
-  if ((flags & USER_PRESENT) === 0 || (flags & USER_VERIFIED) === 0) return false;
+  if ((flags & USER_PRESENT) === 0) return false;
   const signed = Buffer.concat([data, createHash("sha256").update(clientJson).digest()]);
   const signature = Buffer.from(assertion.signature, "base64url");
   try {
