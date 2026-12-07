@@ -3,6 +3,7 @@ import { toast } from "sonner";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { Spinner } from "#/components/ui/spinner";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "#/components/ui/alert-dialog";
+import { listNames } from "#/lib/plural";
 import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
@@ -203,16 +204,19 @@ export function DeployDialog({ ask, problem, busy, stuck, action, onApprove, onC
   const approveButton = useRef<HTMLButtonElement>(null);
   const summary = ask.draft?.source?.summary;
   const stops = ask.draft === null ? [] : withdrawnFrom(ask.draft);
+  const deploys = ask.services.length === 0 ? "Deploys the commit you picked."
+    : ask.services.length > 3 ? `${ask.services.length} services deploy.`
+    : `${listNames([...ask.services])} ${ask.services.length === 1 ? "deploys" : "deploy"}.`;
   return (
     <AlertDialog open onOpenChange={(next) => { if (!next && !busy) onCancel(); }}>
       <AlertDialogContent className="flex max-h-[90dvh] flex-col sm:max-w-md" initialFocus={approveButton}>
         <AlertDialogHeader>
           <AlertDialogTitle>Deploy to {ask.namespace}</AlertDialogTitle>
           <AlertDialogDescription>
-            {summary === undefined ? null : `${ruleApproves(summary)}. `}
-            {stops.length === 0 ? null : `Takes services off ${stops.join(", ")}. `}
-            {ask.away.length === 0 ? null : `${ask.away.join(", ")} ${ask.away.length === 1 ? "isn't" : "aren't"} answering and will check this deploy when back. `}
-            You're deploying to <span className="text-foreground">{ask.namespace}</span>:
+            {deploys}
+            {summary === undefined ? null : ` ${ruleApproves(summary)}.`}
+            {stops.length === 0 ? null : ` Takes services off ${stops.join(", ")}.`}
+            {ask.away.length === 0 ? null : ` ${ask.away.join(", ")} ${ask.away.length === 1 ? "isn't" : "aren't"} answering and will check this deploy when back.`}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <ChangeList draft={ask.draft} names={ask.names} picks={ask.picks}

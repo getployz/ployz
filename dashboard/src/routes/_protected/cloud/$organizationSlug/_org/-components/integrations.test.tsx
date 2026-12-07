@@ -126,6 +126,16 @@ it("asks the passkey again after the Servers refuse the approval", async () => {
   expect(approvedKey.sealAndApprove).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the key and points to Security when a Server doesn't trust the passkey", async () => {
+  observed = servers("none", "none");
+  await show();
+
+  await connect({ servers: [], failures: [{ id: FRA, name: "fra-1", problem: "not_running", message: "fra-1 joins a tailnet only with your approval: the passkey is not approved on this Machine" }] }, servers("none", "none"));
+
+  expect(await screen.findByRole("link", { name: "Open Security" })).toBeTruthy();
+  expect((screen.getByLabelText("Auth key") as HTMLInputElement).value).toBe(KEY);
+});
+
 it("calls a Server that didn't answer Connect running once it reports its router running, not refused", async () => {
   observed = servers("none", "none");
   await show();

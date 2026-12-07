@@ -17,7 +17,7 @@ import {
   type PrivateAccessWant,
   TAILSCALE_MACHINES_URL,
 } from "#/modules/private-access/private-access";
-import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
 import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
@@ -55,6 +55,9 @@ type Tailscale =
 
 const IDLE: Tailscale = { at: "idle", offRefusal: null };
 
+const refusalOf = (message: string) => refusalProblem(markUntrusted(refusal("refused", message)));
+const distrusts = (message: string) => refusalOf(message).passkey === "untrusted";
+
 export function TailscaleSection({ organizationSlug, editable }: { organizationSlug: string; editable: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery(privateAccessQueryOptions(organizationSlug));
@@ -86,12 +89,13 @@ export function TailscaleSection({ organizationSlug, editable }: { organizationS
       const changed = await setPrivateAccessServerFn({ data: { organizationSlug, to: "on", on: sealed } });
       approvals.drop();
       await settle({ to: "on", changed, at: Date.now() });
-      settleFrom("connecting", changed.failures.length === 0 ? IDLE : { at: "form", key: "", refusal: null });
+      const distrusted = changed.failures.some((failure) => distrusts(failure.message));
+      settleFrom("connecting", changed.failures.length === 0 ? IDLE : { at: "form", key: distrusted ? key : "", refusal: null });
     } catch (error) {
       const message = toErrorMessage(error, "Your servers didn't answer. Try again.");
       if (mayPassOnRetry(error)) return settleFrom("connecting", { at: "form", key, unanswered: true, refusal: { message } });
       approvals.drop();
-      settleFrom("connecting", { at: "form", key, refusal: refusalProblem(markUntrusted(refusal("refused", message))) });
+      settleFrom("connecting", { at: "form", key, refusal: refusalOf(message) });
     }
   };
   const leave = () => {
@@ -121,6 +125,7 @@ export function TailscaleSection({ organizationSlug, editable }: { organizationS
             {failures.map((failure) => <li key={failure.id}>{failure.message}</li>)}
           </ul>
         )}
+        {failures.some((failure) => distrusts(failure.message)) ? <SecurityHint passkey="untrusted" organizationSlug={organizationSlug} from="private-access" /> : null}
       </SettingsRow>
       {formOpen ? (
         <ConnectForm
