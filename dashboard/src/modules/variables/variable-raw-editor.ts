@@ -101,10 +101,6 @@ export function findSealedVariableNameCollisions(
   return collisions;
 }
 
-/**
- * Core's one `.env` reader (`ployz set --from-env-file` uses it too), keys as typed. A bad line fails the whole text,
- * naming it by number.
- */
 function envEntries(text: string): Result.Result<ParsedEntry[], RawEditorParseError> {
   try {
     return Result.succeed(parseEnvFile(text).map(({ key, value }) => ({ key, value })));
@@ -119,7 +115,6 @@ export function parseEnv(
 ): Result.Result<ParsedEntry[], RawEditorParseError> {
   const parsed = envEntries(text);
   if (Result.isFailure(parsed)) return parsed;
-  // Last value wins while retaining the key's original position; `foo` and `FOO` are one variable.
   const entries = new Map<string, ParsedEntry>();
   for (const entry of parsed.success) entries.set(variableNameFold(entry.key), entry);
   return Result.succeed([...entries.values()]);
@@ -159,7 +154,6 @@ export function parseJson(
       if (text === null) {
         throw new RawEditorParseError(`"${key}" must be a string.`);
       }
-      // "foo" and "FOO" are one variable. Last value wins, mirroring the ENV path; findDuplicateJsonKeys notes it.
       const existingIndex = indexByKey.get(variableNameFold(key));
       if (existingIndex === undefined) {
         indexByKey.set(variableNameFold(key), entries.length);
@@ -176,8 +170,7 @@ export function parseJson(
 }
 
 /**
- * Keys that appear more than once in ENV text, in any case, as last typed: the spelling parsing keeps. Used to surface a
- * non-blocking "merged duplicate keys" notice; parsing keeps the last value.
+ * Keys that appear more than once in ENV text. Used to surface a non-blocking "merged duplicate keys" notice; parsing keeps the last value.
  * Reads like parseEnv but never fails — it ignores invalid lines
  * so the notice stays quiet while the user is mid-edit.
  */
@@ -199,7 +192,6 @@ function duplicates(keys: readonly string[]): string[] {
 }
 
 /**
- * Keys that differ only in case in JSON text (e.g. "foo" and "FOO").
  * JSON.parse already collapses exact-duplicate keys, so only case collisions
  * are observable here. Returns [] for invalid/non-object JSON.
  */

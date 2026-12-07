@@ -555,7 +555,7 @@ impl ServiceUpdate {
             }
             changes.push(Change::Set {
                 path: path(&field, generate)?,
-                value: SecretInput::Generate.to_value(),
+                value: SecretInput::Generate(None).to_value(),
             });
         }
         if changes.is_empty() {

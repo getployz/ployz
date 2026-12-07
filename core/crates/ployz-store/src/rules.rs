@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::config::{
     SavedConfigIntent, SavedEnvironmentIntent, SavedServiceIntent, SavedVolumeIntent,
-    ServiceUpdateOrder, ValuePart, ValuePartOwner, VolumeKind, built_in_variable,
+    ServiceUpdateOrder, ValuePart, ValuePartOwner, VolumeKind, provides_built_in,
 };
 use ployz_core::{ConfigFileName, ConfigName, RpcError, ServiceName};
 use serde::{Deserialize, Serialize};
@@ -403,7 +403,7 @@ fn dangling(working: &SavedEnvironmentIntent) -> Vec<Dangling<'_>> {
             .variables
             .iter()
             .any(|variable| variable.key.eq_ignore_ascii_case(reads));
-        if !has && built_in_variable(reads).is_none() {
+        if !has && !provides_built_in(owner, reads) {
             let wants = Wants::Variable {
                 owner: owner.lineage_id.clone(),
             };

@@ -215,8 +215,7 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    /// Whether `other` is this target, a variable's name in any case.
-    pub(crate) fn is(&self, other: &Self) -> bool {
+    pub(crate) fn matches_ignoring_case(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Variable(key), Self::Variable(other))
             | (Self::Exported(key), Self::Exported(other))

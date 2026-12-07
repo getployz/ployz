@@ -68,7 +68,6 @@ export function storeVariableWriter(
   /** How a Sealed value is sent, and the ids it is sealed for: this Environment's and this Service's own. */
   sealing: { readonly prepare: Sealing["prepare"]; readonly target: SealItem["target"] },
 ) {
-  // A value sealed here binds the name it is sealed as, so every write names a variable as the Service spells it.
   const spelled = (key: string) => variables.find((variable) => variableNameFold(variable.key) === variableNameFold(key))?.key ?? key;
   const path = (key: string) => envPath(service, spelled(key));
   const edit = (...changes: Change[]) => writer.edit({ environment, changes });

@@ -154,7 +154,6 @@ describe("parseEnv", () => {
       { key: "FOO", value: "2" },
       { key: "BAR", value: "x" },
     ]);
-    // Keys that differ only in case are one variable, spelled as last typed.
     expect(parseEnvOk("FOO=1\nfoo=2")).toEqual([{ key: "foo", value: "2" }]);
   });
 });

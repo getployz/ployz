@@ -133,7 +133,6 @@ export function VariableAddForm({
     save();
   }
 
-  /** Writes the variable as the form has it, sealed or not; an overwrite replaces the existing one, under its name. */
   function save() {
     onCreateVariable({
       key: replaced?.key ?? typedKey,

@@ -1,7 +1,9 @@
 //! Authored document admission and compilation contracts.
 
 use ployz_core::config::{
-    EnvironmentNodeType, ReviewNodeIdentity, compile_environment_intent, parse_environment_intent,
+    EnvironmentNodeType, PUBLIC_DOMAIN_KEY, ReviewNodeIdentity, SavedVariableValue,
+    ServiceManagedHostname, ServiceRoute, compile_environment_intent, is_reserved_variable,
+    parse_environment_intent, provides_built_in, provides_public_domain, public_domain,
 };
 use serde_json::json;
 
@@ -347,5 +349,106 @@ fn a_saved_document_names_its_nodes_and_joins_an_attachment_to_its_resource() {
         saved
             .detach_resource(EnvironmentNodeType::Volume, &identity.id)
             .is_empty()
+    );
+}
+
+#[test]
+fn public_domain_availability_and_producer_follow_routes() {
+    assert!(is_reserved_variable(PUBLIC_DOMAIN_KEY));
+    assert!(!is_reserved_variable("PORT"));
+
+    let mut saved = parse_environment_intent(intent()).unwrap();
+    let private_service = saved.services.first().unwrap();
+    assert!(!provides_public_domain(private_service));
+    assert!(!provides_built_in(private_service, PUBLIC_DOMAIN_KEY));
+    assert_eq!(public_domain(private_service), None);
+    let compiled_private = compile_environment_intent("env-1", saved.clone());
+    assert!(
+        !compiled_private
+            .variable_producers
+            .iter()
+            .any(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+    );
+
+    // Unexpanded generated domain counts as public for validation, without leaking a placeholder producer.
+    saved
+        .services
+        .first_mut()
+        .unwrap()
+        .config
+        .managed_hostnames
+        .push(ServiceManagedHostname {
+            prefix: "web".into(),
+            target_port: None,
+        });
+    let unexpanded_service = saved.services.first().unwrap();
+    assert!(provides_public_domain(unexpanded_service));
+    assert!(provides_built_in(unexpanded_service, PUBLIC_DOMAIN_KEY));
+    assert_eq!(public_domain(unexpanded_service), None);
+    let compiled_unexpanded = compile_environment_intent("env-1", saved.clone());
+    assert!(
+        !compiled_unexpanded
+            .variable_producers
+            .iter()
+            .any(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+    );
+
+    // Once expanded, the first route hostname wins (custom routes precede expanded generated routes).
+    let routes = &mut saved.services.first_mut().unwrap().config.routes;
+    routes.push(ServiceRoute {
+        id: "r1".into(),
+        hostname: "app.example.com".into(),
+        target_port: None,
+    });
+    routes.push(ServiceRoute {
+        id: "r2".into(),
+        hostname: "web.acme.ployz.app".into(),
+        target_port: None,
+    });
+    assert_eq!(
+        public_domain(saved.services.first().unwrap()),
+        Some("app.example.com")
+    );
+    let compiled_public = compile_environment_intent("env-1", saved.clone());
+    let producer = compiled_public
+        .variable_producers
+        .iter()
+        .find(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+        .expect("public domain producer");
+    assert_eq!(
+        producer.value,
+        SavedVariableValue::Literal {
+            value: "app.example.com".into(),
+        }
+    );
+
+    // Legacy authored PLOYZ_PUBLIC_DOMAIN takes precedence over the built-in producer.
+    saved
+        .services
+        .first_mut()
+        .unwrap()
+        .variables
+        .push(ployz_core::config::SavedVariableIntent {
+            id: "var-legacy".into(),
+            key: PUBLIC_DOMAIN_KEY.into(),
+            description: None,
+            exported: false,
+            value: ployz_core::config::VariableValue::Plain {
+                text: ployz_core::config::PlainText::Literal("legacy.example.com".into()),
+                fingerprint: ployz_core::config::ValueFingerprint::parse("sha256:legacy").unwrap(),
+            },
+        });
+    let compiled_legacy = compile_environment_intent("env-1", saved);
+    let legacy_producers: Vec<_> = compiled_legacy
+        .variable_producers
+        .iter()
+        .filter(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+        .collect();
+    assert_eq!(legacy_producers.len(), 1);
+    assert_eq!(
+        legacy_producers.first().unwrap().value,
+        SavedVariableValue::Literal {
+            value: "legacy.example.com".into(),
+        }
     );
 }

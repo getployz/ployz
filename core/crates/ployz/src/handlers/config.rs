@@ -600,8 +600,6 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         }
         other @ (InputError::Unreadable { .. } | InputError::TooLong { .. }) => other.into(),
     })?;
-    // A key the file repeats takes its last value, in its first place; names that
-    // differ only in case are one variable.
     let mut variables: Vec<(String, String)> = Vec::new();
     for (key, value) in env_file(&text)? {
         match variables
@@ -619,8 +617,6 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         all: false,
     })?;
     let set = |value: &Value| SecretCell::of(value) == Some(SecretCell::Set);
-    // Each name the Service has, and whether it holds a secret. A value sealed here binds
-    // the name it is sealed as, so a sealed key is sent as the Service spells it.
     let stored: Vec<(String, bool)> = view
         .values
         .and_then(|mut values| values.remove("env"))
