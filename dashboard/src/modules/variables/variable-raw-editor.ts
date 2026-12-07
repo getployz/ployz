@@ -1,7 +1,7 @@
 import { Data, Result } from "effect";
 import { parseEnvFile } from "@ployz/sdk/config";
 import { asRecord, asString } from "#/lib/json";
-import type { VariableRecord } from "./variables";
+import { variableNameFold, type VariableRecord } from "./variables";
 
 const VARIABLE_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const SAFE_UNQUOTED_RE = /^[A-Za-z0-9_./:@-]*$/;
@@ -83,30 +83,31 @@ export function findSealedVariableNameCollisions(
   parsed: ParsedEntry[],
   sealedVariables: VariableRecord[],
 ): string[] {
-  const sealedKeys = new Set(
+  const sealedKeys = new Map(
     sealedVariables.flatMap((variable) =>
-      variable.value.type === "sealed" ? [variable.key] : [],
+      variable.value.type === "sealed" ? [[variableNameFold(variable.key), variable.key] as const] : [],
     ),
   );
   const seen = new Set<string>();
   const collisions: string[] = [];
 
   for (const entry of parsed) {
-    if (!sealedKeys.has(entry.key) || seen.has(entry.key)) continue;
-    seen.add(entry.key);
-    collisions.push(entry.key);
+    const sealedKey = sealedKeys.get(variableNameFold(entry.key));
+    if (sealedKey === undefined || seen.has(sealedKey)) continue;
+    seen.add(sealedKey);
+    collisions.push(sealedKey);
   }
 
   return collisions;
 }
 
 /**
- * Core's one `.env` reader (`ployz set --from-env-file` uses it too), with keys upper-cased: the dashboard treats
- * `foo` and `FOO` as one variable. A bad line fails the whole text, naming it by number.
+ * Core's one `.env` reader (`ployz set --from-env-file` uses it too), keys as typed. A bad line fails the whole text,
+ * naming it by number.
  */
 function envEntries(text: string): Result.Result<ParsedEntry[], RawEditorParseError> {
   try {
-    return Result.succeed(parseEnvFile(text).map(({ key, value }) => ({ key: key.toUpperCase(), value })));
+    return Result.succeed(parseEnvFile(text).map(({ key, value }) => ({ key, value })));
   } catch (cause) {
     const message = cause instanceof Error ? cause.message.replace(/^env: /, "") : "Couldn't read the text.";
     return Result.fail(new RawEditorParseError(`${message}.`));
@@ -118,9 +119,9 @@ export function parseEnv(
 ): Result.Result<ParsedEntry[], RawEditorParseError> {
   const parsed = envEntries(text);
   if (Result.isFailure(parsed)) return parsed;
-  // Last value wins while retaining the key's original position.
+  // Last value wins while retaining the key's original position; `foo` and `FOO` are one variable.
   const entries = new Map<string, ParsedEntry>();
-  for (const entry of parsed.success) entries.set(entry.key, entry);
+  for (const entry of parsed.success) entries.set(variableNameFold(entry.key), entry);
   return Result.succeed([...entries.values()]);
 }
 
@@ -148,22 +149,20 @@ export function parseJson(
 
     const entries: ParsedEntry[] = [];
     const indexByKey = new Map<string, number>();
-    for (const [rawKey, value] of Object.entries(data)) {
-      const key = rawKey.toUpperCase();
+    for (const [key, value] of Object.entries(data)) {
       if (!VARIABLE_KEY_RE.test(key)) {
         throw new RawEditorParseError(
-          `"${rawKey}" is not a valid variable key. Use letters, numbers, and underscores; start with a letter or underscore.`,
+          `"${key}" is not a valid variable key. Use letters, numbers, and underscores; start with a letter or underscore.`,
         );
       }
       const text = asString(value);
       if (text === null) {
-        throw new RawEditorParseError(`"${rawKey}" must be a string.`);
+        throw new RawEditorParseError(`"${key}" must be a string.`);
       }
-      // Distinct JSON keys can collide once upper-cased (e.g. "foo"/"FOO").
-      // Last value wins, mirroring the ENV path; findDuplicateJsonKeys notes it.
-      const existingIndex = indexByKey.get(key);
+      // "foo" and "FOO" are one variable. Last value wins, mirroring the ENV path; findDuplicateJsonKeys notes it.
+      const existingIndex = indexByKey.get(variableNameFold(key));
       if (existingIndex === undefined) {
-        indexByKey.set(key, entries.length);
+        indexByKey.set(variableNameFold(key), entries.length);
         entries.push({ key, value: text });
       } else {
         entries[existingIndex] = { key, value: text };
@@ -177,7 +176,7 @@ export function parseJson(
 }
 
 /**
- * Keys (upper-cased) that appear more than once in ENV text. Used to surface a
+ * Keys that appear more than once in ENV text, in any case, as last typed: the spelling parsing keeps. Used to surface a
  * non-blocking "merged duplicate keys" notice; parsing keeps the last value.
  * Reads like parseEnv but never fails — it ignores invalid lines
  * so the notice stays quiet while the user is mid-edit.
@@ -187,13 +186,20 @@ export function findDuplicateEnvKeys(text: string): string[] {
   const whole = envEntries(text);
   const entries = Result.isSuccess(whole) ? whole.success
     : text.split(/\r?\n/).flatMap((line) => { const one = envEntries(line); return Result.isSuccess(one) ? one.success : []; });
-  const counts = new Map<string, number>();
-  for (const { key } of entries) counts.set(key, (counts.get(key) ?? 0) + 1);
-  return [...counts.entries()].flatMap(([key, n]) => (n > 1 ? [key] : []));
+  return duplicates(entries.map(({ key }) => key));
+}
+
+function duplicates(keys: readonly string[]): string[] {
+  const counts = new Map<string, { key: string; n: number }>();
+  for (const key of keys) {
+    const seen = counts.get(variableNameFold(key));
+    counts.set(variableNameFold(key), { key, n: (seen?.n ?? 0) + 1 });
+  }
+  return [...counts.values()].flatMap(({ key, n }) => (n > 1 ? [key] : []));
 }
 
 /**
- * Keys that collide once upper-cased in JSON text (e.g. "foo" and "FOO").
+ * Keys that differ only in case in JSON text (e.g. "foo" and "FOO").
  * JSON.parse already collapses exact-duplicate keys, so only case collisions
  * are observable here. Returns [] for invalid/non-object JSON.
  */
@@ -210,12 +216,7 @@ export function findDuplicateJsonKeys(text: string): string[] {
   if (data === null) {
     return [];
   }
-  const counts = new Map<string, number>();
-  for (const rawKey of Object.keys(data)) {
-    const key = rawKey.toUpperCase();
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return [...counts.entries()].flatMap(([key, n]) => (n > 1 ? [key] : []));
+  return duplicates(Object.keys(data));
 }
 
 export type RawEditorDiff = {
@@ -232,14 +233,14 @@ export function diffVariables(
   sealed: ReadonlySet<string> = new Set(),
 ): RawEditorDiff {
   const editableCurrent = current.filter(isPlainVariable);
-  const currentByKey = new Map(editableCurrent.map((v) => [v.key, v]));
-  const parsedKeys = new Set(parsed.map((p) => p.key));
+  const currentByKey = new Map(editableCurrent.map((v) => [variableNameFold(v.key), v]));
+  const parsedKeys = new Set(parsed.map((p) => variableNameFold(p.key)));
 
   const creates: RawEditorDiff["creates"] = [];
   const updates: RawEditorDiff["updates"] = [];
 
   for (const entry of parsed) {
-    const existing = currentByKey.get(entry.key);
+    const existing = currentByKey.get(variableNameFold(entry.key));
     const seal = sealed.has(entry.key) ? { sealed: true } : {};
     if (!existing) {
       creates.push({ key: entry.key, value: entry.value, ...seal });
@@ -248,14 +249,14 @@ export function diffVariables(
     if (existing.value.value === entry.value && !sealed.has(entry.key)) continue;
     updates.push({
       variableId: existing.id,
-      key: entry.key,
+      key: existing.key,
       value: entry.value,
       ...seal,
     });
   }
 
   const deletes = editableCurrent.flatMap((variable) =>
-    parsedKeys.has(variable.key) ? [] : [variable.id],
+    parsedKeys.has(variableNameFold(variable.key)) ? [] : [variable.id],
   );
 
   return { creates, updates, deletes };

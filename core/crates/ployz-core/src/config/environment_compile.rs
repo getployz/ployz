@@ -217,6 +217,14 @@ pub const BUILT_IN_VARIABLES: [&str; 6] = [
     "PLOYZ_SERVICE_ID",
 ];
 
+/// The built-in variable `name` spells, in any case.
+#[must_use]
+pub fn built_in_variable(name: &str) -> Option<&'static str> {
+    BUILT_IN_VARIABLES
+        .into_iter()
+        .find(|built_in| built_in.eq_ignore_ascii_case(name))
+}
+
 /// Compile a validated authored document into node snapshots and variable producers.
 ///
 #[must_use]

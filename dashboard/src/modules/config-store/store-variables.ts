@@ -2,8 +2,7 @@ import { Schema } from "effect";
 import type { Change, EnvironmentRef, EnvironmentView, RowId, SecretValue, ServiceListing, SettingRow } from "@ployz/sdk";
 import { getManagedServiceExports } from "#/modules/variables/managed-service-exports";
 import { buildReferenceTargets } from "#/modules/variables/variable-autocomplete";
-import type { VariableWriter } from "#/modules/variables/variables";
-import type { VariableRecord } from "#/modules/variables/variables";
+import { variableNameFold, type VariableRecord, type VariableWriter } from "#/modules/variables/variables";
 import type { SealItem, Sealing } from "#/modules/sealing/use-sealing";
 import { SealError } from "#/modules/sealing/seal-error";
 import { serviceSettingRows } from "./store-services";
@@ -69,12 +68,14 @@ export function storeVariableWriter(
   /** How a Sealed value is sent, and the ids it is sealed for: this Environment's and this Service's own. */
   sealing: { readonly prepare: Sealing["prepare"]; readonly target: SealItem["target"] },
 ) {
-  const path = (key: string) => envPath(service, key);
+  // A value sealed here binds the name it is sealed as, so every write names a variable as the Service spells it.
+  const spelled = (key: string) => variables.find((variable) => variableNameFold(variable.key) === variableNameFold(key))?.key ?? key;
+  const path = (key: string) => envPath(service, spelled(key));
   const edit = (...changes: Change[]) => writer.edit({ environment, changes });
   const secret = (key: string, value: SecretValue | typeof SEALING.secret): Change => ({ op: "set", path: path(key), value: { secret: value } });
   /** One edit; its Sealed values show as `SEALING` and are prepared together, all or none. */
   const write = (writes: readonly VariableWrite[]) => {
-    const sealed = writes.flatMap((one) => "op" in one ? [] : [{ key: one.key, value: one.sealed, target: sealing.target }]);
+    const sealed = writes.flatMap((one) => "op" in one ? [] : [{ key: spelled(one.key), value: one.sealed, target: sealing.target }]);
     if (sealed.length === 0) return edit(...writes.flatMap((one) => "op" in one ? [one] : []));
     return writer.edit({
       environment,

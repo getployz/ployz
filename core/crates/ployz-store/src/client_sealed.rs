@@ -203,7 +203,14 @@ pub(crate) fn accept(
         return Err(refuse("sealed for another Environment"));
     }
     if value.value.key != key.as_str() {
-        return Err(refuse("sealed for another variable"));
+        return Err(refuse(&if key.names(&value.value.key) {
+            format!(
+                "sealed as {}, but this variable is spelled {key}; set {key}",
+                value.value.key
+            )
+        } else {
+            "sealed for another variable".to_owned()
+        }));
     }
     if key.as_str() == "PORT" {
         return Err(refuse(PORT_REFUSED));

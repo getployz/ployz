@@ -214,8 +214,15 @@ pub(super) fn put_into(env: &mut Intent, row: &RowId, cell: &Cell) -> Result<(),
                 },
                 (Cell::SecretWithoutValue, _) => VariableValue::NotSet,
             };
-            match service.variables.iter_mut().find(|v| v.key == *key) {
-                Some(variable) => variable.value = value,
+            match service
+                .variables
+                .iter_mut()
+                .find(|v| v.key.eq_ignore_ascii_case(key))
+            {
+                Some(variable) => {
+                    variable.key.clone_from(key);
+                    variable.value = value;
+                }
                 None => service.variables.push(SavedVariableIntent {
                     id: uuid::Uuid::new_v4().to_string(),
                     key: key.clone(),

@@ -422,7 +422,7 @@ impl Tool for ServiceUpdate {
     const NAME: &'static str = "service_update";
     const STATUS: ToolId = ToolId::ServiceShow;
     const TITLE: &'static str = "Change a Service's Settings";
-    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. For domains, use `domain_set`.";
+    const DESCRIPTION: &'static str = "Change a Service's Settings, variables and mounts. One call applies as a whole or not at all. Most changes are staged until the next deploy; template, autoDeploy, waitForCi, watchPaths and preferredBuilder apply right away and come back under `immediate`. A secret's value can't be sent here, but generate_secret makes a random one. Variable names keep the case you send, and names that differ only in case are one variable: `changed` lists each one as the Service now spells it, and `notes` says when that isn't what you sent. For domains, use `domain_set`.";
     // Values set again change nothing, a generated secret is kept once sealed,
     // and a variable rename already done is left as it is.
     const EFFECT: Effect = Effect::Change { idempotent: true };
@@ -485,6 +485,7 @@ impl Tool for ServiceUpdate {
             "changed": changed,
             "immediate": immediate,
             "staged": !staged.is_empty(),
+            "notes": edited.notes.iter().map(|noted| &noted.note).collect::<Vec<_>>(),
         }))
     }
 }

@@ -5637,7 +5637,26 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
             "api.env.URL=http://${{ web.DB_HOST }}",
         ],
     );
-    assert_eq!(set["staged"], json!(["web.env.DB_HOST", "api.env.URL"]));
+    assert_eq!(set["staged"], json!(["web.env.db_host", "api.env.URL"]));
+    assert!(
+        set["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|noted| noted["note"] == "web gets db_host exactly as typed, not DB_HOST"),
+        "{set}"
+    );
+    let updated = ok(store, &["set", "web.env.DB_HOST=db2"]);
+    assert_eq!(updated["staged"], json!(["web.env.db_host"]));
+    assert!(
+        updated["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|noted| noted["note"]
+                == "web has db_host, so this changed db_host, not a new DB_HOST"),
+        "{updated}"
+    );
     assert_eq!(set["next"], json!("ployz deploy"));
     let (code, sealed) = ployz_with_stdin(store, &["set", "web.env.TOKEN", "--secret"], "s3cr3t\n");
     assert_eq!(code, Some(0), "{sealed}");
@@ -5661,11 +5680,11 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
         2,
     );
 
-    // A variable that is secret stays secret; the others are plain.
+    // A variable that is secret stays secret, under its own spelling; the others are plain.
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(
         file.path(),
-        "\u{feff}# app\nexport QUOTED=\"a b\\n\" # comment\nRAW='lit ${{ LEVEL }} # inside' # comment\nTOKEN=rotated-s3cr3t\nLEVEL=info # comment\nexport\tTAB_EXPORT=works\nTAB_COMMENT=first\t# ignored # later\n",
+        "\u{feff}# app\nexport QUOTED=\"a b\\n\" # comment\nRAW='lit ${{ LEVEL }} # inside' # comment\ntoken=rotated-s3cr3t\nLEVEL=info # comment\nexport\tTAB_EXPORT=works\nTAB_COMMENT=first\t# ignored # later\n",
     )
     .unwrap();
     let path = file.path().to_str().unwrap();
@@ -5685,7 +5704,7 @@ fn secrets_arrive_on_stdin_or_an_env_file_and_never_print() {
     assert_eq!(
         env,
         json!({
-            "DB_HOST": "db",
+            "db_host": "db2",
             "LEVEL": "info",
             "QUOTED": "a b\n",
             "RAW": "lit ${{ LEVEL }} # inside",

@@ -214,6 +214,18 @@ pub(crate) enum Target {
     Domains,
 }
 
+impl Target {
+    /// Whether `other` is this target, a variable's name in any case.
+    pub(crate) fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Variable(key), Self::Variable(other))
+            | (Self::Exported(key), Self::Exported(other))
+            | (Self::Description(key), Self::Description(other)) => key.names(other.as_str()),
+            _ => self == other,
+        }
+    }
+}
+
 impl SettingPath {
     /// Parse `SERVICE`, `SERVICE.SETTING`, `SERVICE.env.KEY`,
     /// `SERVICE.env.KEY.exported`, `SERVICE.mounts.VOLUME`, `SERVICE.configs.CONFIG`,

@@ -600,8 +600,8 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         }
         other @ (InputError::Unreadable { .. } | InputError::TooLong { .. }) => other.into(),
     })?;
-    // A key the file repeats takes its last value, in its first place; variables are
-    // uppercase, so case doesn't make a new key.
+    // A key the file repeats takes its last value, in its first place; names that
+    // differ only in case are one variable.
     let mut variables: Vec<(String, String)> = Vec::new();
     for (key, value) in env_file(&text)? {
         match variables
@@ -613,28 +613,36 @@ fn set_from_env_file(root: &ArgMatches, file: &str, out: ui::Answer) -> Result<u
         }
     }
     let seal_all = matches.get_flag("secret");
-    let secret = if seal_all {
-        Vec::new()
-    } else {
-        let view = store(root)?.read(&EnvironmentQuery {
-            environment: environment(matches)?,
-            path: Some(service.clone()),
-            all: false,
-        })?;
-        let set = |value: &Value| SecretCell::of(value) == Some(SecretCell::Set);
-        view.values
-            .and_then(|mut values| values.remove("env"))
-            .and_then(|env| env.as_object().cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|(_, value)| set(value) || value.get("value").is_some_and(set))
-            .map(|(key, _)| key)
-            .collect()
-    };
+    let view = store(root)?.read(&EnvironmentQuery {
+        environment: environment(matches)?,
+        path: Some(service.clone()),
+        all: false,
+    })?;
+    let set = |value: &Value| SecretCell::of(value) == Some(SecretCell::Set);
+    // Each name the Service has, and whether it holds a secret. A value sealed here binds
+    // the name it is sealed as, so a sealed key is sent as the Service spells it.
+    let stored: Vec<(String, bool)> = view
+        .values
+        .and_then(|mut values| values.remove("env"))
+        .and_then(|env| env.as_object().cloned())
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(key, value)| {
+            let secret = set(&value) || value.get("value").is_some_and(set);
+            (key, secret)
+        })
+        .collect();
     let changes = variables
         .into_iter()
         .map(|(key, value)| {
-            let sealed = seal_all || secret.contains(&key.to_ascii_uppercase());
+            let found = stored
+                .iter()
+                .find(|(stored, _)| stored.eq_ignore_ascii_case(&key));
+            let sealed = seal_all || found.is_some_and(|(_, secret)| *secret);
+            let key = match found {
+                Some((stored, _)) if sealed => stored.as_str(),
+                _ => key.as_str(),
+            };
             Ok(Change::Set {
                 path: SettingPath::parse(&format!("{service}.env.{key}"))?,
                 value: if sealed {
