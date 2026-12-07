@@ -72,14 +72,10 @@ pub struct MirrorStopDraft {
 }
 
 impl MirrorStopStep {
-    /// The removal `terms` names as step 0 of a bundle a passkey answers.
-    ///
-    /// # Errors
-    /// Returns a body that has no canonical form.
-    pub fn passkey_step(
+    pub fn drafted(
         terms: &MirrorStopTerms,
-    ) -> Result<MirrorStopDraft, super::canonical::CanonicalError> {
-        let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
+        signer: SignerKey,
+    ) -> Result<(Self, ProposalApproval), super::canonical::CanonicalError> {
         let body = Self {
             cluster: terms.cluster,
             namespace: terms.namespace.clone(),
@@ -93,7 +89,6 @@ impl MirrorStopStep {
             mirror_machine: terms.mirror_machine,
             slot: terms.slot,
         };
-        let step = super::canonical::to_canonical(&body)?;
         let bundle = ProposalApproval {
             cluster: terms.cluster,
             environment: terms.namespace.clone(),
@@ -101,15 +96,26 @@ impl MirrorStopStep {
             steps: vec![ProposalStep {
                 index: 0,
                 kind: StepKind::MirrorStop,
-                digest: StepDigest::of(&step),
+                digest: StepDigest::of(&super::canonical::to_canonical(&body)?),
             }],
             issued_at: terms.issued_at,
             expires_at: terms.expires_at,
             signer,
         };
+        Ok((body, bundle))
+    }
+
+    /// The removal `terms` names as step 0 of a bundle a passkey answers.
+    ///
+    /// # Errors
+    /// Returns a body that has no canonical form.
+    pub fn passkey_step(
+        terms: &MirrorStopTerms,
+    ) -> Result<MirrorStopDraft, super::canonical::CanonicalError> {
+        let (body, bundle) = Self::drafted(terms, SignerKey::Passkey(super::OwnPrompt::Passkey))?;
         Ok(MirrorStopDraft {
+            step: super::canonical::to_canonical(&body)?,
             bundle: super::canonical::to_canonical(&bundle)?,
-            step,
         })
     }
 }

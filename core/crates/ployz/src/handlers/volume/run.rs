@@ -1,4 +1,4 @@
-//! Volume runs: a Mirror, full Sync, Mirror removal, Move, Release, Restore or resize of one Volume,
+//! Volume runs: a full Sync, Mirror removal, Move, Release, Restore or resize of one Volume,
 //! which Ployz Cloud runs across its Servers. The CLI starts one, reads them back, and with `--wait`
 //! follows one until it ends. A plain Sync is no run: Cloud hands the Mirror its pull and answers.
 //! Without Cloud there are none: Volumes stay put, and only a Restore runs, from the CLI.
@@ -176,16 +176,8 @@ pub(crate) struct RunRequest {
 #[derive(Debug, Serialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum RunAsk {
-    Mirror {
-        to: MachineName,
-    },
     Sync {
         full: Full,
-    },
-    DeleteMirror {
-        slot: MachineName,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        confirm: Option<String>,
     },
     /// `--if-old-copy`: a kind of its own, so a Cloud from before it refuses the request
     /// rather than dropping the restriction and deleting a live mirror.
@@ -210,13 +202,11 @@ pub(crate) enum RunAsk {
 pub(crate) struct Full;
 
 impl RunAsk {
-    /// A removal's slot, its typed confirmation, and whether it is limited to an old copy.
-    fn removal(&self) -> Option<(&MachineName, Option<&str>, bool)> {
+    /// A removal's typed confirmation.
+    fn removal(&self) -> Option<Option<&str>> {
         match self {
-            Self::DeleteMirror { slot, confirm, .. } => Some((slot, confirm.as_deref(), false)),
-            Self::DeleteOldCopy { slot, confirm, .. } => Some((slot, confirm.as_deref(), true)),
-            Self::Mirror { .. }
-            | Self::Sync { .. }
+            Self::DeleteOldCopy { confirm, .. } => Some(confirm.as_deref()),
+            Self::Sync { .. }
             | Self::Move { .. }
             | Self::Release
             | Self::Restore { .. }
@@ -227,9 +217,8 @@ impl RunAsk {
     /// What names this run in the lines that start and end it, as in "Started the {it}".
     fn started(&self, volume: &VolumeName) -> String {
         match self {
-            Self::Mirror { to, .. } => format!("Mirror of Volume {volume} onto {to}"),
             Self::Sync { .. } => format!("full Sync of Volume {volume}'s Mirror"),
-            Self::DeleteMirror { slot, .. } | Self::DeleteOldCopy { slot, .. } => {
+            Self::DeleteOldCopy { slot, .. } => {
                 format!("deletion of Mirror {}", MirrorName::new(volume, slot))
             }
             Self::Move { to, .. } => format!("Move of Volume {volume} onto {to}"),
@@ -552,13 +541,8 @@ fn located(
 }
 
 pub(crate) fn mirror(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
-    let matches = leaf_matches(root);
-    let volume = store::volume_name(matches, "volume")?;
-    let to = server_name(matches, "to")?;
-    if let Backend::Local(..) = store::store(root)?.backend() {
-        return super::mirror::add(root, out, &to);
-    }
-    start_located(root, out, &volume, RunAsk::Mirror { to })
+    let to = server_name(leaf_matches(root), "to")?;
+    super::mirror::add(root, out, &to)
 }
 
 pub(crate) fn sync(root: &ArgMatches, out: crate::ui::Answer) -> Result<crate::ui::Done, Error> {
@@ -734,17 +718,18 @@ pub(crate) fn remove_mirror(
         &mirror,
         matches.get_one::<String>("on").map(String::as_str),
     )?;
-    if let Backend::Local(..) = store.backend() {
+    if !if_old_copy || matches!(store.backend(), Backend::Local(..)) {
         return super::mirror::remove(root, out, &volume, &slot);
     }
-    cloud(store.backend())?;
     let found = located(&store, matches, &volume)?;
-    let ask = if if_old_copy {
-        RunAsk::DeleteOldCopy { slot, confirm }
-    } else {
-        RunAsk::DeleteMirror { slot, confirm }
-    };
-    request(root, out, &store, &volume, found, ask)
+    request(
+        root,
+        out,
+        &store,
+        &volume,
+        found,
+        RunAsk::DeleteOldCopy { slot, confirm },
+    )
 }
 
 /// Start `ask` on the Volume `found`, saying what started it by `ask.started`.
@@ -865,7 +850,7 @@ fn refused(
 ) -> Error {
     let confirm = matches!(&error, StoreCallError::Refused(refusal) if refusal.code == RpcErrorCode::ConfirmationRequired);
     let failure = store.fail(error);
-    if let Some((_, None, _)) = ask.removal()
+    if let Some(None) = ask.removal()
         && confirm
     {
         return failure.hint(store.again().set("confirm", volume.as_str()));
