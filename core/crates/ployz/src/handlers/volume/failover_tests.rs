@@ -6,7 +6,10 @@ use ployz_core::{
 };
 use ployz_store::VolumeName;
 
-use super::{OldCopy, Pending, may_have_landed, old_copy, only_service, pick, resumes};
+use super::{
+    OldCopy, Pending, in_the_way, may_have_landed, old_copy, only_service, pick,
+    record_start_anyway, resumes, service_of, signed_confirmation,
+};
 use crate::failover::FailoverChoice;
 
 fn machine(fill: char) -> MachineId {
@@ -172,4 +175,319 @@ fn a_rerun_naming_another_server_never_resends_the_earlier_step() {
     assert!(!resumes(&body, &ServiceName::parse("web").unwrap(), None));
     body.target = machine('c');
     assert!(resumes(&body, &db, Some(machine('c'))));
+}
+
+fn cloud_recording(
+    environment: serde_json::Value,
+) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let written = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = std::sync::Arc::clone(&written);
+    let cloud = crate::cloud::account::testing::fake_cloud(move |route, body| match route {
+        "POST /api/config/write" => {
+            seen.lock().unwrap().push(body.to_owned());
+            (
+                200,
+                serde_json::json!({
+                    "written": "started_anyway",
+                    "environment": environment.clone(),
+                    "volumes": [],
+                    "staged": [],
+                }),
+            )
+        }
+        other => panic!("unexpected {other}"),
+    });
+    (cloud, written)
+}
+
+fn local_store() -> (std::sync::Arc<ployz_store::ConfigStore>, ployz_store::Actor) {
+    let who = ployz_store::Actor::system(
+        ployz_store::OrganizationId::parse(crate::handlers::store::LOCAL_ORGANIZATION).unwrap(),
+    );
+    let local = std::sync::Arc::new(
+        ployz_store::ConfigStore::open(
+            "sqlite::memory:",
+            ployz_store::SealingKey::new(&[7; 32]).unwrap(),
+        )
+        .unwrap(),
+    );
+    local
+        .write(
+            &who,
+            &ployz_store::CreateProject {
+                id: ployz_store::ProjectId::parse(crate::handlers::store::mint()).unwrap(),
+                name: ployz_store::ProjectName::parse("shop").unwrap(),
+                default_environment: ployz_store::EnvironmentId::parse(
+                    crate::handlers::store::mint(),
+                )
+                .unwrap(),
+                region: None,
+            },
+        )
+        .unwrap();
+    (local, who)
+}
+
+fn environment_summary() -> serde_json::Value {
+    let (local, who) = local_store();
+    let view = local
+        .read(&who, &ployz_store::VolumesQuery::default())
+        .unwrap();
+    serde_json::to_value(view.environment).unwrap()
+}
+
+fn start_anyway_step() -> ployz_core::authority::Signed<ployz_core::authority::ConfirmationStep> {
+    let terms = ployz_core::authority::ConfirmationTerms {
+        cluster: ployz_core::SealingPublicKey::from_bytes([1; 32]),
+        namespace: Namespace::parse("app").unwrap(),
+        service: ServiceName::parse("db").unwrap(),
+        birth: birth(3),
+        skipped: SkippedHolder {
+            machine: machine('a'),
+            number: 5,
+        },
+        before: Vec::new(),
+        handing_to: None,
+        target: machine('b'),
+        volumes: vec![ployz_core::authority::ConfirmedVolume {
+            name: DockerVolumeName::parse("app_vol-data").unwrap(),
+            origin: ployz_core::VolumeOrigin::parse(&"c".repeat(64)).unwrap(),
+            point: SnapshotGuid::new(42),
+            taken_at: Timestamp::from_millis(1_000).unwrap(),
+            mirror: None,
+        }],
+        operation: ployz_core::OperationId::parse("0f8fad5bd9cb469fa16570867728950e").unwrap(),
+        issued_at: Timestamp::from_millis(1_000).unwrap(),
+        expires_at: Timestamp::from_millis(2_000).unwrap(),
+    };
+    signed_confirmation(&ployz_core::authority::Signer::from_seed(&[7; 32]), &terms).unwrap()
+}
+
+fn taking_server(
+    runtime: &tokio::runtime::Runtime,
+    took: std::sync::Arc<std::sync::Mutex<usize>>,
+) -> crate::connect::Client {
+    use ployz_core::{RpcRequestBody, RpcResponse};
+    let (client, _server) = runtime.block_on(crate::connect::test_support::rpc_client(
+        move |rpc: tonic::Request<ployz_core::OpaquePayload>| {
+            let took = std::sync::Arc::clone(&took);
+            async move {
+                let RpcRequestBody::BatonHand(_) = rpc.into_inner().decode_request().unwrap().body
+                else {
+                    panic!("only the confirmation is sent")
+                };
+                *took.lock().unwrap() += 1;
+                let response = RpcResponse::from(ployz_core::baton::BatonHanded::Taken {
+                    number: ployz_core::baton::Number(6),
+                });
+                Ok(tonic::Response::new(response.encode().unwrap()))
+            }
+        },
+    ));
+    client
+}
+
+#[test]
+fn a_start_anyway_the_server_took_is_recorded_in_cloud() {
+    let runtime = crate::handlers::runtime().unwrap();
+    let took = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let client = taking_server(&runtime, std::sync::Arc::clone(&took));
+    let (cloud, written) = cloud_recording(environment_summary());
+    let matches = crate::cli::command()
+        .try_get_matches_from(["ployz", "volume", "start-anyway", "data", "--on", "db-b"])
+        .unwrap();
+    let store = crate::handlers::store::Store::for_test(
+        crate::handlers::store::Backend::Cloud(
+            crate::handlers::runtime().unwrap(),
+            crate::cloud::account::testing::token(&cloud),
+        ),
+        &matches,
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let volume = DockerVolumeName::parse("app_vol-data").unwrap();
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let pending = Pending::at(
+        dir.path(),
+        &cluster,
+        "start-anyway",
+        (&volume, "Start anyway"),
+    )
+    .unwrap();
+    let step = start_anyway_step();
+    let started = pending
+        .finish(&runtime, &client, step.clone(), |step| {
+            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step)
+        })
+        .map_err(crate::handlers::Error::from)
+        .unwrap();
+    assert_eq!(started.number, 6);
+    assert_eq!(*took.lock().unwrap(), 1);
+    let written = written.lock().unwrap();
+    assert_eq!(written.len(), 1);
+    let command: serde_json::Value = serde_json::from_str(written.first().unwrap()).unwrap();
+    assert_eq!(
+        command.get("command"),
+        Some(&serde_json::json!("record_start_anyway"))
+    );
+    assert_eq!(
+        command.get("step"),
+        Some(&serde_json::to_value(&step).unwrap())
+    );
+    assert_eq!(pending.step(), None);
+}
+
+#[test]
+fn a_rerun_after_a_start_anyway_cloud_never_recorded_resends_it_and_records_it() {
+    let runtime = crate::handlers::runtime().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let volume = DockerVolumeName::parse("app_vol-data").unwrap();
+    let cluster = ployz_core::SealingPublicKey::from_bytes([1; 32]);
+    let at = || {
+        Pending::at(
+            dir.path(),
+            &cluster,
+            "start-anyway",
+            (&volume, "Start anyway"),
+        )
+    };
+    let step = start_anyway_step();
+    let unrecorded = at().unwrap();
+    unrecorded.keep(&step).unwrap();
+    drop(unrecorded);
+
+    let took = std::sync::Arc::new(std::sync::Mutex::new(0));
+    let client = taking_server(&runtime, std::sync::Arc::clone(&took));
+    let (cloud, written) = cloud_recording(environment_summary());
+    let matches = crate::cli::command()
+        .try_get_matches_from(["ployz", "volume", "start-anyway", "data", "--on", "db-b"])
+        .unwrap();
+    let store = crate::handlers::store::Store::for_test(
+        crate::handlers::store::Backend::Cloud(
+            crate::handlers::runtime().unwrap(),
+            crate::cloud::account::testing::token(&cloud),
+        ),
+        &matches,
+    );
+    let rerun = at().unwrap();
+    let saved = rerun
+        .step()
+        .expect("the unrecorded step stays on this computer");
+    assert_eq!(saved, step);
+    rerun
+        .finish(&runtime, &client, saved, |step| {
+            record_start_anyway(&store, &ployz_store::EnvironmentRef::default(), step)
+        })
+        .map_err(crate::handlers::Error::from)
+        .unwrap();
+    assert_eq!(*took.lock().unwrap(), 1);
+    assert_eq!(written.lock().unwrap().len(), 1);
+    assert_eq!(rerun.step(), None);
+}
+
+fn restored_in_place_of_data() -> (ployz_store::VolumesView, VolumeName) {
+    let (local, who) = local_store();
+    let environment = ployz_store::EnvironmentRef::default();
+    local
+        .write(
+            &who,
+            &ployz_store::CreateService {
+                id: ployz_store::ServiceLineageId::parse(crate::handlers::store::mint()).unwrap(),
+                environment: environment.clone(),
+                name: ServiceName::parse("db").unwrap(),
+                image: Some("postgres:17".into()),
+                template: None,
+            },
+        )
+        .unwrap();
+    local
+        .write(
+            &who,
+            &ployz_store::CreateVolume {
+                id: ployz_store::VolumeId::parse(crate::handlers::store::mint()).unwrap(),
+                environment: environment.clone(),
+                name: VolumeName::parse("data").unwrap(),
+                storage: ployz_core::config::VolumeKind::Docker {},
+                shared_writes: false,
+                storage_locked: false,
+                restored_from: None,
+                mounts: vec![ployz_store::Mount {
+                    service: ServiceName::parse("db").unwrap(),
+                    path: "/data".into(),
+                }],
+            },
+        )
+        .unwrap();
+    let staged = local
+        .write(
+            &who,
+            &ployz_store::RestoreVolume {
+                id: ployz_store::VolumeId::parse(crate::handlers::store::mint()).unwrap(),
+                environment,
+                volume: VolumeName::parse("data").unwrap(),
+                at: 1_700_000_000,
+                name: None,
+                keep_as_new: false,
+            },
+        )
+        .unwrap();
+    let listed = local
+        .read(&who, &ployz_store::VolumesQuery::default())
+        .unwrap();
+    (listed, staged.volume.name)
+}
+
+#[test]
+fn start_anyway_refuses_before_sending_while_a_staged_restore_holds_the_mount() {
+    let (listed, restored) = restored_in_place_of_data();
+    let data = VolumeName::parse("data").unwrap();
+    let root = crate::cli::command()
+        .try_get_matches_from([
+            "ployz",
+            "volume",
+            "start-anyway",
+            "data",
+            "--on",
+            "db-b",
+            "--project",
+            "shop",
+            "--env",
+            "staging",
+        ])
+        .unwrap();
+    let matches = crate::handlers::leaf_matches(&root);
+    let refused = in_the_way(matches, &listed.volumes, &data)
+        .unwrap_err()
+        .report();
+    assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict);
+    for command in [
+        "ployz volume failover data --project shop --env staging".to_owned(),
+        format!("ployz discard volumes.{restored} --project shop --env staging"),
+        "ployz discard db.mounts.data --project shop --env staging".to_owned(),
+    ] {
+        assert!(refused.message.contains(&command), "{}", refused.message);
+    }
+    assert!(in_the_way(matches, &listed.volumes, &restored).is_ok());
+}
+
+#[test]
+fn a_failover_cloud_recorded_but_this_computer_still_holds_resumes_by_its_saved_service() {
+    let (listed, _) = restored_in_place_of_data();
+    let mut listed = serde_json::to_value(listed).unwrap();
+    for listing in listed
+        .get_mut("volumes")
+        .and_then(serde_json::Value::as_array_mut)
+        .unwrap()
+    {
+        if let Some(restore) = listing
+            .get_mut("restore")
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            restore.insert("state".into(), serde_json::json!("ready"));
+        }
+    }
+    let listed: ployz_store::VolumesView = serde_json::from_value(listed).unwrap();
+    let data = VolumeName::parse("data").unwrap();
+    let db = ServiceName::parse("db").unwrap();
+    assert!(service_of(&data, &listed.volumes, None).is_err());
+    assert_eq!(service_of(&data, &listed.volumes, Some(&db)).unwrap(), db);
 }

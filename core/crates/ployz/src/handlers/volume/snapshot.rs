@@ -215,7 +215,7 @@ pub(in crate::handlers) fn rollback(
     let signer = device_signer(root)?;
     let store = store::store(root)?;
     let environment = store::environment(matches)?;
-    let restored = runtime.block_on(async {
+    let (point, cluster) = runtime.block_on(async {
         let listed = writer
             .client
             .call_shared::<op::ListSnapshots>(
@@ -254,42 +254,43 @@ pub(in crate::handlers) fn rollback(
                     format!("{server} holds no Cluster key yet, so it can't restore {volume}."),
                 )
             })?;
-        let at = u64::try_from(point.created_unix_seconds).unwrap_or(0);
-        let staged = match pending_restore(&store, &environment, &volume, at)? {
-            Some(pending) => pending,
-            None => {
-                let staged = store.write(&ployz_store::RestoreVolume {
-                    id: ployz_store::VolumeId::parse(store::mint())?,
-                    environment: environment.clone(),
-                    volume: volume.clone(),
-                    at,
-                    name: None,
-                    keep_as_new: false,
-                })?;
-                Restoring {
-                    name: staged.volume.name,
-                    namespace: staged.namespace,
-                    source: staged.source,
-                    source_birth: staged.source_birth,
-                    into: staged.into,
-                    birth: staged.birth,
-                }
-            }
-        };
-        let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
-        let request = ployz_core::SeedCopyRequest {
-            seed: ployz_core::SeedVolumeRequest {
-                name: staged.source.clone(),
-                into: staged.into.clone(),
-                guid: point.guid,
-                r#gen: None,
-            },
-            step: step.clone(),
-        };
-        send_until_landed(&writer, &request, &volume).await?;
-        store.write(&ployz_store::RecordRestore { environment, step })?;
-        Ok::<_, Error>(staged.name)
+        Ok::<_, Error>((point, cluster))
     })?;
+    let at = u64::try_from(point.created_unix_seconds).unwrap_or(0);
+    let staged = match pending_restore(&store, &environment, &volume, at)? {
+        Some(pending) => pending,
+        None => {
+            let staged = store.write(&ployz_store::RestoreVolume {
+                id: ployz_store::VolumeId::parse(store::mint())?,
+                environment: environment.clone(),
+                volume: volume.clone(),
+                at,
+                name: None,
+                keep_as_new: false,
+            })?;
+            Restoring {
+                name: staged.volume.name,
+                namespace: staged.namespace,
+                source: staged.source,
+                source_birth: staged.source_birth,
+                into: staged.into,
+                birth: staged.birth,
+            }
+        }
+    };
+    let step = restore_step(&signer, cluster, &staged, (writer.id, point.guid, at))?;
+    let request = ployz_core::SeedCopyRequest {
+        seed: ployz_core::SeedVolumeRequest {
+            name: staged.source.clone(),
+            into: staged.into.clone(),
+            guid: point.guid,
+            r#gen: None,
+        },
+        step: step.clone(),
+    };
+    runtime.block_on(send_until_landed(&writer, &request, &volume))?;
+    store.write(&ployz_store::RecordRestore { environment, step })?;
+    let restored = staged.name;
     out.reply(
         &json!({ "volume": volume, "server": server, "snapshot": snapshot, "restored": restored }),
         || {
