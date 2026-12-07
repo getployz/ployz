@@ -490,7 +490,9 @@ A mirror or a mirror's old data comes back as an old copy.
 
 A deploy of a volume whose data is in its server's trash, as after you restore an environment,
 puts that data back instead of starting the volume empty. If the trash holds two deleted copies
-of it, the deploy stops and names both: restore the one to keep, then deploy again.
+of it, the deploy stops and names both: restore the one to keep, then deploy again. A deploy that
+says the server has no room for the volume beside its trash counts the deleted data twice: restore
+it with `ployz volume trash restore ID` first, then deploy.
 
 `sudo ployz volume trash empty` deletes everything in the server's trash for good, after you
 confirm, except entries being restored. Name entry IDs to delete only those, restoring ones
