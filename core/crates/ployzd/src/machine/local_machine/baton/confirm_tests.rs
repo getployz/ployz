@@ -173,6 +173,7 @@ fn a_start_past_a_dead_server_names_exactly_what_its_stamp_holds() {
 
 fn passed_to(successor: MachineId, number: u64) -> Record<ployz_core::baton::MachineIds> {
     Record::Passed(Passed {
+        never_started: false,
         number: Number(number),
         branch: None,
         run: DeploymentLogId::parse("r1").unwrap(),
@@ -267,6 +268,7 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
             number: Number(number),
             branch: Some(ployz_core::authority::StepDigest::of("failover")),
             successor,
+            never_started: true,
             skipped: anyway
                 .before
                 .iter()
@@ -282,6 +284,7 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
         })
     };
     let untouched = Record::Held(ployz_core::baton::Held {
+        never_started: true,
         number: Number(8),
         branch: Some(ployz_core::authority::StepDigest::of("failover")),
         owner: ployz_core::baton::confirmation_run(&ployz_core::authority::StepDigest::of(
@@ -296,6 +299,13 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
         moved: false,
     });
     let retired_failover = failover(8, None);
+    let started_failover = match failover(8, None) {
+        Record::Passed(passed) => Record::Passed(Passed {
+            never_started: false,
+            ..passed
+        }),
+        Record::Held(_) | Record::Passing(_) => unreachable!(),
+    };
     let cases = [
         ("handed on, the other answers", &passed, (true, None), false),
         (
@@ -309,6 +319,12 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
             &retired,
             (true, Some(&retired_failover)),
             true,
+        ),
+        (
+            "retired, the failover started before it was retired",
+            &retired,
+            (true, Some(&started_failover)),
+            false,
         ),
         (
             "retired, the failover answers and never started",
@@ -372,6 +388,7 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
 #[test]
 fn a_retired_baton_still_names_its_volumes_so_nothing_new_starts_on_them() {
     let held = ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+        never_started: false,
         number: Number(3),
         branch: None,
         owner: DeploymentLogId::parse("r3").unwrap(),
@@ -421,6 +438,7 @@ fn a_retire_sent_again_after_this_server_took_the_line_back_at_the_same_number_i
     };
     let at_three = |branch| {
         Record::Held(ployz_core::baton::Held::<ployz_core::baton::MachineIds> {
+            never_started: false,
             number: Number(3),
             branch,
             owner: DeploymentLogId::parse("r3").unwrap(),

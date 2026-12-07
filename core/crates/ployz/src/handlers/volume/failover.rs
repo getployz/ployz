@@ -994,6 +994,14 @@ pub(in crate::handlers) fn retire(
         Ok::<_, Error>((client, server, birth, number, branch, old_writer))
     })?;
     match &old_writer {
+        Some(writer) if writer.retired => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}? Nothing is lost: the copy on {on} never started. Then start {service} on {} with ployz volume start-anyway.",
+                writer.on
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
         Some(writer) if writer.running => asked(
             root,
             &format!(
@@ -1034,6 +1042,10 @@ pub(in crate::handlers) fn retire(
     out.reply(
         &json!({ "volume": volume, "service": service, "server": on, "number": number }),
         || match &old_writer {
+            Some(writer) if writer.retired => crate::ui::stream(format!(
+                "Dropped the failover on {on}. Start {service} on {} with ployz volume start-anyway.",
+                writer.on
+            )),
             Some(writer) if writer.running => crate::ui::stream(format!(
                 "Dropped the failover on {on}. {service} keeps running on {}.",
                 writer.on

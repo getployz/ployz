@@ -149,6 +149,7 @@ pub fn admit_start<I: Ids>(
     let mut admitted = held.clone();
     admitted.service = Some(start.service.clone());
     admitted.moved = false;
+    admitted.never_started = false;
     admitted
         .started
         .retain(|started| started.container != start.container);
@@ -322,6 +323,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             served: held.served,
             service: held.service.clone(),
             moved: held.moved,
+            never_started: held.never_started,
         })
     };
     let newest = match steps {
@@ -390,6 +392,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
                 .collect(),
             service: held.service.clone(),
             signed: pass.signed,
+            never_started: held.never_started,
         }),
         To::Nobody => Record::Passed(Passed {
             number: held.number,
@@ -401,6 +404,7 @@ pub fn end_pass<I: Ids>(passing: &Passing<I>, steps: &Steps<I>) -> Record<I> {
             gave: Vec::new(),
             service: held.service.clone(),
             signed: pass.signed,
+            never_started: held.never_started,
         }),
     }
 }
@@ -440,7 +444,7 @@ pub enum TakeRefused<I: Ids> {
 /// # Errors
 /// The first rule the take breaks.
 pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I>, TakeRefused<I>> {
-    let fresh = |number, branch, volumes, skipped, (service, moved)| Held {
+    let fresh = |number, branch, volumes, skipped, (service, moved), never_started| Held {
         number,
         branch,
         owner: take.run.clone(),
@@ -451,6 +455,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
         served: false,
         service,
         moved,
+        never_started,
     };
     let wanted = match &take.proof {
         Proof::Genesis(volumes) => {
@@ -475,6 +480,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                 mounts,
                 Vec::new(),
                 (take.service.clone(), false),
+                false,
             ));
         }
         Proof::Receipt(receipt) => {
@@ -509,6 +515,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                 receipt.volumes.clone(),
                 receipt.skipped.clone(),
                 (receipt.service.clone(), true),
+                receipt.never_started,
             )
         }
         Proof::Confirmation(confirmation) => {
@@ -527,6 +534,7 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
                     .cloned()
                     .collect(),
                 (take.service.clone(), take.service.is_some()),
+                true,
             );
             if record.is_some_and(|record| record.branch() == Some(&confirmation.branch))
                 && record.and_then(Record::held) != Some(&wanted)
@@ -559,7 +567,8 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
 /// among the holders a confirmation went past.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PeersSay<I: Ids> {
-    Skipped { holder: I::Machine, line: I::Branch },
+    /// Each answering holder whose line lists it, with that line.
+    Skipped(Vec<(I::Machine, I::Branch)>),
     NotListed,
     NoAnswer,
 }
@@ -637,13 +646,6 @@ pub fn mark_answer<I: Ids>(
     }
 }
 
-/// `held` is still the record a Confirmation's take left: its run `took` owns the number and
-/// nothing started or served under it.
-#[must_use]
-pub fn untouched_take<I: Ids>(held: &Held<I>, took: &I::Run) -> bool {
-    held.branch.is_some() && held.owner == *took && held.started.is_empty() && !held.served
-}
-
 /// The Containers a daemon start stops: each that runs on a governed Volume and that no
 /// Held record names. `running` lists each running Container with the governed Volumes it
 /// mounts.
@@ -690,6 +692,7 @@ mod tests {
         let line = ployz_core::authority::StepDigest::of("failover");
         let run = DeploymentLogId::parse("run-1").unwrap();
         let own = Record::Held(ployz_core::baton::Held::<MachineIds> {
+            never_started: false,
             number: Number(7),
             branch: None,
             owner: run.clone(),
@@ -719,6 +722,7 @@ mod tests {
         };
         let passed = |successor| {
             Record::Passed(ployz_core::baton::Passed::<MachineIds> {
+                never_started: false,
                 number: Number(8),
                 branch: Some(line),
                 run: run.clone(),
@@ -789,6 +793,7 @@ mod tests {
         let s = QualifiedService::parse("app/db").unwrap();
         let t = QualifiedService::parse("app/files").unwrap();
         let receipt = Receipt::<MachineIds> {
+            never_started: false,
             number: Number::FIRST,
             branch: None,
             run: run.clone(),
@@ -838,6 +843,7 @@ mod tests {
         let theirs = VolumeOrigin::parse(&"c".repeat(64)).unwrap();
         let other = VolumeOrigin::parse(&"b".repeat(64)).unwrap();
         let receipt = |volume, point, run: &DeploymentLogId, number: Number| Receipt::<MachineIds> {
+            never_started: false,
             number,
             branch: None,
             run: run.clone(),
@@ -851,6 +857,7 @@ mod tests {
             signed: false,
         };
         let passed = Record::Passed(ployz_core::baton::Passed::<MachineIds> {
+            never_started: false,
             number: Number::FIRST,
             branch: None,
             run: run.clone(),

@@ -202,6 +202,7 @@ mod tests {
             nonce: BirthNonce::parse(&"0".repeat(32)).unwrap(),
         };
         let record = Record::Held(Held {
+            never_started: false,
             number: Number::FIRST,
             branch: None,
             owner: DeploymentLogId::parse("run-1").unwrap(),

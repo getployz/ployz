@@ -1062,19 +1062,17 @@ impl LocalMachine {
         if !gate
             .clear_to_restart(&birth, &record, || async {
                 let said = self.peers_on(&birth, &record).await;
-                if let PeersSay::Skipped { holder, line } = &said
-                    && let Err(error) = self
-                        .mark_passed_over(
-                            &birth,
-                            &PassedOverMark {
-                                branch: record.branch().cloned(),
-                                holder: *holder,
-                                line: *line,
-                            },
-                        )
-                        .await
-                {
-                    tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");
+                if let PeersSay::Skipped(listings) = &said {
+                    for (holder, line) in listings {
+                        let mark = PassedOverMark {
+                            branch: record.branch().cloned(),
+                            holder: *holder,
+                            line: *line,
+                        };
+                        if let Err(error) = self.mark_passed_over(&birth, &mark).await {
+                            tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");
+                        }
+                    }
                 }
                 said
             })

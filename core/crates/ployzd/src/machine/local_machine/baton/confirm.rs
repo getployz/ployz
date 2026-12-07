@@ -572,6 +572,7 @@ fn failover_retired(
         .collect();
     passed.successor.is_none()
         && passed.branch.is_some()
+        && passed.never_started
         && passed.number == Number(body.skipped.number)
         && skipped == before
 }

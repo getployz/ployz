@@ -117,6 +117,7 @@ fn a_retire_of_the_old_writer_points_at_the_failover_that_never_started() {
             on: "db-a".to_owned(),
             machine_id,
             running,
+            retired: false,
         }),
     };
     let running = vec![failover(machine('a'), true)];
@@ -134,6 +135,7 @@ fn a_retire_of_the_old_writer_points_at_the_failover_that_never_started() {
             on: "db-a".to_owned(),
             machine_id: machine('a'),
             running: true,
+            retired: false,
         })
     );
 }

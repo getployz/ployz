@@ -489,6 +489,7 @@ export function deploymentWarningText(warning: ShownDeploymentWarning, name?: st
         return `${kept}. That copy wrote ${Math.ceil(found.written_bytes / 2 ** 20)} MiB after the move; none of it is on ${found.on}`;
       }
       case "old_copy":
+        if (found.old_writer?.retired) return `${name ?? found.service}'s failover to ${found.on} never started, and its copy on ${found.old_writer.on} was retired. Retire the failover on ${found.on}, then start ${name ?? found.service} on ${found.old_writer.on} with ployz volume start-anyway`;
         if (found.old_writer?.running) return `${name ?? found.service} still runs on ${found.old_writer.on}, and its failover to ${found.on} never started. Retire the failover on ${found.on} to keep ${name ?? found.service} on ${found.old_writer.on}; nothing is lost`;
         if (found.old_writer) return `${name ?? found.service}'s failover to ${found.on} never started, and ${name ?? found.service} isn't running on ${found.old_writer.on}. Retire the failover on ${found.on}, then deploy to start ${name ?? found.service} on ${found.old_writer.on} again`;
         if (found.unanswered) return `An old ${name ?? found.service} may still be running on ${found.on}. Retire it there once ${found.on} answers`;

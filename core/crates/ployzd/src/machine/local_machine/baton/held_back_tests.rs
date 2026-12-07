@@ -33,6 +33,7 @@ fn held(
     skipped: Vec<Skipped<MachineIds>>,
 ) -> Record<MachineIds> {
     Record::Held(Held {
+        never_started: false,
         number: Number(number),
         branch,
         owner: DeploymentLogId::parse("r3").unwrap(),
@@ -55,6 +56,7 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
         batons: vec![KeptBaton {
             birth: birth(4),
             record: Record::Held(Held {
+                never_started: false,
                 number: Number(8),
                 branch,
                 owner: DeploymentLogId::parse("r3").unwrap(),
@@ -95,6 +97,7 @@ fn a_listing_holds_back_only_the_copy_it_went_past() {
         number: Number(7),
     };
     let retired = Record::Passed(Passed {
+        never_started: false,
         number: Number(7),
         branch: None,
         run: DeploymentLogId::parse("retire").unwrap(),
@@ -174,10 +177,7 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
         tokio::spawn(async move {
             gate.clear_to_restart(&skipped, &old_copy(), || async move {
                 asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                PeersSay::Skipped {
-                    holder: machine('b'),
-                    line: StepDigest::of("confirmation"),
-                }
+                PeersSay::Skipped(vec![(machine('b'), StepDigest::of("confirmation"))])
             })
             .await
         })
@@ -208,16 +208,18 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
             std::future::pending::<Option<BatonStatus>>().await,
         )
     };
+    let later = StepDigest::of("later confirmation");
     let lister = async move { (machine('b'), Some(holding(Some(line), 'a'))) };
-    let asks: Vec<Ask> = vec![Box::pin(silent), Box::pin(lister)];
+    let later_lister = async move { (machine('d'), Some(holding(Some(later), 'a'))) };
+    let asks: Vec<Ask> = vec![Box::pin(silent), Box::pin(lister), Box::pin(later_lister)];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    assert_eq!(
-        first_skip(asks, &birth(4), (me, &old_copy()), deadline).await,
-        PeersSay::Skipped {
-            holder: machine('b'),
-            line,
-        }
-    );
+    let PeersSay::Skipped(mut listings) =
+        first_skip(asks, &birth(4), (me, &old_copy()), deadline).await
+    else {
+        panic!("a listing holds it back");
+    };
+    listings.sort();
+    assert_eq!(listings, vec![(machine('b'), line), (machine('d'), later)]);
     let quiet: Vec<Ask> = vec![
         Box::pin(async {
             (

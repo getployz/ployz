@@ -24,6 +24,7 @@ fn birth() -> ServiceBirth {
 
 fn held(number: u64, branch: Option<StepDigest>, skipped: &[(char, u64)]) -> Record<MachineIds> {
     Record::Held(Held {
+        never_started: false,
         number: Number(number),
         branch,
         owner: DeploymentLogId::parse("r1").unwrap(),
@@ -48,6 +49,7 @@ fn held(number: u64, branch: Option<StepDigest>, skipped: &[(char, u64)]) -> Rec
 
 fn passed_to(number: u64, successor: Option<char>) -> Record<MachineIds> {
     Record::Passed(Passed {
+        never_started: false,
         number: Number(number),
         branch: None,
         run: DeploymentLogId::parse("r1").unwrap(),
@@ -139,25 +141,29 @@ fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
 #[test]
 fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running() {
     let branch = StepDigest::of("confirmation");
-    let failover = |owner: DeploymentLogId, served: bool| {
+    let failover = |owner: DeploymentLogId, never_started: bool| {
         let Record::Held(failover) = held(3, Some(branch), &[('a', 2)]) else {
             unreachable!()
         };
         kept(Record::Held(Held {
             owner,
-            served,
+            served: !never_started,
+            never_started,
             ..failover
         }))
     };
     let took = ployz_core::baton::confirmation_run(&branch);
     let handed_on = DeploymentLogId::parse("r2").unwrap();
-    let warned = |failover: Option<BatonStatus>, running: bool| {
+    let held_writer = |running: bool| {
         let mut writer = kept(held(2, None, &[]));
         if let Some(status) = &mut writer
             && running
         {
             status.running.push(birth());
         }
+        writer
+    };
+    let warned = |failover: Option<BatonStatus>, writer: Option<BatonStatus>| {
         let seen = [('a', writer), ('c', failover)]
             .into_iter()
             .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
@@ -179,41 +185,60 @@ fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running(
             })
             .collect::<Vec<_>>()
     };
-    let writer = |running: bool| {
+    let writer = |running: bool, retired: bool| {
         Some(OldWriter {
             on: "db-a".to_owned(),
             machine_id: machine('a'),
             running,
+            retired,
         })
     };
     let cases = [
         (
             "the take as it was left, the old writer running",
-            failover(took.clone(), false),
-            true,
-            vec![(machine('c'), 3, writer(true))],
+            failover(took.clone(), true),
+            held_writer(true),
+            vec![(machine('c'), 3, writer(true, false))],
         ),
         (
             "the take as it was left, the old writer stopped",
+            failover(took.clone(), true),
+            held_writer(false),
+            vec![(machine('c'), 3, writer(false, false))],
+        ),
+        (
+            "the failover started",
             failover(took.clone(), false),
-            false,
-            vec![(machine('c'), 3, writer(false))],
-        ),
-        (
-            "the failover served",
-            failover(took, true),
-            true,
+            held_writer(true),
             vec![(machine('a'), 2, None)],
         ),
         (
-            "the line passed on since the take",
+            "the line passed on since the take and never started",
+            failover(handed_on.clone(), true),
+            held_writer(true),
+            vec![(machine('c'), 3, writer(true, false))],
+        ),
+        (
+            "the line passed on since the take and started",
             failover(handed_on, false),
-            true,
+            held_writer(true),
             vec![(machine('a'), 2, None)],
+        ),
+        (
+            "the old writer retired, the failover never started",
+            failover(took.clone(), true),
+            kept(passed_to(2, None)),
+            vec![(machine('c'), 3, writer(false, true))],
+        ),
+        (
+            "the old writer retired, the failover started",
+            failover(took, false),
+            kept(passed_to(2, None)),
+            Vec::new(),
         ),
     ];
-    for (case, failover, running, expected) in cases {
-        assert_eq!(warned(failover, running), expected, "{case}");
+    for (case, failover, writer, expected) in cases {
+        assert_eq!(warned(failover, writer), expected, "{case}");
     }
 }
 
@@ -433,6 +458,7 @@ fn a_mirror_on_a_server_an_earlier_start_went_past_waits_until_that_server_close
     };
     let held = |number: u64, skipped: Vec<Skipped<MachineIds>>| {
         Record::Held(Held {
+            never_started: false,
             number: Number(number),
             branch: None,
             owner: DeploymentLogId::parse("r1").unwrap(),
@@ -447,6 +473,7 @@ fn a_mirror_on_a_server_an_earlier_start_went_past_waits_until_that_server_close
     };
     let passed = |number: u64, successor: Option<MachineId>, skipped| {
         Record::Passed(Passed {
+            never_started: false,
             number: Number(number),
             branch: None,
             run: DeploymentLogId::parse("r2").unwrap(),

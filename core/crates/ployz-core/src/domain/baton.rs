@@ -98,6 +98,9 @@ pub struct Held<I: Ids> {
     /// start must be `service`'s.
     #[serde(default)]
     pub moved: bool,
+    /// This line began at a Data Loss Confirmation and no holder of it has admitted a start.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 impl<I: Ids> Held<I> {
@@ -228,6 +231,9 @@ pub struct Passed<I: Ids> {
     pub service: Option<I::Service>,
     #[serde(default)]
     pub signed: bool,
+    /// No holder of this line admitted a start before it was passed on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 impl<I: Ids> Passed<I> {
@@ -243,6 +249,7 @@ impl<I: Ids> Passed<I> {
             skipped: self.skipped.clone(),
             service: self.service.clone(),
             signed: self.signed,
+            never_started: self.never_started,
         })
     }
 }
@@ -264,6 +271,9 @@ pub struct Receipt<I: Ids> {
     /// takes back only the exact hand-over it made to the giver, and lands no Mirror.
     #[serde(default)]
     pub signed: bool,
+    /// No holder of this line admitted a start before it was passed on.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub never_started: bool,
 }
 
 /// A person's signed yes to go past a holder that can't answer, as the target reads it once

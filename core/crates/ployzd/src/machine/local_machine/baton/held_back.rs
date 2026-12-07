@@ -41,7 +41,7 @@ impl BootGate {
         if LocalMachine::held_back(birth, own) {
             return false;
         }
-        if asked.insert(birth.clone()) && matches!(ask().await, PeersSay::Skipped { .. }) {
+        if asked.insert(birth.clone()) && matches!(ask().await, PeersSay::Skipped(_)) {
             LocalMachine::hold_back(birth, own);
             return false;
         }
@@ -150,6 +150,7 @@ pub(super) async fn first_skip<F: Future<Output = (MachineId, Option<BatonStatus
 ) -> PeersSay<MachineIds> {
     let mut pending: FuturesUnordered<F> = asks.into_iter().collect();
     let mut heard = false;
+    let mut listings = Vec::new();
     let until = tokio::time::sleep_until(deadline);
     tokio::pin!(until);
     loop {
@@ -157,15 +158,19 @@ pub(super) async fn first_skip<F: Future<Output = (MachineId, Option<BatonStatus
             () = &mut until => break,
             next = pending.next() => match next {
                 None => break,
-                Some((holder, Some(status))) => match listing(&status, birth, me, own) {
-                    Some(line) => return PeersSay::Skipped { holder, line },
-                    None => heard = true,
-                },
+                Some((holder, Some(status))) => {
+                    heard = true;
+                    if let Some(line) = listing(&status, birth, me, own) {
+                        listings.push((holder, line));
+                    }
+                }
                 Some((_, None)) => {}
             },
         }
     }
-    if heard {
+    if !listings.is_empty() {
+        PeersSay::Skipped(listings)
+    } else if heard {
         PeersSay::NotListed
     } else {
         PeersSay::NoAnswer

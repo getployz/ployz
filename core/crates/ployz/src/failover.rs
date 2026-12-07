@@ -493,6 +493,7 @@ async fn retired_failover(
                     if kept.birth == *birth
                         && passed.successor.is_none()
                         && passed.branch.is_some()
+                        && passed.never_started
                         && passed
                             .skipped
                             .iter()
@@ -700,7 +701,11 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
 
 pub(crate) fn keep_old_writer(failover: &UnstartedFailover<'_>) -> String {
     let (service, on, writer) = (failover.service, failover.on, &failover.writer.on);
-    if failover.writer.running {
+    if failover.writer.retired {
+        format!(
+            "{service}'s failover to {on} never started, and its copy on {writer} was retired. Retire the failover on {on}, then start {service} on {writer} with ployz volume start-anyway."
+        )
+    } else if failover.writer.running {
         format!(
             "{service} still runs on {writer}, and its failover to {on} never started. Retire the failover on {on} instead to keep {service} on {writer}."
         )
@@ -811,8 +816,7 @@ pub(crate) fn old_copies_in(
         let (Some(branch), Some(service)) = (&held.branch, &held.service) else {
             continue;
         };
-        let never_started =
-            ployz_decide::baton::untouched_take(held, &ployz_core::baton::confirmation_run(branch));
+        let never_started = held.never_started;
         for skipped in &held.skipped {
             let (mut at, mut number) = (skipped.machine, skipped.number);
             for _ in 0..=seen.len() {
@@ -840,6 +844,23 @@ pub(crate) fn old_copies_in(
                 else {
                     break;
                 };
+                if never_started
+                    && matches!(&there.record, Record::Passed(retired) if retired.successor.is_none())
+                {
+                    found.push(failover_of(
+                        &service.name,
+                        (holder, holder_name),
+                        kept,
+                        held,
+                        OldWriter {
+                            on: name.clone(),
+                            machine_id: at,
+                            running: false,
+                            retired: true,
+                        },
+                    ));
+                    break;
+                }
                 if there.record.branch() == Some(branch)
                     || ployz_core::baton::past_closed(Some(&there.record), &at, number)
                 {
@@ -849,21 +870,18 @@ pub(crate) fn old_copies_in(
                     Record::Held(old)
                         if never_started && (old.served || !old.started.is_empty()) =>
                     {
-                        found.push(DeployWarning::OldCopy {
-                            service: service.name.clone(),
-                            on: holder_name.clone(),
-                            machine_id: holder,
-                            birth: kept.birth.clone(),
-                            number: held.number.0,
-                            branch: held.branch,
-                            unanswered: false,
-                            held_back: false,
-                            old_writer: Some(OldWriter {
+                        found.push(failover_of(
+                            &service.name,
+                            (holder, holder_name),
+                            kept,
+                            held,
+                            OldWriter {
                                 on: name.clone(),
                                 machine_id: at,
                                 running: status.running.contains(&kept.birth),
-                            }),
-                        });
+                                retired: false,
+                            },
+                        ));
                     }
                     Record::Held(old) => {
                         found.push(warning(old.number, old.branch, false, held_back));
@@ -889,6 +907,26 @@ pub(crate) fn old_copies_in(
     }
     found.dedup();
     found
+}
+
+fn failover_of(
+    service: &ServiceName,
+    (holder, holder_name): (MachineId, &String),
+    kept: &ployz_core::baton::KeptBaton,
+    held: &ployz_core::baton::Held<ployz_core::baton::MachineIds>,
+    old_writer: OldWriter,
+) -> DeployWarning {
+    DeployWarning::OldCopy {
+        service: service.clone(),
+        on: holder_name.clone(),
+        machine_id: holder,
+        birth: kept.birth.clone(),
+        number: held.number.0,
+        branch: held.branch,
+        unanswered: false,
+        held_back: false,
+        old_writer: Some(old_writer),
+    }
 }
 
 async fn hand(client: &Client, machine: MachineId, ask: BatonAsk) -> Result<BatonHanded, RpcError> {
