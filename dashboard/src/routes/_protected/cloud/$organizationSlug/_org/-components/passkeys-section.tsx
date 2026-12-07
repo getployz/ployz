@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient, useQueryErrorResetBoundary, useSuspenseQuery } from "@tanstack/react-query";
 import { CatchBoundary, getRouteApi, type ErrorComponentProps } from "@tanstack/react-router";
 import { KeyRoundIcon, TerminalIcon } from "lucide-react";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { RouteErrorAlert } from "#/components/route-error-alert";
 import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/settings/settings-list";
@@ -102,7 +102,7 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: {
           label={<span className="font-mono">{passkey.checkCode}</span>}
           hint={<>Passkey · {passkey.account} · Added <RelativeTime date={new Date(passkey.createdAt)} /></>}
           commit="none"
-          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : <AddRecoveryCopy organizationSlug={organizationSlug} code={passkey.code} />}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
+          actions={<>{passkey.recovery ? <Badge variant="outline">Recovery</Badge> : <AddRecoveryCopy organizationSlug={organizationSlug} code={passkey.code} trustedOn={passkey.servers.filter(({ approval }) => approval !== null).length} />}<TrustBadge servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} /></>}
         >
           <UntrustedServers servers={passkey.servers.map(({ server, approval }) => ({ server, trust: trustOf(approval) }))} />
           {passkey.servers.some((server) => server.approval === null)
@@ -115,9 +115,12 @@ export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: {
   );
 }
 
-function AddRecoveryCopy({ organizationSlug, code }: { organizationSlug: string; code: string }) {
+function AddRecoveryCopy({ organizationSlug, code, trustedOn }: { organizationSlug: string; code: string; trustedOn: number }) {
   const queryClient = useQueryClient();
   const setup = useQuery(passkeyCopySetupQueryOptions(organizationSlug)).data;
+  useEffect(() => {
+    void queryClient.invalidateQueries({ queryKey: passkeyCopySetupQueryOptions(organizationSlug).queryKey });
+  }, [queryClient, organizationSlug, trustedOn]);
   const [adding, setAdding] = useState(false);
   const passkey = setup?.passkeys.find((candidate) => candidate.code === code);
   if (setup == null || passkey === undefined) return null;
