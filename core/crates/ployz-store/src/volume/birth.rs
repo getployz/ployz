@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use ployz_core::authority::{Births, CopyStep, PlannedVolume, PlannedVolumes};
-use ployz_core::config::SavedEnvironmentIntent;
+use ployz_core::config::{SavedEnvironmentIntent, SavedVolumeIntent};
 use ployz_core::{DockerVolumeName, Namespace, RpcError, VolumeBirth};
 use serde_json::json;
 
@@ -30,7 +30,8 @@ pub(crate) fn born(
 
 /// Each Volume of `intent`, by the name its specs declare it under. One is unborn when no
 /// approval recorded its birth and no Server can hold its data: no Deployment fixed its
-/// storage and Applied State doesn't hold it.
+/// storage and Applied State doesn't hold it. One is moved while the Volume its staged
+/// move fills it from may hold data.
 pub(crate) fn planned(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
@@ -46,14 +47,40 @@ pub(crate) fn planned(
                 PlannedVolume {
                     name: volume.name.clone(),
                     unborn: held.unborn(&volume.resource_id),
-                    moved: volume
-                        .restored_from
-                        .as_ref()
-                        .is_some_and(|from| from.moved.is_some()),
+                    moved: held.moves(volume),
                 },
             ))
         })
         .collect()
+}
+
+/// Drop from `intent` each staged move whose old Volume no Server can hold, as after a
+/// Forget: nothing is left to move, so the new Volume is born empty where it lands.
+pub(crate) fn drop_stranded_moves(
+    tx: &mut dyn Tx,
+    environment: &EnvironmentId,
+    intent: &mut SavedEnvironmentIntent,
+) -> Result<(), RpcError> {
+    if intent.volumes.iter().all(|volume| {
+        volume
+            .restored_from
+            .as_ref()
+            .is_none_or(|from| from.moved.is_none())
+    }) {
+        return Ok(());
+    }
+    let held = Held::read(tx, environment, intent)?;
+    for volume in &mut intent.volumes {
+        if volume
+            .restored_from
+            .as_ref()
+            .is_some_and(|from| from.moved.is_some())
+            && !held.moves(volume)
+        {
+            volume.restored_from = None;
+        }
+    }
+    Ok(())
 }
 
 /// Record `births`, which an approval minted for Volumes of `intent` in `namespace`. A
@@ -281,5 +308,12 @@ impl Held {
         !self.born.contains_key(volume)
             && !self.locked.contains(volume)
             && !self.applied.contains(volume)
+    }
+
+    fn moves(&self, volume: &SavedVolumeIntent) -> bool {
+        volume
+            .restored_from
+            .as_ref()
+            .is_some_and(|from| from.moved.is_some() && !self.unborn(&from.volume))
     }
 }

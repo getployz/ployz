@@ -652,12 +652,14 @@ pub(crate) fn lower_held(
     organization: &OrganizationId,
 ) -> Result<Lowered, RpcError> {
     let opening = super::Opening::of(tx, environment, &namespace)?;
-    let deployed = deployed_volumes(tx, environment, saved)?;
+    let mut saved = saved.clone();
+    crate::volume::birth::drop_stranded_moves(tx, environment, &mut saved)?;
+    let deployed = deployed_volumes(tx, environment, &saved)?;
     let born = crate::volume::birth::born(tx, environment)?;
     let first_copies = crate::volume::first_copy::first_copies(tx, environment)?;
     lower(
         environment,
-        saved,
+        &saved,
         (&deployed, &born, &first_copies),
         ships,
         (namespace, cluster_domain),

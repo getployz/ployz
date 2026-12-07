@@ -11725,3 +11725,45 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
     let again = planned(AGAIN);
     assert!(again.unborn && again.moved, "{again:?}");
 }
+
+/// After a Forget no Server can hold the data a staged move would carry, so its new Volume is
+/// born empty like any other: the plan no longer asks to sign it as the move, and the
+/// Deployment moves nothing.
+#[test]
+fn a_move_with_nothing_left_after_a_forget_is_born_new() {
+    const MOVED: &str = "00000000-0000-4000-8000-000000000019";
+    let (store, who) = shop();
+    data_volume(&store, &who);
+    admit_signed(&store, &who, 1, vec![signed_web(&store, &who)]);
+    apply(&store, 1);
+    store
+        .write(
+            &who,
+            &ployz_store::StageMove {
+                id: ployz_store::VolumeId::parse(MOVED).unwrap(),
+                environment: EnvironmentRef::default(),
+                service: ServiceName::parse("web").unwrap(),
+                volume: None,
+                to: ployz_core::MachineId::parse("b".repeat(32)).unwrap(),
+                name: None,
+                max_downtime_secs: None,
+                keep_mirror: true,
+            },
+        )
+        .unwrap();
+    let declared = ployz_core::DockerVolumeName::for_resource(MOVED).unwrap();
+    let planned = || plan_at(&store, &who, EnvironmentRef::default()).volumes[&declared].clone();
+    assert!(planned().unborn && planned().moved, "{:?}", planned());
+
+    store
+        .system(
+            &who.organization,
+            &ployz_store::SystemEvent::ClusterForgotten,
+            &Trusted::default(),
+        )
+        .unwrap();
+    let after = planned();
+    assert!(after.unborn && !after.moved, "{after:?}");
+    admit_signed(&store, &who, 2, vec![signed_web(&store, &who)]);
+    assert!(apply(&store, 2).moves.is_empty());
+}
