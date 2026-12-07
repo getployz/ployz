@@ -47,6 +47,7 @@ type UpdateGroupPayload = {
   color?: CanvasGroupColor;
   collapsed?: boolean;
   parentGroupId?: string | null;
+  positions?: readonly ReleasedNodePosition[];
 };
 
 type RemoveGroupPayload = {
@@ -177,15 +178,42 @@ export function useCanvasGroupMutation(params: {
 
   const runUpdate = createOptimisticAction<UpdateGroupPayload>({
     onMutate: (input) => {
-      if (!groupsCollection.has(input.groupId)) return;
       const now = new Date();
-      groupsCollection.update(input.groupId, (draft) => {
-        if (input.name !== undefined) draft["name"] = input.name.trim();
-        if (input.color !== undefined) draft["color"] = input.color;
-        if (input.collapsed !== undefined) draft["collapsed"] = input.collapsed;
-        if (input.parentGroupId !== undefined) draft["parentGroupId"] = input.parentGroupId;
-        draft["updatedAt"] = now;
-      });
+      if (groupsCollection.has(input.groupId)) {
+        groupsCollection.update(input.groupId, (draft) => {
+          if (input.name !== undefined) draft["name"] = input.name.trim();
+          if (input.color !== undefined) draft["color"] = input.color;
+          if (input.collapsed !== undefined) draft["collapsed"] = input.collapsed;
+          if (input.parentGroupId !== undefined) draft["parentGroupId"] = input.parentGroupId;
+          draft["updatedAt"] = now;
+        });
+      }
+      for (const pos of input.positions ?? []) {
+        const key = canvasPositionKey(pos);
+        const existing = positionsCollection.get(key);
+        const nextX = Math.round(pos.x);
+        const nextY = Math.round(pos.y);
+        if (existing) {
+          positionsCollection.update(key, (draft) => {
+            draft["x"] = nextX;
+            draft["y"] = nextY;
+            draft["updatedAt"] = now;
+          });
+        } else {
+          positionsCollection.insert({
+            id: crypto.randomUUID(),
+            organizationId: params.organizationId,
+            environmentId: params.environmentId,
+            resourceType: pos.resourceType,
+            resourceId: pos.resourceId,
+            x: nextX,
+            y: nextY,
+            groupId: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+        }
+      }
     },
     mutationFn: async (input) => {
       const [answer] = await Promise.allSettled([updateGroupFn({
@@ -197,13 +225,24 @@ export function useCanvasGroupMutation(params: {
           color: input.color,
           collapsed: input.collapsed,
           parentGroupId: input.parentGroupId,
+          positions: input.positions
+            ? input.positions.map((pos) => ({
+                resourceType: pos.resourceType,
+                resourceId: pos.resourceId,
+                x: Math.round(pos.x),
+                y: Math.round(pos.y),
+              }))
+            : undefined,
         },
       })]);
       if (answer.status === "rejected") {
         if (answer.reason instanceof Error) throw answer.reason;
         throw new Error(toErrorMessage(answer.reason, "The group couldn't be updated."), { cause: answer.reason });
       }
-      await groupsCollection.utils.writeUpsert([answer.value.data]);
+      await groupsCollection.utils.writeUpsert([answer.value.data.group]);
+      if (answer.value.data.positions.length > 0) {
+        await writeLatestCanvasPositions(positionsCollection, answer.value.data.positions);
+      }
     },
   });
 

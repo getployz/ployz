@@ -544,9 +544,12 @@ export function CanvasFlow({
         }
       }
 
-      if (updates.length > 0) savePositionsBatch(updates);
-      if (willReparent) {
-        groupMutation.updateGroup({ groupId: node.id, parentGroupId: nextParentId });
+      if (willReparent || updates.length > 0) {
+        groupMutation.updateGroup({
+          groupId: node.id,
+          parentGroupId: willReparent ? nextParentId : undefined,
+          positions: updates.map(({ resourceType, resourceId, x, y }) => ({ resourceType, resourceId, x, y })),
+        });
       }
       return;
     }

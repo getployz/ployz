@@ -52,6 +52,14 @@ export const createCanvasGroupSchema = Schema.Struct({
 });
 export type CreateCanvasGroupInput = typeof createCanvasGroupSchema.Type;
 
+export const canvasGroupPositionUpdateSchema = Schema.Struct({
+  resourceType: Schema.Literals(canvasResourceTypes),
+  resourceId: uuidSchema,
+  x: Schema.Finite,
+  y: Schema.Finite,
+});
+export type CanvasGroupPositionUpdate = typeof canvasGroupPositionUpdateSchema.Type;
+
 export const updateCanvasGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: uuidSchema,
@@ -60,6 +68,7 @@ export const updateCanvasGroupSchema = Schema.Struct({
   color: Schema.optional(groupColorSchema),
   collapsed: Schema.optional(Schema.Boolean),
   parentGroupId: Schema.optional(Schema.NullOr(uuidSchema)),
+  positions: Schema.optional(Schema.Array(canvasGroupPositionUpdateSchema).check(Schema.isMaxLength(MAX_PLACED_NODES))),
 });
 export type UpdateCanvasGroupInput = typeof updateCanvasGroupSchema.Type;
 
@@ -67,12 +76,7 @@ export const removeCanvasGroupSchema = Schema.Struct({
   organizationSlug: Schema.NonEmptyString,
   environmentId: uuidSchema,
   groupId: uuidSchema,
-  releasedPositions: Schema.optional(Schema.Array(Schema.Struct({
-    resourceType: Schema.Literals(canvasResourceTypes),
-    resourceId: uuidSchema,
-    x: Schema.Finite,
-    y: Schema.Finite,
-  })).check(Schema.isMaxLength(MAX_PLACED_NODES))),
+  releasedPositions: Schema.optional(Schema.Array(canvasGroupPositionUpdateSchema).check(Schema.isMaxLength(MAX_PLACED_NODES))),
 });
 export type RemoveCanvasGroupInput = typeof removeCanvasGroupSchema.Type;
 

@@ -175,11 +175,21 @@ it("refuses cycles on update and create, and refuses cross-environment and cross
     organizationSlug: SLUG_A, environmentId: ENV_A, groupId: a.id, name: "   ",
   }))).toBeInstanceOf(Validation);
 
-  // Valid update
+  // Valid update (including atomic position updates)
+  const svc = "00000000-0000-4000-8000-00000000cb39";
   const updated = (await run(updateCanvasGroup(actor, {
-    organizationSlug: SLUG_A, environmentId: ENV_A, groupId: c.id, name: "  Leaf  ", color: "purple", collapsed: true, parentGroupId: null,
+    organizationSlug: SLUG_A,
+    environmentId: ENV_A,
+    groupId: c.id,
+    name: "  Leaf  ",
+    color: "purple",
+    collapsed: true,
+    parentGroupId: null,
+    positions: [{ resourceType: "service", resourceId: svc, x: 480.4, y: 240.6 }],
   }))).data;
-  expect(updated).toMatchObject({ id: c.id, name: "Leaf", color: "purple", collapsed: true, parentGroupId: null });
+  expect(updated.group).toMatchObject({ id: c.id, name: "Leaf", color: "purple", collapsed: true, parentGroupId: null });
+  expect(updated.positions).toHaveLength(1);
+  expect(updated.positions[0]).toMatchObject({ resourceType: "service", resourceId: svc, x: 480, y: 241 });
 });
 
 it("removes a group by promoting child groups and members to its parent, applying released positions, and staying idempotent", async () => {

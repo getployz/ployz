@@ -283,7 +283,43 @@ export const updateCanvasGroup = Effect.fn("Canvas.updateGroup")(function* (acto
       ))
       .returning();
     if (!row) return yield* groupNotFound();
-    return row;
+
+    const positions: (typeof environmentCanvasNodePosition.$inferSelect)[] = [];
+    if (input.positions && input.positions.length > 0) {
+      const deduped = new Map<string, (typeof input.positions)[number]>();
+      for (const pos of input.positions) {
+        deduped.set(canvasPositionKey(pos), pos);
+      }
+      for (const pos of deduped.values()) {
+        const x = Math.round(pos.x);
+        const y = Math.round(pos.y);
+        const [saved] = yield* database.drizzle
+          .insert(environmentCanvasNodePosition)
+          .values({
+            organizationId: organization.id,
+            environmentId: input.environmentId,
+            resourceType: pos.resourceType,
+            resourceId: pos.resourceId,
+            x,
+            y,
+            groupId: null,
+            updatedAt: sql`now()`,
+          })
+          .onConflictDoUpdate({
+            target: [
+              environmentCanvasNodePosition.environmentId,
+              environmentCanvasNodePosition.resourceType,
+              environmentCanvasNodePosition.resourceId,
+            ],
+            setWhere: eq(environmentCanvasNodePosition.organizationId, organization.id),
+            set: { x, y, updatedAt: sql`now()` },
+          })
+          .returning();
+        if (saved) positions.push(saved);
+      }
+    }
+
+    return { group: row, positions };
   }));
 });
 
