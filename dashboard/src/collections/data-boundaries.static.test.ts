@@ -55,6 +55,7 @@ const SPINNER_FILES = {
   "components/ui/sonner.tsx": "promise toasts for writes",
   "components/confirm-dialog.tsx": "confirm in flight",
   "components/deletion-dialog.tsx": "deletion in flight",
+  "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/sync/SyncDialog.tsx": "sync in flight",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/EnvironmentHistory.tsx": "a Restore waiting on the Store",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/canvas/BottomBar.tsx": "a Save or Deploy waiting on the Store",

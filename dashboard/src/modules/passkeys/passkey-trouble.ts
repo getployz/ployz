@@ -14,7 +14,7 @@ export type PasskeyTrouble = "unanswered" | "untrusted";
  */
 export type Problem = { readonly message: string; readonly passkey?: PasskeyTrouble; readonly recover?: true; readonly cancelled?: true };
 
-export const SECURITY_FROM = ["deploy", "approval", "device", "preview", "rule", "private-access", "join", "trash"] as const;
+export const SECURITY_FROM = ["deploy", "approval", "device", "preview", "rule", "private-access", "join", "trash", "server", "volume"] as const;
 export type SecurityFrom = (typeof SECURITY_FROM)[number];
 
 export function refusalProblem(refusal: StoreRefusal): Problem {
