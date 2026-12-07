@@ -1,9 +1,11 @@
-import type { RuntimeView, TunnelAnswer } from "@ployz/sdk";
+import type { ConfigCommand, ConfigDomainEvidence, RuntimeView, TunnelAnswer } from "@ployz/sdk";
 import { Deferred, Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
-import { ClusterReach, type Observed, observedOf, tunnelEvidence } from "./domain-evidence.server";
+import type { OrganizationClusterDomain } from "#/modules/cluster-domain/tables";
+import { ClusterReach, DomainEvidenceDeps, type Observed, gatherDomainEvidence, observedOf, tunnelEvidence } from "./domain-evidence.server";
+import type { StoreCall, StoreRead } from "./store.contract";
 
 it("counts the ingress Servers apart from their addresses, and passes on the certificates the frame couldn't read", () => {
   const machine = (accepts_ingress: boolean, public_ip: string | null) => ({ machine: { accepts_ingress, public_ip } });
@@ -137,3 +139,89 @@ it("waits a bounded time for a first fetch, serves a stale answer while a fetch 
   expect((yield* read()).reached).toEqual(settled);
   expect(fetched).toBe(4);
 }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise));
+
+describe("gatherDomainEvidence for batch commands", () => {
+  const here = { project: null, environment: null };
+  const unread: StoreRead = () => Promise.reject(new Error("unread"));
+  const write = (command: ConfigCommand): StoreCall => ({ operation: "write", command });
+  const hostedRow = asTestDouble<OrganizationClusterDomain>()({
+    organizationId: "org-batch",
+    endpoint: "https://dns.example.test/",
+    name: "acme.ployz.test",
+    encryptedToken: {} as never,
+    reservedAt: new Date(),
+    leaseRenewedAt: new Date(),
+    syncedAt: new Date(),
+    status: "ready",
+    lastError: null,
+    addresses: [],
+    servers: [],
+  } as never);
+
+  const runWith = (command: ConfigCommand, options?: { loaded?: OrganizationClusterDomain | null }) => {
+    const calls = { load: 0, reserve: 0, claimed: [] as Array<readonly [string, string]> };
+    const deps = {
+      activeCloudflare: () => Effect.succeed(null),
+      loadClusterDomain: () => Effect.sync(() => { calls.load += 1; return options?.loaded ?? null; }),
+      reserveClusterDomain: () => Effect.sync(() => { calls.reserve += 1; return hostedRow; }),
+      requireClaimed: (organizationId: string, action: string) => Effect.sync(() => { calls.claimed.push([organizationId, action] as const); }),
+    };
+    const effect = gatherDomainEvidence("org-batch", write(command), unread).pipe(
+      Effect.provideService(DomainEvidenceDeps, deps as never),
+    ) as Effect.Effect<ConfigDomainEvidence, unknown>;
+    return Effect.runPromise(effect).then((evidence) => ({ evidence, calls }));
+  };
+
+  it("reserves the Cluster Domain when a batch contains a generated add_domain", async () => {
+    const { evidence, calls } = await runWith({
+      command: "batch",
+      environment: here,
+      commands: [
+        { command: "create_service", id: "00000000-0000-4000-8000-000000000001", environment: here, name: "web", image: "nginx:1.27" },
+        { command: "add_domain", environment: here, service: "web", hostname: null, prefix: null, port: 8080 },
+      ],
+    });
+    expect(calls.reserve).toBe(1);
+    expect(calls.load).toBe(0);
+    expect(calls.claimed).toEqual([]);
+    expect(evidence.cluster_domain?.name).toBe("acme.ployz.test");
+  });
+
+  it("makes zero extra domain reservation calls for a non-domain batch", async () => {
+    const { evidence, calls } = await runWith({
+      command: "batch",
+      environment: here,
+      commands: [
+        { command: "create_service", id: "00000000-0000-4000-8000-000000000002", environment: here, name: "db", image: "postgres:18" },
+      ],
+    }, { loaded: hostedRow });
+    expect(calls.reserve).toBe(0);
+    expect(calls.load).toBe(1);
+    expect(calls.claimed).toEqual([]);
+    expect(evidence.cluster_domain?.name).toBe("acme.ployz.test");
+  });
+
+  it("does not reserve a Cluster Domain for a batched custom add_domain, while keeping requireClaimed on top-level custom add_domain", async () => {
+    const batched = await runWith({
+      command: "batch",
+      environment: here,
+      commands: [
+        { command: "add_domain", environment: here, service: "web", hostname: "app.example.com", prefix: null, port: null },
+      ],
+    }, { loaded: hostedRow });
+    expect(batched.calls.reserve).toBe(0);
+    expect(batched.calls.load).toBe(1);
+    expect(batched.calls.claimed).toEqual([]);
+
+    const topLevel = await runWith({
+      command: "add_domain",
+      environment: here,
+      service: "web",
+      hostname: "app.example.com",
+      prefix: null,
+      port: null,
+    }, { loaded: hostedRow });
+    expect(topLevel.calls.claimed).toEqual([["org-batch", "add_domain"]]);
+    expect(topLevel.calls.reserve).toBe(0);
+  });
+});
