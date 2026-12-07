@@ -589,6 +589,7 @@ impl Held<'_> {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Dataset {
     pub(super) name: String,
     pub(super) refquota: u64,

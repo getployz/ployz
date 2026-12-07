@@ -254,7 +254,23 @@ async fn restore_replacing(
         Reach::Cloud(_) => crate::handlers::route::connect(leaf_matches(root), None).await?,
     };
     let held = running_on(&mut control, server.id, &name).await?;
-    change(&control, server, &held, ContainerAction::Stop).await?;
+    let mut stopping = Vec::new();
+    for service in &held {
+        stopping.push(service.clone());
+        if let Err(error) = change(
+            &control,
+            server,
+            std::slice::from_ref(service),
+            ContainerAction::Stop,
+        )
+        .await
+        {
+            if let Err(start) = change(&control, server, &stopping, ContainerAction::Start).await {
+                crate::ui::warn(start.report().message);
+            }
+            return Err(error);
+        }
+    }
     let restored = restore_on(root, server, id, Some(replace)).await;
     let started = change(&control, server, &held, ContainerAction::Start).await;
     let restored = restored?;

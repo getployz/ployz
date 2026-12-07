@@ -684,20 +684,40 @@ impl VolumeStorage {
                 bytes(entry.dataset.referenced_bytes),
             )));
         }
+        let within = format!("{}/", current.name);
+        let without: Vec<Dataset> = datasets
+            .iter()
+            .filter(|dataset| dataset.name != current.name && !dataset.name.starts_with(&within))
+            .cloned()
+            .collect();
+        self.admit_restore(pool, &without, entry.dataset, false)
+            .await?;
         let replaced = self.discard(&current.name, TrashPlace::Root, name).await?;
-        let datasets = self.complete_datasets(pool).await?;
+        let kept = |mut error: RpcError| {
+            error.message = format!(
+                "{} The copy it was to replace is in this Server's Trash as {replaced}.",
+                error.message
+            );
+            error
+        };
+        let datasets = self
+            .complete_datasets(pool)
+            .await
+            .map_err(|error| kept(error.into()))?;
         let path = entry.dataset.name.clone();
         let dataset = datasets
             .iter()
             .find(|dataset| dataset.name == path)
-            .ok_or_else(|| PluginError::from(format!("Trash entry {} went missing", entry.id)))?;
+            .ok_or_else(|| {
+                kept(PluginError::from(format!("Trash entry {} went missing.", entry.id)).into())
+            })?;
         let moved = Entry {
             dataset,
             name: entry.name.clone(),
             was: entry.was.clone(),
             ..*entry
         };
-        let restored = self.promote(pool, &datasets, &moved).await?;
+        let restored = self.promote(pool, &datasets, &moved).await.map_err(kept)?;
         self.register_restored(&DatasetLayout::of(pool).root(name))
             .await?;
         Ok(TrashRestored {
@@ -796,6 +816,41 @@ impl VolumeStorage {
         })
     }
 
+    async fn deleted_roots<'datasets>(
+        &self,
+        pool: &MachinePool,
+        datasets: &'datasets [Dataset],
+        name: &VolumeName,
+        origin: Option<ployz_core::VolumeOrigin>,
+    ) -> Result<Vec<Entry<'datasets>>> {
+        let mut found = Vec::new();
+        for entry in self.entries(pool, datasets).await?.into_iter().flatten() {
+            if entry.place == TrashPlace::Root
+                && entry.name == *name
+                && (origin.is_none() || self.entry_origin(&entry).await? == origin)
+            {
+                found.push(entry);
+            }
+        }
+        Ok(found)
+    }
+
+    /// The bytes the Trash holds in deleted roots of `name`, which a Create takes back
+    /// into its bound rather than beside it.
+    pub(super) async fn deleted_root_bytes(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        name: &VolumeName,
+    ) -> Result<u64> {
+        Ok(self
+            .deleted_roots(pool, datasets, name, None)
+            .await?
+            .iter()
+            .map(|entry| entry.dataset.used_bytes)
+            .fold(0, u64::saturating_add))
+    }
+
     pub(super) async fn take_back(
         &self,
         pool: &MachinePool,
@@ -804,15 +859,9 @@ impl VolumeStorage {
         origin: ployz_core::VolumeOrigin,
         requested: u64,
     ) -> Result<bool> {
-        let mut found = Vec::new();
-        for entry in self.entries(pool, datasets).await?.into_iter().flatten() {
-            if entry.place == TrashPlace::Root
-                && entry.name == *name
-                && self.entry_origin(&entry).await? == Some(origin)
-            {
-                found.push(entry);
-            }
-        }
+        let mut found = self
+            .deleted_roots(pool, datasets, name, Some(origin))
+            .await?;
         let entry = match found.len() {
             0 => return Ok(false),
             1 => found.remove(0),
@@ -825,6 +874,11 @@ impl VolumeStorage {
                 .into());
             }
         };
+        let held = entry.dataset.refquota;
+        if held < requested {
+            self.grow_bound(pool, datasets, &entry.dataset.name, held, requested)
+                .await?;
+        }
         let refused = |error: RpcError| PluginError::from(error.message);
         let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
         let entry = Entry {
@@ -837,13 +891,6 @@ impl VolumeStorage {
         self.promote(pool, datasets, &entry)
             .await
             .map_err(refused)?;
-        let held = entry.dataset.refquota;
-        if held < requested {
-            let datasets = self.datasets(pool).await?;
-            let root = DatasetLayout::of(pool).root(name);
-            self.grow_bound(pool, &datasets, &root, held, requested)
-                .await?;
-        }
         Ok(true)
     }
 

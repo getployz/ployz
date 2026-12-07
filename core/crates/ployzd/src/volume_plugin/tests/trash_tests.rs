@@ -230,6 +230,23 @@ async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
 }
 
 #[tokio::test]
+async fn a_create_takes_back_a_smaller_deleted_root_at_the_bound_it_asks_for() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let entry = plant_trash(&test, &trash_id(1), "data", "root", 0, false);
+    set_property(&test, &entry, "ployz:origin", BORN);
+    set_property(&test, &entry, "refquota", "536870912");
+
+    assert_eq!(plugin.create(BORN).await, json!({"Err": ""}));
+
+    assert_eq!(trashed(&test), Vec::<String>::new());
+    assert_eq!(
+        property(&test, ROOT, "refquota").as_deref(),
+        Some("1073741824")
+    );
+}
+
+#[tokio::test]
 async fn a_create_refuses_to_pick_between_two_trashed_roots_of_its_data() {
     let test = test_dir();
     let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
@@ -321,6 +338,20 @@ async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
         property(&test, ROOT, "test:rows").as_deref(),
         Some("marker42")
     );
+}
+
+#[tokio::test]
+async fn a_replace_the_pool_cannot_hold_keeps_the_current_copy() {
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);
+    set_property(&test, &entry, "refquota", &(8u64 << 30).to_string());
+
+    let reply = plugin.replace(&entry, "empty").await;
+
+    assert!(reply.get("Err").is_some(), "{reply}");
+    assert_eq!(trashed(&test), std::slice::from_ref(&entry));
+    assert_eq!(property(&test, ROOT, "ployz:origin").as_deref(), Some(BORN));
+    assert_eq!(property(&test, ROOT, "test:rows"), None);
 }
 
 #[tokio::test]
