@@ -60,13 +60,17 @@ recovers the key at once and prints "Recovered your Sealing Key." There's no cod
 After you [forget every server](manage-servers.md#forget-servers-you-deleted) and add one again,
 the new server doesn't have the key yet. Adding it says "This Server needs access to the
 Sealing Key; ployz recover restores it.", the server's page says **Sealed values are locked**,
-a deploy that needs a sealed value fails with "this Machine holds no Sealing Key", and
+`ployz deploy` says the server "is waiting for the cluster's key" and names the
+`ployz recover --connect` line for it, and
 `ployz set --secret` says "Your server needs the Sealing Key back before it can take sealed
 values." Owners and admins also see **Sealed values are locked** on the **Servers** page.
 
 1. On that server, run `sudo ployz recover`, or from your computer
    `ployz recover --connect ssh://root@203.0.113.10`. A computer that holds a
-   [copy](#recover-from-your-computer) recovers right away and skips the next step.
+   [copy](#recover-from-your-computer) recovers right away and skips the next step. If you added
+   the server back with an install code, it doesn't trust that computer yet: run
+   `ployz device approve --this-device --connect ssh://root@203.0.113.10` first, as
+   `ployz recover` tells you.
 2. Type your recovery code when it asks. The prompt doesn't show what you type, and it takes one
    line: a paste of more than one line is refused and nothing is kept, so paste the code alone.
    Ctrl-C, or Ctrl-D on an empty line, cancels. A script can pipe the code in with
