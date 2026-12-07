@@ -61,7 +61,7 @@ export function StoreVolumeCard({ volume, selected, className }: { volume: Volum
               <DeployChip chip={chip} />
             </div>
           </CardHeader>
-          <CardContent><StatusLine status={status} issues={null} /></CardContent>
+          <CardContent><StatusLine status={status} /></CardContent>
         </Card>
       </Link>
     </ResourceGroupContextMenu>
