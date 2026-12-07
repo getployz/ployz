@@ -358,7 +358,7 @@ fn public_domain_availability_and_producer_follow_routes() {
     assert!(!is_reserved_variable("PORT"));
 
     let mut saved = parse_environment_intent(intent()).unwrap();
-    let private_service = &saved.services[0];
+    let private_service = saved.services.first().unwrap();
     assert!(!provides_public_domain(private_service));
     assert!(!provides_built_in(private_service, PUBLIC_DOMAIN_KEY));
     assert_eq!(public_domain(private_service), None);
@@ -371,16 +371,20 @@ fn public_domain_availability_and_producer_follow_routes() {
     );
 
     // Unexpanded generated domain counts as public for validation, without leaking a placeholder producer.
-    saved.services[0]
+    saved
+        .services
+        .first_mut()
+        .unwrap()
         .config
         .managed_hostnames
         .push(ServiceManagedHostname {
             prefix: "web".into(),
             target_port: None,
         });
-    assert!(provides_public_domain(&saved.services[0]));
-    assert!(provides_built_in(&saved.services[0], PUBLIC_DOMAIN_KEY));
-    assert_eq!(public_domain(&saved.services[0]), None);
+    let unexpanded_service = saved.services.first().unwrap();
+    assert!(provides_public_domain(unexpanded_service));
+    assert!(provides_built_in(unexpanded_service, PUBLIC_DOMAIN_KEY));
+    assert_eq!(public_domain(unexpanded_service), None);
     let compiled_unexpanded = compile_environment_intent("env-1", saved.clone());
     assert!(
         !compiled_unexpanded
@@ -390,17 +394,21 @@ fn public_domain_availability_and_producer_follow_routes() {
     );
 
     // Once expanded, the first route hostname wins (custom routes precede expanded generated routes).
-    saved.services[0].config.routes.push(ServiceRoute {
+    let routes = &mut saved.services.first_mut().unwrap().config.routes;
+    routes.push(ServiceRoute {
         id: "r1".into(),
         hostname: "app.example.com".into(),
         target_port: None,
     });
-    saved.services[0].config.routes.push(ServiceRoute {
+    routes.push(ServiceRoute {
         id: "r2".into(),
         hostname: "web.acme.ployz.app".into(),
         target_port: None,
     });
-    assert_eq!(public_domain(&saved.services[0]), Some("app.example.com"));
+    assert_eq!(
+        public_domain(saved.services.first().unwrap()),
+        Some("app.example.com")
+    );
     let compiled_public = compile_environment_intent("env-1", saved.clone());
     let producer = compiled_public
         .variable_producers
@@ -415,7 +423,10 @@ fn public_domain_availability_and_producer_follow_routes() {
     );
 
     // Legacy authored PLOYZ_PUBLIC_DOMAIN takes precedence over the built-in producer.
-    saved.services[0]
+    saved
+        .services
+        .first_mut()
+        .unwrap()
         .variables
         .push(ployz_core::config::SavedVariableIntent {
             id: "var-legacy".into(),
@@ -435,7 +446,7 @@ fn public_domain_availability_and_producer_follow_routes() {
         .collect();
     assert_eq!(legacy_producers.len(), 1);
     assert_eq!(
-        legacy_producers[0].value,
+        legacy_producers.first().unwrap().value,
         SavedVariableValue::Literal {
             value: "legacy.example.com".into(),
         }

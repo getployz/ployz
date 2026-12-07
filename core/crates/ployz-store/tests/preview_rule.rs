@@ -944,7 +944,7 @@ fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custo
         Some(&EnvValue::Text(expected_url))
     );
     assert_eq!(
-        db.configs()[0].content,
+        db.configs().first().unwrap().content,
         format!("host=web-{}.acme.ployz.app", claimed.intent.namespace).into_bytes()
     );
     let template =
