@@ -24,8 +24,8 @@ import { rustMachineIdSchema } from "#/lib/schema";
 import { joinCode } from "#/modules/machines/join-code.server";
 import {
   forgetOrganizationSealingKey,
-  forgetPasskeyCopies,
-  hasPasskeyCopy,
+  forgetRecoveryCopies,
+  hasRecoveryCopy,
   lockOrganizationSealingKey,
   recordFirstRecoveryBackup,
   recordReportedSealingPublicKey,
@@ -480,7 +480,7 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
   );
   if (sealed === null || sealed.length > 0) return false;
   yield* forgetOrganizationSealingKey(organizationId, publicKey);
-  yield* forgetPasskeyCopies(organizationId);
+  yield* forgetRecoveryCopies(organizationId);
   yield* Effect.logInfo("The Organization's Sealing Key sealed nothing, so its founder makes a new one.")
     .pipe(Effect.annotateLogs({ organizationId, forgotten: publicKey }));
   return true;
@@ -489,7 +489,7 @@ const forgetBackupThatSealsNothing = Effect.fn("MachineEnrollment.forgetBackupTh
 const foundingRecovery = Effect.fn("MachineEnrollment.foundingRecovery")(function* (organizationId: string, claimed: "new" | "resumed") {
   const organizationKey = yield* lockOrganizationSealingKey(organizationId);
   if (organizationKey === undefined) return { kind: "back_up" as const };
-  if (organizationKey.recoveryBlob === null && !(yield* hasPasskeyCopy(organizationId, organizationKey.publicKey))) {
+  if (organizationKey.recoveryBlob === null && !(yield* hasRecoveryCopy(organizationId, organizationKey.publicKey))) {
     return { kind: "back_up" as const };
   }
   if (claimed === "new" && (yield* forgetBackupThatSealsNothing(organizationId, organizationKey.publicKey))) return { kind: "back_up" as const };

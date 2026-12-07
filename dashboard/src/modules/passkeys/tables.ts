@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import { check, foreignKey, index, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
 import { createdAt } from "#/db/tables";
-import { user } from "#/modules/identity/tables";
-import { organization } from "#/modules/organization/tables";
+import { session, user } from "#/modules/identity/tables";
+import { member, organization } from "#/modules/organization/tables";
 import type { PasskeyKey } from "#/modules/passkeys/passkey-key";
 
 /**
@@ -25,21 +25,37 @@ export const passkey = pgTable("passkey", {
   check("passkey_key_shape", sql`${table.publicKey} ~ '^[A-Za-z0-9_-]+$'`),
 ]);
 
-export const organizationPasskeyCopy = pgTable("organization_passkey_copy", {
+export type RecoveryHolderKind = "passkey" | "device";
+
+/**
+ * A copy of the Organization's Sealing Key a Server sealed to one holder: a passkey, or a full-access Device signed in
+ * as `session`. It goes with the passkey, the Device's session, or the holder's membership.
+ */
+export const organizationRecoveryCopy = pgTable("organization_recovery_copy", {
   organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
-  userId: uuid("user_id").notNull(),
-  passkeyCode: text("passkey_code").notNull(),
   sealingPublicKey: text("sealing_public_key").notNull(),
+  holderKind: text("holder_kind").$type<RecoveryHolderKind>().notNull(),
+  holderCode: text("holder_code").notNull(),
+  userId: uuid("user_id").notNull(),
+  passkeyCode: text("passkey_code"),
+  sessionId: uuid("session_id").references(() => session.id, { onDelete: "cascade" }),
   copy: text("copy").notNull(),
   createdAt,
 }, (table) => [
-  primaryKey({ columns: [table.userId, table.passkeyCode, table.sealingPublicKey] }),
+  primaryKey({ columns: [table.organizationId, table.sealingPublicKey, table.holderKind, table.holderCode] }),
   foreignKey({
-    name: "organization_passkey_copy_passkey_fkey",
+    name: "organization_recovery_copy_passkey_fkey",
     columns: [table.userId, table.passkeyCode],
     foreignColumns: [passkey.userId, passkey.code],
   }).onDelete("cascade"),
-  index("organization_passkey_copy_organization_idx").on(table.organizationId, table.sealingPublicKey),
-  check("organization_passkey_copy_sealing_public_key_check", sql`${table.sealingPublicKey} ~ '^[A-Za-z0-9+/]{43}=$'`),
-  check("organization_passkey_copy_copy_check", sql`${table.copy} ~ '^[A-Za-z0-9+/]{107}=$'`),
+  foreignKey({
+    name: "organization_recovery_copy_member_fkey",
+    columns: [table.userId, table.organizationId],
+    foreignColumns: [member.userId, member.organizationId],
+  }).onDelete("cascade"),
+  index("organization_recovery_copy_user_idx").on(table.organizationId, table.userId, table.sealingPublicKey),
+  check("organization_recovery_copy_holder_check", sql`(${table.holderKind} = 'passkey' and ${table.passkeyCode} = ${table.holderCode} and ${table.sessionId} is null) or (${table.holderKind} = 'device' and ${table.passkeyCode} is null and ${table.sessionId} is not null)`),
+  check("organization_recovery_copy_holder_code_check", sql`${table.holderCode} ~ '^[a-z2-7]{10}$'`),
+  check("organization_recovery_copy_sealing_public_key_check", sql`${table.sealingPublicKey} ~ '^[A-Za-z0-9+/]{43}=$'`),
+  check("organization_recovery_copy_copy_check", sql`${table.copy} ~ '^[A-Za-z0-9+/]{107}=$'`),
 ]);

@@ -124,7 +124,7 @@ const NETWORK_FILES = {
 /** Remote Reads a loader cannot prefetch, and what warms them instead. */
 const ON_DEMAND_READS = {
   recoveryAwaitedQueryOptions: "read only once a Server holds the key, by an owner or admin; the locked alert shows nothing until it lands",
-  passkeyRecoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
+  recoveryQueryOptions: "read only while a Server awaits the key, by an owner or admin; Recover shows once it lands",
   passkeyCopySetupQueryOptions: "read only once a Server holds a key, keyed by that key; nothing shows from it",
   logHistoryStatusQueryOptions: "the Logs view reads it once mounted and polls it, and a log line never waits on it",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
