@@ -1,8 +1,8 @@
 import "@tanstack/react-start/server-only";
 import type { AppliedVolume, MachineId } from "@ployz/sdk";
-import { eq } from "drizzle-orm";
+import { and, eq, gt, sql } from "drizzle-orm";
 import { Effect, Option, Schema } from "effect";
-import type { EncryptedSecretValue } from "#/db/tables";
+import { checkedNow, type EncryptedSecretValue } from "#/db/tables";
 import type { OperationAsked } from "#/modules/operations/asked";
 import type { Gate } from "#/modules/operations/gate.server";
 import { cloudStore, storeTry } from "#/modules/config-store/store-sdk.server";
@@ -69,6 +69,20 @@ const knownServers = Effect.fn("ForgetServers.known")(function* (organizationId:
   return { known, seen, joining: pairing !== undefined && foundingClaimFresh(pairing) };
 });
 
+/** How recently a Server's own report to Cloud shows it running, whether or not Cloud can reach it. */
+export const RUNNING_WITHIN_SECONDS = 600;
+
+/** The Servers whose own reports reached Cloud lately, by name: they run, so they aren't gone. */
+export const runningServers = Effect.fn("ForgetServers.running")(function* (organizationId: string) {
+  const { drizzle } = yield* Database;
+  const rows = yield* drizzle.select({ id: organizationMachine.machineId, name: organizationMachine.machineName }).from(organizationMachine)
+    .where(and(
+      eq(organizationMachine.organizationId, organizationId),
+      gt(organizationMachine.observeSeenAt, sql`${checkedNow()} - make_interval(secs => ${RUNNING_WITHIN_SECONDS})`),
+    ));
+  return rows.map((row) => row.name ?? row.id).sort();
+});
+
 /** A Server that just answered says its name at once; one that doesn't still counts as answering. */
 const NAME_TIMEOUT_MS = 2_000;
 
@@ -113,6 +127,11 @@ const check = Effect.fn("ForgetServers.checkReach")(function* (forgetter: Forget
   if (answered.length > 0) {
     const message = `Your Servers are still reachable (${answered.join(", ")}). To forget them, stop their Ployz daemons first. To reset them, remove them from the Servers page or with \`ployz server rm\`.`;
     return { result: refused({ code: "conflict", message, details: { answered } }), seen };
+  }
+  const running = yield* runningServers(forgetter.organizationId);
+  if (running.length > 0) {
+    const message = `Your Servers are still running (${running.join(", ")}), but Ployz Cloud can’t reach them. Check that they can reach relay.ployz.dev.`;
+    return { result: refused({ code: "conflict", message, details: { running } }), seen };
   }
   const servers = reached.flatMap((server): ObservedServer[] => server.reach === "answered" ? [] : [{ ...server, reach: server.reach }]);
   const store = yield* cloudStore;

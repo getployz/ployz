@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { it } from "@effect/vitest";
 import { InngestTestEngine } from "@inngest/test";
-import type { Client, ConfigCommand, MachineId } from "@ployz/sdk";
+import type { Client, ConfigCommand, MachineId, MachineName } from "@ployz/sdk";
 import { Deferred, Effect, Fiber, Schema } from "effect";
 import * as TestClock from "effect/testing/TestClock";
 import { Inngest } from "inngest";
@@ -81,6 +81,22 @@ it.live("Forget Servers refuses while a Server answers, and forgets nothing", ()
     const { drizzle } = yield* Database;
     expect(yield* drizzle.select().from(organizationPairing)).toHaveLength(1);
     expect(yield* drizzle.select().from(organizationMachine)).toHaveLength(1);
+  }).pipe(Effect.provide(services));
+}), 60_000);
+
+it.live("Forget Servers refuses while a Server Cloud can't reach still reports to it, and forgets nothing", () => Effect.gen(function* () {
+  const services = yield* cloud(false);
+  yield* Effect.gen(function* () {
+    const { userId } = yield* seeded();
+    const { drizzle } = yield* Database;
+    yield* drizzle.update(organizationMachine).set({ machineName: "machine-1" as MachineName, observeSeenAt: new Date(Date.now() - 60_000) });
+    const refused = yield* forgetServers({ userId, organizationId: ORGANIZATION });
+    expect(refused).toMatchObject({ ok: false, refusal: { code: "conflict", details: { running: ["machine-1"] } } });
+    expect(yield* drizzle.select().from(organizationPairing)).toHaveLength(1);
+    expect(yield* drizzle.select().from(organizationMachine)).toHaveLength(1);
+
+    yield* drizzle.update(organizationMachine).set({ observeSeenAt: new Date(Date.now() - 3_600_000) });
+    expect(yield* forgetServers({ userId, organizationId: ORGANIZATION })).toMatchObject({ ok: true });
   }).pipe(Effect.provide(services));
 }), 60_000);
 

@@ -11,6 +11,7 @@ import { newestAttempt } from "#/modules/server-upgrade/server-upgrade";
 import { UPGRADE_REFUSED, useRequestUpgrade } from "#/modules/server-upgrade/server-upgrade.hooks";
 import { useQuery } from "@tanstack/react-query";
 import { latestServerUpgradesQueryOptions } from "#/modules/server-upgrade/server-upgrade.queries";
+import { runningServersQueryOptions } from "#/modules/machines/forget-servers.queries";
 import { ForgetServersDialog, useForgetServersGate } from "../../../-components/forget-servers-dialog";
 
 /** Why Cloud can't use a Server that answers, by which older Ployz it runs, and what its upgrade brings. */
@@ -30,8 +31,6 @@ const OLDER = {
 export function ServersUnreachable({ organizationSlug, reason = null }: {
   organizationSlug: string; reason?: UnreachableReason | "needs_upgrade" | null;
 }) {
-  const [forgetting, setForgetting] = useState(false);
-  const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
   if (reason === "awaits_key") {
     return (
       <Empty variant="first-run">
@@ -61,6 +60,27 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
         <EmptyContent className="max-w-xl text-left">
           <CopyBlock value={SSH_UPGRADE} />
         </EmptyContent>
+      </Empty>
+    );
+  }
+  return <Unreachable organizationSlug={organizationSlug} />;
+}
+
+/** Cloud reaches no Server. One that still reports to Cloud is running, so Forget is offered only once none does. */
+function Unreachable({ organizationSlug }: { organizationSlug: string }) {
+  const [forgetting, setForgetting] = useState(false);
+  const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
+  const running = useQuery(runningServersQueryOptions(organizationSlug));
+  if (running.data === undefined || running.data.length > 0) {
+    return (
+      <Empty variant="first-run">
+        <EmptyHeader>
+          <EmptyMedia variant="icon"><WifiOffIcon /></EmptyMedia>
+          <EmptyTitle>Can’t reach your servers right now</EmptyTitle>
+          {running.data !== undefined && (
+            <EmptyDescription>They’re still running. Check that they can reach relay.ployz.dev.</EmptyDescription>
+          )}
+        </EmptyHeader>
       </Empty>
     );
   }

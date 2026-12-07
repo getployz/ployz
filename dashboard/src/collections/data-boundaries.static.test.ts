@@ -128,6 +128,7 @@ const ON_DEMAND_READS = {
   passkeyCopySetupQueryOptions: "read only once a Server holds a key, keyed by that key; nothing shows from it",
   logHistoryStatusQueryOptions: "the Logs view reads it once mounted and polls it, and a log line never waits on it",
   logHistoryServicesQueryOptions: "the Logs view reads it once the Environment's history is on, and the picker shows the loaded Services until it lands",
+  runningServersQueryOptions: "read only once Cloud can't reach the Cluster; Forget stays hidden until it lands",
   machineRemoveAttemptQueryOptions: "named by the attempt the user's confirmed Remove or Forget just queued, known only once the Servers take it",
   clusterFoundedQueryOptions: "read only while this tab holds a Cloudflare token for the first Server, which runs the tunnel setup once it founds",
   githubFileSearchQueryOptions: "searches as the user types",
