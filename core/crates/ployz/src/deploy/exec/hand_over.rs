@@ -649,6 +649,7 @@ async fn go_back<C: MachineOperations>(
                     .await
                     .map_err(why)?
                 {
+                    fenced = Some(PassedBack(()));
                     number
                 } else {
                     let Some(receipt) = given(client, (hand_over, to), handed, &run)
