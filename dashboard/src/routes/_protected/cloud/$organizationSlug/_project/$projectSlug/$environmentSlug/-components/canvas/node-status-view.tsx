@@ -1,11 +1,16 @@
-import type { MouseEvent } from "react";
+import { type ComponentProps, type KeyboardEvent, type MouseEvent, type ReactNode, useState } from "react";
 import type { ReviewLifecycleKind } from "@ployz/sdk";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CloudOffIcon, TriangleAlertIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
+import { Item, ItemActions, ItemGroup, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "#/components/ui/item";
+import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "#/components/ui/popover";
 import { RelativeTime, RunningTime } from "#/components/relative-time";
 import { Skeleton } from "#/components/ui/skeleton";
+import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
 import { cn } from "#/lib/utils";
-import { issuesLabel, stagedWord, type DeployChipState, type NodeIssues, type RuntimeLine, type StagedColour, type Tone } from "./node-status";
+import { SERVICE_PAGES, type ServicePage } from "../../_canvas/services/$serviceId/-components/service-pages";
+import { issuesLabel, issuesTone, leadIssue, stagedWord, type DeployChipState, type RuntimeLine, type ServiceIssue, type StagedColour, type Tone } from "./node-status";
 
 /** Pink keys on `data-changed`, as the no-hand-drawn-staged lint rule requires, so a tray using `surface` sets it too. */
 export const STAGED_CLASSES = {
@@ -46,14 +51,15 @@ function StatusMark({ tone }: { tone: Tone }) {
 }
 
 /** "OOM" alone, "OOM +1" beside other issues, else the count. */
-export const issuesText = ({ count, lead }: NodeIssues) => lead === null ? String(count) : count > 1 ? `${lead} +${count - 1}` : lead;
+export function issuesText(issues: readonly ServiceIssue[]) {
+  const lead = leadIssue(issues);
+  return lead === undefined ? String(issues.length) : issues.length > 1 ? `${lead.label} +${issues.length - 1}` : lead.label;
+}
 
 /** What runs now, in one word (grey with its age when it isn't current), ending in the node's ⚠. */
-export function StatusLine({ status, issues, onIssues, className }: {
+export function StatusLine({ status, children, className }: {
   status: Pick<RuntimeLine, "word" | "tone" | "since">;
-  issues: NodeIssues | null;
-  /** Makes the ⚠ a link of its own, inside a card that is one. */
-  onIssues?: (event: MouseEvent) => void;
+  children?: ReactNode;
   className?: string;
 }) {
   return (
@@ -64,14 +70,51 @@ export function StatusLine({ status, issues, onIssues, className }: {
         : <span className={cn("min-w-0 truncate", WORDS[status.tone])}>
             {status.word}{status.since ? <> <RelativeTime date={status.since} /></> : null}
           </span>}
-      {issues ? (
-        <Badge variant={issues.tone === "bad" ? "destructive" : "warning"} className={cn("ml-auto", onIssues && "cursor-pointer hover:underline")}
-          aria-label={issuesLabel(issues)}
-          role={onIssues ? "link" : undefined} onClick={onIssues}>
-          <TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}
-        </Badge>
-      ) : null}
+      {children}
     </div>
+  );
+}
+
+const stop = (event: MouseEvent | KeyboardEvent) => {
+  event.preventDefault();
+  event.stopPropagation();
+};
+
+export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIssue[]; serviceId: string }) {
+  const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  // A list that dropped to one issue and grew again would otherwise reopen on its own.
+  if (open && issues.length < 2) setOpen(false);
+  const [first] = issues;
+  if (first === undefined) return null;
+  const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
+  const content = <><TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}</>;
+  const destination = (tab: ServicePage) => ({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId }, search: { tab } });
+  if (issues.length === 1) {
+    return <Badge {...badge} role="link" tabIndex={0} onClick={(event) => { stop(event); void navigate(destination(first.tab)); }}
+      onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { stop(event); void navigate(destination(first.tab)); } }}>{content}</Badge>;
+  }
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger nativeButton={false} render={<Badge {...badge} />} onClick={stop}>{content}</PopoverTrigger>
+      {/* The list portals out of the card, but its clicks still bubble to the card's link in React. */}
+      <PopoverContent align="end" onClick={(event) => event.stopPropagation()}>
+        <PopoverTitle className="sr-only">Issues</PopoverTitle>
+        <ItemGroup>
+          {issues.map((issue, index) => (
+            <Item key={index} size="xs" render={<Link {...destination(issue.tab)} onClick={() => setOpen(false)} />}>
+              <ItemMedia><span className={cn("size-2 rounded-full", DOTS[issue.tone])} /></ItemMedia>
+              <ItemContent>
+                <ItemTitle>{issue.label}</ItemTitle>
+                {issue.detail ? <ItemDescription className="line-clamp-none font-mono break-all">{issue.detail}</ItemDescription> : null}
+              </ItemContent>
+              <ItemActions><ItemDescription>{SERVICE_PAGES.find((page) => page.id === issue.tab)?.label}</ItemDescription></ItemActions>
+            </Item>
+          ))}
+        </ItemGroup>
+      </PopoverContent>
+    </Popover>
   );
 }
 
