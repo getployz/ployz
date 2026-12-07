@@ -67,7 +67,47 @@ struct Located {
     listed: ployz_store::VolumesView,
 }
 
+struct Found {
+    volume: VolumeName,
+    namespace: Namespace,
+    docker: DockerVolumeName,
+    environment: EnvironmentRef,
+    listed: ployz_store::VolumesView,
+}
+
+impl Found {
+    fn serving(self, saved: Option<&ServiceName>) -> Result<Located, Error> {
+        let service = service_of(&self.volume, &self.listed.volumes, saved)?;
+        Ok(Located {
+            volume: self.volume,
+            namespace: self.namespace,
+            docker: self.docker,
+            service,
+            environment: self.environment,
+            listed: self.listed,
+        })
+    }
+}
+
+fn service_of(
+    volume: &VolumeName,
+    listed: &[ployz_store::VolumeListing],
+    saved: Option<&ServiceName>,
+) -> Result<ServiceName, Error> {
+    match (
+        only_service(volume, crate::failover::mounting(volume, listed)),
+        saved,
+    ) {
+        (Err(_), Some(saved)) => Ok(saved.clone()),
+        (mounted, _) => mounted,
+    }
+}
+
 fn located(root: &ArgMatches) -> Result<Located, Error> {
+    found(root)?.serving(None)
+}
+
+fn found(root: &ArgMatches) -> Result<Found, Error> {
     let matches = leaf_matches(root);
     let volume = store::volume_name(matches, "volume")?;
     let store = store::store(root)?;
@@ -81,12 +121,10 @@ fn located(root: &ArgMatches) -> Result<Located, Error> {
     let listed = store.read(&ployz_store::VolumesQuery {
         environment: environment.clone(),
     })?;
-    let service = only_service(&volume, crate::failover::mounting(&volume, &listed.volumes))?;
-    Ok(Located {
+    Ok(Found {
         volume,
         namespace,
         docker,
-        service,
         environment,
         listed,
     })
@@ -289,8 +327,7 @@ pub(in crate::handlers) fn failover(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let at = located(root)?;
-    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
+    let found = found(root)?;
     let store = store::store(root)?;
     let runtime = crate::handlers::runtime()?;
     let to = matches.get_one::<String>("to").map(String::as_str);
@@ -302,11 +339,18 @@ pub(in crate::handlers) fn failover(
             root,
             &cluster,
             "failover",
-            (&at.docker, &format!("failover of {}", at.volume)),
+            (&found.docker, &format!("failover of {}", found.volume)),
         )?;
         Ok::<_, Error>((client, machines, pending))
     })?;
-    if let Some(step) = pending.step() {
+    let saved = pending.step();
+    let saved_service = saved
+        .as_ref()
+        .and_then(|step| step.open().ok())
+        .map(|body| body.service);
+    let at = found.serving(saved_service.as_ref())?;
+    crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
+    if let Some(step) = saved {
         let body = step.open().map_err(Error::command)?;
         let named = to.map(|to| named(&machines, to)).transpose()?;
         if !resumes(&body, &at.service, named) {
@@ -326,8 +370,9 @@ pub(in crate::handlers) fn failover(
             ));
         };
         let (into, taken_at) = (landed.name.clone(), landed.taken_at);
-        let started = runtime
-            .block_on(pending.send(&client, step, |step| record_failover(&store, &at, step)))?;
+        let started = pending.finish(&runtime, &client, step, |step| {
+            record_failover(&store, &at.environment, step)
+        })?;
         let listed = store.read(&ployz_store::VolumesQuery {
             environment: at.environment.clone(),
         })?;
@@ -405,9 +450,9 @@ pub(in crate::handlers) fn failover(
             ),
         ));
     }
-    let (into, birth, restored) =
+    let (into, birth, restored, staged) =
         match pending_restore(&store, &at.environment, &at.volume, seconds)? {
-            Some(pending) => (pending.into, pending.birth, pending.name),
+            Some(pending) => (pending.into, pending.birth, pending.name, false),
             None => {
                 let staged = store.write(&ployz_store::RestoreVolume {
                     id: ployz_store::VolumeId::parse(store::mint())?,
@@ -417,7 +462,7 @@ pub(in crate::handlers) fn failover(
                     name: None,
                     keep_as_new: false,
                 })?;
-                (staged.into, staged.birth, staged.volume.name)
+                (staged.into, staged.birth, staged.volume.name, true)
             }
         };
     let listed = store.read(&ployz_store::VolumesQuery {
@@ -432,20 +477,32 @@ pub(in crate::handlers) fn failover(
             ),
         ));
     }
-    let started = runtime.block_on(async {
-        let terms = crate::failover::failover_terms(
-            &client,
-            &choice,
-            at.service.clone(),
-            (&into, &birth),
-            &moves,
-        )
-        .await?;
-        let step = signed_confirmation(&signer, &terms)?;
-        pending
-            .send(&client, step, |step| record_failover(&store, &at, step))
-            .await
-    })?;
+    let terms = runtime.block_on(crate::failover::failover_terms(
+        &client,
+        &choice,
+        at.service.clone(),
+        (&into, &birth),
+        &moves,
+    ))?;
+    let step = signed_confirmation(&signer, &terms)?;
+    let started = pending
+        .finish(&runtime, &client, step, |step| {
+            record_failover(&store, &at.environment, step)
+        })
+        .map_err(|unsent| match unsent {
+            Unsent::Refused(refused) if staged => {
+                let report = refused.report();
+                Error::coded(
+                    report.code,
+                    format!(
+                        "{} {restored} stays staged for it; discard it with {}.",
+                        report.message,
+                        discard_restore(matches, &at.service, (&at.volume, &restored)),
+                    ),
+                )
+            }
+            Unsent::Refused(error) | Unsent::Failed(error) => error,
+        })?;
     failed_over(
         out,
         &at,
@@ -456,13 +513,79 @@ pub(in crate::handlers) fn failover(
     )
 }
 
+fn in_the_way(
+    matches: &ArgMatches,
+    listed: &[ployz_store::VolumeListing],
+    named: &VolumeName,
+) -> Result<(), Error> {
+    for (from, restored) in failover_leftovers(listed, named) {
+        let mounted = listed
+            .iter()
+            .filter(|listing| listing.volume.name == restored)
+            .flat_map(|listing| &listing.mounts)
+            .next();
+        if let Some(mount) = mounted {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                format!(
+                    "{restored} is staged in place of {from}, so Start anyway can't start {}. Finish its failover with {}, or discard it with {}, then start anyway again. Nothing was sent.",
+                    mount.service,
+                    store::next(matches, &["volume", "failover", from.as_str()]),
+                    discard_restore(matches, &mount.service, (&from, &restored)),
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn discard_restore(
+    matches: &ArgMatches,
+    service: &ServiceName,
+    (from, restored): (&VolumeName, &VolumeName),
+) -> String {
+    format!(
+        "{} and {}",
+        store::next(matches, &["discard", &format!("volumes.{restored}")]),
+        store::next(matches, &["discard", &format!("{service}.mounts.{from}")]),
+    )
+}
+
+fn failover_leftovers(
+    listed: &[ployz_store::VolumeListing],
+    named: &VolumeName,
+) -> Vec<(VolumeName, VolumeName)> {
+    let restore = |listing: &ployz_store::VolumeListing| listing.restore.clone();
+    let from_named = |listing: &ployz_store::VolumeListing| {
+        listing.volume.name == *named
+            || restore(listing)
+                .is_some_and(|restore| restore.moved && restore.from.as_ref() == Some(named))
+    };
+    let sources: BTreeSet<&VolumeName> = listed
+        .iter()
+        .filter(|listing| from_named(listing))
+        .map(|listing| &listing.volume.name)
+        .collect();
+    listed
+        .iter()
+        .filter_map(|listing| {
+            let restore = restore(listing)?;
+            let from = restore.from?;
+            (restore.state == ployz_store::RestoreState::Pending
+                && !restore.moved
+                && sources.contains(&from))
+            .then(|| (from, listing.volume.name.clone()))
+        })
+        .collect()
+}
+
 fn record_failover(
     store: &store::Store<'_>,
-    at: &Located,
+    environment: &EnvironmentRef,
     step: Signed<ConfirmationStep>,
 ) -> Result<(), Error> {
     store.write(&ployz_store::RecordFailover {
-        environment: at.environment.clone(),
+        environment: environment.clone(),
         step,
     })?;
     Ok(())
@@ -503,9 +626,17 @@ pub(in crate::handlers) fn start_anyway(
     out: crate::ui::Answer,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
+    let store = store::store(root)?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: store::environment(matches)?,
+    })?;
+    in_the_way(
+        matches,
+        &listed.volumes,
+        &store::volume_name(matches, "volume")?,
+    )?;
     let at = located_back(root)?;
     crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
-    let store = store::store(root)?;
     let on = matches
         .get_one::<String>("on")
         .cloned()
@@ -541,8 +672,9 @@ pub(in crate::handlers) fn start_anyway(
             .first()
             .map(|confirmed| when(confirmed.taken_at))
             .unwrap_or_default();
-        let started = runtime
-            .block_on(pending.send(&client, step, |step| record_start_anyway(&store, &at, step)))?;
+        let started = pending.finish(&runtime, &client, step, |step| {
+            record_start_anyway(&store, &at.environment, step)
+        })?;
         return started_anyway(
             out,
             &at,
@@ -583,22 +715,20 @@ pub(in crate::handlers) fn start_anyway(
         &format!("Starting {service} anyway"),
     )?;
     let signer = device_signer(root)?;
-    let started = runtime.block_on(async {
-        let step = signed_confirmation(&signer, &terms)?;
-        pending
-            .send(&client, step, |step| record_start_anyway(&store, &at, step))
-            .await
+    let step = signed_confirmation(&signer, &terms)?;
+    let started = pending.finish(&runtime, &client, step, |step| {
+        record_start_anyway(&store, &at.environment, step)
     })?;
     started_anyway(out, &at, (&on, &silent), &point, started.number)
 }
 
 fn record_start_anyway(
     store: &store::Store<'_>,
-    at: &Located,
+    environment: &EnvironmentRef,
     step: Signed<ConfirmationStep>,
 ) -> Result<(), Error> {
     store.write(&ployz_store::RecordStartAnyway {
-        environment: at.environment.clone(),
+        environment: environment.clone(),
         step,
     })?;
     Ok(())
@@ -714,25 +844,44 @@ impl Pending {
         }
     }
 
-    async fn send(
+    fn finish(
         &self,
+        runtime: &tokio::runtime::Runtime,
         client: &crate::connect::Client,
         step: Signed<ConfirmationStep>,
         record: impl FnOnce(Signed<ConfirmationStep>) -> Result<(), Error>,
-    ) -> Result<crate::failover::ConfirmedStart, Error> {
+    ) -> Result<crate::failover::ConfirmedStart, Unsent> {
         self.keep(&step)?;
-        let started = match crate::failover::confirm(client, step.clone()).await {
+        let started = match runtime.block_on(crate::failover::confirm(client, step.clone())) {
             Ok(started) => started,
+            Err(error) if may_have_landed(&error) => return Err(Unsent::Failed(error.into())),
             Err(error) => {
-                if !may_have_landed(&error) {
-                    self.done(&step)?;
-                }
-                return Err(error.into());
+                self.done(&step)?;
+                return Err(Unsent::Refused(error.into()));
             }
         };
         record(step.clone())?;
         self.done(&step)?;
         Ok(started)
+    }
+}
+
+enum Unsent {
+    Refused(Error),
+    Failed(Error),
+}
+
+impl From<Error> for Unsent {
+    fn from(error: Error) -> Self {
+        Self::Failed(error)
+    }
+}
+
+impl From<Unsent> for Error {
+    fn from(unsent: Unsent) -> Self {
+        match unsent {
+            Unsent::Refused(error) | Unsent::Failed(error) => error,
+        }
     }
 }
 

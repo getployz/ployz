@@ -238,6 +238,8 @@ describe("every Org Store collection reads its changes from the Organization cha
     await sql("insert into member (user_id, organization_id, role) values ($1, $2, 'owner')", [userId, organizationId]);
     await sql("insert into environment_canvas_node_position (organization_id, environment_id, resource_type, resource_id, x, y) values ($1, $2, 'volume', gen_random_uuid(), 1, 2)",
       [organizationId, environmentId]);
+    await sql("insert into environment_canvas_group (organization_id, environment_id, name) values ($1, $2, 'Backend')",
+      [organizationId, environmentId]);
     await sql("insert into organization_pairing (organization_id, encrypted_pairing_secret, founder_claim_machine_id, founder_public_key) values ($1, '{}', $2, 'key')",
       [organizationId, "0".repeat(32)]);
     await sql("insert into organization_cluster_domain (organization_id, endpoint, name, encrypted_token, reserved_at, lease_renewed_at) values ($1, 'https://dns.example.test/', 'acme.ployz.test', '{}', now(), now())",

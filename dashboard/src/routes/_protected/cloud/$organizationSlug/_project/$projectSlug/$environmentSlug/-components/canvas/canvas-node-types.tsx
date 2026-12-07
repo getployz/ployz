@@ -6,6 +6,7 @@ import { SERVICE_NODE_HEIGHT, SERVICE_NODE_WIDTH } from "./constants";
 import { StoreServiceNode } from "./StoreServiceNode";
 import { StoreVolumeNode } from "./StoreVolumeNode";
 import { StoreConfigNode } from "./StoreConfigNode";
+import { CanvasGroupNode } from "./CanvasGroupNode";
 
 export const LOADING_NODE: Node<Record<string, never>, "loading"> = {
   id: "loading-placeholder",
@@ -20,6 +21,7 @@ export const canvasNodeTypes = {
   storeService: StoreServiceNode,
   storeVolume: StoreVolumeNode,
   storeConfig: StoreConfigNode,
+  canvasGroup: CanvasGroupNode,
   loading: LoadingNode,
   pending: PendingNode,
 };

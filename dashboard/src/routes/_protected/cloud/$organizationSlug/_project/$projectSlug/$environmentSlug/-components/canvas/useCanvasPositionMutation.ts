@@ -1,15 +1,55 @@
 import { useEffect } from "react";
 import { useServerFn } from "@tanstack/react-start";
 import { useLoaderData } from "@tanstack/react-router";
-import { createOptimisticAction, usePacedMutations, throttleStrategy } from "@tanstack/react-db";
+import { createOptimisticAction } from "@tanstack/react-db";
 import { toast } from "sonner";
 import { toErrorMessage } from "#/lib/error-message";
-import { type OnNodeDrag } from "@xyflow/react";
 import { getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition, type UpdateCanvasPositionInput } from "#/modules/canvas/canvas-positions";
 import { placeCanvasNodesServerFn, updateCanvasPositionServerFn } from "#/modules/canvas/canvas-positions.functions";
-import type { CanvasResourceNode, CanvasResourceType } from "./types";
+import type { CanvasPositionResourceType } from "./types";
+
+export type PositionWrite = {
+  environmentId: string;
+  resourceType: CanvasPositionResourceType;
+  resourceId: string;
+  x: number;
+  y: number;
+};
+
+/**
+ * Tracks the latest server `updatedAt` timestamp committed per position key for each collection,
+ * so an older out-of-order server response cannot overwrite a newer drop or group assignment.
+ */
+const latestServerTimestampByCollection = new WeakMap<object, Map<string, number>>();
+
+function timestampMs(value: Date | string): number {
+  const ms = value instanceof Date ? value.getTime() : Date.parse(value);
+  return Number.isNaN(ms) ? 0 : ms;
+}
+
+export async function writeLatestCanvasPositions(
+  collection: ReturnType<typeof getCanvasPositionsCollection>,
+  rows: readonly CanvasPosition[],
+) {
+  if (rows.length === 0) return;
+  let byKey = latestServerTimestampByCollection.get(collection);
+  if (!byKey) {
+    byKey = new Map();
+    latestServerTimestampByCollection.set(collection, byKey);
+  }
+  const fresh: CanvasPosition[] = [];
+  for (const row of rows) {
+    const key = canvasPositionKey(row);
+    const nextMs = timestampMs(row.updatedAt);
+    const previousMs = byKey.get(key);
+    if (previousMs !== undefined && nextMs < previousMs) continue;
+    byKey.set(key, nextMs);
+    fresh.push(row);
+  }
+  if (fresh.length > 0) await collection.utils.writeUpsert(fresh);
+}
 
 export function useCanvasPositionMutation(params: {
   organizationId: string;
@@ -20,13 +60,7 @@ export function useCanvasPositionMutation(params: {
   const collection = getCanvasPositionsCollection(params.organizationSlug, useCollectionScope());
   const updatePosition = useServerFn(updateCanvasPositionServerFn);
 
-  function writeLocalPosition(input: {
-    environmentId: string;
-    resourceType: CanvasResourceType;
-    resourceId: string;
-    x: number;
-    y: number;
-  }) {
+  function writeLocalPosition(input: PositionWrite) {
     const nextX = Math.round(input.x);
     const nextY = Math.round(input.y);
     const collectionKey = canvasPositionKey(input);
@@ -53,71 +87,42 @@ export function useCanvasPositionMutation(params: {
       resourceId: input.resourceId,
       x: nextX,
       y: nextY,
+      groupId: null,
       createdAt: now,
       updatedAt: now,
     });
   }
 
-  const mutate = usePacedMutations({
-    onMutate: ({
-      environmentId,
-      resourceType,
-      resourceId,
-      x,
-      y,
-    }: {
-      environmentId: string;
-      resourceType: CanvasResourceType;
-      resourceId: string;
-      x: number;
-      y: number;
-    }) => {
-      writeLocalPosition({
-        environmentId,
-        resourceType,
-        resourceId,
-        x,
-        y,
-      });
+  const persistBatch = createOptimisticAction<readonly PositionWrite[]>({
+    onMutate: (updates) => {
+      for (const update of updates) writeLocalPosition(update);
     },
-    mutationFn: async ({ transaction }) => {
-      // A failed save rolls the drag back. A drag that goes on saves again, so one toast id keeps repeat refusals to one toast.
+    mutationFn: async (updates) => {
       await persistCanvasPositionBatch(
-        transaction.mutations.map(async (m) => {
-          // SAFETY: this paced mutation only writes canvas position rows; TanStack DB types `modified` as a generic mutation payload.
-          const modified = m.modified as CanvasPosition;
-          return updatePosition({ data: {
+        updates.map((update) => updatePosition({
+          data: {
             organizationSlug: params.organizationSlug,
-            environmentId: modified.environmentId,
-            // SAFETY: the canvas writes only the types it draws.
-            resourceType: modified.resourceType as CanvasResourceType,
-            resourceId: modified.resourceId,
-            x: Math.round(modified.x),
-            y: Math.round(modified.y),
-          } });
-        }),
+            environmentId: update.environmentId,
+            resourceType: update.resourceType,
+            resourceId: update.resourceId,
+            x: Math.round(update.x),
+            y: Math.round(update.y),
+          },
+        })),
         collection,
-      ).catch((error: Error) => {
-        toast.error(toErrorMessage(error, "The position couldn't be saved."), { id: "canvas-position-save" });
-        throw error;
-      });
+      );
     },
-    strategy: throttleStrategy({ wait: 250, leading: false, trailing: true }),
   });
 
-  const onNodeDrag: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
-    if (node.type === "pending") return;
-    mutate({
-      environmentId: node.data.environmentId,
-      resourceType: node.data.resourceType,
-      resourceId: node.data.resourceId,
-      x: node.position.x,
-      y: node.position.y,
+  const savePositionsBatch = (updates: readonly PositionWrite[]) => {
+    if (updates.length === 0) return;
+    persistBatch(updates).when("settled").catch((error: Error) => {
+      toast.error(toErrorMessage(error, "The position couldn't be saved."), { id: "canvas-position-save" });
     });
   };
 
   return {
-    onNodeDrag,
+    savePositionsBatch,
   };
 }
 
@@ -127,7 +132,7 @@ export async function persistCanvasPositionBatch(
 ) {
   const results = await Promise.allSettled(writes);
   const committed = results.flatMap((result) => result.status === "fulfilled" ? [result.value.data] : []);
-  if (committed.length) await collection.utils.writeUpsert(committed);
+  if (committed.length) await writeLatestCanvasPositions(collection, committed);
   const failure = results.find((result) => result.status === "rejected");
   if (!failure) return;
   // A server function rejects with an encoded PublicError, and TanStack DB turns a rejection that isn't an Error into "[object Object]".
@@ -147,7 +152,7 @@ export function usePlaceNewNode(organizationSlug: string) {
     onMutate: (input) => {
       const now = new Date();
       collection.insert({ ...input, id: crypto.randomUUID(), organizationId, x: Math.round(input.x), y: Math.round(input.y),
-        createdAt: now, updatedAt: now });
+        groupId: input.groupId ?? null, createdAt: now, updatedAt: now });
     },
     mutationFn: (input) => persistCanvasPositionBatch([updatePosition({ data: { ...input, organizationSlug,
       x: Math.round(input.x), y: Math.round(input.y) } })], collection),
@@ -174,7 +179,7 @@ export function useKeepPlacements(organizationSlug: string, environmentId: strin
       const now = new Date();
       for (const node of nodes) {
         collection.insert({ ...node, id: crypto.randomUUID(), organizationId, environmentId, x: Math.round(node.x), y: Math.round(node.y),
-          createdAt: now, updatedAt: now });
+          groupId: node.groupId ?? null, createdAt: now, updatedAt: now });
       }
     },
     mutationFn: async (nodes) => {

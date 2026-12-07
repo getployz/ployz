@@ -3090,3 +3090,42 @@ fn a_start_anyway_mounts_the_service_back_on_the_volume_its_move_left() {
         .write(&who, &record(ployz_core::VolumeOrigin::legacy(&old)))
         .unwrap();
 }
+
+#[test]
+fn discarding_a_staged_restore_and_its_mount_change_leaves_the_volume_as_deployed() {
+    let (store, who) = shop();
+    admit(&store, &who, 1, &[], None).unwrap();
+    run(&store, 1, Vec::new());
+    let before = diff(&store, &who).review_changes();
+    let staged = restore(&store, &who, false);
+    assert!(mounts_of(&store, &who, "data").is_empty());
+    for discarded in [
+        format!("volumes.{}", staged.volume.name),
+        "web.mounts.data".to_owned(),
+    ] {
+        store
+            .write(
+                &who,
+                &Discard {
+                    environment: EnvironmentRef::default(),
+                    target: None,
+                    path: Some(path(&discarded)),
+                    version: None,
+                },
+            )
+            .unwrap();
+    }
+    assert!(
+        listed(&store, &who)
+            .iter()
+            .all(|listing| listing.volume.name != staged.volume.name)
+    );
+    assert_eq!(
+        mounts_of(&store, &who, "data"),
+        [Mount {
+            service: ServiceName::parse("web").unwrap(),
+            path: "/data".into(),
+        }]
+    );
+    assert_eq!(diff(&store, &who).review_changes(), before);
+}
