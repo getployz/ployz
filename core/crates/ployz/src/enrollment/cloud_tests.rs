@@ -959,34 +959,26 @@ async fn a_reset_line_arms_its_key_after_the_reset_not_before() {
             );
             async move {
                 let ordering = std::sync::atomic::Ordering::SeqCst;
-                #[expect(
-                    clippy::wildcard_enum_match_arm,
-                    reason = "any call past the reset and the key is the enrollment"
-                )]
-                match body {
-                    RpcRequestBody::Inspect(_) => {
-                        Ok(RpcResponse::from(details(if reset.load(ordering) {
-                            LocalMachinePhase::Uninitialized
-                        } else {
-                            LocalMachinePhase::Participating
-                        })))
-                    }
-                    RpcRequestBody::Leave(_) => {
-                        std::fs::remove_file(&record).unwrap();
-                        reset.store(true, ordering);
-                        Ok(RpcResponse::from(ployz_core::Left::Left {
-                            phase: ployz_core::LeftPhase::Uninitialized,
-                            reset_warning: None,
-                        }))
-                    }
-                    other => {
-                        *enrolled_with.lock().unwrap() =
-                            Some(FirstKeyFile::beside(&data_dir).peek().unwrap());
-                        Err(tonic::Status::failed_precondition(format!(
-                            "the line got past its key: {other:?}"
-                        )))
-                    }
+                if matches!(body, RpcRequestBody::Inspect(_)) {
+                    return Ok(RpcResponse::from(details(if reset.load(ordering) {
+                        LocalMachinePhase::Uninitialized
+                    } else {
+                        LocalMachinePhase::Participating
+                    })));
                 }
+                if matches!(body, RpcRequestBody::Leave(_)) {
+                    std::fs::remove_file(&record).unwrap();
+                    reset.store(true, ordering);
+                    return Ok(RpcResponse::from(ployz_core::Left::Left {
+                        phase: ployz_core::LeftPhase::Uninitialized,
+                        reset_warning: None,
+                    }));
+                }
+                *enrolled_with.lock().unwrap() =
+                    Some(FirstKeyFile::beside(&data_dir).peek().unwrap());
+                Err(tonic::Status::failed_precondition(format!(
+                    "the line got past its key: {body:?}"
+                )))
             }
         })
     };

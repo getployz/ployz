@@ -48,7 +48,6 @@ pub(crate) struct Enrollment<'a, Install> {
     pub(crate) first_key: Option<LineFirstKey<'a>>,
 }
 
-/// The First Key an install line carries, armed beside the Server's `data_dir`.
 #[derive(Clone, Copy)]
 pub(crate) struct LineFirstKey<'a> {
     pub(crate) data_dir: &'a std::path::Path,
