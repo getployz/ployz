@@ -208,9 +208,8 @@ pub struct TakenSnapshot {
     /// The first kept point the root was not written after since, if any.
     #[serde(default)]
     pub unwritten: Option<SnapshotGuid>,
-    /// The kept points here the root was written after since.
     #[serde(default)]
-    pub written: Vec<SnapshotGuid>,
+    pub written_after_kept: Vec<SnapshotGuid>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]

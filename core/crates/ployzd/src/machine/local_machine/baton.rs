@@ -15,7 +15,7 @@ use ployz_core::{
 use ployz_decide::{
     baton::{
         Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        keeps_points, restart_after, take, written_since_point,
+        keeps_points, point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -124,7 +124,10 @@ impl LocalMachine {
                     .swap_volumes(containers, &governed, (&birth, held.clone()), &run)
                     .await?;
             } else if held.owner != run
-                || written_since_point(held, &self.written_since_points(&governed, held).await?)
+                || point_written_before_start(
+                    held,
+                    &self.point_written_before_starts(&governed, held).await?,
+                )
             {
                 record = self
                     .pass_itself(containers, &governed, (&birth, held.clone()), &run)
@@ -395,7 +398,10 @@ impl LocalMachine {
             .iter()
             .filter_map(|mount| mount.point.map(|point| (mount.volume, point)))
             .collect();
-        let written = match self.written_since_points(governed, &passing.held).await {
+        let written = match self
+            .point_written_before_starts(governed, &passing.held)
+            .await
+        {
             Ok(written) => written,
             Err(error) => {
                 tracing::warn!(service = %governed.service, error = %inline(&error), "a pass couldn't tell whether its Volumes were written since their points");
@@ -447,7 +453,7 @@ impl LocalMachine {
         Steps::Done { newest }
     }
 
-    async fn written_since_points(
+    async fn point_written_before_starts(
         &self,
         governed: &Governed,
         held: &Held<MachineIds>,
@@ -458,7 +464,10 @@ impl LocalMachine {
             .filter_map(|mount| mount.point)
             .collect();
         let mut written = Vec::new();
-        for mount in held.volumes.iter().filter(|_| held.started.is_empty()) {
+        if !held.started.is_empty() {
+            return Ok(written);
+        }
+        for mount in &held.volumes {
             let (Some(point), Some((_, name))) = (
                 mount.point,
                 governed
@@ -471,7 +480,7 @@ impl LocalMachine {
             if self
                 .take_and_prune(name, None, keep.clone())
                 .await?
-                .written
+                .written_after_kept
                 .contains(&point)
             {
                 written.push(mount.volume);

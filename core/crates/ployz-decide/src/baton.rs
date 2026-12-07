@@ -295,11 +295,8 @@ pub const fn fixes_point<I: Ids>(passing: &Passing<I>) -> bool {
     !matches!(passing.pass.to, To::Machine(_))
 }
 
-/// Whether nothing started under the held number and a Volume in `written`, written here
-/// since its point, still has one: the data no longer matches the point, so a pass fixes
-/// a new one before anything starts.
 #[must_use]
-pub fn written_since_point<I: Ids>(held: &Held<I>, written: &[I::Volume]) -> bool {
+pub fn point_written_before_start<I: Ids>(held: &Held<I>, written: &[I::Volume]) -> bool {
     held.started.is_empty()
         && held
             .volumes
@@ -307,7 +304,6 @@ pub fn written_since_point<I: Ids>(held: &Held<I>, written: &[I::Volume]) -> boo
             .any(|mount| mount.point.is_some() && written.contains(&mount.volume))
 }
 
-/// Whether the pass keeps the points the last pass fixed instead of taking new ones.
 #[must_use]
 pub fn keeps_points<I: Ids>(passing: &Passing<I>, written: &[I::Volume]) -> bool {
     passing.held.started.is_empty()
@@ -316,7 +312,7 @@ pub fn keeps_points<I: Ids>(passing: &Passing<I>, written: &[I::Volume]) -> bool
             .volumes
             .iter()
             .all(|mount| mount.point.is_some())
-        && !written_since_point(&passing.held, written)
+        && !point_written_before_start(&passing.held, written)
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

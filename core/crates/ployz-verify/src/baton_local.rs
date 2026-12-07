@@ -287,7 +287,7 @@ impl BatonLocal {
             .collect();
         if held.owner != run
             || held.number != number
-            || !baton::written_since_point(&held, &written)
+            || !baton::point_written_before_start(&held, &written)
             || state.running() > 0
         {
             return false;

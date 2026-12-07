@@ -102,13 +102,13 @@ impl VolumeStorage {
         self.prune_root(&root, &request.keep).await?;
         let listed = self.listed(&root.dataset.name).await?;
         let mut unwritten = None;
-        let mut written = Vec::new();
+        let mut written_after_kept = Vec::new();
         for kept in listed.iter().filter(|s| request.keep.contains(&s.point)) {
             if self
                 .written_since_name(&root.dataset.name, &kept.name)
                 .await?
             {
-                written.push(kept.point);
+                written_after_kept.push(kept.point);
             } else {
                 unwritten = unwritten.or(Some(kept.point));
             }
@@ -118,7 +118,7 @@ impl VolumeStorage {
             taken,
             newest,
             unwritten,
-            written,
+            written_after_kept,
         })
     }
 
