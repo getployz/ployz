@@ -547,7 +547,7 @@ fn a_staged_change_beside_the_image_edit_refuses_and_names_its_service_and_field
         }
     );
     let error = refusal(refused, &["--yes", "--image", "web=nginx:2"]);
-    assert_eq!(error.report().code, RpcErrorCode::ConfirmationRequired);
+    assert_eq!(error.report().code, RpcErrorCode::Conflict);
     assert!(
         error.hints().iter().any(|hint| matches!(
             hint,

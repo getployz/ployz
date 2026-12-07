@@ -120,21 +120,18 @@ const readRow = Effect.fn("Proposals.readRow")(function* (organizationId: string
   return row;
 });
 
-/**
- * `rows` as they stand: a waiting Deploy whose Environment's review moved past the version it was asked at is denied
- * now, so every reader sees it as the approval page would. A page's own fill, recorded and not yet bound, moves it on
- * purpose and waits.
- */
-const withdrawMoved = Effect.fn("Proposals.withdrawMoved")(function* (rows: readonly ProposalRow[]) {
+const revisionOf = (version: string) => Number(/^(\d+):/u.exec(version)?.[1]);
+
+const denyOvertaken = Effect.fn("Proposals.denyOvertaken")(function* (rows: readonly ProposalRow[]) {
   const { drizzle } = yield* Database;
   const versions = new Map<string, string | null>();
   return yield* Effect.forEach(rows, (row) => Effect.gen(function* () {
     const [step] = row.steps;
     if (row.status !== "presented" || step === undefined || !isDeploy(step)) return row;
-    const { command, filled } = step.deploy;
+    const { command, filled, review } = step.deploy;
     const asked = command.version;
     if (asked === null || asked === undefined) return row;
-    if (filled !== undefined && Number(/^(\d+):/u.exec(asked)?.[1]) < filled) return row;
+    if (filled !== undefined && moved(asked, filled) !== asked) return row;
     const key = `${row.organizationId}:${environmentKey(command.environment)}`;
     let current = versions.get(key);
     if (current === undefined) {
@@ -145,6 +142,8 @@ const withdrawMoved = Effect.fn("Proposals.withdrawMoved")(function* (rows: read
       versions.set(key, current);
     }
     if (current === null || namesReview(current, asked)) return row;
+    const fillingNow = review === undefined && filled === undefined && current === moved(asked, revisionOf(asked) + 1);
+    if (fillingNow) return row;
     const [denied] = yield* drizzle.update(operationProposals).set({ status: "denied", reason: DEPLOY_MOVED, decidedAt: sql`now()`, updatedAt: sql`now()` }).where(and(
       eq(operationProposals.id, row.id), eq(operationProposals.status, "presented"),
       sql`${operationProposals.steps}->0->'deploy'->'command'->>'version' = ${asked}`,
@@ -156,7 +155,7 @@ const withdrawMoved = Effect.fn("Proposals.withdrawMoved")(function* (rows: read
 const readStanding = Effect.fn("Proposals.readStanding")(function* (organizationId: string, id: string) {
   const row = yield* readRow(organizationId, id);
   if (row === undefined) return undefined;
-  const [now] = yield* withdrawMoved([row]);
+  const [now] = yield* denyOvertaken([row]);
   return now;
 });
 
@@ -440,7 +439,7 @@ export const askedStanding = Effect.fn("Proposals.askedStanding")(function* (cal
       eq(operationProposals.credentialId, caller.credential.id),
     ));
   if (asked === undefined) return undefined;
-  const [row = asked] = yield* withdrawMoved([asked]);
+  const [row = asked] = yield* denyOvertaken([asked]);
   const deployment = row.steps.map(shipsDeployment).find((shipped) => shipped !== undefined);
   const standing = row.halt === null ? { status: row.status, reason: row.reason } : { status: "denied" as const, reason: row.halt.reason };
   return deployment === undefined ? standing : { ...standing, deployment_id: deployment };
@@ -484,7 +483,7 @@ export const pendingProposals = Effect.fn("Proposals.pending")(function* (organi
   const rows = yield* drizzle.select().from(operationProposals)
     .where(and(eq(operationProposals.organizationId, organizationId), eq(operationProposals.status, "presented")))
     .orderBy(desc(operationProposals.createdAt), desc(operationProposals.id));
-  const standing = yield* withdrawMoved(rows);
+  const standing = yield* denyOvertaken(rows);
   return standing.filter((row) => row.status === "presented").map((row) => proposalView(row));
 });
 
