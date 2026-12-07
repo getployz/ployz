@@ -9,6 +9,7 @@
  */
 import type { PasskeyAssertion, Signed } from "@ployz/sdk";
 import { base64url } from "#/lib/bytes";
+import { identityStep } from "./identity-step";
 import type { Problem } from "./passkey-trouble";
 
 /**
@@ -51,9 +52,22 @@ export type OnlyPasskey = { readonly credentialId: string; readonly code: string
 
 export type PrfAnswer = { readonly assertion: PasskeyAssertion; readonly prf: Uint8Array<ArrayBuffer> | null };
 
-export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only: readonly OnlyPasskey[] | undefined, prfSalt: Uint8Array<ArrayBuffer>): Promise<PrfAnswer>;
-export async function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
-export async function passkeyAnswer(
+export function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only: readonly OnlyPasskey[] | undefined, prfSalt: Uint8Array<ArrayBuffer>): Promise<PrfAnswer>;
+export function passkeyAnswer(challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[]): Promise<PasskeyAssertion>;
+export function passkeyAnswer(
+  challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[], prfSalt?: Uint8Array<ArrayBuffer>,
+): Promise<PasskeyAssertion | PrfAnswer> {
+  return identityStep(
+    () => promptPasskey(challenge, only, prfSalt),
+    (error) => {
+      const { problem } = passkeyDeclined(error);
+      return problem.passkey === undefined ? null : problem;
+    },
+    () => new PasskeyDeclined({ message: "", cancelled: true }),
+  );
+}
+
+async function promptPasskey(
   challenge: Uint8Array<ArrayBuffer>, only?: readonly OnlyPasskey[], prfSalt?: Uint8Array<ArrayBuffer>,
 ): Promise<PasskeyAssertion | PrfAnswer> {
   const allowCredentials = only?.map((passkey) => ({ type: "public-key" as const, id: fromBase64url(passkey.credentialId) }));

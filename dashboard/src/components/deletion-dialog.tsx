@@ -44,6 +44,8 @@ export type DeletionDialogProps<Evidence> = {
   /** Replaces "You're deleting from {place}:", given the items as listed now: empty until the check is in. */
   sentence?: (items: readonly DeletionItem[]) => ReactNode;
   callbacks: DeletionCallbacks<Evidence>;
+  /** What a failed confirm shows in place of its message: `null` for nothing, `undefined` to keep the message. */
+  failed?: (error: Error) => ReactNode | undefined;
 };
 
 /** Every thing that goes, by name, and the user types where it is. */
@@ -56,7 +58,7 @@ type Check<Evidence> = { status: "checking" } | { status: "ready"; evidence: Evi
 
 const FAILED = "Something went wrong. Try again.";
 
-function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel, pendingLabel = confirmLabel, items: known, sentence, callbacks }:
+function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel, pendingLabel = confirmLabel, items: known, sentence, callbacks, failed }:
   Omit<DeletionDialogProps<Evidence>, "open">) {
   const inputId = useId();
   const [typed, setTyped] = useState("");
@@ -66,7 +68,7 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
   const [check, setCheck] = useState<Check<Evidence>>({ status: "checking" });
   const [pending, setPending] = useState(false);
   // Why the last confirm failed: what the servers reported still stands, so Delete stays for another try.
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<ReactNode>(null);
   const loadOnOpen = useEffectEvent(() => reload(known));
 
   useEffect(() => {
@@ -105,7 +107,8 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
       setTyped("");
       setChanged(true);
     } catch (error) {
-      setFailure(toErrorMessage(error, FAILED));
+      const shown = error instanceof Error ? failed?.(error) : undefined;
+      setFailure(shown === undefined ? <p role="alert" className="text-sm text-destructive">{toErrorMessage(error, FAILED)}</p> : shown);
     } finally {
       setPending(false);
     }
@@ -137,7 +140,7 @@ function OpenDeletionDialog<Evidence>({ onOpenChange, title, place, confirmLabel
               </Button>
             </p>
           ) : null}
-          {failure ? <p role="alert" className="text-sm text-destructive">{failure}</p> : null}
+          {failure}
           {changed && fresh.size === 0 ? (
             <p className="text-sm text-warning">Your servers changed since you opened this.</p>
           ) : null}
