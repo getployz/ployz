@@ -4,7 +4,6 @@ import { readStored, writeStored } from "#/hooks/use-stored-state";
 import { passkeyAnswer, PasskeyDeclined, statementChallenge, type OnlyPasskey } from "#/modules/passkeys/passkey-statement";
 import { useRuntimeLens } from "#/modules/runtime/use-runtime-lens";
 import { heldSealingKey } from "#/modules/sealing/awaited-key";
-import { declarationBody, openCopy, recoverBody, recoveryKeyPair, recoverySalt, sealToServer } from "#/modules/sealing/passkey-copy-crypto";
 import { recoverWithPasskeyFn, wrapPasskeyCopyFn } from "#/modules/sealing/passkey-copy.functions";
 import { passkeyCopySetupQueryOptions, type PasskeyRecovery } from "#/modules/sealing/passkey-copy.queries";
 
@@ -20,6 +19,7 @@ async function setUpPasskeyCopy(organizationSlug: string, setup: CopySetup) {
   const ask = (credentialId: string) => asked.add(`${setup.sealingKey}\0${credentialId}`);
   let answered: OnlyPasskey | undefined;
   try {
+    const { declarationBody, recoveryKeyPair, recoverySalt } = await import("#/modules/sealing/passkey-copy-crypto");
     const salt = await recoverySalt(setup.organizationId, setup.sealingKey);
     const { assertion, prf } = await passkeyAnswer(crypto.getRandomValues(new Uint8Array(32)), passkeys, salt);
     answered = passkeys.find(({ credentialId }) => credentialId === assertion.credential_id);
@@ -57,6 +57,7 @@ export function usePasskeyCopySetup(organizationSlug: string, member: boolean) {
 }
 
 export async function recoverWithPasskeyCopy(organizationSlug: string, recovery: PasskeyRecovery) {
+  const { openCopy, recoverBody, recoveryKeyPair, recoverySalt, sealToServer } = await import("#/modules/sealing/passkey-copy-crypto");
   const body = recoverBody(recovery.machine, recovery.wireguardKey, recovery.sealingKey);
   const salt = await recoverySalt(recovery.organizationId, recovery.sealingKey);
   const { assertion, prf } = await passkeyAnswer(await statementChallenge(body, "recovery"), recovery.copies, salt);
