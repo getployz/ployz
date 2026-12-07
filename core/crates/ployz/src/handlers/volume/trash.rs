@@ -4,9 +4,10 @@ use chrono::DateTime;
 use clap::{ArgAction, ArgMatches, Command};
 use ployz_core::authority::{SignerKey, Timestamp, TrashAction, TrashApproval, TrashTerms};
 use ployz_core::{
-    DockerVolumeName, EmptyTrashRequest, Hint, ListTrashRequest, MachineId, MachineLayout,
-    PoolRead, RestoreTrashRequest, RpcErrorCode, RuntimeView, SealingPublicKey, TrashEmptied,
-    TrashEntry, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
+    ContainerAction, DockerVolumeName, EmptyTrashRequest, EnvironmentValues, Hint,
+    ListTrashRequest, MachineId, MachineLayout, PoolRead, Replace, RestoreTrashRequest,
+    RpcErrorCode, RuntimeView, SealingPublicKey, ServiceObservation, TrashEmptied, TrashEntry,
+    TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored, UnreadableTrash, op,
 };
 use ployz_store::{NamespacesQuery, OwnedNamespace};
 use serde::Deserialize;
@@ -43,6 +44,21 @@ pub(in crate::handlers) fn restore_command(command: Command) -> Command {
         "Put deleted Volume data back from a Server's Trash",
     )
     .arg(id_arg(true).help("Trash entry ID, from ployz volume trash ls"))
+    .arg(
+        clap::Arg::new("replace")
+            .long("replace")
+            .action(ArgAction::SetTrue)
+            .help(
+                "Put it back in place of the Volume's copy on that Server, which goes to its Trash",
+            ),
+    )
+    .arg(
+        clap::Arg::new("even-with-data")
+            .long("even-with-data")
+            .action(ArgAction::SetTrue)
+            .requires("replace")
+            .help("With --replace, replace a copy that holds data of its own too"),
+    )
     .arg(server_arg())
 }
 
@@ -147,22 +163,34 @@ pub(in crate::handlers) fn restore(
     let id = *leaf_matches(root)
         .get_one::<TrashId>("id")
         .ok_or_else(|| Error::usage("ID is required"))?;
+    let matches = leaf_matches(root);
+    let replace = matches.get_flag("replace").then(|| {
+        if matches.get_flag("even-with-data") {
+            Replace::Any
+        } else {
+            Replace::Empty
+        }
+    });
     let (server, restored) = runtime()?.block_on(async {
         let server = connect(root).await?;
-        let restored = match &server.reach {
-            Reach::Socket(client) => restore_here(root, &server, client, id).await?,
-            Reach::Cloud(cloud) => restore_through(root, cloud, &server, id).await?,
+        let restored = match replace {
+            None => restore_on(root, &server, id, None).await?,
+            Some(replace) => restore_replacing(root, &server, id, replace).await?,
         };
         Ok::<_, Error>((server, restored))
     })?;
     let (note, next) = match restored.place {
-        TrashPlace::Root => volume_next(root, &restored.name),
-        TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
+        TrashPlace::Root if replace.is_none() => volume_next(root, &restored.name),
+        TrashPlace::Root | TrashPlace::Slot | TrashPlace::Copy => (None, Vec::new()),
     };
     out.reply(
         &json!({ "server": server.name, "restored": restored, "next": next }),
         || {
             crate::ui::stream(match restored.place {
+                TrashPlace::Root if replace.is_some() => format!(
+                    "Restored {} on {} in place of its copy there.",
+                    restored.name, server.name
+                ),
                 TrashPlace::Root => format!(
                     "Restored {} on {}. No service mounts it yet.",
                     restored.name, server.name
@@ -172,6 +200,12 @@ pub(in crate::handlers) fn restore(
                     restored.name, server.name
                 ),
             });
+            if let Some(replaced) = restored.replaced {
+                crate::ui::note(format_args!(
+                    "The copy it replaced is in {}'s Trash as {replaced} for 7 days.",
+                    server.name
+                ));
+            }
             if let Some(note) = &note {
                 crate::ui::note(note);
             }
@@ -182,24 +216,145 @@ pub(in crate::handlers) fn restore(
     )
 }
 
+async fn restore_on(
+    root: &ArgMatches,
+    server: &Server,
+    id: TrashId,
+    replace: Option<Replace>,
+) -> Result<TrashRestored, Error> {
+    match &server.reach {
+        Reach::Socket(client) => restore_here(root, server, client, id, replace).await,
+        Reach::Cloud(cloud) => restore_through(root, cloud, server, id, replace).await,
+    }
+}
+
+/// Restores `id` in place of the Volume's copy on `server`: the Containers there that run on
+/// it stop first and start again after, whether or not the restore happened.
+async fn restore_replacing(
+    root: &ArgMatches,
+    server: &Server,
+    id: TrashId,
+    replace: Replace,
+) -> Result<TrashRestored, Error> {
+    let name = match &server.reach {
+        Reach::Socket(_) => read(server).await?,
+        Reach::Cloud(cloud) => cloud.trash.clone(),
+    }
+    .entries
+    .into_iter()
+    .find(|entry| entry.id == id && entry.place == TrashPlace::Root)
+    .map(|entry| entry.name)
+    .ok_or_else(|| {
+        Error::not_found(format!(
+            "{}'s Trash holds no deleted Volume {id} to put back.",
+            server.name
+        ))
+        .hint(Hint::Inspect("ployz volume trash ls".to_owned()))
+    })?;
+    let mut control = match &server.reach {
+        Reach::Socket(client) => client.clone(),
+        Reach::Cloud(_) => crate::handlers::route::connect(leaf_matches(root), None).await?,
+    };
+    let held = running_on(&mut control, server.id, &name).await?;
+    change(&control, server, &held, ContainerAction::Stop).await?;
+    let restored = restore_on(root, server, id, Some(replace)).await;
+    let started = change(&control, server, &held, ContainerAction::Start).await;
+    let restored = restored?;
+    started?;
+    Ok(restored)
+}
+
+/// Each Service with a Container on `machine` that runs on Docker Volume `name`, narrowed to
+/// those Containers.
+async fn running_on(
+    client: &mut Client,
+    machine: MachineId,
+    name: &DockerVolumeName,
+) -> Result<Vec<ServiceObservation>, Error> {
+    let machines = client.machines().await?;
+    let live = client
+        .live_services_from(&machines, EnvironmentValues::Redacted)
+        .await?;
+    Ok(live
+        .services()
+        .into_iter()
+        .filter_map(|service| {
+            let containers: Vec<_> = service
+                .containers
+                .iter()
+                .filter(|container| {
+                    let observed = container.as_observation();
+                    observed.machine_id == machine
+                        && observed.runtime.is_running()
+                        && observed
+                            .resolved_spec
+                            .volume_graph()
+                            .mounted_volumes()
+                            .any(|volume| volume.source.docker_volume_name() == Some(name))
+                })
+                .cloned()
+                .collect();
+            (!containers.is_empty()).then(|| ServiceObservation {
+                containers,
+                hook_containers: Vec::new(),
+                ..service
+            })
+        })
+        .collect())
+}
+
+async fn change(
+    client: &Client,
+    server: &Server,
+    services: &[ServiceObservation],
+    action: ContainerAction,
+) -> Result<(), Error> {
+    let cancellation = tokio_util::sync::CancellationToken::new();
+    for service in services {
+        let outcomes = client
+            .clone()
+            .change_observed_service(service, action, None, None, &cancellation)
+            .await;
+        if let Some(failure) = outcomes.failures.into_iter().next() {
+            return Err(Error::from(failure.error.error).context(format!(
+                "Couldn't {action} {} on {}.",
+                service.identity, server.name
+            )));
+        }
+        crate::ui::stream(format_args!(
+            "{} {} on {}.",
+            match action {
+                ContainerAction::Stop => "Stopped",
+                _ => "Started",
+            },
+            service.identity,
+            server.name
+        ));
+    }
+    Ok(())
+}
+
 async fn restore_here(
     root: &ArgMatches,
     server: &Server,
     client: &Client,
     id: TrashId,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
-    let first = restore_call(client, server, id, false).await?;
+    let first = restore_call(client, server, id, false, None).await?;
     match first.state {
         TrashRestore::Pinned { .. } => {
             let view = client.runtime_rows().await?;
             let seen = copies(client, &view, &first.name, true).await;
-            proven(&first.name, id, server.id, &view, &seen).map_err(|refused| {
-                refused.context(format!(
-                    "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
-                    server.name
-                ))
-            })?;
-            restore_call(client, server, id, true)
+            proven(&first.name, id, server.id, replace.is_some(), &view, &seen).map_err(
+                |refused| {
+                    refused.context(format!(
+                        "Didn't restore {id}. It stays in {}'s Trash as restoring for 7 more days.",
+                        server.name
+                    ))
+                },
+            )?;
+            restore_call(client, server, id, true, replace)
                 .await
                 .map_err(|error| uncertain(root, server, id, error))
         }
@@ -212,11 +367,12 @@ async fn restore_through(
     cloud: &Cloud,
     server: &Server,
     id: TrashId,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
     let approval = approve(
         cloud,
         server,
-        TrashAction::Restore,
+        TrashAction::of(replace),
         vec![id],
         "Nothing was restored.",
     )?;
@@ -268,12 +424,14 @@ async fn restore_call(
     server: &Server,
     id: TrashId,
     promote: bool,
+    replace: Option<Replace>,
 ) -> Result<TrashRestored, Error> {
     client
         .call_shared::<op::RestoreTrash>(
             RestoreTrashRequest {
                 id,
                 promote,
+                replace,
                 approval: None,
             },
             once(),
@@ -600,6 +758,7 @@ pub(crate) fn proven(
     name: &DockerVolumeName,
     id: TrashId,
     here: MachineId,
+    replacing: bool,
     view: &RuntimeView,
     seen: &[Seen],
 ) -> Result<(), Error> {
@@ -616,9 +775,19 @@ pub(crate) fn proven(
     }
     let holding: Vec<&str> = seen
         .iter()
-        .filter(|seen| matches!(seen.copy, Ok(Some(_))))
+        .filter(|seen| matches!(seen.copy, Ok(Some(_))) && !(replacing && seen.id == here))
         .map(|seen| seen.name.as_str())
         .collect();
+    let only_here = seen
+        .iter()
+        .all(|seen| seen.id == here || !matches!(seen.copy, Ok(Some(_))));
+    if let [server] = holding[..]
+        && only_here
+    {
+        return Err(Error::conflict(format!(
+            "Volume {name} has a copy on {server}, so this data would come back as a second copy. To put it back in place of that copy, run this again with --replace."
+        )));
+    }
     if !holding.is_empty() {
         return Err(Error::conflict(format!(
             "Volume {name} has a copy on {}, so this data would come back as a second copy.",

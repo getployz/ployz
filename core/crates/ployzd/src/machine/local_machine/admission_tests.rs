@@ -750,6 +750,7 @@ async fn a_trash_restore_of_another_servers_preview_changes_nothing() {
     let request = ployz_core::RestoreTrashRequest {
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
+        replace: None,
         approval: None,
     };
     let refused = machine.restore_trash(&request).await;
@@ -789,6 +790,7 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
     let request = ployz_core::RestoreTrashRequest {
         id: ployz_core::TrashId::parse(&id).unwrap(),
         promote: false,
+        replace: None,
         approval: None,
     };
     let refused = machine.restore_trash(&request).await;

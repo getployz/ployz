@@ -210,22 +210,7 @@ impl VolumeStorage {
                     name: name.to_string(),
                 });
             }
-            if marks.unregistered().await? {
-                marks.clear_promote().await?;
-                crate::faults::kill_inside(crate::faults::Point::Verb("Create"), None);
-            }
-            if restored {
-                // A promote stopped after its rename left the root unmountable; it finishes
-                // before the root loses the ID a restore run again would find it by.
-                self.finish_promote(&existing.name).await?;
-                marks
-                    .apply(&[
-                        super::marks::Write::Inherit(Mark::Restored),
-                        super::marks::Write::Inherit(Mark::TrashRestored),
-                    ])
-                    .await?;
-            }
-            return Ok(());
+            return self.take_up(&existing.name, restored).await;
         }
 
         let slot = layout.slot_parent(name);
@@ -252,6 +237,14 @@ impl VolumeStorage {
             }
         }
 
+        if let Some(born) = origin
+            && self
+                .take_back(pool, &datasets, name, born, requested)
+                .await?
+        {
+            return Box::pin(self.create_volume(pool, name, requested, admission, origin)).await;
+        }
+
         if matches!(admission, CapacityAdmission::Required) {
             self.ensure_commitment(pool, &datasets, requested).await?;
         }
@@ -274,6 +267,28 @@ impl VolumeStorage {
         args.push(volume);
         self.zfs(&args.iter().map(String::as_str).collect::<Vec<_>>())
             .await?;
+        Ok(())
+    }
+
+    /// Registers `root` with Docker's view: a promoted root shows to Get and List, and one
+    /// `restored` from the Trash mounts.
+    pub(super) async fn take_up(&self, root: &str, restored: bool) -> Result<()> {
+        let marks = self.marks(root);
+        if marks.unregistered().await? {
+            marks.clear_promote().await?;
+            crate::faults::kill_inside(crate::faults::Point::Verb("Create"), None);
+        }
+        if restored {
+            // A promote stopped after its rename left the root unmountable; it finishes
+            // before the root loses the ID a restore run again would find it by.
+            self.finish_promote(root).await?;
+            marks
+                .apply(&[
+                    super::marks::Write::Inherit(Mark::Restored),
+                    super::marks::Write::Inherit(Mark::TrashRestored),
+                ])
+                .await?;
+        }
         Ok(())
     }
 

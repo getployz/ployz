@@ -193,11 +193,174 @@ async fn a_restore_refuses_a_name_that_has_a_copy_again() {
     assert_eq!(property(&test, ROOT, "ployz:origin"), Some(fresh));
 }
 
+/// A Deploy of a Volume whose delete was undone, as an Environment restored from Trash,
+/// gets back the data that went to the Trash instead of starting empty.
+#[tokio::test]
+async fn a_create_of_the_data_a_delete_trashed_takes_it_back() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root", "volume"], Ok(vec![]));
+    set_property(&test, ROOT, "ployz:origin", BORN);
+    set_property(&test, ROOT, "ployz:epoch", "3");
+    set_property(&test, ROOT, "test:rows", "marker42");
+    let removed = plugin
+        .post("/VolumeDriver.Remove", json!({"Name": "data"}))
+        .await;
+    assert_eq!(removed, json!({"Err": ""}));
+    trashed_one(&test, "root");
+
+    assert_eq!(plugin.create(BORN).await, json!({"Err": ""}));
+
+    assert_eq!(trashed(&test), Vec::<String>::new());
+    assert_eq!(
+        property(&test, ROOT, "test:rows").as_deref(),
+        Some("marker42")
+    );
+    assert_eq!(property(&test, ROOT, "ployz:epoch").as_deref(), Some("4"));
+    assert_eq!(property(&test, ROOT, "canmount").as_deref(), Some("on"));
+    for mark in [
+        "ployz:restored",
+        "ployz:trash-restored",
+        "ployz:trash-name",
+        "ployz:trash-pin",
+    ] {
+        assert_eq!(property(&test, ROOT, mark), None, "{mark}");
+    }
+    let get = plugin
+        .post("/VolumeDriver.Get", json!({"Name": "data"}))
+        .await;
+    assert_eq!(get.pointer("/Volume/Name"), Some(&json!("data")), "{get}");
+}
+
+/// Two deleted roots of the same data leave the pick to a person, and nothing empty
+/// starts in their place.
+#[tokio::test]
+async fn a_create_refuses_to_pick_between_two_trashed_roots_of_its_data() {
+    let test = test_dir();
+    let plugin = Plugin::start(&test, &["root"], Ok(vec![]));
+    let (first, second) = (trash_id(1), trash_id(2));
+    for id in [&first, &second] {
+        let entry = plant_trash(&test, id, "data", "root", 0, false);
+        set_property(&test, &entry, "ployz:origin", BORN);
+    }
+
+    let reply = plugin.create(BORN).await;
+
+    let refused = error(&reply);
+    assert!(
+        refused.contains(&first) && refused.contains(&second),
+        "{reply}"
+    );
+    assert!(!test.0.join("volume").exists());
+    assert_eq!(trashed(&test).len(), 2);
+}
+
+/// A Server where a Deploy started `data` empty while its earlier data waited in the
+/// Trash; returns the plugin and that entry.
+fn emptied_beside_its_trash(test: &TestDir, holders: Vec<Holder>) -> (Plugin, String) {
+    let plugin = Plugin::start(test, &["root", "volume"], Ok(holders));
+    set_property(test, ROOT, "ployz:origin", BORN);
+    set_property(test, ROOT, "referenced", "98304");
+    let entry = plant_trash(test, &trash_id(1), "data", "root", 0, false);
+    set_property(test, &entry, "ployz:origin", BORN);
+    set_property(test, &entry, "test:rows", "marker42");
+    (plugin, entry)
+}
+
+impl Plugin {
+    async fn replace(&self, entry: &str, replace: &str) -> Value {
+        let id = entry.rsplit('/').next().unwrap();
+        let pinned = self.call(entry, false).await;
+        assert!(pinned.get("Ok").is_some(), "{pinned}");
+        self.post(
+            "/Ployz.Trash.Restore",
+            json!({"id": id, "promote": true, "replace": replace}),
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn a_replace_brings_back_the_trashed_data_and_keeps_the_empty_copy_in_the_trash() {
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);
+
+    let reply = plugin.replace(&entry, "empty").await;
+
+    assert_eq!(
+        reply.pointer("/Ok/state/kind"),
+        Some(&json!("restored")),
+        "{reply}"
+    );
+    assert_eq!(
+        property(&test, ROOT, "test:rows").as_deref(),
+        Some("marker42")
+    );
+    assert_eq!(property(&test, ROOT, "ployz:restored"), None);
+    let replaced = trashed_one(&test, "root");
+    assert_eq!(
+        reply.pointer("/Ok/replaced"),
+        Some(&json!(id_of(&replaced)))
+    );
+    assert_eq!(property(&test, &replaced, "test:rows"), None);
+    let mounted = plugin
+        .post("/VolumeDriver.Mount", json!({"Name": "data"}))
+        .await;
+    assert_eq!(mounted.pointer("/Err"), Some(&json!("")), "{mounted}");
+}
+
+#[tokio::test]
+async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);
+    set_property(&test, ROOT, "referenced", "52428800");
+
+    let reply = plugin.replace(&entry, "empty").await;
+
+    assert!(refusal(&reply).contains("53 MB of its own"), "{reply}");
+    assert_eq!(trashed(&test), [entry.clone()]);
+    assert_eq!(property(&test, ROOT, "test:rows"), None);
+
+    let reply = plugin.replace(&entry, "any").await;
+
+    assert!(reply.pointer("/Ok/replaced").is_some(), "{reply}");
+    assert_eq!(
+        property(&test, ROOT, "test:rows").as_deref(),
+        Some("marker42")
+    );
+}
+
+#[tokio::test]
+async fn a_replace_refuses_under_a_running_container_or_beside_other_data() {
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(
+        &test,
+        vec![Holder {
+            running: true,
+            origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
+        }],
+    );
+
+    let reply = plugin.replace(&entry, "empty").await;
+
+    assert!(refusal(&reply).contains("Stop its service"), "{reply}");
+    assert_eq!(trashed(&test), [entry]);
+
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);
+    set_property(&test, ROOT, "ployz:origin", &"1".repeat(64));
+
+    let reply = plugin.replace(&entry, "any").await;
+
+    assert!(refusal(&reply).contains("other data"), "{reply}");
+    assert_eq!(trashed(&test), [entry]);
+}
+
 #[tokio::test]
 async fn a_restore_refuses_under_a_container_expecting_other_data_or_when_docker_is_silent() {
     for (holders, refused) in [
         (
             Ok(vec![Holder {
+                running: false,
                 origins: Some(format!(r#"{{"data":"{}"}}"#, "1".repeat(64))),
             }]),
             "data",
@@ -259,6 +422,7 @@ async fn an_old_copy_of_a_seed_born_volume_restores_as_an_old_copy() {
         &test,
         &["root"],
         Ok(vec![Holder {
+            running: false,
             origins: Some(format!(r#"{{"data":"{BORN}"}}"#)),
         }]),
     );

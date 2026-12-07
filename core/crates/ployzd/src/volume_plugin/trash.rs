@@ -35,9 +35,9 @@ use std::fmt;
 use axum::{Json, extract::State};
 use chrono::DateTime;
 use ployz_core::{
-    EmptyTrashRequest, RestoreTrashRequest, RpcError, SlotRole, TRASH_SWEEP_HOURS, TrashEmptied,
-    TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace, TrashRestore, TrashRestored,
-    UnreadableTrash, WriterEpoch,
+    EmptyTrashRequest, REPLACE_EMPTY_BYTES, Replace, RestoreTrashRequest, RpcError, SlotRole,
+    TRASH_SWEEP_HOURS, TrashEmptied, TrashEntry, TrashFailure, TrashId, TrashList, TrashPlace,
+    TrashRestore, TrashRestored, UnreadableTrash, WriterEpoch,
 };
 use ring::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -598,6 +598,7 @@ impl VolumeStorage {
         &self,
         id: TrashId,
         promote: bool,
+        replace: Option<Replace>,
     ) -> std::result::Result<TrashRestored, RpcError> {
         let _held = self.admit_mutation().await?;
         let _pool_guard = self.pool.lock_mutation().await?;
@@ -610,7 +611,11 @@ impl VolumeStorage {
         // A promote that renamed the entry left its ID on the root, so a call run again
         // finishes it there before it looks for the entry.
         if let Some(root) = self.restored_root(&layout, &datasets, id).await? {
-            return self.finish_restore(&layout, &root, id).await;
+            let restored = self.finish_restore(&layout, &root, id).await?;
+            if replace.is_some() {
+                self.take_up(&root, true).await?;
+            }
+            return Ok(restored);
         }
         let path = layout.trash_entry(&id);
         let Some(dataset) = datasets.iter().find(|dataset| dataset.name == path) else {
@@ -626,11 +631,83 @@ impl VolumeStorage {
         }
         match (entry.place, promote) {
             (TrashPlace::Root, false) => self.pin(&layout, &entry).await,
-            (TrashPlace::Root, true) => self.promote(&pool, &datasets, &entry).await,
+            (TrashPlace::Root, true) => match replace {
+                None => self.promote(&pool, &datasets, &entry).await,
+                Some(replace) => self.replace(&pool, &datasets, &entry, replace).await,
+            },
             (TrashPlace::Slot | TrashPlace::Copy, _) => {
                 self.land(&pool, &datasets, dataset, &entry).await
             }
         }
+    }
+
+    /// Promotes the pinned root entry in place of the copy of the same data this Server
+    /// holds, which goes to the Trash first. Docker already holds that copy's name with the
+    /// same data's origin, so the restored root mounts at once. Run again after the copy went,
+    /// it promotes as [`Self::promote`] does.
+    async fn replace(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        entry: &Entry<'_>,
+        replace: Replace,
+    ) -> std::result::Result<TrashRestored, RpcError> {
+        let name = &entry.name;
+        let Some(current) = Self::dataset(datasets, pool, name)? else {
+            let restored = self.promote(pool, datasets, entry).await?;
+            self.take_up(&DatasetLayout::of(pool).root(name), true)
+                .await?;
+            return Ok(restored);
+        };
+        let origin = self.entry_origin(entry).await?;
+        if self.local_origin(&current.name, Mark::Origin).await? != origin {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} on this Server holds other data than Trash entry {}, so it isn't replaced. Restore the entry once that Volume is gone.",
+                entry.id
+            )));
+        }
+        let running = self
+            .runs_on(&name.wire())
+            .await
+            .map_err(|unheld| match unheld {
+                Unheld::Foreign => RpcError::conflict(copy_held_for_other_data(&name.wire())),
+                Unheld::Unlisted(cause) => {
+                    RpcError::unavailable(copy_unlisted(&name.wire(), &cause))
+                }
+            })?;
+        if running {
+            return Err(RpcError::conflict(format!(
+                "A running container mounts Volume {name}. Stop its service, then run this again."
+            )));
+        }
+        if replace == Replace::Empty && current.referenced_bytes > REPLACE_EMPTY_BYTES {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} holds {} of its own, and Trash entry {} holds {} from before. Nothing changed. To keep the Trash entry's data, run this again with --even-with-data: the current data goes to this Server's Trash for 7 days.",
+                bytes(current.referenced_bytes),
+                entry.id,
+                bytes(entry.dataset.referenced_bytes),
+            )));
+        }
+        let replaced = self.discard(&current.name, TrashPlace::Root, name).await?;
+        let datasets = self.complete_datasets(pool).await?;
+        let path = entry.dataset.name.clone();
+        let dataset = datasets
+            .iter()
+            .find(|dataset| dataset.name == path)
+            .ok_or_else(|| PluginError::from(format!("Trash entry {} went missing", entry.id)))?;
+        let moved = Entry {
+            dataset,
+            name: entry.name.clone(),
+            was: entry.was.clone(),
+            ..*entry
+        };
+        let restored = self.promote(pool, &datasets, &moved).await?;
+        self.take_up(&DatasetLayout::of(pool).root(name), true)
+            .await?;
+        Ok(TrashRestored {
+            replaced: Some(replaced),
+            ..restored
+        })
     }
 
     /// The root carrying `id`'s restore, when a promote of it renamed it into place.
@@ -680,26 +757,7 @@ impl VolumeStorage {
                 entry.id
             )));
         }
-        let epoch = match entry.pinned() {
-            Some(epoch) => epoch,
-            None => {
-                let held = self.marks(&entry.dataset.name).local(Mark::Epoch).await?;
-                let next = match held.as_deref() {
-                    None => Some(1),
-                    Some(held) => held
-                        .parse::<u32>()
-                        .ok()
-                        .and_then(|held| held.checked_add(1)),
-                };
-                let Some(next) = next else {
-                    return Err(RpcError::conflict(format!(
-                        "{name}'s deleted copy shows epoch {}, the highest there is.",
-                        held.unwrap_or_default()
-                    )));
-                };
-                WriterEpoch::new(next)
-            }
-        };
+        let epoch = self.restore_epoch(entry).await?;
         let hours = self.sweep_hours(&layout.trash_parent()).await?;
         let pin = Pin {
             id: entry.id,
@@ -717,7 +775,86 @@ impl VolumeStorage {
             name: name.wire(),
             place: entry.place,
             state: TrashRestore::Pinned { epoch },
+            replaced: None,
         })
+    }
+
+    /// The epoch a root entry becomes the Volume's data at: the one its pin holds, or the
+    /// one after the epoch it was deleted at.
+    async fn restore_epoch(&self, entry: &Entry<'_>) -> std::result::Result<WriterEpoch, RpcError> {
+        if let Some(epoch) = entry.pinned() {
+            return Ok(epoch);
+        }
+        let held = self.marks(&entry.dataset.name).local(Mark::Epoch).await?;
+        let next = match held.as_deref() {
+            None => Some(1),
+            Some(held) => held
+                .parse::<u32>()
+                .ok()
+                .and_then(|held| held.checked_add(1)),
+        };
+        next.map(WriterEpoch::new).ok_or_else(|| {
+            RpcError::conflict(format!(
+                "{}'s deleted copy shows epoch {}, the highest there is.",
+                entry.name,
+                held.unwrap_or_default()
+            ))
+        })
+    }
+
+    /// Brings back the root `name` was deleted from, when a Create asks for its data and this
+    /// Server holds no copy: the Volume keeps its data across a delete that was undone, such
+    /// as an Environment restored from Trash, instead of starting empty beside it. Answers
+    /// whether a root came back.
+    pub(super) async fn take_back(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        name: &VolumeName,
+        origin: ployz_core::VolumeOrigin,
+        requested: u64,
+    ) -> Result<bool> {
+        let mut found = Vec::new();
+        for entry in self.entries(pool, datasets).await?.into_iter().flatten() {
+            if entry.place == TrashPlace::Root
+                && entry.name == *name
+                && self.entry_origin(&entry).await? == Some(origin)
+            {
+                found.push(entry);
+            }
+        }
+        let entry = match found.len() {
+            0 => return Ok(false),
+            1 => found.remove(0),
+            _ => {
+                let ids: Vec<String> = found.iter().map(|entry| entry.id.to_string()).collect();
+                return Err(format!(
+                    "Volume {name}'s data waits in this Server's Trash as {}, so a Deploy doesn't start it empty. Restore the one to keep with `ployz volume trash restore ID`, then deploy again",
+                    ids.join(" and ")
+                )
+                .into());
+            }
+        };
+        let refused = |error: RpcError| PluginError::from(error.message);
+        let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
+        let entry = Entry {
+            pin: Some(Pin {
+                id: entry.id,
+                epoch,
+            }),
+            ..entry
+        };
+        self.promote(pool, datasets, &entry)
+            .await
+            .map_err(refused)?;
+        let held = entry.dataset.refquota;
+        if held < requested {
+            let datasets = self.datasets(pool).await?;
+            let root = DatasetLayout::of(pool).root(name);
+            self.grow_bound(pool, &datasets, &root, held, requested)
+                .await?;
+        }
+        Ok(true)
     }
 
     /// Makes the pinned root entry the Volume's root; see the module doc.
@@ -808,6 +945,7 @@ impl VolumeStorage {
             state: TrashRestore::Restored {
                 epoch: marks.epoch().await?,
             },
+            replaced: None,
         })
     }
 
@@ -977,6 +1115,7 @@ impl VolumeStorage {
             name: name.wire(),
             place: entry.place,
             state: TrashRestore::Landed,
+            replaced: None,
         })
     }
 
@@ -1179,7 +1318,11 @@ pub(super) async fn restore(
     State(storage): State<VolumeStorage>,
     Json(request): Json<RestoreTrashRequest>,
 ) -> Json<std::result::Result<TrashRestored, RpcError>> {
-    Json(storage.restore_trash(request.id, request.promote).await)
+    Json(
+        storage
+            .restore_trash(request.id, request.promote, request.replace)
+            .await,
+    )
 }
 
 pub(super) async fn empty(
@@ -1198,6 +1341,14 @@ pub(super) async fn sweep(
     State(storage): State<VolumeStorage>,
 ) -> Json<std::result::Result<TrashSwept, RpcError>> {
     Json(storage.sweep_trash().await.map_err(RpcError::from))
+}
+
+fn bytes(held: u64) -> String {
+    match held {
+        0..1_000_000 => format!("{} KB", held.div_ceil(1_000)),
+        1_000_000..100_000_000 => format!("{} MB", held.div_ceil(1_000_000)),
+        _ => format!("{:.1} GB", held as f64 / 1e9),
+    }
 }
 
 /// Refuses unless the Pool a restore writes to is the one a proof reads, `ONLINE` and the
