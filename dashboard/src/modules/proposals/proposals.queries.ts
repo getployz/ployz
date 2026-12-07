@@ -23,7 +23,7 @@ const proposals = decidable({
   unwrap: (answer) => answer.ok ? { ok: true, decided: answer.proposal } : answer,
 });
 
-/** Every proposal waiting on a person in the Organization. Drives the collapsed badge and the waiting list. */
+/** Every proposal waiting on a person in the Organization. Drives the Inbox count and its Needs you list. */
 export function pendingProposalsOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: proposals.pendingKey(organizationSlug),

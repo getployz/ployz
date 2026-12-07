@@ -66,22 +66,19 @@ it("approves every step, then shows how far the plan got", async () => {
   expect(within(approved).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1.Stop webStarting", "2.Restart db on fra-1Waiting", "3.Start webWaiting"]);
 });
 
-it("shows how far a decided plan got, and lets the card go", () => {
-  const onDismiss = vi.fn();
+it("shows how far a decided plan got", () => {
   const progress = proposal.progress.map((step) => step.index === 1 ? { ...step, state: "done" as const }
     : step.index === 2 ? { ...step, state: "failed" as const, reason: "fra-1 didn't accept the approval." }
     : step);
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   const seed = { ...proposal, status: "approved" as const, progress, decided_at: "2026-11-08T12:01:00.000Z" };
-  render(<QueryClientProvider client={client}><ProposalCard organizationSlug="acme" id={seed.id} seed={seed} onDismiss={onDismiss} /></QueryClientProvider>);
+  render(<QueryClientProvider client={client}><ProposalCard organizationSlug="acme" id={seed.id} seed={seed} /></QueryClientProvider>);
   const card = screen.getByLabelText("3 steps in shop/production approved");
   expect(within(card).getAllByRole("listitem").map((item) => item.textContent)).toEqual([
     "1.Stop webDone",
     "2.Restart db on fra-1Failed: fra-1 didn't accept the approval.",
     "3.Start webNot run",
   ]);
-  fireEvent.click(within(card).getByRole("button", { name: "Dismiss" }));
-  expect(onDismiss).toHaveBeenCalledTimes(1);
 });
 
 it("shows a renamed Service by the name the servers run, in the step and in what the plan takes away", () => {

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { cn } from "#/lib/utils";
 import { Badge } from "#/components/ui/badge";
@@ -40,13 +39,11 @@ const titleOf = (proposal: ProposalView) => {
  * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once with one
  * passkey prompt over every step the card shows; or decided, with where each step got. Drawn from its Cloud row and
  * reread while it waits or runs.
- * `onDismiss` lets a decided card go.
  */
-export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
+export function ProposalCard({ organizationSlug, id, seed }: {
   organizationSlug: string;
   id: string;
   seed?: ProposalView;
-  onDismiss?: () => void;
 }) {
   const { data: proposal } = useQuery({ ...proposalOptions(organizationSlug, id), initialData: seed });
 
@@ -55,7 +52,7 @@ export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
     case "draft": return null;
     case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} />;
     case "approved":
-    case "denied": return <DecidedProposal proposal={proposal} onDismiss={onDismiss} />;
+    case "denied": return <DecidedProposal proposal={proposal} />;
   }
 }
 
@@ -64,7 +61,7 @@ const PROGRESS = {
 } as const satisfies Record<StepProgress, string>;
 
 /** A decided plan and how far it got: each step's state, with why where one failed. */
-function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDismiss?: () => void }) {
+function DecidedProposal({ proposal }: { proposal: ProposalView }) {
   const approved = proposal.status === "approved";
   const outcome = approved ? "Approved" : proposal.withdrawn ? "Withdrawn" : "Denied";
   return (
@@ -76,10 +73,7 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
             {proposal.asker && <>Asked by {proposal.asker}{proposal.connection !== null && <> from {proposal.connection}</>} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
         </div>
-        <div className="flex items-center gap-1">
-          <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
-          {onDismiss && <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={onDismiss}><XIcon /></Button>}
-        </div>
+        <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         <ol aria-label="Steps" className="flex flex-col gap-1.5 text-xs">

@@ -12,6 +12,7 @@ import { type DeploymentLight, deploymentLabel, deploymentLight, deploymentStatu
 import { deploymentQuery, storeViewOptions } from "#/modules/config-store/store-view.queries";
 import { deploymentDestination } from "#/modules/config-store/deployments/run-search";
 import { formatDuration } from "#/utils/relative-time";
+import { ProposalCard } from "./proposal-card";
 
 const DEPLOYMENT_STATUSES = [
   "waiting_for_ci", "queued", "superseded", "running", "applied", "failed", "unknown", "cancelling", "cancelled",
@@ -58,8 +59,14 @@ const Refused = Schema.Struct({
     details: Schema.optional(Schema.NullOr(Schema.Struct({ approval: Schema.optional(Schema.Struct({ reason: Schema.NullOr(Schema.String) })) }))),
   }),
 });
+/** A call that waits on a person: a gated call answers the link to its proposal, and `proposal_present` the steps it handed over. */
+const Held = Schema.Struct({
+  ok: Schema.Literal(true),
+  value: Schema.Union([Schema.Struct({ proposal_id: Schema.String, url: Schema.String }), Schema.Struct({ proposal_id: Schema.String, steps: Schema.Number })]),
+});
+const isHeld = Schema.is(Held);
 const Cancelled = Schema.Struct({ ok: Schema.Literal(false), cancelled: Schema.Literal(true) });
-const Outcome = Schema.Union([Deployed, Ran, Refused, Cancelled]);
+const Outcome = Schema.Union([Deployed, Ran, Held, Refused, Cancelled]);
 type Outcome = typeof Outcome.Type;
 type Deployment = typeof Deployed.Type["value"];
 type Run = typeof Ran.Type["value"];
@@ -107,11 +114,12 @@ function refusalReason({ code, message, details }: typeof Refused.Type["refusal"
   return code === "approval_denied" ? `Denied${details?.approval?.reason ? `: ${details.approval.reason}` : "."}` : message;
 }
 
-/** The card a call leaves under the trace: a Deployment it started, or a Cloud run it started. */
+/** The card a call leaves under the trace: a Deployment it started, a Cloud run it started, or the proposal it waits on. */
 export function ToolCard({ organizationSlug, scope, outcome }: { organizationSlug: string; scope: CollectionScope; outcome: Option.Option<Outcome> }) {
   const answer = Option.getOrUndefined(outcome);
   if (answer === undefined || !answer.ok) return null;
   if (isRan(answer)) return <OperationCard run={answer.value} />;
+  if (isHeld(answer)) return <ProposalCard organizationSlug={organizationSlug} id={answer.value.proposal_id} />;
   return (
     <div className="flex flex-col gap-1">
       <RunCard organizationSlug={organizationSlug} scope={scope} deployment={answer.value} />
