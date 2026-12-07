@@ -7,7 +7,7 @@ use std::{collections::BTreeSet, time::Duration};
 use chrono::Utc;
 use ployz_agent_tools::{
     CloudQuery, LineCap, LogText, LogsQuery, MetricsQuery, MetricsSince, MetricsSubject, Moment,
-    Timestamp, Withheld,
+    ServiceStatus, Timestamp, Withheld,
     cloud::{
         ContainerReport, ContainerState, ContainersAnswer, Health, LogsAnswer, MetricEvent,
         MetricRow, MetricsAnswer, ServersAnswer,
@@ -747,8 +747,27 @@ pub(super) fn processes(
         chrono::Utc::now(),
     );
     let done = out.reply(&json!({ "containers": answer }), || ui::rows(&table))?;
+    for line in not_running(&answer, |service| scoped.service_name(service)) {
+        ui::warn(line);
+    }
     ui::unanswered(&answer.seen.unanswered)?;
     Ok(done)
+}
+
+/// A line for each Service whose containers all stopped without being asked to, naming
+/// how to start it again.
+fn not_running<'a>(
+    answer: &'a ContainersAnswer,
+    named: impl Fn(&'a ServiceName) -> &'a ServiceName,
+) -> Vec<String> {
+    ployz_agent_tools::service_statuses(answer)
+        .into_iter()
+        .filter(|(_, status)| matches!(status, ServiceStatus::Crashed | ServiceStatus::NotRunning))
+        .map(|(service, _)| {
+            let service = named(service);
+            format!("{service} isn't running. Start it with ployz service start {service}.")
+        })
+        .collect()
 }
 
 /// A container's state in the words the Servers' `ps` uses: `running, unhealthy`,
@@ -786,6 +805,38 @@ fn word<T: Serialize>(value: &T) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ps_names_each_service_that_stopped_without_being_asked_and_how_to_start_it() {
+        let report = |service: &str, state: &str, exit_code: Option<i64>, stopped: bool| {
+            json!({
+                "server": "db-1", "service": service, "state": state, "exit_code": exit_code,
+                "stopped": stopped, "health": null, "restarts": null, "image": "postgres",
+                "deployment": null,
+            })
+        };
+        let answer: ContainersAnswer = serde_json::from_value(json!({
+            "containers": [
+                report("db", "exited", Some(130), false),
+                report("web", "running", None, false),
+                report("worker", "exited", Some(137), true),
+            ],
+            "servers": ["db-1"],
+            "seen": {
+                "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                "from": "server", "unanswered": [],
+            },
+        }))
+        .unwrap();
+        let lines = not_running(&answer, |service| service);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(
+            lines
+                .iter()
+                .all(|line| line.contains("ployz service start db")),
+            "{lines:?}"
+        );
+    }
 
     #[test]
     fn metrics_lists_each_oom_kill_with_its_server_and_time() {

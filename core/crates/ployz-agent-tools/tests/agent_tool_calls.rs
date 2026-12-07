@@ -1804,6 +1804,44 @@ fn an_undeployed_project_is_removed_in_one_call() {
 }
 
 #[test]
+fn environment_show_says_which_services_run_as_the_servers_report_them() {
+    let (store, _) = deploying();
+    let shown = |state: &str, exit_code: Value, unanswered: Value, key: &str| {
+        let mut cloud = |cloud: Cloud| match cloud {
+            Cloud::Ask(CloudQuery::Containers { .. }) => Ok(json!({
+                "containers": [{
+                    "server": "web-1", "service": "web", "state": state, "exit_code": exit_code,
+                    "health": null, "restarts": null, "image": "nginx", "deployment": null,
+                }],
+                "servers": ["web-1", "web-2"],
+                "seen": {
+                    "seen_by": null, "observed_at": null, "read_at": 0, "age_seconds": null,
+                    "from": "server", "unanswered": unanswered,
+                },
+            })),
+            Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+            Cloud::Act(act) => panic!("a read acts on nothing: {act:?}"),
+        };
+        let shown = drive(
+            &store,
+            in_org(),
+            "environment_show",
+            json!({}),
+            key,
+            &mut cloud,
+        )
+        .ok();
+        shown["services"][0]["status"].clone()
+    };
+    assert_eq!(shown("running", Value::Null, json!([]), "show-1"), "online");
+    assert_eq!(shown("exited", json!(130), json!([]), "show-2"), "crashed");
+    assert_eq!(
+        shown("exited", json!(130), json!(["web-1", "web-2"]), "show-3"),
+        "cant_reach_servers"
+    );
+}
+
+#[test]
 fn environment_show_lists_trash_and_undo_restores_from_it() {
     let store = shop();
     store

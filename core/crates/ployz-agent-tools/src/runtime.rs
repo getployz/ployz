@@ -21,7 +21,7 @@ use super::input::tool_input;
 use super::machine::{Cx, Effect, Reach, Stop, Tool, place_of, store};
 use super::refusal::{Call, Refusal};
 use super::service::inspect;
-use super::status::{Container, ServiceFacts, Watch, service_status};
+use super::status::{Container, ServiceFacts, ServiceStatus, Watch, service_status};
 use super::step::{
     Action, Ask, CloudQuery, Gate, LogsQuery, Moment, RequestKey, ServerLogsQuery, ServerName,
     ServiceVerb, StoredLogsQuery, Subject,
@@ -30,7 +30,7 @@ use ployz_store::catalog::NODE_NAME;
 use ployz_store::did_you_mean;
 use ployz_store::{
     BuildLogQuery, DeploymentsQuery, DomainsQuery, EnvironmentName, NamespaceQuery, NamespaceView,
-    NumberedDeploymentQuery, ProjectName, ServiceQuery, ServicesQuery, SourceKind,
+    NumberedDeploymentQuery, ProjectName, ServiceListing, ServiceQuery, ServicesQuery, SourceKind,
 };
 
 /// The deployed Service `service` names, by the runtime name its containers carry.
@@ -49,6 +49,77 @@ pub(super) fn deployed<'a>(
             ))
             .into()
     })
+}
+
+/// What the Runtime Watch says of the Servers a containers read asked.
+pub(super) fn watch_of(seen: &ContainersAnswer) -> Watch {
+    match (
+        seen.servers.is_empty(),
+        seen.servers.len() == seen.seen.unanswered.len(),
+    ) {
+        (true, _) => Watch::NoServers,
+        (false, true) => Watch::Unreachable,
+        (false, false) => Watch::Observed {
+            whole: seen.seen.unanswered.is_empty(),
+        },
+    }
+}
+
+/// A listed Service's status and its containers in `seen`, by the runtime name its
+/// containers carry, `None` before a Deploy created it.
+pub(super) fn status_of<'a>(
+    listing: &ServiceListing,
+    carried: Option<&ServiceName>,
+    seen: &'a ContainersAnswer,
+    watch: Watch,
+) -> (ServiceStatus, Vec<&'a ContainerReport>) {
+    let reports = seen
+        .containers
+        .iter()
+        .filter(|report| carried == Some(&report.service))
+        .collect::<Vec<_>>();
+    let counted = reports
+        .iter()
+        .map(|report| container(report))
+        .collect::<Vec<_>>();
+    let status = service_status(&ServiceFacts {
+        new: carried.is_none(),
+        empty_source: listing.source == SourceKind::Empty,
+        watch,
+        containers: (!counted.is_empty()).then_some(counted.as_slice()),
+    });
+    (status, reports)
+}
+
+/// Each Service with containers in `seen`, by the runtime name they carry, and its status.
+#[must_use]
+pub fn service_statuses(seen: &ContainersAnswer) -> Vec<(&ServiceName, ServiceStatus)> {
+    let watch = watch_of(seen);
+    let mut names = seen
+        .containers
+        .iter()
+        .map(|report| &report.service)
+        .collect::<Vec<_>>();
+    names.sort();
+    names.dedup();
+    names
+        .into_iter()
+        .map(|name| {
+            let counted = seen
+                .containers
+                .iter()
+                .filter(|report| report.service == *name)
+                .map(container)
+                .collect::<Vec<_>>();
+            let status = service_status(&ServiceFacts {
+                new: false,
+                empty_source: false,
+                watch,
+                containers: Some(&counted),
+            });
+            (name, status)
+        })
+        .collect()
 }
 
 /// A container as the canvas counts it.
@@ -197,16 +268,7 @@ impl Tool for ServiceShow {
             .next()
             .map(|answer| cx.cloud::<OperationsAnswer>(Some(answer)))
             .transpose()?;
-        let watch = match (
-            seen.servers.is_empty(),
-            seen.servers.len() == seen.seen.unanswered.len(),
-        ) {
-            (true, _) => Watch::NoServers,
-            (false, true) => Watch::Unreachable,
-            (false, false) => Watch::Observed {
-                whole: seen.seen.unanswered.is_empty(),
-            },
-        };
+        let watch = watch_of(&seen);
         let numbers = page
             .deployments
             .iter()
@@ -217,22 +279,7 @@ impl Tool for ServiceShow {
             .iter()
             .map(|listing| {
                 let name = &listing.service.name;
-                let carried = runtime(name);
-                let reports = seen
-                    .containers
-                    .iter()
-                    .filter(|report| carried.as_ref() == Some(&report.service))
-                    .collect::<Vec<_>>();
-                let counted = reports
-                    .iter()
-                    .map(|report| container(report))
-                    .collect::<Vec<_>>();
-                let status = service_status(&ServiceFacts {
-                    new: carried.is_none(),
-                    empty_source: listing.source == SourceKind::Empty,
-                    watch,
-                    containers: (!counted.is_empty()).then_some(counted.as_slice()),
-                });
+                let (status, reports) = status_of(listing, runtime(name).as_ref(), &seen, watch);
                 json!({
                     "service": name,
                     "status": status,

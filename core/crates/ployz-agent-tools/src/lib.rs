@@ -42,6 +42,7 @@ pub use published::{CommandRun, PublishedCommand};
 pub use refusal::{
     Call, Held, HeldOn, NOT_SETTINGS, Refusal, Reread, Standing, ToolResult, Writes,
 };
+pub use runtime::service_statuses;
 pub use schema::{lint, portable};
 pub use status::{ServiceStatus, service_status};
 pub use step::{
