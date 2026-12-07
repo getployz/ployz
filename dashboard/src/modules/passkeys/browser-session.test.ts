@@ -28,6 +28,13 @@ afterEach(() => {
 });
 
 describe("a browser session", () => {
+  it("isn't started when Cloud's clock can't be read, so the passkey answers the action itself", async () => {
+    restore();
+    restore = keepSessionsIn(memorySessions(() => Promise.reject(new Error("offline"))));
+    expect(await sessionFor(place)).toBeNull();
+    expect(prompt.mock.calls).toEqual([]);
+  });
+
   it("asks the passkey again once its grant reaches its end", async () => {
     const started = await sessionFor(place);
     expect(started).not.toBeNull();

@@ -27,6 +27,7 @@ export type SessionStore = {
   readonly put: (session: HeldSession) => Promise<void>;
   readonly delete: (id: string) => Promise<void>;
   readonly clear: () => Promise<void>;
+  readonly cloudNow: () => Promise<number>;
 };
 
 const idOf = ({ user, organization, cluster }: SessionPlace) => `${user} ${organization} ${cluster}`;
@@ -59,6 +60,7 @@ async function inSessions<T>(mode: IDBTransactionMode, call: (sessions: IDBObjec
 }
 
 const indexedSessions: SessionStore = {
+  cloudNow: async () => (await import("./passkeys.functions")).cloudNowServerFn(),
   // SAFETY: only `put` writes this store, and only `HeldSession`s.
   get: (id) => inSessions("readonly", (sessions) => sessions.get(id)) as Promise<HeldSession | undefined>,
   // SAFETY: as `get`.
@@ -140,9 +142,8 @@ const decodeTerms = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct
 
 async function issuedNow() {
   const local = Date.now();
-  const { cloudNowServerFn } = await import("./passkeys.functions");
-  const cloud = await cloudNowServerFn().catch(() => local);
-  return Math.min(cloud, local);
+  const cloud = await store.cloudNow().catch(() => null);
+  return cloud === null ? null : Math.min(cloud, local);
 }
 
 async function newKey(): Promise<CryptoKeyPair | null> {
@@ -156,11 +157,13 @@ async function newKey(): Promise<CryptoKeyPair | null> {
 export async function sessionFor(place: SessionPlace, only?: readonly OnlyPasskey[], now = Date.now()): Promise<HeldSession | null> {
   const live = await liveSession(place, now);
   if (live !== null) return live;
+  const issuedAt = await issuedNow();
+  if (issuedAt === null) return null;
   const pair = await newKey();
   if (pair === null) return null;
   const publicKey = hex(await crypto.subtle.exportKey("raw", pair.publicKey));
   const { sessionGrantBody } = await import("@ployz/sdk/authority");
-  const body = sessionGrantBody({ cluster: place.cluster, key: publicKey, issued_at: await issuedNow() });
+  const body = sessionGrantBody({ cluster: place.cluster, key: publicKey, issued_at: issuedAt });
   const grant = await signWithPasskey(body, "session", only);
   const terms = decodeTerms(body);
   const session: HeldSession = {
