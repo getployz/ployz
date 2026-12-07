@@ -11726,9 +11726,6 @@ fn a_move_signed_as_a_new_volume_is_redone_by_discarding_it_and_staging_it_again
     assert!(again.unborn && again.moved, "{again:?}");
 }
 
-/// After a Forget no Server can hold the data a staged move would carry, so its new Volume is
-/// born empty like any other: the plan no longer asks to sign it as the move, and the
-/// Deployment moves nothing.
 #[test]
 fn a_move_with_nothing_left_after_a_forget_is_born_new() {
     const MOVED: &str = "00000000-0000-4000-8000-000000000019";

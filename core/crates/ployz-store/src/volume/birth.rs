@@ -30,8 +30,7 @@ pub(crate) fn born(
 
 /// Each Volume of `intent`, by the name its specs declare it under. One is unborn when no
 /// approval recorded its birth and no Server can hold its data: no Deployment fixed its
-/// storage and Applied State doesn't hold it. One is moved while the Volume its staged
-/// move fills it from may hold data.
+/// storage and Applied State doesn't hold it.
 pub(crate) fn planned(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
@@ -54,8 +53,6 @@ pub(crate) fn planned(
         .collect()
 }
 
-/// Drop from `intent` each staged move whose old Volume no Server can hold, as after a
-/// Forget: nothing is left to move, so the new Volume is born empty where it lands.
 pub(crate) fn drop_stranded_moves(
     tx: &mut dyn Tx,
     environment: &EnvironmentId,
