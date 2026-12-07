@@ -3,7 +3,7 @@ import type { ReviewLifecycleKind } from "@ployz/sdk";
 import { Link, useNavigate, useParams } from "@tanstack/react-router";
 import { CloudOffIcon, TriangleAlertIcon } from "lucide-react";
 import { Badge } from "#/components/ui/badge";
-import { Item, ItemActions, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "#/components/ui/item";
+import { Item, ItemActions, ItemGroup, ItemContent, ItemDescription, ItemMedia, ItemTitle } from "#/components/ui/item";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "#/components/ui/popover";
 import { RelativeTime, RunningTime } from "#/components/relative-time";
 import { Skeleton } from "#/components/ui/skeleton";
@@ -99,18 +99,20 @@ export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIss
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger nativeButton={false} render={<Badge {...badge} />} onClick={stop}>{content}</PopoverTrigger>
       {/* The list portals out of the card, but its clicks still bubble to the card's link in React. */}
-      <PopoverContent align="end" padding="none" onClick={(event) => event.stopPropagation()}>
+      <PopoverContent align="end" onClick={(event) => event.stopPropagation()}>
         <PopoverTitle className="sr-only">Issues</PopoverTitle>
-        {issues.map((issue, index) => (
-          <Item key={index} size="xs" render={<Link {...destination(issue.tab)} onClick={() => setOpen(false)} />}>
-            <ItemMedia><span className={cn("size-2 rounded-full", DOTS[issue.tone])} /></ItemMedia>
-            <ItemContent>
-              <ItemTitle>{issue.label}</ItemTitle>
-              {issue.detail ? <ItemDescription className="font-mono">{issue.detail}</ItemDescription> : null}
-            </ItemContent>
-            <ItemActions><ItemDescription>{SERVICE_PAGES.find((page) => page.id === issue.tab)?.label}</ItemDescription></ItemActions>
-          </Item>
-        ))}
+        <ItemGroup>
+          {issues.map((issue, index) => (
+            <Item key={index} size="xs" render={<Link {...destination(issue.tab)} onClick={() => setOpen(false)} />}>
+              <ItemMedia><span className={cn("size-2 rounded-full", DOTS[issue.tone])} /></ItemMedia>
+              <ItemContent>
+                <ItemTitle>{issue.label}</ItemTitle>
+                {issue.detail ? <ItemDescription className="line-clamp-none font-mono break-all">{issue.detail}</ItemDescription> : null}
+              </ItemContent>
+              <ItemActions><ItemDescription>{SERVICE_PAGES.find((page) => page.id === issue.tab)?.label}</ItemDescription></ItemActions>
+            </Item>
+          ))}
+        </ItemGroup>
       </PopoverContent>
     </Popover>
   );
