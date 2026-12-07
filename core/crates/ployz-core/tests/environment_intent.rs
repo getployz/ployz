@@ -1,7 +1,9 @@
 //! Authored document admission and compilation contracts.
 
 use ployz_core::config::{
-    EnvironmentNodeType, ReviewNodeIdentity, compile_environment_intent, parse_environment_intent,
+    EnvironmentNodeType, PUBLIC_DOMAIN_KEY, ReviewNodeIdentity, SavedVariableValue,
+    ServiceManagedHostname, ServiceRoute, compile_environment_intent, is_reserved_variable,
+    parse_environment_intent, provides_built_in, provides_public_domain, public_domain,
 };
 use serde_json::json;
 
@@ -347,5 +349,68 @@ fn a_saved_document_names_its_nodes_and_joins_an_attachment_to_its_resource() {
         saved
             .detach_resource(EnvironmentNodeType::Volume, &identity.id)
             .is_empty()
+    );
+}
+
+#[test]
+fn public_domain_availability_and_producer_follow_routes() {
+    assert!(is_reserved_variable(PUBLIC_DOMAIN_KEY));
+    assert!(!is_reserved_variable("PORT"));
+
+    let mut saved = parse_environment_intent(intent()).unwrap();
+    let private_service = &saved.services[0];
+    assert!(!provides_public_domain(private_service));
+    assert!(!provides_built_in(private_service, PUBLIC_DOMAIN_KEY));
+    assert_eq!(public_domain(private_service), None);
+    let compiled_private = compile_environment_intent("env-1", saved.clone());
+    assert!(
+        !compiled_private
+            .variable_producers
+            .iter()
+            .any(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+    );
+
+    // Unexpanded generated domain counts as public for validation, without leaking a placeholder producer.
+    saved.services[0]
+        .config
+        .managed_hostnames
+        .push(ServiceManagedHostname {
+            prefix: "web".into(),
+            target_port: None,
+        });
+    assert!(provides_public_domain(&saved.services[0]));
+    assert!(provides_built_in(&saved.services[0], PUBLIC_DOMAIN_KEY));
+    assert_eq!(public_domain(&saved.services[0]), None);
+    let compiled_unexpanded = compile_environment_intent("env-1", saved.clone());
+    assert!(
+        !compiled_unexpanded
+            .variable_producers
+            .iter()
+            .any(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+    );
+
+    // Once expanded, the first route hostname wins (custom routes precede expanded generated routes).
+    saved.services[0].config.routes.push(ServiceRoute {
+        id: "r1".into(),
+        hostname: "app.example.com".into(),
+        target_port: None,
+    });
+    saved.services[0].config.routes.push(ServiceRoute {
+        id: "r2".into(),
+        hostname: "web.acme.ployz.app".into(),
+        target_port: None,
+    });
+    assert_eq!(public_domain(&saved.services[0]), Some("app.example.com"));
+    let compiled_public = compile_environment_intent("env-1", saved);
+    let producer = compiled_public
+        .variable_producers
+        .iter()
+        .find(|producer| producer.key == PUBLIC_DOMAIN_KEY)
+        .expect("public domain producer");
+    assert_eq!(
+        producer.value,
+        SavedVariableValue::Literal {
+            value: "app.example.com".into(),
+        }
     );
 }
