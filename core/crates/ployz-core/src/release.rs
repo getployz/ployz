@@ -434,27 +434,9 @@ Hba87bYoMElhZcSMvr9IyS97pXf3Yvxg/rSb6GG+EvrTyWrk3Hdln9ZDRRhuuFPYdcpUPVLABCKlZkMa
     }
 
     #[test]
-    fn install_script_accepts_the_listed_release_keys() {
-        let keys: Vec<&str> = RELEASE_PUBLIC_KEYS
-            .iter()
-            .map(|key| key.lines().nth(1).unwrap())
-            .collect();
-        let accepted = format!(
-            "PLOYZ_RELEASE_PUBLIC_KEYS=${{PLOYZ_RELEASE_PUBLIC_KEYS:-{}}}",
-            keys.join(" ")
-        );
-        assert!(
-            include_str!("../../../install.sh")
-                .lines()
-                .any(|line| line == accepted)
-        );
-    }
-
-    #[test]
     fn release_signature_from_any_listed_key_verifies() {
-        let [release_key] = RELEASE_PUBLIC_KEYS;
         verify_fixture(
-            &[release_key, FIXTURE_PUBLIC_KEY],
+            &[RELEASE_PUBLIC_KEYS[0], FIXTURE_PUBLIC_KEY],
             FIXTURE_CHECKSUMS,
             FIXTURE_SIGNATURE,
             "1.2.3",

@@ -10,6 +10,9 @@ TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 mkdir -p "$TMP/bin" "$TMP/release" "$TMP/install" "$TMP/keys"
 
+# install.sh pins the key in crates/ployz-core/release.pub.
+grep -Fqx "PLOYZ_RELEASE_PUBLIC_KEYS=\${PLOYZ_RELEASE_PUBLIC_KEYS:-$(sed -n 2p "$ROOT/crates/ployz-core/release.pub")}" "$ROOT/install.sh"
+
 # A throwaway key stands in for the release key.
 minisign -G -W -p "$TMP/keys/test.pub" -s "$TMP/keys/test.key" >/dev/null
 minisign -G -W -p "$TMP/keys/other.pub" -s "$TMP/keys/other.key" >/dev/null

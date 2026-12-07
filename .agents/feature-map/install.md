@@ -139,7 +139,7 @@ Getting Ployz onto machines: the `ployz` CLI install line, the server install sc
 
 ### INS-17 Install from a test copy of the release assets
 - **Surface:** install
-- **Reach:** `curl -fsSL https://ployz.sh | PLOYZ_GITHUB_URL=https://github.com/<owner>/<repo> PLOYZ_CHANNEL_URL=https://<test> sh -s -- <version>` (also `PLOYZ_FALLBACK_URL`, `PLOYZ_RELEASE_PUBLIC_KEY`)
+- **Reach:** `curl -fsSL https://ployz.sh | PLOYZ_GITHUB_URL=https://github.com/<owner>/<repo> PLOYZ_CHANNEL_URL=https://<test> sh -s -- <version>` (also `PLOYZ_FALLBACK_URL`, `PLOYZ_RELEASE_PUBLIC_KEYS`)
 - **Proof:** downloads `<base>/releases/download/v<version>/…` and still verifies the signature; a version string that doesn't match the release grammar ends `Invalid version: …`; a binary reporting another version ends `Release binary ployz has version X, expected Y`
 - **Needs:** 1 Machine (`--bare`) · Volumes: none · Cloud: no (Standalone) · External: a draft or mirrored release (Phase A uses the draft's assets)
 - **Drive:** verify-server `--bare`

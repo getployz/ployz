@@ -9,7 +9,7 @@
 #
 # --draft fetches a release's assets from GitHub, draft or published, verifies them with the real release key and
 # takes install.sh from the release's tag. That is Phase A. --assets takes a release-build directory and this
-# checkout's install.sh; installs then need its PLOYZ_RELEASE_PUBLIC_KEY.
+# checkout's install.sh; installs then need its PLOYZ_RELEASE_PUBLIC_KEYS.
 # Serve it with `python3 -m http.server --directory <mirror-dir>` on this host, or mirror-https on a Boat host.
 set -euo pipefail
 
@@ -49,4 +49,4 @@ done
 install -m 644 "$assets/install.sh" "$mirror/install.sh"
 mkdir -p "$mirror/v0"
 for channel in stable beta v0/stable v0/beta; do printf 'v%s\n' "$version" > "$mirror/$channel"; done
-echo "mirror of v$version in $mirror; installs verify with PLOYZ_RELEASE_PUBLIC_KEY=$key"
+echo "mirror of v$version in $mirror; installs verify with PLOYZ_RELEASE_PUBLIC_KEYS=$key"
