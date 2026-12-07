@@ -17,7 +17,7 @@ import { Database } from "#/server/database.server";
 
 type Decider = Parameters<typeof decideProposal>[0];
 
-/** A P-256 passkey that answers like an authenticator on `origin`: user present and verified. */
+/** A P-256 passkey that answers like an authenticator on `origin`: user present. */
 export function testPasskey() {
   const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
   const jwk = publicKey.export({ format: "jwk" });
