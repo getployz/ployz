@@ -6,6 +6,7 @@ import { sha256Hex } from "#/lib/hash.server";
 import { requestBillingSync } from "#/modules/billing/billing-sync.server";
 import { machineEnrollmentToken, organizationMachine } from "#/modules/machines/tables";
 import type { ServerRelease } from "#/modules/machines/machine-removal-states";
+import { resolveByResource } from "#/modules/notifications/notifications.server";
 import { organizationPairing } from "#/modules/runtime/tables";
 import { ADVISORY_LOCK } from "#/server/advisory-locks";
 import { Database } from "#/server/database.server";
@@ -87,6 +88,7 @@ export const dropRemovedServer = Effect.fn("PairingRelease.dropRemoved")(
         eq(organizationMachine.clusterKey, generation),
         eq(organizationMachine.machineId, input.machineId),
       ));
+      yield* resolveByResource(organizationId, "server", input.machineId);
       yield* drizzle.update(machineEnrollmentToken).set({ expiresAt: sql`now()`, updatedAt: sql`now()` }).where(and(
         eq(machineEnrollmentToken.organizationId, organizationId),
         or(eq(machineEnrollmentToken.claimedMachineId, input.machineId), eq(machineEnrollmentToken.joinedMachineId, input.machineId)),
