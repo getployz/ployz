@@ -5,13 +5,16 @@ import type { MachineId } from "@ployz/sdk";
 import { afterEach, expect, it, vi } from "vitest";
 import * as functions from "#/modules/proposals/proposals.functions";
 import * as statement from "#/modules/proposals/proposal-statement";
+import * as removals from "#/modules/machines/removal-approval";
 import { ProposalCard } from "./proposal-card";
 import type { ProposalView } from "#/modules/proposals/proposals.queries";
 
 const decide = vi.spyOn(functions, "decideProposalServerFn");
 const passkey = { credential_id: "c", authenticator_data: "a", client_data_json: "d", signature: "s" };
 const sign = vi.spyOn(statement, "signProposal").mockResolvedValue({ passkey });
-afterEach(() => { cleanup(); decide.mockReset(); sign.mockClear(); });
+const removal = { body: "removal", signatures: [], assertions: [passkey] };
+const signRemoval = vi.spyOn(removals, "signRemovalInOrganization").mockResolvedValue(removal);
+afterEach(() => { cleanup(); decide.mockReset(); sign.mockClear(); signRemoval.mockClear(); });
 
 const stop = { verb: "stop" as const, service: "web", only: null, namespace: "shop-prod-a1b2", runtime: "web" };
 const m1 = "m1" as MachineId;
@@ -35,10 +38,10 @@ const proposal: ProposalView = {
   decided_at: null,
 };
 
-function show(seed: ProposalView) {
+function show(seed: ProposalView, label = "3 steps in shop/production need approval") {
   const client = new QueryClient({ defaultOptions: { queries: { enabled: false, retry: false } } });
   render(<QueryClientProvider client={client}><ProposalCard organizationSlug="acme" id={seed.id} seed={seed} /></QueryClientProvider>);
-  return screen.getByLabelText("3 steps in shop/production need approval");
+  return screen.getByLabelText(label);
 }
 
 it("lists every step in order, each on the servers' name for it, and what the plan takes away", () => {
@@ -57,7 +60,8 @@ it("approves every step, then shows how far the plan got", async () => {
   const progress = proposal.progress.map((step, index) => ({ ...step, state: index === 0 ? "accepted" as const : "waiting" as const }));
   decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved", progress, decided_at: "2026-11-08T12:01:00.000Z" } } as never);
   fireEvent.click(within(show(proposal)).getByRole("button", { name: "Approve all" }));
-  await waitFor(() => expect(decide).toHaveBeenCalledWith({ data: { organizationSlug: "acme", id: "p1", decision: { approve: { passkey } } } }));
+  await waitFor(() => expect(decide).toHaveBeenCalledWith({ data: { organizationSlug: "acme", id: "p1", decision: { approve: { seen: expect.any(String) } } } }));
+  expect(sign).not.toHaveBeenCalled();
   const approved = await screen.findByLabelText("3 steps in shop/production approved");
   expect(within(approved).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1.Stop webStarting", "2.Restart db on fra-1Waiting", "3.Start webWaiting"]);
 });
@@ -113,27 +117,32 @@ it("denies with the reason typed, and shows it once Cloud takes it", async () =>
   expect(within(denied).getAllByRole("listitem").map((item) => item.textContent)).toEqual(["1.Stop web", "2.Restart db on fra-1", "3.Start web"]);
 });
 
+const removing: ProposalView = {
+  ...proposal,
+  steps: [{ verb: "call", call: { act: { digest: "d", action: { action: "remove_server", server: { machine: m1, name: "fra-1" }, loss: null } } }, title: "Remove fra-1", effects: [], digest: "d" }] as never,
+  progress: [{ index: 1, verb: "call", service: "", state: "not_run" as const, reason: null }] as never,
+};
+
 it("resends the same approval without a second passkey prompt when Cloud didn't answer", async () => {
   decide.mockRejectedValueOnce(new TypeError("Failed to fetch"));
-  decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved", decided_at: "2026-11-08T12:01:00.000Z" } } as never);
-  const card = show(proposal);
-  fireEvent.click(within(card).getByRole("button", { name: "Approve all" }));
+  decide.mockResolvedValueOnce({ ok: true, proposal: { ...removing, status: "approved", decided_at: "2026-11-08T12:01:00.000Z" } } as never);
+  const card = show(removing, "Remove fra-1 need approval");
+  fireEvent.click(within(card).getByRole("button", { name: /^Approve/ }));
   fireEvent.click(await within(card).findByRole("button", { name: "Try again" }));
-  await screen.findByLabelText("3 steps in shop/production approved");
-  expect(decide).toHaveBeenCalledTimes(2);
+  await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[1]).toEqual(decide.mock.calls[0]);
-  expect(sign).toHaveBeenCalledTimes(1);
+  expect(signRemoval).toHaveBeenCalledTimes(1);
 });
 
 it("asks the passkey again after Cloud refuses the approval", async () => {
   decide.mockResolvedValueOnce({ ok: false, message: "Your servers don't trust that passkey. Use one they trust." } as never);
-  decide.mockResolvedValueOnce({ ok: true, proposal: { ...proposal, status: "approved", decided_at: "2026-11-08T12:01:00.000Z" } } as never);
-  const card = show(proposal);
-  fireEvent.click(within(card).getByRole("button", { name: "Approve all" }));
+  decide.mockResolvedValueOnce({ ok: true, proposal: { ...removing, status: "approved", decided_at: "2026-11-08T12:01:00.000Z" } } as never);
+  const card = show(removing, "Remove fra-1 need approval");
+  fireEvent.click(within(card).getByRole("button", { name: /^Approve/ }));
   await within(card).findByRole("alert");
-  fireEvent.click(within(card).getByRole("button", { name: "Approve all" }));
-  await screen.findByLabelText("3 steps in shop/production approved");
-  expect(sign).toHaveBeenCalledTimes(2);
+  fireEvent.click(within(card).getByRole("button", { name: /^Approve/ }));
+  await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
+  expect(signRemoval).toHaveBeenCalledTimes(2);
 });
 
 it("shows Cloud's refusal and keeps waiting", async () => {
