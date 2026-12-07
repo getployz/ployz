@@ -4,6 +4,7 @@ import { CatchBoundary, Link, type ErrorComponentProps } from "@tanstack/react-r
 import { useOrgStoreGate } from "#/collections/org-store";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { AgentButton, AgentColumn, AgentDock } from "../agent-sidebar/agent-sidebar";
+import { InboxButton } from "../inbox/inbox-button";
 import { useAgentPage } from "../agent-sidebar/use-agent-page";
 import { getDashboardDestination, getDashboardSectionLabel, type DashboardScope } from "./dashboard-navigation-model";
 import { HomeLink, PhoneSections, PhoneTabBar, Rail } from "./dashboard-rail";
@@ -91,6 +92,7 @@ export function DashboardShell({
                 ]} />
               : null}
           <div className="ml-auto flex shrink-0 items-center gap-2">
+            <InboxButton organizationSlug={scope.organizationSlug} />
             <AgentButton organizationSlug={scope.organizationSlug} chat={chat} onChat={onChat} />
             <div className="min-wf-nav:hidden"><DashboardAccountMenu scope={scope} /></div>
           </div>

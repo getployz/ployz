@@ -2,13 +2,12 @@ import { Fragment, useEffect, useMemo, useState, type FormEvent, type KeyboardEv
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { EventType, type StreamChunk } from "@tanstack/ai/client";
 import { fetchServerSentEvents, useChat, type UIMessage } from "@tanstack/ai-react";
-import { Option, Schema } from "effect";
+import { Option } from "effect";
 import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import remend from "remend";
 import { ArrowUpIcon, HistoryIcon, SquareIcon, SquarePenIcon } from "lucide-react";
 import type { CollectionScope } from "#/collections/scope";
-import { useStoredState } from "#/hooks/use-stored-state";
 import { Bubble, BubbleContent } from "#/components/ui/bubble";
 import { Button } from "#/components/ui/button";
 import { RelativeTime } from "#/components/relative-time";
@@ -30,15 +29,8 @@ import { type PageContext, typedText } from "#/modules/agent/page-context";
 import { chatTitle } from "#/modules/agent/thread-title";
 import type { ThreadSummary } from "#/modules/agent/persistence.server";
 import type { Failure } from "#/modules/agent/provider-error";
-import { ProposalCard } from "./proposal-card";
-import { pendingProposalsOptions } from "#/modules/proposals/proposals.queries";
 import { agentThreadsOptions, refetchAgentThreads } from "./threads.queries";
 import { ToolCard, toolOutcome, ToolStep } from "./tool-row";
-
-/** The proposals this browser decided, newest first, so their cards stay to show how each step went. */
-const decidedKey = (organizationSlug: string) => `ployz.agent.decided.${organizationSlug}`;
-const Decided = Schema.fromJsonString(Schema.Array(Schema.String));
-const DECIDED_KEPT = 3;
 
 type PanelProps = {
   organizationSlug: string;
@@ -150,23 +142,6 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
     }
   }, [chat.interrupts]);
 
-  const { data: proposals } = useQuery(pendingProposalsOptions(organizationSlug));
-  const proposed = proposals ?? [];
-  const [decided, setDecided] = useStoredState<readonly string[]>(decidedKey(organizationSlug), Decided, []);
-  const pendingIds = new Set(proposed.map((proposal) => proposal.id));
-  const recent = decided.filter((id) => !pendingIds.has(id));
-  // A proposal that leaves the waiting list was decided, here or anywhere, so it moves to Recent. Watching the list
-  // rather than the card keeps one the poll drops before this tab hears its own decision.
-  const [watched, setWatched] = useState<readonly string[]>([]);
-  if (proposals !== undefined) {
-    const left = watched.filter((id) => !pendingIds.has(id));
-    if (left.length > 0 || proposed.some((proposal) => !watched.includes(proposal.id))) {
-      setWatched(proposed.map((proposal) => proposal.id));
-      if (left.length > 0) setDecided((ids) => [...left, ...ids.filter((id) => !left.includes(id))].slice(0, DECIDED_KEPT));
-    }
-  }
-  const drop = (id: string) => setDecided((ids) => ids.filter((kept) => kept !== id));
-
   return (
     <MessageScrollerProvider autoScroll>
       <header className="flex h-12 shrink-0 items-center gap-1 border-b px-3">
@@ -177,23 +152,7 @@ function Conversation({ organizationSlug, scope, page, threadId, onChat, dock }:
       <MessageScroller className="flex-1">
         <MessageScrollerViewport>
           <MessageScrollerContent aria-busy={chat.isLoading} className="gap-3 p-3">
-            {proposed.length > 0 && (
-              <MessageScrollerItem>
-                <section aria-label="Waiting on you" className="flex flex-col gap-2">
-                  <h3 className="text-xs font-medium text-muted-foreground">Waiting on you</h3>
-                  {proposed.map((proposal) => <ProposalCard key={proposal.id} organizationSlug={organizationSlug} id={proposal.id} seed={proposal} />)}
-                </section>
-              </MessageScrollerItem>
-            )}
-            {recent.length > 0 && (
-              <MessageScrollerItem>
-                <section aria-label="Recent" className="flex flex-col gap-2">
-                  <h3 className="text-xs font-medium text-muted-foreground">Recent</h3>
-                  {recent.map((id) => <ProposalCard key={id} organizationSlug={organizationSlug} id={id} onDismiss={() => drop(id)} />)}
-                </section>
-              </MessageScrollerItem>
-            )}
-            {chat.messages.length === 0 && proposed.length === 0 && !chat.isHydrating && !chat.error && (
+            {chat.messages.length === 0 && !chat.isHydrating && !chat.error && (
               <MessageScrollerItem>
                 <Empty>
                   <EmptyHeader>

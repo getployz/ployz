@@ -58,7 +58,7 @@ const SPINNER_FILES = {
   "modules/passkeys/ask-trust.tsx": "an ask to be trusted waiting on Cloud",
   "routes/_protected/cloud/$organizationSlug/_project/$projectSlug/$environmentSlug/-components/deployments/RunTimeline.tsx": "a Retire waiting on the identity step, then on the Server",
   "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/server-trash-section.tsx": "a Trash restore waiting on the identity step, then on the Server",
-  "routes/_protected/cloud/$organizationSlug/_org/~/servers/-components/pending-joins.tsx": "a join's approval waiting on the identity step, then on the Server",
+  "modules/machines/add-server/join-approval.tsx": "a join's approval waiting on the identity step, then on the Server",
   "modules/passkeys/identity-step-dialog.tsx": "the browser's passkey prompt, open",
   "modules/deploy-approval/deploy-sheet.tsx": "a Deploy waiting on the identity step, then on the Store",
   "modules/deploy-approval/save-sheet.tsx": "a Save waiting on the identity step, then on the Store",

@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { XIcon } from "lucide-react";
 import { RelativeTime } from "#/components/relative-time";
 import { cn } from "#/lib/utils";
 import { Badge } from "#/components/ui/badge";
@@ -36,26 +35,21 @@ const titleOf = (proposal: ProposalView) => {
   return proposal.steps.some(isDeploy) ? `Deploy ${place}` : `${stepsWord(proposal.steps.length)} in ${place}`;
 };
 
-/**
- * One proposal: waiting on a person, with every step an agent staged in the order they run, approved at once with one
- * passkey prompt over every step the card shows; or decided, with where each step got. Drawn from its Cloud row and
- * reread while it waits or runs.
- * `onDismiss` lets a decided card go.
- */
-export function ProposalCard({ organizationSlug, id, seed, onDismiss }: {
+/** `listed` is a card among others on one surface, so its approve isn't the surface's one solid button. */
+export function ProposalCard({ organizationSlug, id, seed, listed = false }: {
   organizationSlug: string;
   id: string;
   seed?: ProposalView;
-  onDismiss?: () => void;
+  listed?: boolean;
 }) {
   const { data: proposal } = useQuery({ ...proposalOptions(organizationSlug, id), initialData: seed });
 
   if (proposal === undefined || proposal === null) return null;
   switch (proposal.status) {
     case "draft": return null;
-    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} />;
+    case "presented": return <PendingProposal organizationSlug={organizationSlug} proposal={proposal} listed={listed} />;
     case "approved":
-    case "denied": return <DecidedProposal proposal={proposal} onDismiss={onDismiss} />;
+    case "denied": return <DecidedProposal proposal={proposal} />;
   }
 }
 
@@ -64,7 +58,7 @@ const PROGRESS = {
 } as const satisfies Record<StepProgress, string>;
 
 /** A decided plan and how far it got: each step's state, with why where one failed. */
-function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDismiss?: () => void }) {
+function DecidedProposal({ proposal }: { proposal: ProposalView }) {
   const approved = proposal.status === "approved";
   const outcome = approved ? "Approved" : proposal.withdrawn ? "Withdrawn" : "Denied";
   return (
@@ -76,10 +70,7 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
             {proposal.asker && <>Asked by {proposal.asker}{proposal.connection !== null && <> from {proposal.connection}</>} · </>}<RelativeTime date={new Date(proposal.created_at)} />
           </CardDescription>
         </div>
-        <div className="flex items-center gap-1">
-          <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
-          {onDismiss && <Button size="icon-sm" variant="ghost" aria-label="Dismiss" onClick={onDismiss}><XIcon /></Button>}
-        </div>
+        <Badge variant={approved ? "secondary" : "outline"}>{outcome}</Badge>
       </CardHeader>
       <CardContent className="flex flex-col gap-2">
         <ol aria-label="Steps" className="flex flex-col gap-1.5 text-xs">
@@ -110,7 +101,7 @@ function DecidedProposal({ proposal, onDismiss }: { proposal: ProposalView; onDi
 
 type Approval = Extract<Parameters<typeof decideProposal>[2], { approve: unknown }>["approve"];
 
-function PendingProposal({ organizationSlug, proposal }: { organizationSlug: string; proposal: ProposalView }) {
+function PendingProposal({ organizationSlug, proposal, listed }: { organizationSlug: string; proposal: ProposalView; listed: boolean }) {
   const queryClient = useQueryClient();
   const [reason, setReason] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
@@ -211,13 +202,13 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
         )}
         {refused && <ProblemAlert problem={refused} organizationSlug={organizationSlug} from="approval" />}
       </CardContent>
-      <CardFooter className="gap-1.5">
+      <CardFooter className="flex-wrap gap-1.5">
         {proposal.steps.some(isDeploy) ? (
-          <Button size="sm" disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
+          <Button size="sm" variant={listed ? "outline" : "default"} disabled={sending} render={<Link to="/cloud/$organizationSlug/approve/$proposalId" params={{ organizationSlug, proposalId: proposal.id }} />}>
             Review and approve
           </Button>
         ) : (
-          <Button size="sm" variant={destroys ? "destructive" : "default"} disabled={sending} onClick={() => void approve()}>
+          <Button size="sm" variant={destroys ? "destructive" : listed ? "outline" : "default"} disabled={sending} onClick={() => void approve()}>
             {sending && clicked === "approve" ? <Spinner data-icon="inline-start" /> : null}
             {unanswered ? "Try again" : call === null ? "Approve all" : "Approve"}
           </Button>
