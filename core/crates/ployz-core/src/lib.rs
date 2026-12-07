@@ -33,13 +33,13 @@ mod machine_telemetry;
 pub mod memory_size;
 pub mod metrics;
 pub mod namespace;
-pub mod passkey_recovery;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod port_holder;
 mod ports;
 #[cfg(unix)]
 pub mod private_fs;
 pub mod probe_document;
+pub mod recovery_copy;
 mod release;
 #[cfg(not(target_arch = "wasm32"))]
 mod release_mirror;

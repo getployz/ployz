@@ -14,7 +14,7 @@ import { loadOrganizationConnections, SERVER_REACH_TIMEOUT_MS } from "#/modules/
 import { requireAccess, requireAccessById } from "#/modules/organization/access.server";
 import { passkeyKeyOf, type PasskeyKey } from "#/modules/passkeys/passkey-key";
 import { passkeyCode } from "@ployz/sdk/authority";
-import { organizationPasskeyCopy, passkey, passkeyTrustAsk } from "#/modules/passkeys/tables";
+import { organizationRecoveryCopy, passkey, passkeyTrustAsk, type RecoveryHolderKind } from "#/modules/passkeys/tables";
 import { clusterRead, firstRuntimeRows } from "#/modules/runtime/organization-runtime.server";
 import { Ployz } from "#/modules/runtime/ployz.server";
 import { readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
@@ -73,17 +73,20 @@ export const ownPasskeys = Effect.fn("Passkeys.own")(function* (userId: string) 
 
 const copiedPasskeyCodesOf = Effect.fn("Passkeys.copiedAny")(function* (organizationId: string, userId: string) {
   const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
-    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
+  const rows = yield* drizzle.select({ code: organizationRecoveryCopy.holderCode }).from(organizationRecoveryCopy).where(and(
+    eq(organizationRecoveryCopy.organizationId, organizationId), eq(organizationRecoveryCopy.userId, userId),
+    eq(organizationRecoveryCopy.holderKind, "passkey"),
   ));
   return new Set(rows.map(({ code }) => code));
 });
 
-export const copiedPasskeyCodes = Effect.fn("Passkeys.copied")(function* (organizationId: string, userId: string, sealingPublicKey: string) {
+export const copiedHolderCodes = Effect.fn("Passkeys.copied")(function* (
+  organizationId: string, userId: string, sealingPublicKey: string, kind: RecoveryHolderKind,
+) {
   const { drizzle } = yield* Database;
-  const rows = yield* drizzle.select({ code: organizationPasskeyCopy.passkeyCode }).from(organizationPasskeyCopy).where(and(
-    eq(organizationPasskeyCopy.organizationId, organizationId), eq(organizationPasskeyCopy.userId, userId),
-    eq(organizationPasskeyCopy.sealingPublicKey, sealingPublicKey),
+  const rows = yield* drizzle.select({ code: organizationRecoveryCopy.holderCode }).from(organizationRecoveryCopy).where(and(
+    eq(organizationRecoveryCopy.organizationId, organizationId), eq(organizationRecoveryCopy.userId, userId),
+    eq(organizationRecoveryCopy.sealingPublicKey, sealingPublicKey), eq(organizationRecoveryCopy.holderKind, kind),
   ));
   return new Set(rows.map(({ code }) => code));
 });
@@ -177,10 +180,12 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
   const devices = (answering[0] ?? []).filter((device) => answering.every((held) => held.includes(device)));
   const rp = relyingPartyOf((yield* AppConfig).app.url);
   const sealingKey = (yield* readOrganizationSealingKey(organizationId))?.publicKey;
-  const copied = sealingKey === undefined ? new Set<string>() : yield* copiedPasskeyCodes(organizationId, actor.userId, sealingKey);
+  const copied = sealingKey === undefined ? new Set<string>() : yield* copiedHolderCodes(organizationId, actor.userId, sealingKey, "passkey");
   const ownDevices = yield* signedInDevices(actor.userId);
   const asked = yield* askedCodes(organizationId, actor.userId);
   const devicesOf = ownDevices.length === 0 ? [] : servers;
+  const copiedDevices = sealingKey === undefined || ownDevices.length === 0 ? new Set<string>()
+    : yield* copiedHolderCodes(organizationId, actor.userId, sealingKey, "device");
   return {
     observed: servers.some((server) => server.passkeys !== null),
     approveFrom: yield* approvingDevice(actor.userId, devices),
@@ -197,6 +202,7 @@ export const listPasskeys = Effect.fn("Passkeys.list")(function* (actor: Actor, 
     })),
     devices: ownDevices.map((device) => ({
       ...device,
+      recovery: copiedDevices.has(device.shortCode),
       servers: devicesOf.map(({ server, keys }): DeviceTrust =>
         ({ server, trusted: keys === null ? "unanswered" : keys.devices.some((key) => deviceCode(key) === device.shortCode) })),
     })),

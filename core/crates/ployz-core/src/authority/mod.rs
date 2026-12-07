@@ -70,8 +70,8 @@ pub use private_access::{
 };
 pub use proposal::{ProposalApproval, ProposalRef, ProposalStep, StepDigest, StepKind};
 pub use recovery::{
-    PasskeyRecover, RecoveryDeclaration, RecoveryFacts, UnixSeconds, verify_declaration,
-    verify_recover,
+    Declared, HolderRef, Recover, RecoveryDeclaration, RecoveryFacts, UnixSeconds,
+    verify_declaration, verify_recover,
 };
 pub use refusal::{AuthorityRefusal, MismatchField};
 pub use removal::{RemovalApproval, RemovalFacts, RemovalTerms};

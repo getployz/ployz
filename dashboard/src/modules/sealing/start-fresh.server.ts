@@ -11,7 +11,7 @@ import { awaitedSealingKey } from "#/modules/sealing/awaited-key";
 import { readSealedValues } from "#/modules/sealing/sealed-values.server";
 import { readSealingPublicKey } from "#/modules/sealing/sealing-key-read.server";
 import { backfillClusterSealingKey, handleSealingBackfillReport } from "#/modules/sealing/sealing-backfill.server";
-import { forgetClusterSealingKey, forgetOrganizationSealingKey, forgetPasskeyCopies, readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
+import { forgetClusterSealingKey, forgetOrganizationSealingKey, forgetRecoveryCopies, readOrganizationSealingKey } from "#/modules/sealing/sealing-key.server";
 import { Database } from "#/server/database.server";
 import { Conflict, Unavailable, Validation } from "#/server/public-error";
 
@@ -86,7 +86,7 @@ export const startFresh = Effect.fn("StartFresh.start")(function* (actor: Actor,
   const current = yield* database.transaction(Effect.gen(function* () {
     if ((yield* lockWitnessedPairing(organizationId, pairing.generation)).kind !== "witnessed") return false;
     yield* forgetOrganizationSealingKey(organizationId, replaces);
-    yield* forgetPasskeyCopies(organizationId);
+    yield* forgetRecoveryCopies(organizationId);
     yield* forgetClusterSealingKey(organizationId, pairing.generation, replaces);
     yield* handleSealingBackfillReport(organizationId, target, report);
     return true;

@@ -36,6 +36,10 @@ impl<'a> ConfigDir<'a> {
         self.0.with_file_name("sealing-keys.json")
     }
 
+    pub(crate) fn recovery_copies(self) -> PathBuf {
+        self.0.with_file_name("recovery-copies.json")
+    }
+
     /// The links from directories to Projects and Environments.
     pub(crate) fn links(self) -> PathBuf {
         self.0.with_file_name("links.json")
@@ -84,6 +88,7 @@ mod tests {
             (dir.device_request_key(), "device-request.key"),
             (dir.store_key(), "store.key"),
             (dir.sealing_keys(), "sealing-keys.json"),
+            (dir.recovery_copies(), "recovery-copies.json"),
             (dir.links(), "links.json"),
             (dir.published(), "published"),
             (dir.pending_steps(), "pending-steps"),

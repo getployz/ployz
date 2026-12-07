@@ -470,15 +470,15 @@ describe("organization enrollment coordinator", () => {
 
     describe("held by a passkey's copy alone", () => {
       const copies = async () => (await harness.pool.query(
-        "select sealing_public_key from organization_passkey_copy where organization_id = $1", [organizationId],
+        "select sealing_public_key from organization_recovery_copy where organization_id = $1", [organizationId],
       )).rows;
 
       beforeEach(async () => {
         await storeOrganizationKey(null);
         await harness.pool.query(`insert into passkey (user_id, code, credential_id, algorithm, public_key, account)
           values ($1, 'aaaaaaaaaa', 'Y3JlZGVudGlhbA', 'es256', 'a2V5', 'enroll@example.com')`, [userId]);
-        await harness.pool.query(`insert into organization_passkey_copy (organization_id, user_id, passkey_code, sealing_public_key, copy)
-          values ($1, $2, 'aaaaaaaaaa', $3, $4)`, [organizationId, userId, sealingKey, Buffer.alloc(80, 3).toString("base64")]);
+        await harness.pool.query(`insert into organization_recovery_copy (organization_id, user_id, holder_kind, holder_code, passkey_code, sealing_public_key, copy)
+          values ($1, $2, 'passkey', 'aaaaaaaaaa', 'aaaaaaaaaa', $3, $4)`, [organizationId, userId, sealingKey, Buffer.alloc(80, 3).toString("base64")]);
       });
 
       afterEach(async () => {

@@ -33,14 +33,27 @@ server to do that.
 
 ## Recover with a passkey
 
-Your passkeys can hold the key too. Once a server holds it, the dashboard asks each of your
-trusted passkeys, with two passkey prompts each, to keep a copy of it. A passkey whose
-authenticator doesn't support it is skipped. **Account → Passkeys** tags each passkey that holds
-a copy with **Recovery**. [Start fresh](#start-fresh) removes every copy.
+Your passkeys can hold the key too. Once a server holds it and trusts your passkey,
+**Security → Passkeys and devices** shows **Add recovery copy** on that passkey. Click it and
+answer two passkey prompts. If your authenticator can't hold a copy, the dashboard says so.
+Each passkey and computer that holds a copy is tagged **Recovery**.
+[Start fresh](#start-fresh) removes every copy.
 
 When a server waits in **Needs recovery**, **Sealed values are locked** on the **Servers** page
 shows **Recover** to an owner or admin whose passkey holds a copy. Click it and answer the
 passkey prompt. The server takes the key back, as with `ployz recover`.
+
+## Recover from your computer
+
+A computer signed in with `ployz login` holds a copy of the key too. The first command that
+reaches your servers through Ployz Cloud after a server holds the key makes the copy, once for
+each key, without asking. The copy opens only with this computer's device key, in
+`~/.config/ployz/device.key`. Signing in again or `ployz logout` drops the copy, and the next
+command makes a new one.
+
+When you forget every server and add one again with `ployz server add` from that computer, it
+recovers the key at once and prints "Recovered your Sealing Key." There's no code to type.
+`ployz recover` on that computer also uses the copy before it asks for the code.
 
 ## When sealed values are locked
 
@@ -52,7 +65,8 @@ a deploy that needs a sealed value fails with "this Machine holds no Sealing Key
 values." Owners and admins also see **Sealed values are locked** on the **Servers** page.
 
 1. On that server, run `sudo ployz recover`, or from your computer
-   `ployz recover --connect ssh://root@203.0.113.10`.
+   `ployz recover --connect ssh://root@203.0.113.10`. A computer that holds a
+   [copy](#recover-from-your-computer) recovers right away and skips the next step.
 2. Type your recovery code when it asks. The prompt doesn't show what you type, and it takes one
    line: a paste of more than one line is refused and nothing is kept, so paste the code alone.
    Ctrl-C, or Ctrl-D on an empty line, cancels. A script can pipe the code in with

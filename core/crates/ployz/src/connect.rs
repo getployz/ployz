@@ -1127,6 +1127,7 @@ pub(crate) async fn connect_one(
     let confirmed = client.confirm_entry().await;
     stage.finish(&confirmed);
     let sealing = confirmed.map_err(|error| naming_local_refusal(connection, error))?;
+    client.confirmed_sealing(sealing);
     if let Some(expect) = expect {
         let check = client.check_cluster(expect, sealing).await?;
         client.expect_cluster(ExpectedCluster {

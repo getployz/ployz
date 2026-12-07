@@ -91,14 +91,14 @@ impl fmt::Debug for SealingKeyBackup {
 
 base64_newtype!(SealingKeyBackup, "Sealing Key backup", "base64", Any);
 
-/// The X25519 public key a passkey's PRF output derives, which a copy of the Sealing Key
-/// is sealed to.
+/// The X25519 public key a recovery copy of the Sealing Key is sealed to: derived from a
+/// passkey's PRF output, or from a Device's key seed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
-pub struct PasskeyRecoveryKey([u8; 32]);
+pub struct RecoveryRecipient([u8; 32]);
 
-impl PasskeyRecoveryKey {
+impl RecoveryRecipient {
     #[must_use]
     pub const fn from_bytes(bytes: [u8; 32]) -> Self {
         Self(bytes)
@@ -111,8 +111,8 @@ impl PasskeyRecoveryKey {
 }
 
 base64_newtype!(
-    PasskeyRecoveryKey,
-    "passkey recovery key",
+    RecoveryRecipient,
+    "recovery recipient",
     "32 bytes in base64",
     Fixed(32)
 );
@@ -120,9 +120,9 @@ base64_newtype!(
 #[derive(Clone, Eq, PartialEq, Serialize, Deserialize, TS)]
 #[serde(try_from = "String", into = "String")]
 #[ts(type = "string")]
-pub struct PasskeyCopy(Vec<u8>);
+pub struct RecoveryCopy(Vec<u8>);
 
-impl PasskeyCopy {
+impl RecoveryCopy {
     #[must_use]
     pub const fn from_bytes(bytes: Vec<u8>) -> Self {
         Self(bytes)
@@ -134,13 +134,13 @@ impl PasskeyCopy {
     }
 }
 
-impl fmt::Debug for PasskeyCopy {
+impl fmt::Debug for RecoveryCopy {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("PasskeyCopy(..)")
+        formatter.write_str("RecoveryCopy(..)")
     }
 }
 
-base64_newtype!(PasskeyCopy, "passkey copy", "base64", Any);
+base64_newtype!(RecoveryCopy, "recovery copy", "base64", Any);
 
 /// What a founder of an Organization's next Cluster recovers instead of
 /// generating a Sealing Key: the public key its sealed values need, and the

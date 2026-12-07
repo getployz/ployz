@@ -1784,16 +1784,16 @@ impl Session {
         .await
     }
 
-    pub async fn wrap_sealing_key_for_passkey(
+    pub async fn wrap_recovery_copy(
         &self,
         machine: &str,
-        request: ployz_core::WrapSealingKeyForPasskeyRequest,
-    ) -> Result<ployz_core::WrapSealingKeyForPasskeyResponse, RpcError> {
+        request: ployz_core::WrapRecoveryCopyRequest,
+    ) -> Result<ployz_core::WrapRecoveryCopyResponse, RpcError> {
         let target = resolve_target(machine)?;
         let client = self.client()?;
         self.until_closed(async {
             client
-                .call_shared::<op::WrapSealingKeyForPasskey>(
+                .call_shared::<op::WrapRecoveryCopy>(
                     request,
                     Call::once()
                         .to(&target)
@@ -1805,16 +1805,16 @@ impl Session {
         .await
     }
 
-    pub async fn recover_sealing_key_with_passkey(
+    pub async fn recover_with_copy(
         &self,
         machine: &str,
-        request: ployz_core::RecoverSealingKeyWithPasskeyRequest,
+        request: ployz_core::RecoverWithCopyRequest,
     ) -> Result<ployz_core::SealingKeyRecovered, RpcError> {
         let target = resolve_target(machine)?;
         let client = self.client()?;
         self.until_closed(async {
             client
-                .call_shared::<op::RecoverSealingKeyWithPasskey>(
+                .call_shared::<op::RecoverWithCopy>(
                     request,
                     Call::once()
                         .to(&target)

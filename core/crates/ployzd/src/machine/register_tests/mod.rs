@@ -11,9 +11,9 @@ mod doors;
 mod floors;
 mod harness;
 mod join_approval;
-mod passkey_recovery;
 mod policy;
 mod recovery;
+mod recovery_copy;
 use harness::*;
 
 #[tokio::test]
