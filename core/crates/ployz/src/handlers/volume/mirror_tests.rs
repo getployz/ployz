@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use ployz_core::{
-    DeviceKey, DockerVolumeName, MachineId, MachineName, Namespace, SealingPublicKey, SlotId,
-    Snapshot, SnapshotGuid, VolumeCopy,
+    DeviceKey, DockerVolumeName, MachineId, MachineName, Namespace, RpcErrorCode, SealingPublicKey,
+    SlotId, Snapshot, SnapshotGuid, VolumeCopy,
     authority::{MirrorEnd, MirrorStopFacts, Signer, Timestamp, TrustedKeys, mirror_stop},
     baton::{MirrorVolumeRequest, VolumeMirror},
 };
@@ -107,7 +107,7 @@ fn a_slot_is_listed_as_a_mirror_only_when_a_move_could_land_on_it() {
         (
             Some(&[][..]),
             vec![],
-            vec!["web-2: an old copy; a move can't land on it"],
+            vec!["web-2: not a Mirror its writer follows; a move can't land on it"],
         ),
     ] {
         let mut places = Places {
@@ -224,6 +224,7 @@ async fn a_mirror_rm_signs_both_ends_with_the_device_key_a_server_off_the_entry_
         (&namespace, &docker),
         "web-2",
         &signer,
+        None,
     )
     .await
     .unwrap();
@@ -272,4 +273,57 @@ async fn a_mirror_rm_signs_both_ends_with_the_device_key_a_server_off_the_entry_
         };
         mirror_stop::verify(&approval, end, &facts).unwrap();
     }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_mirror_rm_with_no_writer_left_stops_the_copy_only_with_the_volume_typed() {
+    let (fleet, _sockets, client, docker) = fleet(serde_json::json!({
+        "mirrors": [{"namespace": "app-production", "volume": "pgdata", "machine": "web-2"}],
+        "drop_volumes": [{"namespace": "app-production", "volume": "pgdata", "machine": "web-1"}]
+    }))
+    .await;
+    let namespace = Namespace::parse("app-production").unwrap();
+    let volume = ployz_store::VolumeName::parse("pgdata").unwrap();
+    let signer = Signer::from_seed(&[7; 32]);
+    let asked = || {
+        fleet
+            .ledger()
+            .unwrap()
+            .into_iter()
+            .filter(|entry| entry.command == "mirror_volume")
+            .map(|entry| entry.machine.to_string())
+            .collect::<Vec<_>>()
+    };
+
+    let refused = remove_signed(
+        client.clone(),
+        &volume,
+        (&namespace, &docker),
+        "web-2",
+        &signer,
+        None,
+    )
+    .await
+    .unwrap_err()
+    .report();
+    assert_eq!(
+        refused.code,
+        RpcErrorCode::ConfirmationRequired,
+        "{}",
+        refused.message
+    );
+    assert!(asked().is_empty());
+
+    let released = remove_signed(
+        client,
+        &volume,
+        (&namespace, &docker),
+        "web-2",
+        &signer,
+        Some("pgdata"),
+    )
+    .await
+    .unwrap();
+    assert!(!released);
+    assert_eq!(asked(), ["web-2"]);
 }

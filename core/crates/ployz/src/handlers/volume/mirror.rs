@@ -79,6 +79,7 @@ impl Servers {
         docker: &DockerVolumeName,
         (target, slot): (MachineId, SlotId),
         approval: Option<&Signed<MirrorStopStep>>,
+        writer: Option<MachineId>,
     ) -> Result<bool, Error> {
         asked(
             &self.client,
@@ -88,9 +89,12 @@ impl Servers {
             approval,
         )
         .await?;
+        let Some(writer) = writer else {
+            return Ok(false);
+        };
         Ok(asked(
             &self.client,
-            &self.home.0,
+            &writer,
             docker,
             MirrorAsk::Forget { to: target, slot },
             approval,
@@ -136,6 +140,19 @@ async fn servers_on(
     volume: &ployz_store::VolumeName,
     docker: &DockerVolumeName,
 ) -> Result<Servers, Error> {
+    let (servers, home) = seen_on(client, docker).await?;
+    let home = home.ok_or_else(|| {
+        Error::not_found(format!(
+            "No Server holds {volume}'s writer right now, so nothing can mirror it."
+        ))
+    })?;
+    Ok(Servers { home, ..servers })
+}
+
+async fn seen_on(
+    client: crate::connect::Client,
+    docker: &DockerVolumeName,
+) -> Result<(Servers, Option<(MachineId, String)>), Error> {
     let rows = client.runtime_rows().await?;
     let seen = copies(&client, &rows, docker, false).await;
     let home = seen
@@ -149,19 +166,15 @@ async fn servers_on(
                 }))
             )
         })
-        .map(|seen| (seen.id, seen.name.clone()))
-        .ok_or_else(|| {
-            Error::not_found(format!(
-                "No Server holds {volume}'s writer right now, so nothing can mirror it."
-            ))
-        })?;
+        .map(|seen| (seen.id, seen.name.clone()));
     let cluster = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine));
-    Ok(Servers {
+    let servers = Servers {
         client,
         seen,
-        home,
+        home: (MachineId::random(), String::new()),
         cluster,
-    })
+    };
+    Ok((servers, home))
 }
 
 fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
@@ -388,7 +401,8 @@ pub(crate) async fn remove_on(
 ) -> Result<bool, Error> {
     let servers = servers_on(client, volume, docker).await?;
     let mirror = servers.mirror_on(volume, server.as_str())?;
-    servers.stop(docker, mirror, approval).await
+    let writer = servers.home.0;
+    servers.stop(docker, mirror, approval, Some(writer)).await
 }
 
 async fn remove_signed(
@@ -397,9 +411,19 @@ async fn remove_signed(
     (namespace, docker): (&Namespace, &DockerVolumeName),
     server: &str,
     signer: &Signer,
+    confirm: Option<&str>,
 ) -> Result<bool, Error> {
-    let servers = servers_on(client, volume, docker).await?;
+    let (servers, writer) = seen_on(client, docker).await?;
     let mirror = servers.mirror_on(volume, server)?;
+    let writer = writer.map(|(writer, _)| writer);
+    if writer.is_none() && confirm != Some(volume.as_str()) {
+        return Err(Error::coded(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "No Server holds {volume}'s writer right now, so the copy on {server} may be the only one left. Remove it anyway with --confirm {volume}. Nothing changed."
+            ),
+        ));
+    }
     let cluster = servers.cluster.ok_or_else(|| {
         Error::coded(
             RpcErrorCode::Unavailable,
@@ -412,7 +436,7 @@ async fn remove_signed(
         &MirrorStopTerms {
             cluster,
             namespace: namespace.clone(),
-            volume_machine: servers.home.0,
+            volume_machine: writer.unwrap_or(mirror.0),
             volume: docker.clone(),
             mirror_machine: mirror.0,
             slot: mirror.1,
@@ -421,7 +445,7 @@ async fn remove_signed(
             expires_at: issued_at.plus(MAX_LIFETIME_MILLIS),
         },
     )?;
-    servers.stop(docker, mirror, Some(&approval)).await
+    servers.stop(docker, mirror, Some(&approval), writer).await
 }
 
 fn signed_stop(signer: &Signer, terms: &MirrorStopTerms) -> Result<Signed<MirrorStopStep>, Error> {
@@ -688,7 +712,7 @@ fn sort(
             {
                 places.not_in_use.push(Kept {
                     server: name,
-                    why: "an old copy; a move can't land on it".to_owned(),
+                    why: "not a Mirror its writer follows; a move can't land on it".to_owned(),
                 });
             }
             Ok(Some(VolumeCopy::Slot { slot, newest, .. })) => {
@@ -868,6 +892,7 @@ pub(super) fn remove(
             (&namespace, &docker),
             server.as_str(),
             &signer,
+            matches.get_one::<String>("confirm").map(String::as_str),
         )
         .await
     })?;

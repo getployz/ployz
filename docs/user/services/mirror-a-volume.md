@@ -92,12 +92,14 @@ sync or a move, can take hours. If a copy hasn't finished after six hours, the r
 
 `ployz volume mirror` and `ployz volume mirror rm` work as on a cluster without Ployz Cloud, below,
 and go to the servers you reach, including with `--connect`. A move can land on a mirror
-`ployz volume mirror` started. A copy an older `ployz volume mirror` made shows as not in use, "an
-old copy; a move can't land on it". Remove it with `ployz volume mirror rm data-web-2`, then
-mirror again.
+`ployz volume mirror` started. A copy the volume's writer doesn't follow, such as one an older
+`ployz volume mirror` made, shows as not in use, "not a Mirror its writer follows; a move can't land
+on it". Remove it with `ployz volume mirror rm data-web-2`, then mirror again.
 
 `ployz volume mirror rm` deletes the copy on that server, whether it's a mirror or an old copy.
-Its data waits in that server's trash for 7 days first, still taking its space. Add
+Its data waits in that server's trash for 7 days first, still taking its space. When no server
+holds the volume's writer, the copy may be the only one left, so `ployz volume mirror rm` removes it
+only with `--confirm data`. Add
 `--if-old-copy` to delete it only while it is still an old copy a move left. Every cleanup line
 Ployz prints for an old copy includes it.
 
