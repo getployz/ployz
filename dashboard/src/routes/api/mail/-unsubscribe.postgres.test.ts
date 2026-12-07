@@ -90,8 +90,24 @@ describe("notification settings", () => {
     expect(off).toEqual({
       mailOn: false,
       shippingOn: false,
-      channels: { uptime: "email", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" },
-      inApp: { uptime: true, "deploy-failed": true, "upgrade-failed": true, crash: true },
+      channels: {
+        uptime: "email",
+        "deploy-failed": "email",
+        "upgrade-failed": "email",
+        crash: "email",
+        "server-offline": "email",
+        "domain-attention": "email",
+        "volume-space": "email",
+      },
+      inApp: {
+        uptime: true,
+        "deploy-failed": true,
+        "upgrade-failed": true,
+        crash: true,
+        "server-offline": true,
+        "domain-attention": true,
+        "volume-space": true,
+      },
     });
     const on = await run(getNotificationSettings({ userId: bob }), { ...MAIL, OBSERVE_COLLECTOR_URL: "http://observe-collector:4318" });
     expect({ mailOn: on.mailOn, shippingOn: on.shippingOn }).toEqual({ mailOn: true, shippingOn: true });
@@ -102,8 +118,15 @@ describe("notification settings", () => {
     await run(setNotificationChannel(bob, "upgrade-failed", "email"));
     await run(setNotificationChannel(bob, "uptime", "none"));
 
-    expect((await run(getNotificationSettings({ userId: bob }))).channels)
-      .toEqual({ uptime: "none", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" });
+    expect((await run(getNotificationSettings({ userId: bob }))).channels).toEqual({
+      uptime: "none",
+      "deploy-failed": "email",
+      "upgrade-failed": "email",
+      crash: "email",
+      "server-offline": "email",
+      "domain-attention": "email",
+      "volume-space": "email",
+    });
     expect(await rowsOf(bob, "upgrade-failed")).toEqual([{ channel: "email" }]);
   });
 });
