@@ -107,9 +107,9 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
         confirmLabel={asks ? "Ask to approve" : "Remove"}
         pendingLabel={asks ? "Asking…" : "Removing…"}
         failed={passkeyFailure({ organizationSlug, from: "server" })}
+        note={asks ? gate.reason : undefined}
         sentence={(items) => <>
           {machine.name} leaves your cluster.
-          {asks ? <> {gate.reason}</> : null}
           {items.length === 0 ? null : <> These volumes are only on {machine.name} and <span className="text-destructive">will be lost</span>:</>}
           {last ? " Nothing deploys until you add another server." : null}
         </>}
@@ -226,9 +226,9 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
         confirmLabel={asks ? "Ask to approve" : "Forget"}
         pendingLabel={asks ? "Asking…" : "Forgetting…"}
         failed={passkeyFailure({ organizationSlug, from: "server" })}
+        note={asks ? gate.reason : undefined}
         sentence={(items) => <>
           {machine.name} leaves your cluster.{" "}
-          {asks ? <>{gate.reason}{" "}</> : null}
           {items.length === 0
             ? <>Any volumes only on {machine.name} <span className="text-destructive">will be lost</span>.</>
             : <>These volumes are only on {machine.name} and <span className="text-destructive">will be lost</span>:</>}
