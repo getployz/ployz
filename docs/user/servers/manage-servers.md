@@ -1397,7 +1397,7 @@ that still reports is running, often one that can't reach `relay.ployz.dev`, so 
 doesn't offer to forget it. Your projects, settings and deployment history stay, but
 volume data on the forgotten servers can't be recovered. Forgetting also deletes your organization's
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
-for each server you add. When you add a server again, Ployz deploys
-your environments to it. If your organization has sealed values and a
+for each server you add. When you add a server again, run `ployz deploy` or press **Deploy** to
+deploy your environments to it. If your organization has sealed values and a
 [recovery code](recovery-code.md), that server's sealed values stay locked until you give it the
 code with `ployz recover`, or you [start fresh](recovery-code.md#start-fresh).

@@ -27,7 +27,7 @@ import { createRetireServerAccess } from "#/modules/machines/server-access.innge
 import { createPruneOrganizationChangeLog } from "#/collections/change-log/change-log.inngest";
 import { createSweepExpiredVerifications } from "#/modules/identity/verification-sweep.inngest";
 import {
-  createCancelStoreDeployment, createDeployToFirstServer, createRedispatchStoreDeployments, createRunStoreDeployment,
+  createCancelStoreDeployment, createRedispatchStoreDeployments, createRunStoreDeployment,
 } from "#/modules/config-store/store-deployment.inngest";
 import { createStopStoreDeployment } from "#/modules/config-store/store-deployment-stop.inngest";
 import {
@@ -77,7 +77,6 @@ export function createWorkerFunctions(inngest: PloyzInngest, billingMode: PolarC
     createCancelStoreDeployment(inngest),
     createStopStoreDeployment(inngest),
     createRedispatchStoreDeployments(inngest),
-    createDeployToFirstServer(inngest),
     createStoreGithubPush(inngest),
     createStoreGithubCheckSuite(inngest),
     createStorePullRequest(inngest),

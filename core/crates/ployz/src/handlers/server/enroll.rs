@@ -132,7 +132,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         return with_code(root, out, code, cloud);
     }
     if let Some(token) = enroll_token(matches)? {
-        return enroll(root, out, token, cloud, None, &[]);
+        return enroll(root, out, token, cloud, None, &[], line_key(root)?);
     }
     let store = CredentialStore::beside(&config_path(matches)?);
     let runtime = runtime()?;
@@ -142,7 +142,15 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
             if !matches.get_flag("command") && matches.get_one::<String>("wait").is_none() =>
         {
             drop(runtime);
-            return enroll(root, out, prompted_token(root)?, cloud, None, &[]);
+            return enroll(
+                root,
+                out,
+                prompted_token(root)?,
+                cloud,
+                None,
+                &[],
+                line_key(root)?,
+            );
         }
         credential => credential?,
     };
@@ -207,6 +215,7 @@ pub(crate) fn add(root: &ArgMatches, out: crate::ui::Follow) -> Result<crate::ui
         acting.credential.cloud(),
         Some(&acting.organization.id),
         &passkeys,
+        line_key(root)?,
     )
 }
 
@@ -224,15 +233,22 @@ fn with_code(
     let origin = CloudOrigin::new(cloud);
     let layout = ployz_core::MachineLayout::production();
     let data_dir = layout.data_dir();
-    let token = runtime()?.block_on(async {
-        if let Some(token) = cloud::install_code::kept(&code, data_dir)? {
-            return Ok(token);
+    let kept = runtime()?.block_on(async {
+        if let Some(kept) = cloud::install_code::kept(&code, data_dir)? {
+            return Ok::<_, Error>(kept);
         }
         let key = cloud::install_code::key(&origin, &code).await?;
-        crate::first_key_line::arm(data_dir, &key)?;
-        cloud::install_code::token(&origin, &code, data_dir).await
+        let token = cloud::install_code::token(&origin, &code, &key, data_dir).await?;
+        Ok(cloud::install_code::KeptCode { token, key })
     })?;
-    enroll(root, out, token, cloud, None, &[])
+    enroll(root, out, kept.token, cloud, None, &[], Some(kept.key))
+}
+
+fn line_key(root: &ArgMatches) -> Result<Option<ployz_core::first_key::LineKey>, Error> {
+    leaf_matches(root)
+        .get_one::<String>("key")
+        .map(|line| crate::first_key_line::parse(line))
+        .transpose()
 }
 
 /// Enroll with `token`, minted in `organization` when this computer minted it: over SSH
@@ -244,6 +260,7 @@ fn enroll(
     cloud_url: &str,
     organization: Option<&str>,
     passkeys: &[ployz_core::authority::Passkey],
+    first_key: Option<ployz_core::first_key::LineKey>,
 ) -> Result<crate::ui::Done, Error> {
     let plan = EnrollPlan::from_matches(root);
     if plan.destination().is_some() {
@@ -260,10 +277,6 @@ fn enroll(
         );
     }
     let layout = ployz_core::MachineLayout::production();
-    let first_key = leaf_matches(root)
-        .get_one::<String>("key")
-        .map(|line| crate::first_key_line::parse(line))
-        .transpose()?;
     enroll_as_add(
         out,
         &plan,

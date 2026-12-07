@@ -755,3 +755,18 @@ fn a_stored_failed_row_reads_back_and_writes_the_same_bytes() {
     let both = r#"{"state":"failed","reason":"boom","cause":[],"step":null,"log":null,"cancelled":true,"interrupted":true}"#;
     assert!(serde_json::from_str::<RowState>(both).is_err());
 }
+
+#[test]
+fn an_unsigned_deploy_reads_as_the_servers_refusal() {
+    let said = "Nothing signed this deploy. Deploy from the dashboard, run ployz deploy on an approved device, or push under an automatic deploy rule.";
+    let refused = ExecutionError::Machine {
+        action: MachineAction::CreateContainer,
+        error: RpcError::forbidden(said).with_details(serde_json::json!({
+            "capability": crate::SIGNED_VERSION_CAPABILITY,
+            "next": "ployz deploy from an approved device",
+        })),
+    };
+    let failure = Failure::of(&refused, &[]);
+    assert_eq!(failure.reason, said);
+    assert!(failure.cause.is_empty());
+}

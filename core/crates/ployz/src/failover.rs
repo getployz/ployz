@@ -89,62 +89,13 @@ pub async fn choices(
     let machines = client.machines().await.map_err(RpcError::from)?;
     let client = &*client;
     let mut found: Vec<FailoverChoice> = stream::iter(machines)
-        .map(|observed| async move {
-            let id = observed.machine.id;
-            let status = client
-                .call_shared::<op::BatonStatus>(
-                    BatonStatusRequest {
-                        mirrors: vec![volume.clone()],
-                    },
-                    Call::once()
-                        .to(&MachineTarget::from(&id))
-                        .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
-                )
-                .await
-                .ok()?;
-            let BatonStatus {
-                batons, mirrors, ..
-            } = status;
-            let mirrored = mirrors.into_iter().next()?;
-            let newest = mirrored.newest?;
-            let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
-                fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
-            });
-            let baton = mirrored.stamped.baton;
-            if baton.passed.is_some() || fenced {
-                return None;
-            }
-            let holder = |machine, number: Number| SkippedHolder {
-                machine,
-                number: number.0,
-            };
-            let own = batons
-                .into_iter()
-                .find(|kept| kept.birth == baton.birth)
-                .map(|kept| kept.record);
-            let mut choice = FailoverChoice {
-                server: id,
-                server_name: observed.machine.name.to_string(),
-                volume: baton.volume,
-                slot: baton.slot,
-                point: newest.guid,
-                taken_at: Timestamp::from_millis(
-                    u64::try_from(newest.created_unix_seconds)
-                        .unwrap_or(0)
-                        .saturating_mul(1000),
-                )
-                .ok()?,
-                birth: baton.birth,
-                skipped: holder(baton.home, baton.number),
-                before: baton
-                    .skipped
-                    .iter()
-                    .map(|skipped| holder(skipped.machine, skipped.number))
-                    .collect(),
-                blocked: None,
-            };
-            choice.blocked = blocked(&choice, own.as_ref());
-            Some(choice)
+        .map(|observed| {
+            offered(
+                client,
+                observed.machine.id,
+                observed.machine.name.to_string(),
+                volume,
+            )
         })
         .buffer_unordered(ASKED_AT_ONCE)
         .filter_map(std::future::ready)
@@ -152,6 +103,68 @@ pub async fn choices(
         .await;
     found.sort_by_key(|choice| std::cmp::Reverse(choice.taken_at));
     Ok(found)
+}
+
+pub(crate) async fn offered(
+    client: &Client,
+    id: MachineId,
+    server_name: String,
+    volume: &DockerVolumeName,
+) -> Option<FailoverChoice> {
+    let status = client
+        .call_shared::<op::BatonStatus>(
+            BatonStatusRequest {
+                mirrors: vec![volume.clone()],
+            },
+            Call::once()
+                .to(&MachineTarget::from(&id))
+                .within(Deadline::Target(TARGET_RPC_TIMEOUT)),
+        )
+        .await
+        .ok()?;
+    let BatonStatus {
+        batons, mirrors, ..
+    } = status;
+    let mirrored = mirrors.into_iter().next()?;
+    let newest = mirrored.newest?;
+    let fenced = mirrored.fence.as_ref().is_some_and(|fence| {
+        fence.baton.birth == mirrored.stamped.baton.birth && fence.baton.passed.is_some()
+    });
+    let baton = mirrored.stamped.baton;
+    if baton.passed.is_some() || fenced {
+        return None;
+    }
+    let holder = |machine, number: Number| SkippedHolder {
+        machine,
+        number: number.0,
+    };
+    let own = batons
+        .into_iter()
+        .find(|kept| kept.birth == baton.birth)
+        .map(|kept| kept.record);
+    let mut choice = FailoverChoice {
+        server: id,
+        server_name,
+        volume: baton.volume,
+        slot: baton.slot,
+        point: newest.guid,
+        taken_at: Timestamp::from_millis(
+            u64::try_from(newest.created_unix_seconds)
+                .unwrap_or(0)
+                .saturating_mul(1000),
+        )
+        .ok()?,
+        birth: baton.birth,
+        skipped: holder(baton.home, baton.number),
+        before: baton
+            .skipped
+            .iter()
+            .map(|skipped| holder(skipped.machine, skipped.number))
+            .collect(),
+        blocked: None,
+    };
+    choice.blocked = blocked(&choice, own.as_ref());
+    Some(choice)
 }
 
 pub async fn confirm(
