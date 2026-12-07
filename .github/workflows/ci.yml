@@ -103,6 +103,8 @@ jobs:
         run: python3 scripts/test-agent-docs.py && python3 scripts/agent-docs.py
       - name: Decide on a Server's reach with invites_rpc, not Down
         run: python3 scripts/test-membership-lint.py && python3 scripts/membership-lint.py
+      - name: Keep quorums and majorities out of the Engine
+        run: python3 scripts/quorum-lint.py
       - name: Keep generated SDK files out of git
         run: test -z "$(git ls-files -- core/crates/ployz-sdk/generated)"
       - run: bash core/scripts/check-layer3-runner.sh

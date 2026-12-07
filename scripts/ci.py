@@ -23,6 +23,7 @@ CONTRACT_SCRIPTS = {
     "check-release-tag.sh", "release-tag.sh", "promote-release.sh",
     "publish-github-release.sh",
     "agent-docs.py", "test-agent-docs.py", "membership-lint.py", "test-membership-lint.py",
+    "quorum-lint.py",
 }
 
 
