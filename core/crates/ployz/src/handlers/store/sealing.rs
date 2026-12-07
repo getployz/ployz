@@ -188,7 +188,18 @@ impl Store<'_> {
                     };
                     seal_edit_in(edit, &context, None, &refused)?;
                 }
-                _ => {}
+                BatchCommand::CreateVolume(_)
+                | BatchCommand::StageMove(_)
+                | BatchCommand::RestoreVolume(_)
+                | BatchCommand::CreateConfig(_)
+                | BatchCommand::PutConfigFile(_)
+                | BatchCommand::RemoveConfigFile(_)
+                | BatchCommand::RenameConfig(_)
+                | BatchCommand::DeleteConfig(_)
+                | BatchCommand::AttachConfig(_)
+                | BatchCommand::DetachConfig(_)
+                | BatchCommand::AddDomain(_)
+                | BatchCommand::Discard(_) => {}
             }
         }
         Ok(batch)
