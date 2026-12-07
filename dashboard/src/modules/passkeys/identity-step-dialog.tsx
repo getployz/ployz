@@ -5,10 +5,12 @@ import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { hostIdentityStep, identityAsk, type IdentityAsk } from "./identity-step";
 import { SecurityHint } from "./passkey-problem";
+import { useBrowserSession, useSessionOwner } from "./use-browser-session";
 import type { Problem } from "./passkey-trouble";
 
 export function IdentityStep() {
   useEffect(hostIdentityStep, []);
+  useBrowserSession(useSessionOwner(useParams({ strict: false }).organizationSlug));
   const ask = useSyncExternalStore(identityAsk.subscribe, identityAsk.current, () => null);
   return ask === null ? null : <IdentityCard ask={ask} />;
 }

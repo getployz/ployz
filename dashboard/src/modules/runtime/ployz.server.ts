@@ -11,6 +11,7 @@ import type {
   FailoverChoice,
   Retired,
   KeyTrustAnswer,
+  SessionEndAnswer,
   MirrorAdded,
   MirrorRemoved,
   Places,
@@ -162,6 +163,7 @@ export interface PloyzSession {
   readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
+  readonly endSession: (end: Signed) => Effect.Effect<SessionEndAnswer[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;
   /** One Server's Trash as it lists it now. */
@@ -463,6 +465,7 @@ function wrapClient(client: Client, rows: () => RuntimeRowsFold): PloyzSession {
     confirmStart: (step) => sdkPromise("confirm start", () => client.confirmStart(step)),
     retire: (step) => sdkPromise("retire", () => client.retire(step)),
     trustKey: (step) => sdkPromise("trust key", () => client.trustKey(step)),
+    endSession: (end) => sdkPromise("end session", () => client.endSession(end)),
     snapshotVolume: (machine, name, request) =>
       sdkPromise("snapshot volume", () => client.snapshotVolume(machine, { name, ask: { kind: "manual", request } })),
     listSnapshots: (machine, dockerVolume) => sdkPromise("list snapshots", () => client.listSnapshots(machine, dockerVolume)),

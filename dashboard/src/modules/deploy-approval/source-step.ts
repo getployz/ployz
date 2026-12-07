@@ -23,9 +23,10 @@ export const sourceName = (source: AutoDeployRule["source"]) =>
 /** What a tap asks `versionSteps` for, besides the Source step. */
 export type Asked = Omit<Parameters<typeof versionSteps>[0], "source">;
 
-/** A bundle drafted with the Source step its view needs, or why the rule can't be signed and whether it was drafted. */
+export type VersionsAsked = Parameters<typeof versionSteps>[0];
+
 export type SourceDrafted =
-  | { readonly kind: "drafted"; readonly draft: VersionsDraft | null }
+  | { readonly kind: "drafted"; readonly draft: VersionsDraft | null; readonly asked: VersionsAsked }
   | { readonly kind: "held"; readonly reason: string; readonly drafted: boolean };
 
 /**
@@ -35,27 +36,27 @@ export type SourceDrafted =
  */
 export async function draftSource(asked: Asked, view: RuleView, members: readonly string[], ownerOf: OwnerOf, on?: SourceOn): Promise<SourceDrafted> {
   const { versionSteps } = await import("@ployz/sdk/authority");
-  const draft = (ownerId: number) => {
+  const asking = (ownerId: number): VersionsAsked => {
     const source: SourceAsked = {
       rules: view.rules ?? [], sources: view.sources, images: view.images ?? [], target: view.target, machines: [...members], owner_id: ownerId,
     };
     if (on !== undefined) source.on = on;
-    return versionSteps({ ...asked, source });
+    return { ...asked, source };
   };
   let unowned: VersionsDraft | null;
   try {
-    unowned = draft(0);
+    unowned = versionSteps(asking(0));
   } catch (error) {
     return { kind: "held", reason: error instanceof Error && error.message !== "" ? error.message : DRAFT, drafted: false };
   }
-  if (unowned?.source === undefined) return { kind: "drafted", draft: unowned };
+  if (unowned?.source === undefined) return { kind: "drafted", draft: unowned, asked: asking(0) };
   try {
     const drafted = parsed(unowned.source.body).source;
-    if (!("repository_id" in drafted)) return { kind: "drafted", draft: unowned };
+    if (!("repository_id" in drafted)) return { kind: "drafted", draft: unowned, asked: asking(0) };
     const { repository, repository_id } = drafted;
     const owner = await ownerOf(repository, repository_id);
     if ("problem" in owner) return { kind: "held", reason: owner.problem, drafted: true };
-    return { kind: "drafted", draft: draft(owner.ownerId) };
+    return { kind: "drafted", draft: versionSteps(asking(owner.ownerId)), asked: asking(owner.ownerId) };
   } catch (error) {
     return { kind: "held", reason: error instanceof Error && error.message !== "" ? error.message : DRAFT, drafted: true };
   }

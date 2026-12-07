@@ -515,6 +515,10 @@ tag, so check it. Click **Deploy**, then **Use passkey** on the **Verify your id
 one prompt covers them all, and the deploy starts. If your passkey doesn't answer, the card stays
 open so you can try again. **Cancel** on the card goes back to the dialog.
 
+For 15 minutes after you use your passkey, **Deploy** in that browser doesn't ask again; see
+[This browser](../account/security.md#this-browser). A deploy that also signs your automatic deploy
+rule or a picked commit always asks.
+
 When what the deploy saves isn't what your
 [automatic deploy rule](github.md#approve-a-rule-for-deploys-on-push) approves, the same prompt
 signs the rule too, and the sheet shows it the way Save does. A deploy with nothing else to sign
