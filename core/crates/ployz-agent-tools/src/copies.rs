@@ -389,7 +389,6 @@ impl Tool for VolumeMove {
     }
 }
 
-/// Stage `service`'s move to `to` with the Volume `view` shows, once `to` holds a Mirror of it.
 fn stage_move(
     cx: &mut Cx<'_>,
     scope: EnvironmentRef,

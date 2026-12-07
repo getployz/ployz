@@ -2625,8 +2625,7 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
     );
 }
 
-/// Cloud's answer placing `data` writable on `web-1`, with a Mirror on each of `mirrors`.
-fn placed(volume: &str, mirrors: &[(&str, char)]) -> Value {
+fn placed_on_web_1(volume: &str, mirrors: &[(&str, char)]) -> Value {
     let mirrors = mirrors
         .iter()
         .map(|(name, letter)| json!({ "server": server(name, *letter), "state": "current", "newest_at": null }))
@@ -2645,7 +2644,7 @@ fn a_second_mirror_is_added_beside_the_first() {
         Cloud::Ask(CloudQuery::Servers { .. }) => {
             Ok(servers(&[("web-1", 'a'), ("web-2", 'b'), ("web-3", 'c')]))
         }
-        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed("pgdata", &[("web-3", 'c')])),
+        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed_on_web_1("pgdata", &[("web-3", 'c')])),
         Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
         Cloud::Act(act) => {
             acted.push(act.action.clone());
@@ -2735,7 +2734,7 @@ fn a_volume_one_service_writes_moves_with_it_at_the_next_deploy() {
     let mirrors = std::cell::RefCell::new(vec![]);
     let mut cloud = |cloud: Cloud| match cloud {
         Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-1", 'a'), ("web-2", 'b')])),
-        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed("data", &mirrors.borrow())),
+        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed_on_web_1("data", &mirrors.borrow())),
         Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
         Cloud::Act(act) => panic!("a staged move acts on nothing: {act:?}"),
     };
@@ -3340,7 +3339,6 @@ fn deployed_shop() -> ConfigStore {
     deployed_sized(None)
 }
 
-/// [`deployed_shop`] whose Volume `data` was deployed at `size`.
 fn deployed_sized(size: Option<&str>) -> ConfigStore {
     let store = shop();
     let added = |store: &ConfigStore, tool: &str, input: Value, key: &str| {

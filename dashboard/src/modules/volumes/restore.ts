@@ -33,8 +33,7 @@ export async function approvedRestore(queryClient: QueryClient, organizationSlug
   return signStep(copyStep(await copyTerms(queryClient, organizationSlug, terms)));
 }
 
-/** The restore's Copy step under `operation`, a proposal's statement, so the one tap that signs it approves that proposal too. */
-export async function proposedRestore(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
+export async function restoreSignedWithProposal(queryClient: QueryClient, organizationSlug: string, terms: RestoreTerms, operation: OperationId): Promise<Signed> {
   const draft = copyStep({ ...await copyTerms(queryClient, organizationSlug, terms), operation });
   return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
 }

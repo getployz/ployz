@@ -254,7 +254,6 @@ export const runVolume = (
         : { ok: false, refusal: inserted.refusal, busy: inserted.busy } as const));
   }))));
 
-/** A rollback as a person approves it: the Volume, the Server that writes it and the point its snapshot's name stands for there. */
 export const rollbackAsked = (volumeId: string, snapshot: string, plan: Effect.Success<ReturnType<typeof planRollback>>): OperationAsked => ({
   subject: `volume:${volumeId}`,
   action: "volume.rollback",
@@ -265,11 +264,6 @@ export const rollbackAsked = (volumeId: string, snapshot: string, plan: Effect.S
   ployz: `ployz volume rollback ${plan.volume.name} --to ${snapshot}`,
 });
 
-/**
- * Roll Volume `volumeId` back to `snapshot`. Its Server restores only under a Copy step a person signed, so an agent's
- * call is always held for a person, whatever the Environment's asks allow, and runs once their passkey signed `copy`
- * for the plan they approved.
- */
 export const rollbackVolume = (
   caller: Caller,
   input: { readonly volumeId: string; readonly environment: EnvironmentRef; readonly environmentId: string; readonly snapshot: string },

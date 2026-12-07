@@ -259,7 +259,6 @@ const placesQuery = (volume: ManagedVolume) => volume.movedFrom === null
   ? { name: volume.name, docker_volume: volume.dockerVolume }
   : { name: volume.name, docker_volume: volume.dockerVolume, moved_from: volume.movedFrom };
 
-/** The Mirrors each deployed Managed Volume of `environment` has, by Volume ID, as the Server that writes it reports them. */
 export const mirrorsOf = Effect.fn("Volumes.mirrorsOf")(function* (organizationId: string, environment: EnvironmentRef) {
   const { volumes } = yield* managedVolumes(organizationId, environment);
   if (volumes.length === 0) return new Map<string, PlacedMirror[]>();
@@ -269,7 +268,6 @@ export const mirrorsOf = Effect.fn("Volumes.mirrorsOf")(function* (organizationI
   }))]));
 });
 
-/** Start a Mirror of Volume `volumeId` on Server `to`, as the dashboard's Add mirror does. */
 export const mirrorOnto = Effect.fn("Volumes.mirrorOnto")(function* (organizationId: string, environment: EnvironmentRef, volumeId: string, to: ServerRef) {
   const volume = yield* volumeNamed(organizationId, environment, volumeId);
   return yield* withSession(organizationId, (session) => session.addMirror({ name: volume.name, docker_volume: volume.dockerVolume }, to.name));
@@ -286,7 +284,6 @@ const writerSnapshots = Effect.fn("Volumes.writerSnapshots")(function* (organiza
 
 const NO_WRITER = (name: string) => `No server holds ${name}'s writable copy right now, so its snapshots can't be read.`;
 
-/** The snapshots of the deployed Managed Volume named `name`, on the Server that writes it. */
 export const snapshotsOf = Effect.fn("Volumes.snapshotsOf")(function* (organizationId: string, environment: EnvironmentRef, name: string) {
   const volume = (yield* managedVolumes(organizationId, environment)).volumes.find((candidate) => candidate.name === name);
   if (volume === undefined) return yield* new NotFound({ message: "That volume isn't deployed as a Managed volume.", userFacing: true });
@@ -298,7 +295,6 @@ export const snapshotsOf = Effect.fn("Volumes.snapshotsOf")(function* (organizat
   } satisfies SnapshotsAnswer;
 });
 
-/** Where a rollback of Volume `volumeId` to `snapshot` lands: the Server that writes it and the point the name stands for there. */
 export const planRollback = Effect.fn("Volumes.planRollback")(function* (organizationId: string, environment: EnvironmentRef, volumeId: string, snapshot: string) {
   const volume = yield* volumeNamed(organizationId, environment, volumeId);
   const read = yield* writerSnapshots(organizationId, volume);
@@ -316,11 +312,7 @@ const rollbackOf = Effect.fn("Volumes.rollbackOf")(function* (organizationId: st
   return { namespace, restored };
 });
 
-/**
- * What an approver's passkey signs to roll back as `plan` says, staging the restore as `by` first unless one for
- * the same point already waits: the Copy step names the new Volume the Store minted for it.
- */
-export const rollbackTerms = Effect.fn("Volumes.rollbackTerms")(function* (by: Access, environment: EnvironmentRef, plan: RollbackPlan) {
+export const stageRollback = Effect.fn("Volumes.stageRollback")(function* (by: Access, environment: EnvironmentRef, plan: RollbackPlan) {
   const organizationId = by.organization.id;
   const waiting = yield* rollbackOf(organizationId, environment, plan);
   if (waiting.restored === undefined) {
@@ -338,7 +330,6 @@ export const rollbackTerms = Effect.fn("Volumes.rollbackTerms")(function* (by: A
   } satisfies RestoreTerms;
 });
 
-/** Land the rollback `copy` signs on its Server and record it; answers the new Volume's name. Run again once landed, it only answers. */
 export const landRollback = Effect.fn("Volumes.landRollback")(function* (organizationId: string, environment: EnvironmentRef, plan: RollbackPlan, copy: Signed) {
   const { restored } = yield* rollbackOf(organizationId, environment, plan);
   const restore = restored?.restore;

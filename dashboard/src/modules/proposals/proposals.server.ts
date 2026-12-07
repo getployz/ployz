@@ -57,7 +57,7 @@ import { serviceAct } from "#/modules/service-act/tables";
 import { AppConfig } from "#/server/config.server";
 import { Database } from "#/server/database.server";
 import { Forbidden, NotFound } from "#/server/public-error";
-import { Copy, type DeviceAnswer, Removal } from "#/modules/proposals/proposal-decision";
+import { RollbackCopy, type DeviceAnswer, Removal } from "#/modules/proposals/proposal-decision";
 import { checkedNow } from "#/db/tables";
 
 type ProposalRow = typeof operationProposals.$inferSelect;
@@ -548,7 +548,7 @@ const CarriedRemoval = Schema.decodeUnknownOption(Schema.Struct({ removal: Remov
 const removalOf = (row: ProposalRow): Signed | undefined =>
   removedServer(row.steps) === null ? undefined : Option.getOrUndefined(CarriedRemoval(row.bundle))?.removal;
 
-const CarriedCopy = Schema.decodeUnknownOption(Schema.Struct({ copy: Copy }));
+const CarriedCopy = Schema.decodeUnknownOption(Schema.Struct({ copy: RollbackCopy }));
 
 const copyOf = (row: ProposalRow): Signed | undefined =>
   rolledBack(row.steps) === null ? undefined : Option.getOrUndefined(CarriedCopy(row.bundle))?.copy;

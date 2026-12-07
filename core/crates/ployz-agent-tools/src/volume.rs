@@ -246,7 +246,6 @@ impl Tool for VolumeUpdate {
     }
 }
 
-/// Start the resize run that grows the deployed Volume `view` shows from `held` to `to`.
 fn grow(
     cx: &mut Cx<'_>,
     view: &ployz_store::VolumeView,

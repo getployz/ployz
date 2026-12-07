@@ -68,7 +68,6 @@ export const removedServer = (steps: readonly ProposalStep[]) => {
   return null;
 };
 
-/** The Volume a proposal rolls back and the snapshot it rolls it back to, which its approver's passkey signs for its Server. */
 export const rolledBack = (steps: readonly ProposalStep[]) => {
   for (const step of steps) {
     if (!isCall(step) || !("act" in step.call)) continue;

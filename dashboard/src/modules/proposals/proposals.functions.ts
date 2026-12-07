@@ -5,7 +5,7 @@ import { requireAccess } from "#/modules/organization/access.server";
 import { askerConnections, askerNames, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
 import { rolledBack } from "#/modules/proposals/proposal";
 import { Decision } from "#/modules/proposals/proposal-decision";
-import { planRollback, rollbackTerms } from "#/modules/volumes/volumes.server";
+import { planRollback, stageRollback } from "#/modules/volumes/volumes.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 const withAsker = (access: { readonly userId: string; readonly organization: { readonly id: string } }, proposals: readonly ProposalView[]) =>
@@ -50,11 +50,7 @@ export const decideProposalServerFn = createServerFn({ method: "POST" })
     return proposal === undefined ? { ok: false as const, message: "No such proposal." } : { ok: true as const, proposal };
   })));
 
-/**
- * What the approver's passkey signs for a waiting rollback, read just before the tap. It stages the restore, as the
- * dashboard's own Roll back does before it signs, so only someone who could roll the Volume back there reads it.
- */
-export const rollbackTermsServerFn = createServerFn({ method: "POST" })
+export const stageRollbackServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, id: Schema.String })))
   .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
@@ -65,7 +61,7 @@ export const rollbackTermsServerFn = createServerFn({ method: "POST" })
     if (rolls === null) return { ok: false as const, message: "This proposal isn't a rollback waiting for approval." };
     const environment = { project: proposal.project, environment: proposal.environment };
     return yield* planRollback(access.organization.id, environment, rolls.volume, rolls.snapshot).pipe(
-      Effect.flatMap((plan) => rollbackTerms(access, environment, plan)),
+      Effect.flatMap((plan) => stageRollback(access, environment, plan)),
       Effect.map((terms) => ({ ok: true as const, terms })),
       Effect.catchTags({
         Validation: (refused) => Effect.succeed({ ok: false as const, message: refused.message }),

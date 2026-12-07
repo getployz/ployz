@@ -983,7 +983,6 @@ describe("callCloud", () => {
       expect(approved).toMatchObject({ ok: true, proposal: { status: "approved", progress: [{ state: "started" }] } });
       expect(yield* drizzle.select().from(machineRemoveAttempt)).toMatchObject([{ machineId: MACHINE, requestedByUserId: userId }]);
 
-      // A rollback restores a Volume only under a Copy step the approver's passkey signs: a tap that signs the proposal alone approves nothing.
       const [waiting] = yield* drizzle.select().from(operationProposals).where(eq(operationProposals.id, proposalOf(removal)));
       const [step] = waiting?.steps ?? [];
       if (waiting === undefined || step === undefined || !isCall(step)) return expect.fail("no proposal to copy");

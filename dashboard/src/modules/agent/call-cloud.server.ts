@@ -347,8 +347,7 @@ const volumeRunInput = (run: Exclude<VolumeRun, { run: "mirror" | "rollback" }>,
   }
 };
 
-/** What the approver's passkey signed for the Servers, beside the proposal: a Server's removal, or a rollback's Copy step. */
-export type Carried = { readonly removal?: Signed | undefined; readonly copy?: Signed | undefined };
+export type SignedSteps = { readonly removal?: Signed | undefined; readonly copy?: Signed | undefined };
 
 const MIRROR_REQUIRES = "servers:operate" satisfies Permission;
 
@@ -365,7 +364,7 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
-const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, { removal, copy }: Carried) {
+const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, { removal, copy }: SignedSteps) {
   const organizationId = caller.organization.id;
   const call: OperationCall = {
     key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), removal, ...(caller.via === "agent" && { act: { digest, action } }),
@@ -509,7 +508,7 @@ const refusalOf = (error: Failure, acting: boolean) => {
     : refused("unavailable", "Cloud couldn't answer this. Try again.");
 };
 
-export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, carried: Carried = {}) =>
+export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, carried: SignedSteps = {}) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
     return "act" in call ? yield* act(caller, call.act, approved, carried) : yield* ask(caller, call.ask);
   }).pipe(
