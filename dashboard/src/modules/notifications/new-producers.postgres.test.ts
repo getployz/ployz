@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { DomainRow, EnvironmentSummary } from "@ployz/sdk";
+import type { DomainRow, EnvironmentSummary, RuntimeView } from "@ployz/sdk";
 import { and, eq, sql } from "drizzle-orm";
 import { ConfigProvider, Effect, Layer } from "effect";
 import { Inngest } from "inngest";
@@ -10,6 +10,7 @@ import { cloudStore } from "#/modules/config-store/store-sdk.server";
 import { organizationClusterDomain } from "#/modules/cluster-domain/tables";
 import {
   resolveClusterDomainNotificationIfActive,
+  sweepServiceDomainNotifications,
   syncClusterDomainNotification,
   syncServiceDomainNotifications,
 } from "#/modules/cluster-domain/domain-attention-notifications.server";
@@ -37,9 +38,12 @@ import { recordMachineSeen } from "#/modules/observe-ingest/otlp.server";
 import { permissionsOf } from "#/modules/organization/permissions";
 import { member, organization } from "#/modules/organization/tables";
 import { dockerVolumeName } from "#/modules/runtime/naming";
+import { OrganizationRuntime } from "#/modules/runtime/organization-runtime.server";
 import {
+  certificateFixture,
   machineFixture,
   machineRowFixture,
+  runtimeViewFixture,
   volumeFixture,
 } from "#/modules/runtime/runtime-rows.test-fixture";
 import { organizationPairing } from "#/modules/runtime/tables";
@@ -769,5 +773,171 @@ describe("healthy tick performance (zero write queries to notification)", () => 
     const rows = await harness.db.select().from(notification).where(and(eq(notification.organizationId, ORG_ID), eq(notification.status, "active")));
     expect(rows).toHaveLength(1);
     expect(rows[0]?.kind).toBe("volume-space");
+  });
+
+  it("background service-domain sweep emits on daemon cert failure, dedupes, resolves on recovery, and does zero writes when healthy", async () => {
+    await Effect.runPromise(Effect.scoped(Effect.gen(function* () {
+      const testInngest = new Inngest({ id: "pr4-domain-sweep-test" });
+      vi.spyOn(testInngest, "send").mockResolvedValue({ ids: [] });
+      const services = yield* storeTestCloud({ inngest: testInngest, env: { APP_URL: "https://cloud.example.com" } });
+
+      let currentFrame: RuntimeView = runtimeViewFixture({
+        machines: [machineRowFixture({ machine: machineFixture(MACHINE_1, "edge-1", { public_ip: "203.0.113.10" }) })],
+        certificates: [certificateFixture("acme.com", { status: "available" })],
+      });
+
+      const runtimeOverride = Layer.succeed(OrganizationRuntime, {
+        cancel: () => Effect.void,
+        open: () => Effect.succeed({ status: "no_connection" as const }),
+        attach: () => Effect.void,
+        rows: () => Effect.sync(() => ({ kind: "rows" as const, view: currentFrame })),
+      });
+
+      const provide = <A, E, R>(eff: Effect.Effect<A, E, R>) =>
+        eff.pipe(Effect.provide(runtimeOverride), Effect.provide(services));
+
+      const sweepOrgId = "00000000-0000-4000-8000-00000000e903";
+      const ownerId = yield* provide(seedStoreOrganization(sweepOrgId, { name: "SweepOrg", slug: "sweep-org" }));
+      yield* provide(enrollStoreServer(sweepOrgId));
+
+      const write = (command: Parameters<typeof callStore>[2] & { operation: "write" }) =>
+        provide(callStore(sweepOrgId, ownerId, command, {
+          approval: "not_required",
+          permissions: permissionsOf("owner"),
+        }));
+
+      const projId = randomUUID();
+      const envId = randomUUID();
+      const svcId = randomUUID();
+      const depId = randomUUID();
+
+      expect((yield* write({ operation: "write", command: { command: "create_project", id: projId, name: "shop", default_environment: envId } })).ok).toBe(true);
+      expect((yield* write({ operation: "write", command: { command: "create_service", id: svcId, environment: { project: "shop", environment: "production" }, name: "web", image: "nginx:1.27" } })).ok).toBe(true);
+      expect((yield* write({ operation: "write", command: { command: "add_domain", environment: { project: "shop", environment: "production" }, service: "web", hostname: "acme.com", port: 80 } })).ok).toBe(true);
+      expect((yield* write({ operation: "write", command: { command: "admit", admit: "deploy", id: depId, environment: { project: "shop", environment: "production" }, services: [], version: null, accept_volume_loss: [] } })).ok).toBe(true);
+
+      yield* provide(Effect.gen(function* () {
+        const { drizzle } = yield* Database;
+        yield* drizzle.execute(sql`
+          insert into config_applied (environment_id, node_id, organization_id, deployment_id, node_type, node)
+          select d.environment_id, target->>'id', d.organization_id, d.id, target->>'type', saved.node::text
+          from config_deployment d
+          join config_saved s on s.environment_id = d.environment_id and s.revision = d.saved_revision
+          cross join jsonb_array_elements(d.nodes::jsonb) target
+          cross join lateral (
+            select node from jsonb_array_elements(s.intent::jsonb->(target->>'type' || 's')) node
+            where node->>(case target->>'type' when 'service' then 'id' else 'resourceId' end) = target->>'id'
+          ) saved
+          where d.id = ${depId}
+        `);
+        yield* drizzle.execute(sql`update config_deployment set status = 'applied', started = admitted, ended = admitted where id = ${depId}`);
+      }));
+
+      const notificationWrites: string[] = [];
+      const inspectWrite = (text: string) => {
+        if (/\b(?:insert\s+into|update|delete\s+from)\s+"?notification\b/iu.test(text)) {
+          notificationWrites.push(text);
+        }
+      };
+      const spyLayer = Layer.effect(
+        Database,
+        Effect.gen(function* () {
+          const base = yield* Database;
+          const originalExecute = base.drizzle.execute.bind(base.drizzle);
+          const executeSpy = vi.spyOn(base.drizzle, "execute").mockImplementation((...args) => {
+            inspectWrite(JSON.stringify(args[0] ?? ""));
+            return originalExecute(...args);
+          });
+          const originalInsert = base.drizzle.insert.bind(base.drizzle);
+          const insertSpy = vi.spyOn(base.drizzle, "insert").mockImplementation((table) => {
+            if (table === notification) notificationWrites.push("drizzle.insert(notification)");
+            return originalInsert(table);
+          });
+          const originalUpdate = base.drizzle.update.bind(base.drizzle);
+          const updateSpy = vi.spyOn(base.drizzle, "update").mockImplementation((table) => {
+            if (table === notification) notificationWrites.push("drizzle.update(notification)");
+            return originalUpdate(table);
+          });
+          const originalDelete = base.drizzle.delete.bind(base.drizzle);
+          const deleteSpy = vi.spyOn(base.drizzle, "delete").mockImplementation((table) => {
+            if (table === notification) notificationWrites.push("drizzle.delete(notification)");
+            return originalDelete(table);
+          });
+          yield* Effect.addFinalizer(() => Effect.sync(() => {
+            executeSpy.mockRestore();
+            insertSpy.mockRestore();
+            updateSpy.mockRestore();
+            deleteSpy.mockRestore();
+          }));
+          return base;
+        }),
+      );
+
+      const sweepWithSpy = (now: Date) =>
+        Effect.scoped(sweepServiceDomainNotifications(now).pipe(Effect.provide(spyLayer))).pipe(
+          Effect.provide(runtimeOverride),
+          Effect.provide(services),
+        );
+
+      const t0 = new Date("2026-12-07T10:00:00Z");
+      const healthyResult = yield* sweepWithSpy(t0);
+      expect(healthyResult).toEqual({ environments: 1, emitted: 0, resolved: 0 });
+      expect(notificationWrites).toEqual([]);
+
+      let feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "sweep-org" }));
+      expect(feed.active).toHaveLength(0);
+
+      currentFrame = runtimeViewFixture({
+        machines: [machineRowFixture({ machine: machineFixture(MACHINE_1, "edge-1", { public_ip: "203.0.113.10" }) })],
+        certificates: [certificateFixture("acme.com", {
+          status: "failure",
+          last_error: "dns: NXDOMAIN",
+          backoff: { failure_kind: "does_not_resolve", next_attempt_at: "2026-12-07T10:05:00Z", failures: 1 },
+        })],
+      });
+
+      const t1 = new Date("2026-12-07T10:05:00Z");
+      const failingResult = yield* provide(sweepServiceDomainNotifications(t1));
+      expect(failingResult).toEqual({ environments: 1, emitted: 1, resolved: 0 });
+
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "sweep-org" }));
+      expect(feed.active).toHaveLength(1);
+      expect(feed.active[0]).toMatchObject({
+        kind: "domain-attention",
+        title: "acme.com needs attention",
+        body: "shop / production · web · Waiting for DNS",
+        target: {
+          kind: "service",
+          organizationSlug: "sweep-org",
+          project: "shop",
+          environment: "production",
+          serviceId: svcId,
+          tab: "settings",
+        },
+      });
+
+      notificationWrites.length = 0;
+      const dedupeResult = yield* sweepWithSpy(new Date("2026-12-07T10:10:00Z"));
+      expect(dedupeResult).toEqual({ environments: 1, emitted: 0, resolved: 0 });
+      expect(notificationWrites).toEqual([]);
+
+      currentFrame = runtimeViewFixture({
+        machines: [machineRowFixture({ machine: machineFixture(MACHINE_1, "edge-1", { public_ip: "203.0.113.10" }) })],
+        certificates: [certificateFixture("acme.com", { status: "available" })],
+      });
+
+      const recoveryResult = yield* provide(sweepServiceDomainNotifications(new Date("2026-12-07T10:15:00Z")));
+      expect(recoveryResult).toEqual({ environments: 1, emitted: 0, resolved: 1 });
+
+      feed = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "sweep-org" }));
+      expect(feed.active).toHaveLength(0);
+      expect(feed.resolved).toHaveLength(1);
+      expect(feed.resolved[0]?.title).toBe("acme.com needs attention");
+
+      notificationWrites.length = 0;
+      const postRecoveryResult = yield* sweepWithSpy(new Date("2026-12-07T10:20:00Z"));
+      expect(postRecoveryResult).toEqual({ environments: 1, emitted: 0, resolved: 0 });
+      expect(notificationWrites).toEqual([]);
+    })));
   });
 });

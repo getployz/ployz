@@ -235,6 +235,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   organizationId: string,
   call: StoreCall,
   read: StoreRead,
+  options: { readonly freshObservation?: boolean } = {},
 ) {
   const asked = call.operation === "read" ? call.query : call.command;
   const adding = Option.getOrUndefined(Schema.decodeUnknownOption(AddDomainAnyHostname)(asked));
@@ -269,7 +270,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
   const query = call.operation === "read" ? call.query : null;
   if (query === null || (query.query !== "domains" && query.query !== "domain")) return named;
   const fresh = query.query === "domain";
-  const observed = yield* observeClusterRecently(organizationId, fresh);
+  const observed = yield* observeClusterRecently(organizationId, options.freshObservation ?? fresh);
   const evidence: ConfigDomainEvidence = { ...named, ...observed?.seen };
   // The Store's own rows name the custom hostnames this read judges; a read without evidence gathers none of its own.
   const rows = Option.getOrUndefined(yield* storeTry(() => read(query)).pipe(Effect.option));
