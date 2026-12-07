@@ -1,8 +1,3 @@
-//! Volume runs: a full Sync, Mirror removal, Move, Release, Restore or resize of one Volume,
-//! which Ployz Cloud runs across its Servers. The CLI starts one, reads them back, and with `--wait`
-//! follows one until it ends. A plain Sync is no run: Cloud hands the Mirror its pull and answers.
-//! Without Cloud there are none: Volumes stay put, and only a Restore runs, from the CLI.
-
 use crate::cloud;
 use crate::ui::Next;
 use std::time::Duration;
@@ -202,18 +197,6 @@ pub(crate) enum RunAsk {
 pub(crate) struct Full;
 
 impl RunAsk {
-    /// A removal's typed confirmation.
-    fn removal(&self) -> Option<Option<&str>> {
-        match self {
-            Self::DeleteOldCopy { confirm, .. } => Some(confirm.as_deref()),
-            Self::Sync { .. }
-            | Self::Move { .. }
-            | Self::Release
-            | Self::Restore { .. }
-            | Self::Resize { .. } => None,
-        }
-    }
-
     /// What names this run in the lines that start and end it, as in "Started the {it}".
     fn started(&self, volume: &VolumeName) -> String {
         match self {
@@ -850,9 +833,7 @@ fn refused(
 ) -> Error {
     let confirm = matches!(&error, StoreCallError::Refused(refusal) if refusal.code == RpcErrorCode::ConfirmationRequired);
     let failure = store.fail(error);
-    if let Some(None) = ask.removal()
-        && confirm
-    {
+    if matches!(ask, RunAsk::DeleteOldCopy { confirm: None, .. }) && confirm {
         return failure.hint(store.again().set("confirm", volume.as_str()));
     }
     failure
