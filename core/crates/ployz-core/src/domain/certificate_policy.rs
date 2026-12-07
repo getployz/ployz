@@ -94,7 +94,7 @@ impl CertificatePolicy {
         Self {
             directory_url,
             eab: None,
-            key_type: CertificateKeyType::EcdsaP256,
+            key_type: CertificateKeyType::EcdsaP384,
             renew_at_lifetime_fraction: DEFAULT_RENEW_AT_LIFETIME_FRACTION,
             backoff_base: DEFAULT_BACKOFF_BASE,
             backoff_cap: DEFAULT_BACKOFF_CAP,
@@ -321,7 +321,7 @@ mod tests {
             Some("https://acme-v02.api.letsencrypt.org/directory")
         );
         assert_eq!(defaults.eab(), None);
-        assert_eq!(defaults.key_type(), &CertificateKeyType::EcdsaP256);
+        assert_eq!(defaults.key_type(), &CertificateKeyType::EcdsaP384);
         assert_eq!(
             defaults.renew_at_lifetime_fraction(),
             DEFAULT_RENEW_AT_LIFETIME_FRACTION
@@ -369,6 +369,14 @@ mod tests {
         assert_eq!(policy.backoff_base(), Duration::from_secs(10));
         assert_eq!(policy.backoff_cap(), Duration::from_secs(120));
         assert_eq!(policy.probe_timeout(), Duration::from_secs(5));
+    }
+
+    #[test]
+    fn named_key_type_overrides_the_default() {
+        let defaults = CertificatePolicy::built_in(None);
+        let policy =
+            resolve_certificate_policy(Some(r#"{"key_type":"ecdsa-p256"}"#), &defaults).unwrap();
+        assert_eq!(policy.key_type(), &CertificateKeyType::EcdsaP256);
     }
 
     #[test]

@@ -13,17 +13,17 @@ const oid = (hex: string) => Buffer.from(`06${(hex.length / 2).toString(16).padS
 
 const EXTENSION_REQUEST = oid("2a864886f70d01090e"); // 1.2.840.113549.1.9.14
 const SUBJECT_ALT_NAME = oid("551d11"); // 2.5.29.17
-const ECDSA_WITH_SHA256 = sequence(oid("2a8648ce3d040302")); // 1.2.840.10045.4.3.2
+const ECDSA_WITH_SHA384 = sequence(oid("2a8648ce3d040303"));
 
 const pem = (label: string, body: Buffer) =>
   `-----BEGIN ${label}-----\n${body.toString("base64").match(/.{1,64}/gu)?.join("\n")}\n-----END ${label}-----\n`;
 
 /**
- * A fresh P-256 key and a CSR for exactly `name` and `*.name`, with an empty subject:
+ * A fresh P-384 key and a CSR for exactly `name` and `*.name`, with an empty subject:
  * Hosted DNS refuses a CSR naming anything else, including a CN outside those two names.
  */
 export function createWildcardCsr(name: string) {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-384" });
   const dnsNames = [name, `*.${name}`].map((host) => der(0x82, Buffer.from(host, "ascii")));
   const info = sequence(
     der(0x02, Buffer.from([0])),
@@ -31,9 +31,9 @@ export function createWildcardCsr(name: string) {
     publicKey.export({ type: "spki", format: "der" }),
     der(0xa0, sequence(EXTENSION_REQUEST, der(0x31, sequence(sequence(SUBJECT_ALT_NAME, der(0x04, sequence(...dnsNames))))))),
   );
-  const signature = sign("sha256", info, privateKey);
+  const signature = sign("sha384", info, privateKey);
   return {
     privateKeyPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-    csrPem: pem("CERTIFICATE REQUEST", sequence(info, ECDSA_WITH_SHA256, der(0x03, Buffer.from([0]), signature))),
+    csrPem: pem("CERTIFICATE REQUEST", sequence(info, ECDSA_WITH_SHA384, der(0x03, Buffer.from([0]), signature))),
   };
 }
