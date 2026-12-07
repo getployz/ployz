@@ -294,7 +294,23 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
 
     let mut added_domains = Vec::new();
     for domain in &plan.post_batch_domains {
-        let added = store.write(domain)?;
+        let added = store.write(domain).map_err(|err| {
+            let staged_services = plan
+                .services
+                .values()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let hostname = domain
+                .hostname
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default();
+            let retry_cmd = format!("ployz domain add {} {hostname}", domain.service);
+            err.hint(Hint::Next(format!(
+                "Staged services ({staged_services}) are already saved; retry only the domain attachment: {retry_cmd}"
+            )))
+        })?;
         added_domains.push(added.written.domain.shown().to_owned());
     }
 
@@ -369,6 +385,7 @@ fn load_spec(
         })?;
         let spec: TemplateSpec = serde_json::from_str(&text)
             .map_err(|err| Error::usage(format!("Invalid template JSON: {err}")))?;
+        ployz_store::validate_template_spec(&spec).map_err(|err| Error::usage(err.message))?;
         return Ok((None, Some(spec.clone()), spec));
     }
     if let Some(id) = matches.get_one::<String>("template") {

@@ -6013,7 +6013,10 @@ fn template_tools_list_show_and_install() {
     assert_eq!(installed["staged"], json!(true));
     assert_eq!(installed["services"]["n8n"], json!("n8n"));
     assert_eq!(installed["services"]["postgres"], json!("n8n-postgres"));
-    assert_eq!(installed["services"]["redis"], json!("n8n-redis"));
+    assert_eq!(
+        installed["services"].as_object().map(serde_json::Map::len),
+        Some(2)
+    );
 
     // Custom hostnames are refused in template_install (pointing to domain_set afterwards).
     let custom_refused = drive_as(

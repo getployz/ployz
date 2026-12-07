@@ -529,7 +529,7 @@ pub(crate) fn plan(
     environment: &Environment,
     query: &TemplatePlanQuery,
 ) -> Result<TemplatePlanView, RpcError> {
-    validate_spec(spec)?;
+    validate_template_spec(spec)?;
     let input_defs: BTreeMap<&str, &TemplateInput> = spec
         .inputs
         .iter()
@@ -542,6 +542,20 @@ pub(crate) fn plan(
 
     let (service_names, volume_names, config_names) =
         assign_names(spec, environment, query.name.as_deref())?;
+    let allowed_live_services: BTreeSet<&str> =
+        service_names.values().map(ServiceName::as_str).collect();
+    let live_to_key: BTreeMap<&str, &str> = service_names
+        .iter()
+        .map(|(key, live)| (live.as_str(), key.as_str()))
+        .collect();
+    let resolve_ctx = ResolveContext {
+        service_keys: &service_keys,
+        service_names: &service_names,
+        allowed_live_services: &allowed_live_services,
+        live_to_key: &live_to_key,
+        input_defs: &input_defs,
+        resolved_inputs: &resolved_inputs,
+    };
 
     let mut service_ids: BTreeMap<String, ServiceLineageId> = BTreeMap::new();
     for service in &spec.services {
@@ -575,15 +589,7 @@ pub(crate) fn plan(
                 resolved,
                 refs,
                 is_secret,
-            } = resolve_env_entry(
-                &service.key,
-                &canonical_key,
-                entry,
-                &service_keys,
-                &service_names,
-                &input_defs,
-                &resolved_inputs,
-            )?;
+            } = resolve_env_entry(&service.key, &canonical_key, entry, &resolve_ctx)?;
             if is_secret {
                 direct_secrets.insert((service.key.clone(), canonical_key.clone()));
             }
@@ -604,15 +610,8 @@ pub(crate) fn plan(
     for config in &spec.configs {
         let mut files = Vec::with_capacity(config.files.len());
         for file in &config.files {
-            let rendered = resolve_config_file_content(
-                &config.key,
-                file,
-                &service_keys,
-                &service_names,
-                &input_defs,
-                &resolved_inputs,
-                &tainted_secrets,
-            )?;
+            let rendered =
+                resolve_config_file_content(&config.key, file, &resolve_ctx, &tainted_secrets)?;
             files.push((file, rendered));
         }
         resolved_config_files.insert(config.key.clone(), files);
@@ -930,7 +929,12 @@ pub(crate) fn plan(
     })
 }
 
-fn validate_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
+/// Validate a [`TemplateSpec`] structurally before planning or sending it to Cloud.
+///
+/// # Errors
+/// Returns `invalid_argument` if the schema version, inputs, service/volume/config keys,
+/// mounts, or groups are invalid.
+pub fn validate_template_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
     if spec.schema != 1 {
         return Err(error::invalid(
             format!(
@@ -984,6 +988,12 @@ fn validate_spec(spec: &TemplateSpec) -> Result<(), RpcError> {
 
     let mut service_keys = BTreeSet::new();
     for service in &spec.services {
+        if service.key == "inputs" {
+            return Err(error::invalid(
+                "Service key `inputs` is reserved for template inputs",
+                json!({ "service": service.key }),
+            ));
+        }
         ServiceName::parse(service.key.clone()).map_err(|_| {
             error::invalid(
                 format!("Invalid service key {}", service.key),
@@ -1065,12 +1075,21 @@ fn validate_group(
     configs: &BTreeSet<&str>,
 ) -> Result<(), RpcError> {
     for member in &group.members {
-        if !services.contains(member.as_str())
-            && !volumes.contains(member.as_str())
-            && !configs.contains(member.as_str())
-        {
+        let matches = usize::from(services.contains(member.as_str()))
+            + usize::from(volumes.contains(member.as_str()))
+            + usize::from(configs.contains(member.as_str()));
+        if matches == 0 {
             return Err(error::invalid(
                 format!("Group {} names undeclared member {}", group.name, member),
+                json!({ "group": group.name, "member": member }),
+            ));
+        }
+        if matches > 1 {
+            return Err(error::invalid(
+                format!(
+                    "Group {} member {} is ambiguous across service, volume, and config keys",
+                    group.name, member
+                ),
                 json!({ "group": group.name, "member": member }),
             ));
         }
@@ -1222,6 +1241,55 @@ fn validate_input_value(def: &TemplateInput, value: &Value) -> Result<String, Rp
     }
 }
 
+fn services_requiring_public_domain(
+    spec: &TemplateSpec,
+    service_keys: &BTreeSet<&str>,
+) -> BTreeSet<String> {
+    let mut required = BTreeSet::new();
+    for service in &spec.services {
+        for entry in service.env.values() {
+            let parsed = parse_variable_template(&entry.value, |owner, _| {
+                service_keys.contains(owner).then(|| owner.to_owned())
+            });
+            for part in &parsed.parts {
+                match part {
+                    ValuePart::Ref {
+                        owner: ValuePartOwner::Self_,
+                        key,
+                    } if key == "PLOYZ_PUBLIC_DOMAIN" => {
+                        required.insert(service.key.clone());
+                    }
+                    ValuePart::Ref {
+                        owner: ValuePartOwner::Service { lineage_id },
+                        key,
+                    } if key == "PLOYZ_PUBLIC_DOMAIN" => {
+                        required.insert(lineage_id.clone());
+                    }
+                    ValuePart::Text { .. } | ValuePart::Ref { .. } => {}
+                }
+            }
+        }
+    }
+    for config in &spec.configs {
+        for file in &config.files {
+            let parsed = parse_variable_template(&file.content, |owner, _| {
+                service_keys.contains(owner).then(|| owner.to_owned())
+            });
+            for part in &parsed.parts {
+                if let ValuePart::Ref {
+                    owner: ValuePartOwner::Service { lineage_id },
+                    key,
+                } = part
+                    && key == "PLOYZ_PUBLIC_DOMAIN"
+                {
+                    required.insert(lineage_id.clone());
+                }
+            }
+        }
+    }
+    required
+}
+
 fn validate_domains(
     spec: &TemplateSpec,
     service_keys: &BTreeSet<&str>,
@@ -1233,7 +1301,8 @@ fn validate_domains(
         .filter(|s| s.public.is_some())
         .map(|s| s.key.as_str())
         .collect();
-    for key in domains.keys() {
+    let requires_public_domain = services_requiring_public_domain(spec, service_keys);
+    for (key, choice) in domains {
         if !service_keys.contains(key.as_str()) {
             return Err(error::invalid(
                 format!("Domain override names undeclared service {key}"),
@@ -1243,6 +1312,14 @@ fn validate_domains(
         if !public_keys.contains(key.as_str()) {
             return Err(error::invalid(
                 format!("Service {key} in this template does not declare a public route"),
+                json!({ "service": key }),
+            ));
+        }
+        if *choice == TemplateDomainChoice::None && requires_public_domain.contains(key.as_str()) {
+            return Err(error::invalid(
+                format!(
+                    "Service {key} requires a public domain because this template references PLOYZ_PUBLIC_DOMAIN; use generated or a custom hostname instead of none"
+                ),
                 json!({ "service": key }),
             ));
         }
@@ -1427,14 +1504,81 @@ struct ResolvedEnvEntry {
     is_secret: bool,
 }
 
+fn flush_literal(literal: &mut String, out: &mut String) {
+    if !literal.is_empty() {
+        out.push_str(&literal.replace("${{", "$${{"));
+        literal.clear();
+    }
+}
+
+fn verify_rendered_template(
+    rendered: &str,
+    allowed_live_services: &BTreeSet<&str>,
+    allow_self_refs: bool,
+    live_to_key: &BTreeMap<&str, &str>,
+    tainted_secrets: Option<&BTreeSet<(String, String)>>,
+    context: &str,
+) -> Result<(), RpcError> {
+    let reparsed = parse_variable_template(rendered, |owner, _| {
+        allowed_live_services
+            .contains(owner)
+            .then(|| owner.to_owned())
+    });
+    if reparsed.unterminated {
+        return Err(error::internal(format!(
+            "{context}: rendered value contains unterminated template expression"
+        )));
+    }
+    if let Some(foreign) = reparsed.unresolved.first() {
+        return Err(error::internal(format!(
+            "{context}: rendered value unexpectedly references `{foreign}`"
+        )));
+    }
+    for part in &reparsed.parts {
+        match part {
+            ValuePart::Text { .. } => {}
+            ValuePart::Ref {
+                owner: ValuePartOwner::Self_,
+                ..
+            } => {
+                if !allow_self_refs {
+                    return Err(error::internal(format!(
+                        "{context}: rendered value unexpectedly contains bare reference"
+                    )));
+                }
+            }
+            ValuePart::Ref {
+                owner: ValuePartOwner::Service { lineage_id },
+                key,
+            } => {
+                if let Some(tainted) = tainted_secrets
+                    && let Some(&member_key) = live_to_key.get(lineage_id.as_str())
+                    && tainted.contains(&(member_key.to_owned(), key.to_ascii_uppercase()))
+                {
+                    return Err(error::internal(format!(
+                        "{context}: rendered value unexpectedly references secret `{member_key}.{key}`"
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+struct ResolveContext<'a> {
+    service_keys: &'a BTreeSet<&'a str>,
+    service_names: &'a BTreeMap<String, ServiceName>,
+    allowed_live_services: &'a BTreeSet<&'a str>,
+    live_to_key: &'a BTreeMap<&'a str, &'a str>,
+    input_defs: &'a BTreeMap<&'a str, &'a TemplateInput>,
+    resolved_inputs: &'a BTreeMap<String, Option<String>>,
+}
+
 fn resolve_env_entry(
     service_key: &str,
     env_key: &str,
     entry: &TemplateEnvEntry,
-    service_keys: &BTreeSet<&str>,
-    service_names: &BTreeMap<String, ServiceName>,
-    input_defs: &BTreeMap<&str, &TemplateInput>,
-    resolved_inputs: &BTreeMap<String, Option<String>>,
+    ctx: &ResolveContext<'_>,
 ) -> Result<ResolvedEnvEntry, RpcError> {
     let trimmed = entry.value.trim();
     if let Some(generator) = Generator::parse(trimmed).map_err(|err| {
@@ -1451,7 +1595,7 @@ fn resolve_env_entry(
     }
 
     let parsed = parse_variable_template(&entry.value, |owner, _| {
-        if owner == "inputs" || service_keys.contains(owner) {
+        if owner == "inputs" || ctx.service_keys.contains(owner) {
             Some(owner.to_owned())
         } else {
             None
@@ -1481,7 +1625,7 @@ fn resolve_env_entry(
     ] = parsed.parts.as_slice()
         && lineage_id == "inputs"
     {
-        let Some(def) = input_defs.get(input_key.as_str()) else {
+        let Some(def) = ctx.input_defs.get(input_key.as_str()) else {
             return Err(error::invalid(
                 format!("{service_key}.env.{env_key}: undeclared input `{input_key}`"),
                 json!({ "service": service_key, "variable": env_key, "input": input_key }),
@@ -1497,7 +1641,11 @@ fn resolve_env_entry(
                 is_secret: true,
             });
         }
-        match resolved_inputs.get(input_key).and_then(Option::as_deref) {
+        match ctx
+            .resolved_inputs
+            .get(input_key)
+            .and_then(Option::as_deref)
+        {
             None | Some("") if !def.required => {
                 return Ok(ResolvedEnvEntry {
                     resolved: ResolvedEnv::Omit,
@@ -1506,8 +1654,18 @@ fn resolve_env_entry(
                 });
             }
             Some(val) => {
+                let escaped = val.replace("${{", "$${{");
+                let context = format!("{service_key}.env.{env_key}");
+                verify_rendered_template(
+                    &escaped,
+                    ctx.allowed_live_services,
+                    true,
+                    ctx.live_to_key,
+                    None,
+                    &context,
+                )?;
                 return Ok(ResolvedEnvEntry {
-                    resolved: ResolvedEnv::Plain(val.to_owned()),
+                    resolved: ResolvedEnv::Plain(escaped),
                     refs: Vec::new(),
                     is_secret: entry.secret,
                 });
@@ -1523,14 +1681,16 @@ fn resolve_env_entry(
     }
 
     let mut out = String::new();
+    let mut literal = String::new();
     let mut refs = Vec::new();
     for part in &parsed.parts {
         match part {
-            ValuePart::Text { value } => out.push_str(&value.replace("${{", "$${{")),
+            ValuePart::Text { value } => literal.push_str(value),
             ValuePart::Ref {
                 owner: ValuePartOwner::Self_,
                 key,
             } => {
+                flush_literal(&mut literal, &mut out);
                 if !is_builtin_var(key) {
                     refs.push((service_key.to_owned(), key.to_ascii_uppercase()));
                 }
@@ -1541,7 +1701,7 @@ fn resolve_env_entry(
                 key,
             } => {
                 if lineage_id == "inputs" {
-                    let Some(def) = input_defs.get(key.as_str()) else {
+                    let Some(def) = ctx.input_defs.get(key.as_str()) else {
                         return Err(error::invalid(
                             format!("{service_key}.env.{env_key}: undeclared input `{key}`"),
                             json!({ "service": service_key, "variable": env_key, "input": key }),
@@ -1555,11 +1715,13 @@ fn resolve_env_entry(
                             json!({ "service": service_key, "variable": env_key, "input": key }),
                         ));
                     }
-                    if let Some(val) = resolved_inputs.get(key).and_then(Option::as_deref) {
-                        out.push_str(&val.replace("${{", "$${{"));
+                    if let Some(val) = ctx.resolved_inputs.get(key).and_then(Option::as_deref) {
+                        literal.push_str(val);
                     }
                 } else {
-                    let live = service_names
+                    flush_literal(&mut literal, &mut out);
+                    let live = ctx
+                        .service_names
                         .get(lineage_id)
                         .ok_or_else(|| error::internal("missing service name"))?;
                     if !is_builtin_var(key) {
@@ -1570,6 +1732,16 @@ fn resolve_env_entry(
             }
         }
     }
+    flush_literal(&mut literal, &mut out);
+    let context = format!("{service_key}.env.{env_key}");
+    verify_rendered_template(
+        &out,
+        ctx.allowed_live_services,
+        true,
+        ctx.live_to_key,
+        None,
+        &context,
+    )?;
     Ok(ResolvedEnvEntry {
         resolved: ResolvedEnv::Plain(out),
         refs,
@@ -1580,10 +1752,7 @@ fn resolve_env_entry(
 fn resolve_config_file_content(
     config_key: &str,
     file: &TemplateConfigFile,
-    service_keys: &BTreeSet<&str>,
-    service_names: &BTreeMap<String, ServiceName>,
-    input_defs: &BTreeMap<&str, &TemplateInput>,
-    resolved_inputs: &BTreeMap<String, Option<String>>,
+    ctx: &ResolveContext<'_>,
     tainted_secrets: &BTreeSet<(String, String)>,
 ) -> Result<String, RpcError> {
     if file.content.contains("secret(") && file.content.contains("${{") {
@@ -1600,7 +1769,7 @@ fn resolve_config_file_content(
     }
 
     let parsed = parse_variable_template(&file.content, |owner, _| {
-        if owner == "inputs" || service_keys.contains(owner) {
+        if owner == "inputs" || ctx.service_keys.contains(owner) {
             Some(owner.to_owned())
         } else {
             None
@@ -1626,9 +1795,10 @@ fn resolve_config_file_content(
     }
 
     let mut out = String::new();
+    let mut literal = String::new();
     for part in &parsed.parts {
         match part {
-            ValuePart::Text { value } => out.push_str(&value.replace("${{", "$${{")),
+            ValuePart::Text { value } => literal.push_str(value),
             ValuePart::Ref {
                 owner: ValuePartOwner::Self_,
                 key,
@@ -1646,7 +1816,7 @@ fn resolve_config_file_content(
                 key,
             } => {
                 if lineage_id == "inputs" {
-                    let Some(def) = input_defs.get(key.as_str()) else {
+                    let Some(def) = ctx.input_defs.get(key.as_str()) else {
                         return Err(error::invalid(
                             format!(
                                 "Config {config_key} file {} references undeclared input `{key}`",
@@ -1664,10 +1834,11 @@ fn resolve_config_file_content(
                             json!({ "config": config_key, "file": file.name, "input": key }),
                         ));
                     }
-                    if let Some(val) = resolved_inputs.get(key).and_then(Option::as_deref) {
-                        out.push_str(&val.replace("${{", "$${{"));
+                    if let Some(val) = ctx.resolved_inputs.get(key).and_then(Option::as_deref) {
+                        literal.push_str(val);
                     }
                 } else {
+                    flush_literal(&mut literal, &mut out);
                     if tainted_secrets.contains(&(lineage_id.clone(), key.to_ascii_uppercase())) {
                         return Err(error::invalid(
                             format!(
@@ -1677,7 +1848,8 @@ fn resolve_config_file_content(
                             json!({ "config": config_key, "file": file.name, "service": lineage_id, "variable": key }),
                         ));
                     }
-                    let live = service_names
+                    let live = ctx
+                        .service_names
                         .get(lineage_id)
                         .ok_or_else(|| error::internal("missing service name"))?;
                     out.push_str(&format!("${{{{ {live}.{key} }}}}"));
@@ -1685,6 +1857,16 @@ fn resolve_config_file_content(
             }
         }
     }
+    flush_literal(&mut literal, &mut out);
+    let context = format!("Config {config_key} file {}", file.name);
+    verify_rendered_template(
+        &out,
+        ctx.allowed_live_services,
+        false,
+        ctx.live_to_key,
+        Some(tainted_secrets),
+        &context,
+    )?;
     Ok(out)
 }
 

@@ -19,29 +19,29 @@
   "services": [
     {
       "env": {
-        "DATABASE__CLIENT": {
-          "value": "mysql"
-        },
-        "DATABASE__CONNECTION__DATABASE": {
-          "value": "${{ mysql.MYSQL_DATABASE }}"
-        },
-        "DATABASE__CONNECTION__HOST": {
+        "GHOST_DB_HOST": {
           "value": "${{ mysql.MYSQLHOST }}"
         },
-        "DATABASE__CONNECTION__PASSWORD": {
+        "GHOST_DB_NAME": {
+          "value": "${{ mysql.MYSQL_DATABASE }}"
+        },
+        "GHOST_DB_PASSWORD": {
           "value": "${{ mysql.MYSQL_ROOT_PASSWORD }}"
         },
-        "DATABASE__CONNECTION__PORT": {
+        "GHOST_DB_PORT": {
           "value": "${{ mysql.MYSQLPORT }}"
         },
-        "DATABASE__CONNECTION__USER": {
+        "GHOST_DB_USER": {
           "value": "${{ mysql.MYSQLUSER }}"
+        },
+        "GHOST_URL": {
+          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
         },
         "NODE_ENV": {
           "value": "production"
         },
-        "URL": {
-          "value": "https://${{ PLOYZ_PUBLIC_DOMAIN }}"
+        "PORT": {
+          "value": "2368"
         }
       },
       "healthcheck": {
@@ -56,6 +56,7 @@
         "image": "ghost:5.118-alpine",
         "kind": "image"
       },
+      "startCommand": "sh -c 'export url=\"$GHOST_URL\" database__client=mysql database__connection__host=\"$GHOST_DB_HOST\" database__connection__port=\"$GHOST_DB_PORT\" database__connection__user=\"$GHOST_DB_USER\" database__connection__password=\"$GHOST_DB_PASSWORD\" database__connection__database=\"$GHOST_DB_NAME\"; exec docker-entrypoint.sh node current/index.js'",
       "template": {
         "id": "ghost",
         "version": 1

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
+use ployz_core::config::{ValuePart, parse_variable_template};
 use ployz_core::{Keypair, RpcErrorCode, SealedIdentity, ServiceName, seal_value};
 use ployz_store::testing::backend;
 use ployz_store::{
@@ -11,8 +12,9 @@ use ployz_store::{
     CreateEnvironment, CreateProject, DiffQuery, DomainEvidence, EnvironmentId, EnvironmentName,
     EnvironmentQuery, EnvironmentRef, Hostname, OrganizationId, ProjectId, ProjectName,
     SealingRecipient, SettingPath, TemplateConfig, TemplateConfigFile, TemplateDomainChoice,
-    TemplateEnvEntry, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
-    TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec, TemplatesQuery, Trusted,
+    TemplateEnvEntry, TemplateGroup, TemplateInput, TemplateInputKind, TemplateMount,
+    TemplatePlanQuery, TemplateSecretKind, TemplateService, TemplateSource, TemplateSpec,
+    TemplateVolume, TemplatesQuery, Trusted, validate_template_spec,
 };
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -167,10 +169,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
         first.services.get("postgres").map(ServiceName::as_str),
         Some("n8n-postgres")
     );
-    assert_eq!(
-        first.services.get("redis").map(ServiceName::as_str),
-        Some("n8n-redis")
-    );
+    assert_eq!(first.services.len(), 2);
     store.write_trusted(&who, &first.batch, &trusted).unwrap();
 
     let second = store
@@ -190,10 +189,7 @@ fn installing_n8n_twice_assigns_collision_free_names_and_rewrites_refs() {
         second.services.get("postgres").map(ServiceName::as_str),
         Some("n8n-2-postgres")
     );
-    assert_eq!(
-        second.services.get("redis").map(ServiceName::as_str),
-        Some("n8n-2-redis")
-    );
+    assert_eq!(second.services.len(), 2);
     store.write_trusted(&who, &second.batch, &trusted).unwrap();
 
     let diff = store
@@ -502,13 +498,33 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
         Some("n8n.example.com")
     );
 
-    let mut none_domains = BTreeMap::new();
-    none_domains.insert("n8n".to_owned(), TemplateDomainChoice::None);
-    let none_plan = store
+    let mut refused_none = BTreeMap::new();
+    refused_none.insert("n8n".to_owned(), TemplateDomainChoice::None);
+    let err = store
         .read(
             &who,
             &TemplatePlanQuery {
                 template_id: Some("n8n".to_owned()),
+                domains: refused_none,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+    assert!(
+        err.message.contains("PLOYZ_PUBLIC_DOMAIN"),
+        "{}",
+        err.message
+    );
+
+    // Umami does not reference PLOYZ_PUBLIC_DOMAIN, so --domain umami=none succeeds cleanly.
+    let mut none_domains = BTreeMap::new();
+    none_domains.insert("umami".to_owned(), TemplateDomainChoice::None);
+    let none_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("umami".to_owned()),
                 domains: none_domains,
                 ..TemplatePlanQuery::default()
             },
@@ -522,6 +538,287 @@ fn custom_domain_override_goes_to_post_batch_domains_and_none_omits() {
             .any(|cmd| matches!(cmd, BatchCommand::AddDomain(_)))
     );
     assert!(none_plan.post_batch_domains.is_empty());
+}
+
+#[test]
+fn sole_input_and_split_token_injection_escape_as_literals() {
+    let (store, who) = shop();
+
+    // 1. Sole-input fast path on n8n's TIMEZONE input must escape `${{` as literal text.
+    let mut n8n_inputs = BTreeMap::new();
+    n8n_inputs.insert(
+        "TIMEZONE".to_owned(),
+        json!("${{ existing-db.DATABASE_URL }}"),
+    );
+    let n8n_plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                template_id: Some("n8n".to_owned()),
+                inputs: n8n_inputs,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+    let tz_val = n8n_plan
+        .batch
+        .commands
+        .iter()
+        .find_map(|cmd| {
+            let BatchCommand::Edit(edit) = cmd else {
+                return None;
+            };
+            edit.changes.iter().find_map(|change| {
+                let Change::Patch { path, value } = change else {
+                    return None;
+                };
+                (*path == SettingPath::parse("n8n").unwrap())
+                    .then(|| {
+                        value
+                            .pointer("/env/GENERIC_TIMEZONE")
+                            .and_then(Value::as_str)
+                    })
+                    .flatten()
+            })
+        })
+        .expect("GENERIC_TIMEZONE patched");
+    assert_eq!(tz_val, "$${{ existing-db.DATABASE_URL }}");
+    let reparsed_tz = parse_variable_template(tz_val, |owner, _| Some(owner.to_owned()));
+    assert!(
+        reparsed_tz
+            .parts
+            .iter()
+            .all(|part| matches!(part, ValuePart::Text { .. })),
+        "sole-input injection produced live ref: {:?}",
+        reparsed_tz.parts
+    );
+
+    // 2. Split-token injection across adjacent inputs (`A = "$"`, `B = "{{ existing-db.POSTGRES_PASSWORD }}"`)
+    //    must escape as literal text in both env vars and mounted Config files.
+    let mut env = BTreeMap::new();
+    env.insert(
+        "COMBINED".to_owned(),
+        TemplateEnvEntry {
+            value: "${{ inputs.A }}${{ inputs.B }}".to_owned(),
+            exported: false,
+            secret: false,
+        },
+    );
+    let spec = TemplateSpec {
+        schema: 1,
+        id: Some("split-test".to_owned()),
+        version: None,
+        app_version: None,
+        name: "Split Test".to_owned(),
+        description: "Tests split-token escaping".to_owned(),
+        category: "test".to_owned(),
+        icon: "box".to_owned(),
+        inputs: vec![
+            TemplateInput {
+                key: "A".to_owned(),
+                label: "A".to_owned(),
+                hint: None,
+                kind: TemplateInputKind::String,
+                required: true,
+                default: None,
+                min: None,
+                max: None,
+                options: Vec::new(),
+            },
+            TemplateInput {
+                key: "B".to_owned(),
+                label: "B".to_owned(),
+                hint: None,
+                kind: TemplateInputKind::String,
+                required: true,
+                default: None,
+                min: None,
+                max: None,
+                options: Vec::new(),
+            },
+        ],
+        services: vec![TemplateService {
+            key: "app".to_owned(),
+            source: TemplateSource::Image {
+                image: "alpine:3.21".to_owned(),
+            },
+            template: None,
+            start_command: None,
+            pre_deploy_command: None,
+            healthcheck: None,
+            replicas: None,
+            stop_grace_period: None,
+            stop_signal: None,
+            restart_policy: None,
+            public: None,
+            env,
+        }],
+        volumes: Vec::new(),
+        configs: vec![TemplateConfig {
+            key: "cfg".to_owned(),
+            files: vec![TemplateConfigFile {
+                name: ployz_core::ConfigFileName::parse("app.conf").unwrap(),
+                content: "secret=${{ inputs.A }}${{ inputs.B }}\n".to_owned(),
+                mode: None,
+                uid: None,
+                gid: None,
+            }],
+            mounts: vec![TemplateMount {
+                service: "app".to_owned(),
+                path: "/etc/app".to_owned(),
+            }],
+        }],
+        groups: Vec::new(),
+    };
+
+    let mut inputs = BTreeMap::new();
+    inputs.insert("A".to_owned(), json!("$"));
+    inputs.insert("B".to_owned(), json!("{{ existing-db.POSTGRES_PASSWORD }}"));
+    let plan = store
+        .read(
+            &who,
+            &TemplatePlanQuery {
+                spec: Some(Box::new(spec)),
+                inputs,
+                ..TemplatePlanQuery::default()
+            },
+        )
+        .unwrap();
+
+    let combined_env = plan
+        .batch
+        .commands
+        .iter()
+        .find_map(|cmd| {
+            let BatchCommand::Edit(edit) = cmd else {
+                return None;
+            };
+            edit.changes.iter().find_map(|change| {
+                let Change::Patch { value, .. } = change else {
+                    return None;
+                };
+                value.pointer("/env/COMBINED").and_then(Value::as_str)
+            })
+        })
+        .expect("COMBINED patched");
+    assert_eq!(combined_env, "$${{ existing-db.POSTGRES_PASSWORD }}");
+    let reparsed_env = parse_variable_template(combined_env, |owner, _| Some(owner.to_owned()));
+    assert!(
+        reparsed_env
+            .parts
+            .iter()
+            .all(|part| matches!(part, ValuePart::Text { .. })),
+        "split-token env injection produced live ref: {:?}",
+        reparsed_env.parts
+    );
+
+    let config_content = plan
+        .batch
+        .commands
+        .iter()
+        .find_map(|cmd| {
+            let BatchCommand::PutConfigFile(put) = cmd else {
+                return None;
+            };
+            Some(put.content.as_str())
+        })
+        .expect("PutConfigFile present");
+    assert_eq!(
+        config_content,
+        "secret=$${{ existing-db.POSTGRES_PASSWORD }}\n"
+    );
+    let reparsed_cfg = parse_variable_template(config_content, |owner, _| Some(owner.to_owned()));
+    assert!(
+        reparsed_cfg
+            .parts
+            .iter()
+            .all(|part| matches!(part, ValuePart::Text { .. })),
+        "split-token config injection produced live ref: {:?}",
+        reparsed_cfg.parts
+    );
+}
+
+#[test]
+fn validate_template_spec_rejects_reserved_inputs_service_and_ambiguous_group_members() {
+    let inputs_svc = TemplateSpec {
+        schema: 1,
+        id: None,
+        version: None,
+        app_version: None,
+        name: "Bad".to_owned(),
+        description: "Reserved service key".to_owned(),
+        category: "test".to_owned(),
+        icon: "box".to_owned(),
+        inputs: Vec::new(),
+        services: vec![TemplateService {
+            key: "inputs".to_owned(),
+            source: TemplateSource::Image {
+                image: "alpine:3.21".to_owned(),
+            },
+            template: None,
+            start_command: None,
+            pre_deploy_command: None,
+            healthcheck: None,
+            replicas: None,
+            stop_grace_period: None,
+            stop_signal: None,
+            restart_policy: None,
+            public: None,
+            env: BTreeMap::new(),
+        }],
+        volumes: Vec::new(),
+        configs: Vec::new(),
+        groups: Vec::new(),
+    };
+    let err = validate_template_spec(&inputs_svc).unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+    assert!(err.message.contains("inputs"), "{}", err.message);
+
+    let ambiguous_group = TemplateSpec {
+        schema: 1,
+        id: None,
+        version: None,
+        app_version: None,
+        name: "Ambiguous".to_owned(),
+        description: "Ambiguous group member".to_owned(),
+        category: "test".to_owned(),
+        icon: "box".to_owned(),
+        inputs: Vec::new(),
+        services: vec![TemplateService {
+            key: "app".to_owned(),
+            source: TemplateSource::Image {
+                image: "alpine:3.21".to_owned(),
+            },
+            template: None,
+            start_command: None,
+            pre_deploy_command: None,
+            healthcheck: None,
+            replicas: None,
+            stop_grace_period: None,
+            stop_signal: None,
+            restart_policy: None,
+            public: None,
+            env: BTreeMap::new(),
+        }],
+        volumes: vec![TemplateVolume {
+            key: "app".to_owned(),
+            size_gb: None,
+            shared_writes: false,
+            mounts: vec![TemplateMount {
+                service: "app".to_owned(),
+                path: "/data".to_owned(),
+            }],
+        }],
+        configs: Vec::new(),
+        groups: vec![TemplateGroup {
+            name: "App".to_owned(),
+            members: vec!["app".to_owned()],
+            children: Vec::new(),
+        }],
+    };
+    let err = validate_template_spec(&ambiguous_group).unwrap_err();
+    assert_eq!(err.code, RpcErrorCode::InvalidArgument);
+    assert!(err.message.contains("ambiguous"), "{}", err.message);
 }
 
 #[test]

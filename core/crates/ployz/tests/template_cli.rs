@@ -352,3 +352,139 @@ fn template_install_from_stdin_refuses_argv_secret_and_seals_secret_file_with_cu
     // 1 Batch write + 1 top-level AddDomain write for custom hostname.
     assert_eq!(wire.writes.len(), 2, "writes: {:?}", wire.writes);
 }
+
+#[test]
+fn template_install_file_validates_locally_before_any_cloud_request() {
+    let home = tempfile::tempdir().unwrap();
+    let keypair = Keypair::generate();
+    let recorded = Arc::new(Mutex::new(RecordedWire::default()));
+    let (url, _server) = start_fake_cloud(keypair.public(), Arc::clone(&recorded));
+    let test_key = "0123456789abcdef".repeat(4);
+
+    let secret_with_default = json!({
+        "schema": 1,
+        "name": "Bad Secret Default",
+        "description": "Secret input with default must fail locally",
+        "category": "test",
+        "icon": "box",
+        "inputs": [{
+            "key": "API_KEY",
+            "label": "API Key",
+            "kind": "secret",
+            "required": true,
+            "default": "hardcoded-secret"
+        }],
+        "services": [{
+            "key": "web",
+            "source": { "kind": "image", "image": "alpine:3.21" }
+        }]
+    });
+    let duplicate_inputs = json!({
+        "schema": 1,
+        "name": "Duplicate Inputs",
+        "description": "Duplicate input keys must fail locally",
+        "category": "test",
+        "icon": "box",
+        "inputs": [
+            { "key": "TZ", "label": "TZ 1", "kind": "string", "required": false },
+            { "key": "TZ", "label": "TZ 2", "kind": "string", "required": false }
+        ],
+        "services": [{
+            "key": "web",
+            "source": { "kind": "image", "image": "alpine:3.21" }
+        }]
+    });
+
+    for (label, bad_spec, expected_msg) in [
+        ("secret-default", secret_with_default, "default"),
+        ("duplicate-inputs", duplicate_inputs, "Duplicate"),
+    ] {
+        let mut child = isolated(home.path())
+            .env("PLOYZ_CLOUD_URL", &url)
+            .env("PLOYZ_KEY", &test_key)
+            .args(["template", "install", "--file", "-", "--json"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(&serde_json::to_vec(&bad_spec).unwrap())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(!output.status.success(), "{label} unexpectedly succeeded");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            stdout.contains(expected_msg),
+            "{label}: expected `{expected_msg}` in {stdout}"
+        );
+    }
+
+    let wire = recorded.lock().unwrap();
+    assert!(
+        wire.reads.is_empty(),
+        "expected 0 reads, got {:?}",
+        wire.reads
+    );
+    assert!(
+        wire.writes.is_empty(),
+        "expected 0 writes, got {:?}",
+        wire.writes
+    );
+    assert_eq!(wire.sealing_calls, 0);
+}
+
+#[test]
+fn template_install_prints_domain_retry_guidance_when_post_batch_domain_fails() {
+    let home = tempfile::tempdir().unwrap();
+    let keypair = Keypair::generate();
+    let recorded = Arc::new(Mutex::new(RecordedWire::default()));
+    let (url, _server) = start_fake_cloud(keypair.public(), Arc::clone(&recorded));
+    pin_sealing_key(home.path(), &keypair);
+    let test_key = "0123456789abcdef".repeat(4);
+
+    // First install claims `taken.example.com`.
+    let first = isolated(home.path())
+        .env("PLOYZ_CLOUD_URL", &url)
+        .env("PLOYZ_KEY", &test_key)
+        .args([
+            "template",
+            "install",
+            "umami",
+            "--domain",
+            "umami=taken.example.com",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        first.status.success(),
+        "stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&first.stdout),
+        String::from_utf8_lossy(&first.stderr)
+    );
+
+    // Second install stages `umami-2` & `umami-2-postgres`, then fails on duplicate custom hostname.
+    let second = isolated(home.path())
+        .env("PLOYZ_CLOUD_URL", &url)
+        .env("PLOYZ_KEY", &test_key)
+        .args([
+            "template",
+            "install",
+            "umami",
+            "--domain",
+            "umami=taken.example.com",
+            "--json",
+        ])
+        .output()
+        .unwrap();
+    assert!(!second.status.success());
+    let stdout = String::from_utf8_lossy(&second.stdout);
+    assert!(
+        stdout.contains("umami-2") && stdout.contains("ployz domain add umami-2 taken.example.com"),
+        "expected staged services and domain retry command in: {stdout}"
+    );
+}

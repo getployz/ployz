@@ -1195,19 +1195,22 @@ pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
     template::install_command,
     Run::Result(template::install),
 )
+.docs("cli/templates.md")
 .stdin(&[("file", Stdin::OnDash)]);
 pub(crate) const TEMPLATE_LS: Verb = Verb::local(
     "template ls",
     Never,
     template::list_command,
     Run::Result(template::list),
-);
+)
+.docs("cli/templates.md");
 pub(crate) const TEMPLATE_SHOW: Verb = Verb::local(
     "template show",
     Never,
     template::show_command,
     Run::Result(template::show),
-);
+)
+.docs("cli/templates.md");
 pub(crate) const TRASH_RM: Verb = Verb::cloud(
     "trash rm",
     Always,

@@ -8,6 +8,7 @@ const app = service("grafana", {
   healthcheck: { path: "/api/health", timeoutSeconds: 60 },
   public: { port: 3000 },
   env: {
+    PORT: "3000",
     GF_SERVER_ROOT_URL: "https://${{ PLOYZ_PUBLIC_DOMAIN }}",
     GF_SECURITY_ADMIN_USER: inputRef("ADMIN_USER"),
     GF_SECURITY_ADMIN_PASSWORD: secret(32, "a-zA-Z0-9"),

@@ -157,7 +157,7 @@ pub use template::{
     TemplateHttpHealthcheck, TemplateInput, TemplateInputKind, TemplateMount, TemplatePlanQuery,
     TemplatePlanView, TemplatePublic, TemplateSecretKind, TemplateSecretSlot, TemplateService,
     TemplateSource, TemplateSpec, TemplateVolume, TemplatesQuery, TemplatesView,
-    catalog as template_catalog, find_template,
+    catalog as template_catalog, find_template, validate_template_spec,
 };
 pub use trusted::{
     Approval, Asks, ObservationFailure, ObservationStage, RunningObservation, SealingRecipient,

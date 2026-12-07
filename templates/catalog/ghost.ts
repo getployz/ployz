@@ -5,17 +5,19 @@ const db = mysql("mysql", { database: "ghost" });
 const app = service("ghost", {
   image: "ghost:5.118-alpine",
   template: { id: "ghost", version: 1 },
+  startCommand:
+    'sh -c \'export url="$GHOST_URL" database__client=mysql database__connection__host="$GHOST_DB_HOST" database__connection__port="$GHOST_DB_PORT" database__connection__user="$GHOST_DB_USER" database__connection__password="$GHOST_DB_PASSWORD" database__connection__database="$GHOST_DB_NAME"; exec docker-entrypoint.sh node current/index.js\'',
   healthcheck: { path: "/ghost/api/admin/site/", timeoutSeconds: 60 },
   public: { port: 2368 },
   env: {
     NODE_ENV: "production",
-    URL: "https://${{ PLOYZ_PUBLIC_DOMAIN }}",
-    DATABASE__CLIENT: "mysql",
-    DATABASE__CONNECTION__HOST: db.env.MYSQLHOST!,
-    DATABASE__CONNECTION__PORT: db.env.MYSQLPORT!,
-    DATABASE__CONNECTION__USER: db.env.MYSQLUSER!,
-    DATABASE__CONNECTION__PASSWORD: db.env.MYSQLPASSWORD!,
-    DATABASE__CONNECTION__DATABASE: db.env.MYSQLDATABASE!,
+    PORT: "2368",
+    GHOST_URL: "https://${{ PLOYZ_PUBLIC_DOMAIN }}",
+    GHOST_DB_HOST: db.env.MYSQLHOST!,
+    GHOST_DB_PORT: db.env.MYSQLPORT!,
+    GHOST_DB_USER: db.env.MYSQLUSER!,
+    GHOST_DB_PASSWORD: db.env.MYSQLPASSWORD!,
+    GHOST_DB_NAME: db.env.MYSQLDATABASE!,
   },
 });
 

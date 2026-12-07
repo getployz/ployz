@@ -121,4 +121,6 @@ export const storeViewRefreshedBy = {
   sources: ["store_environment", "store_deployment"],
   // The start-from's Saved Services and secrets, beside the plan's kept rule.
   preview_rule: ["store_project", "store_environment"],
+  templates: [],
+  template_plan: ["store_environment"],
 } satisfies Record<ConfigQuery["query"], readonly StoreViewName[]>;
