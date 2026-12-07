@@ -229,7 +229,7 @@ async fn a_mirror_rm_signs_both_ends_with_the_device_key_a_server_off_the_entry_
     .await
     .unwrap();
 
-    assert!(released);
+    assert_eq!(released, Some(true));
     let (home, mirror) = (
         MachineId::parse("0".repeat(31) + "1").unwrap(),
         MachineId::parse("0".repeat(31) + "2").unwrap(),
@@ -324,6 +324,6 @@ async fn a_mirror_rm_with_no_writer_left_stops_the_copy_only_with_the_volume_typ
     )
     .await
     .unwrap();
-    assert!(!released);
+    assert_eq!(released, None);
     assert_eq!(asked(), ["web-2"]);
 }

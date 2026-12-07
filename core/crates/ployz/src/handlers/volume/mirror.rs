@@ -412,7 +412,7 @@ async fn remove_signed(
     server: &str,
     signer: &Signer,
     confirm: Option<&str>,
-) -> Result<bool, Error> {
+) -> Result<Option<bool>, Error> {
     let (servers, writer) = seen_on(client, docker).await?;
     let mirror = servers.mirror_on(volume, server)?;
     let writer = writer.map(|(writer, _)| writer);
@@ -445,7 +445,10 @@ async fn remove_signed(
             expires_at: issued_at.plus(MAX_LIFETIME_MILLIS),
         },
     )?;
-    servers.stop(docker, mirror, Some(&approval), writer).await
+    let released = servers
+        .stop(docker, mirror, Some(&approval), writer)
+        .await?;
+    Ok(writer.map(|_| released))
 }
 
 fn signed_stop(signer: &Signer, terms: &MirrorStopTerms) -> Result<Signed<MirrorStopStep>, Error> {
@@ -902,7 +905,7 @@ pub(super) fn remove(
             crate::ui::stream(format_args!(
                 "Stopped the Mirror of {volume} on {server}; its copy is in {server}'s Trash."
             ));
-            if !released {
+            if released == Some(false) {
                 crate::ui::note(format_args!(
                     "{volume}'s Server lets go of the points it kept for it within 15 minutes."
                 ));
