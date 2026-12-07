@@ -648,7 +648,6 @@ pub(crate) fn passkey() -> ployz_core::authority::TrustedPasskey {
     }
 }
 
-/// The trusted passkey's answer to `challenge`, as a browser returns it.
 pub(crate) fn answer(challenge: &[u8]) -> ployz_core::authority::PasskeyAssertion {
     use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
     use ed25519_dalek::Signer as _;
