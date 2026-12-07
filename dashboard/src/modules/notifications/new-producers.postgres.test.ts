@@ -26,7 +26,7 @@ import {
   syncServerOfflineNotifications,
 } from "#/modules/machines/server-offline-notifications.server";
 import { organizationMachine } from "#/modules/machines/tables";
-import { listInboxNotifications } from "#/modules/notifications/notifications.server";
+import { emitNotification, listInboxNotifications } from "#/modules/notifications/notifications.server";
 import {
   getNotificationSettings,
   setNotificationChannel,
@@ -65,6 +65,7 @@ const SERVICE_ID = "00000000-0000-4000-8000-00000000e301";
 const VOLUME_ID = "00000000-0000-4000-8000-00000000e401";
 const MACHINE_1 = machineId("1");
 const MACHINE_2 = machineId("2");
+const MACHINE_3 = machineId("3");
 const ENCRYPTION = makeSecretEncryption("pr4-notifications-test-secret");
 const PAIRING_SECRET = "ppair_pr4_test_secret";
 const CLUSTER_KEY = hashEnrollmentToken(PAIRING_SECRET);
@@ -231,11 +232,6 @@ describe("server-offline producer", () => {
     }, { generation: CLUSTER_KEY, now: t2 }));
     expect(repeat).toEqual({ emitted: 0, resolved: 0 });
 
-    await run(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_2 }));
-    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, t2));
-    expect(feed.active).toHaveLength(1);
-    expect(feed.active[0]?.id).toBe(firstId);
-
     const recovered = await run(syncServerOfflineNotifications(ORG_ID, {
       machines: [
         machineRowFixture({ machine: fra1, membership: "up", heard: "answered" }),
@@ -290,6 +286,209 @@ describe("server-offline producer", () => {
     feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }));
     expect(feed.active.map((item) => item.title)).toEqual(["fra-2 is offline"]);
     expect(feed.resolved).toHaveLength(1);
+  });
+
+  it("unifies runtime watch and heartbeat alerts under one dedupeKey so online clears heartbeat alerts and offline updates in place", async () => {
+    const t0 = new Date("2026-10-15T10:00:00Z");
+    const tSilent = new Date(t0.getTime() + SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS + 60_000);
+    const tSync = new Date(tSilent.getTime() + 30_000);
+    const tRecover = new Date(tSync.getTime() + 30_000);
+
+    await harness.db.insert(organizationMachine).values([
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_1,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-1"),
+        machineName: "fra-1",
+        observeSeenAt: t0,
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_2,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-2"),
+        machineName: "fra-2",
+        observeSeenAt: t0,
+      },
+    ]);
+
+    expect(await run(sweepSilentServers(tSilent))).toBe(2);
+    let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
+    expect(feed.active).toHaveLength(2);
+    const fra1HeartbeatId = feed.active.find((item) => item.title === "fra-1 is offline")?.id;
+    const fra2HeartbeatId = feed.active.find((item) => item.title === "fra-2 is offline")?.id;
+    if (fra1HeartbeatId === undefined || fra2HeartbeatId === undefined) {
+      throw new Error("expected heartbeat notification ids");
+    }
+
+    const synced = await run(syncServerOfflineNotifications(ORG_ID, {
+      machines: [
+        machineRowFixture({ machine: machineFixture(MACHINE_1, "fra-1"), membership: "up", heard: "answered" }),
+        machineRowFixture({ machine: machineFixture(MACHINE_2, "fra-2"), membership: "down", heard: "answered" }),
+      ],
+      incomplete: [],
+    }, { generation: CLUSTER_KEY, now: tSync }));
+    expect(synced).toEqual({ emitted: 1, resolved: 1 });
+
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSync));
+    expect(feed.active).toHaveLength(1);
+    expect(feed.active[0]).toMatchObject({
+      id: fra2HeartbeatId,
+      title: "fra-2 is offline",
+      body: "This server stopped answering cluster gossip.",
+      count: 1,
+    });
+    expect(feed.resolved).toHaveLength(1);
+    expect(feed.resolved[0]?.id).toBe(fra1HeartbeatId);
+
+    await run(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_2 }));
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tRecover));
+    expect(feed.active).toHaveLength(0);
+    expect(feed.resolved.map((item) => item.id).sort()).toEqual([fra1HeartbeatId, fra2HeartbeatId].sort());
+  });
+
+  it("sweeps silent servers in a single bounded set-based INSERT ordered by oldest heartbeat first", async () => {
+    const t0 = new Date("2026-10-15T10:00:00Z");
+    const tSilent = new Date(t0.getTime() + SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS + 60_000);
+
+    await harness.db.insert(organizationMachine).values([
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_1,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-1"),
+        machineName: "fra-1",
+        observeSeenAt: t0,
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_2,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-2"),
+        machineName: "fra-2",
+        observeSeenAt: new Date(t0.getTime() + 10_000),
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_3,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-3"),
+        machineName: null,
+        observeSeenAt: new Date(t0.getTime() + 20_000),
+      },
+    ]);
+
+    let executeCalls = 0;
+    const countLayer = Layer.effect(
+      Database,
+      Effect.gen(function* () {
+        const base = yield* Database;
+        const originalExecute = base.drizzle.execute.bind(base.drizzle);
+        const executeSpy = vi.spyOn(base.drizzle, "execute").mockImplementation((...args) => {
+          executeCalls += 1;
+          return originalExecute(...args);
+        });
+        yield* Effect.addFinalizer(() => Effect.sync(() => { executeSpy.mockRestore(); }));
+        return base;
+      }),
+    );
+
+    const firstBatch = await run(Effect.scoped(
+      sweepSilentServers(tSilent, SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS, 2).pipe(Effect.provide(countLayer)),
+    ));
+    expect(firstBatch).toBe(2);
+    expect(executeCalls).toBe(1);
+
+    let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
+    expect(feed.active.map((item) => item.title).sort()).toEqual(["fra-1 is offline", "fra-2 is offline"]);
+
+    const secondBatch = await run(sweepSilentServers(tSilent, SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS, 2));
+    expect(secondBatch).toBe(1);
+
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSilent));
+    expect(feed.active.map((item) => item.title).sort()).toEqual([`${MACHINE_3} is offline`, "fra-1 is offline", "fra-2 is offline"]);
+    expect(feed.active.find((item) => item.title === `${MACHINE_3} is offline`)?.target).toEqual({
+      kind: "server",
+      organizationSlug: "acme",
+      machineId: MACHINE_3,
+    });
+
+    expect(await run(sweepSilentServers(tSilent, SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS, 2))).toBe(0);
+  });
+
+  it("does not duplicate legacy server-offline:heartbeat rows and resolves them via runtime watch or heartbeat recovery", async () => {
+    const t0 = new Date("2026-10-15T10:00:00Z");
+    const tSilent = new Date(t0.getTime() + SERVER_OFFLINE_HEARTBEAT_THRESHOLD_MS + 60_000);
+    const tSync = new Date(tSilent.getTime() + 30_000);
+    const tRecover = new Date(tSync.getTime() + 30_000);
+
+    await harness.db.insert(organizationMachine).values([
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_1,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-1"),
+        machineName: "fra-1",
+        observeSeenAt: t0,
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_2,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-2"),
+        machineName: "fra-2",
+        observeSeenAt: t0,
+      },
+      {
+        organizationId: ORG_ID,
+        machineId: MACHINE_3,
+        clusterKey: CLUSTER_KEY,
+        encryptedCapability: ENCRYPTION.encrypt("cap-3"),
+        machineName: "fra-3",
+        observeSeenAt: t0,
+      },
+    ]);
+
+    for (const [id, name] of [[MACHINE_1, "fra-1"], [MACHINE_2, "fra-2"], [MACHINE_3, "fra-3"]] as const) {
+      await run(emitNotification({
+        organizationId: ORG_ID,
+        kind: "server-offline",
+        dedupeKey: `server-offline:heartbeat:${id}`,
+        severity: "destructive",
+        title: `${name} is offline`,
+        body: "This server hasn't sent a heartbeat recently.",
+        target: { kind: "server", organizationSlug: "acme", machineId: id },
+        resourceKind: "server",
+        resourceId: id,
+        now: tSilent,
+      }));
+    }
+
+    expect(await run(sweepSilentServers(tSilent))).toBe(0);
+
+    const synced = await run(syncServerOfflineNotifications(ORG_ID, {
+      machines: [
+        machineRowFixture({ machine: machineFixture(MACHINE_1, "fra-1"), membership: "up", heard: "answered" }),
+        machineRowFixture({ machine: machineFixture(MACHINE_2, "fra-2"), membership: "down", heard: "answered" }),
+      ],
+      incomplete: [],
+    }, { generation: CLUSTER_KEY, now: tSync }));
+    expect(synced).toEqual({ emitted: 1, resolved: 1 });
+
+    let feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tSync));
+    expect(feed.active.map((item) => item.title).sort()).toEqual(["fra-2 is offline", "fra-3 is offline"]);
+    expect(feed.active.find((item) => item.title === "fra-2 is offline")?.body).toBe("This server stopped answering cluster gossip.");
+
+    await run(recordMachineSeen({ organizationId: ORG_ID, machineId: MACHINE_3 }));
+    feed = await run(listInboxNotifications({ userId: adaId }, { scope: "organization", organizationSlug: "acme" }, tRecover));
+    expect(feed.active.map((item) => item.title)).toEqual(["fra-2 is offline"]);
+
+    const remainingActive = await harness.db.select().from(notification).where(and(
+      eq(notification.organizationId, ORG_ID),
+      eq(notification.status, "active"),
+    ));
+    expect(remainingActive.map((row) => row.dedupeKey)).toEqual([`server-offline:${MACHINE_2}`]);
   });
 
   it("resolves server-offline alerts when a server is removed or the cluster is forgotten", async () => {
@@ -757,11 +956,12 @@ describe("healthy tick performance (zero write queries to notification)", () => 
       await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, healthyVolumes, { generation: CLUSTER_KEY, now }));
       await runWithSpy(syncVolumeSpaceNotifications(ORG_ID, deadbandVolumes, { generation: CLUSTER_KEY, now }));
     }
-    await runWithSpy(sweepSilentServers(now));
     const elapsedMs = performance.now() - startMs;
 
     expect(notificationWrites, `unexpected notification writes on healthy ticks: ${notificationWrites.join("\n")}`).toEqual([]);
     expect(elapsedMs).toBeLessThan(10_000);
+    expect(await run(sweepSilentServers(now))).toBe(0);
+    expect(await harness.db.select().from(notification).where(eq(notification.organizationId, ORG_ID))).toHaveLength(0);
 
     await run(syncVolumeSpaceNotifications(ORG_ID, { volumes: [provisionedVolume(920, 1000)], incomplete: [] }, now));
     notificationWrites.length = 0;

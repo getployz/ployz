@@ -88,7 +88,7 @@ export function IssuesBadge({ issues, serviceId }: { issues: readonly ServiceIss
   if (open && issues.length < 2) setOpen(false);
   const [first] = issues;
   if (first === undefined) return null;
-  const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
+  const badge = { variant: issuesTone(issues) === "bad" ? "destructive" : "warning", className: "nodrag nopan ml-auto cursor-pointer hover:underline", "aria-label": issuesLabel(issues) } satisfies ComponentProps<typeof Badge>;
   const content = <><TriangleAlertIcon data-icon="inline-start" />{issuesText(issues)}</>;
   const destination = (tab: ServicePage) => ({ to: ENVIRONMENT_SERVICE_ROUTE_TO, params: { ...params, serviceId }, search: { tab } });
   if (issues.length === 1) {
