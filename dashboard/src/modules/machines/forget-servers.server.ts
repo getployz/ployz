@@ -69,10 +69,8 @@ const knownServers = Effect.fn("ForgetServers.known")(function* (organizationId:
   return { known, seen, joining: pairing !== undefined && foundingClaimFresh(pairing) };
 });
 
-/** How recently a Server's own report to Cloud shows it running, whether or not Cloud can reach it. */
 export const RUNNING_WITHIN_SECONDS = 600;
 
-/** The Servers whose own reports reached Cloud lately, by name: they run, so they aren't gone. */
 export const runningServers = Effect.fn("ForgetServers.running")(function* (organizationId: string) {
   const { drizzle } = yield* Database;
   const rows = yield* drizzle.select({ id: organizationMachine.machineId, name: organizationMachine.machineName }).from(organizationMachine)

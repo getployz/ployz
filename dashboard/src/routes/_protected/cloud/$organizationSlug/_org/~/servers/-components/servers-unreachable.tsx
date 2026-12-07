@@ -63,21 +63,21 @@ export function ServersUnreachable({ organizationSlug, reason = null }: {
       </Empty>
     );
   }
-  return <Unreachable organizationSlug={organizationSlug} />;
+  return <ForgetUnlessRunning organizationSlug={organizationSlug} />;
 }
 
-/** Cloud reaches no Server. One that still reports to Cloud is running, so Forget is offered only once none does. */
-function Unreachable({ organizationSlug }: { organizationSlug: string }) {
+function ForgetUnlessRunning({ organizationSlug }: { organizationSlug: string }) {
   const [forgetting, setForgetting] = useState(false);
   const { allowed, reason: forgetRefused } = useForgetServersGate(organizationSlug);
-  const running = useQuery(runningServersQueryOptions(organizationSlug));
-  if (running.data === undefined || running.data.length > 0) {
+  const running = useQuery(runningServersQueryOptions(organizationSlug)).data;
+  const noneRunning = running?.length === 0;
+  if (!noneRunning) {
     return (
       <Empty variant="first-run">
         <EmptyHeader>
           <EmptyMedia variant="icon"><WifiOffIcon /></EmptyMedia>
           <EmptyTitle>Can’t reach your servers right now</EmptyTitle>
-          {running.data !== undefined && (
+          {running !== undefined && (
             <EmptyDescription>They’re still running. Check that they can reach relay.ployz.dev.</EmptyDescription>
           )}
         </EmptyHeader>

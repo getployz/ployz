@@ -22,7 +22,6 @@ export const forgetServersServerFn = createServerFn({ method: "POST" })
     Effect.flatMap(forgetServers),
   )));
 
-/** The Servers that reported to Cloud lately, by name, so the page never offers Forget for running Servers. */
 export const runningServersServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(input)
