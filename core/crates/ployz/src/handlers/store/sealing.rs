@@ -647,7 +647,7 @@ mod tests {
         assert!(!wire.contains("\"generate\""), "{wire}");
 
         let open = |slot: &Value, service: Uuid| -> (String, Option<String>) {
-            let mut secret = slot["secret"].as_object().unwrap().clone();
+            let mut secret = slot.get("secret").unwrap().as_object().unwrap().clone();
             let generated = secret
                 .remove("generated")
                 .map(|v| v.as_str().unwrap().to_owned());
@@ -666,20 +666,23 @@ mod tests {
             (keypair.open(&identity, &value).unwrap(), generated)
         };
 
-        let BatchCommand::Edit(db_edit) = &sealed.commands[1] else {
+        let Some(BatchCommand::Edit(db_edit)) = sealed.commands.get(1) else {
             panic!("expected db edit");
         };
-        let Change::Patch {
+        let Some(Change::Patch {
             value: db_patch, ..
-        } = &db_edit.changes[0]
+        }) = db_edit.changes.first()
         else {
             panic!("expected db patch");
         };
         assert_eq!(
-            db_patch["env"]["POSTGRES_PASSWORD"]["exported"],
-            json!(true)
+            db_patch.pointer("/env/POSTGRES_PASSWORD/exported"),
+            Some(&json!(true))
         );
-        let (db_pass, db_gen) = open(&db_patch["env"]["POSTGRES_PASSWORD"]["value"], created_id);
+        let (db_pass, db_gen) = open(
+            db_patch.pointer("/env/POSTGRES_PASSWORD/value").unwrap(),
+            created_id,
+        );
         assert_eq!(db_pass.len(), 32);
         assert!(
             db_pass.chars().all(|c| c.is_ascii_alphabetic()),
@@ -687,11 +690,11 @@ mod tests {
         );
         assert_eq!(db_gen.as_deref(), Some(DATABASE_PASSWORD));
 
-        let (api_token, token_gen) = open(&db_patch["env"]["API_TOKEN"], created_id);
+        let (api_token, token_gen) = open(db_patch.pointer("/env/API_TOKEN").unwrap(), created_id);
         assert_eq!(api_token, "super-secret-plaintext");
         assert_eq!(token_gen, None);
 
-        let (hex_key, hex_gen) = open(&db_patch["env"]["HEX_KEY"], created_id);
+        let (hex_key, hex_gen) = open(db_patch.pointer("/env/HEX_KEY").unwrap(), created_id);
         assert_eq!(hex_key.len(), 64);
         assert!(
             hex_key
@@ -701,12 +704,12 @@ mod tests {
         );
         assert_eq!(hex_gen.as_deref(), Some(r#"${{ secret(64, "0-9a-f") }}"#));
 
-        let BatchCommand::Edit(api_edit) = &sealed.commands[2] else {
+        let Some(BatchCommand::Edit(api_edit)) = sealed.commands.get(2) else {
             panic!("expected api edit");
         };
-        let Change::Set {
+        let Some(Change::Set {
             value: webhook_val, ..
-        } = &api_edit.changes[0]
+        }) = api_edit.changes.first()
         else {
             panic!("expected webhook set");
         };
@@ -714,9 +717,9 @@ mod tests {
         assert_eq!(webhook, "another-plaintext");
         assert_eq!(webhook_gen, None);
 
-        let Change::Set {
+        let Some(Change::Set {
             value: auto_val, ..
-        } = &api_edit.changes[1]
+        }) = api_edit.changes.get(1)
         else {
             panic!("expected auto set");
         };
@@ -916,12 +919,12 @@ mod tests {
         assert!(!wire.contains("ghp_plaintext_token"), "{wire}");
         assert!(!wire.contains("fresh-api-secret"), "{wire}");
 
-        let BatchCommand::Edit(edit) = &sealed.commands[2] else {
+        let Some(BatchCommand::Edit(edit)) = sealed.commands.get(2) else {
             panic!("expected edit");
         };
-        let Change::Set {
+        let Some(Change::Set {
             value: login_val, ..
-        } = &edit.changes[0]
+        }) = edit.changes.first()
         else {
             panic!("expected login set");
         };
@@ -931,14 +934,19 @@ mod tests {
         assert_eq!(opened_login.username.as_deref(), Some("octo"));
         assert_eq!(opened_login.password, "ghp_plaintext_token");
 
-        let Change::Set {
+        let Some(Change::Set {
             value: token_val, ..
-        } = &edit.changes[1]
+        }) = edit.changes.get(1)
         else {
             panic!("expected token set");
         };
         let sealed_token: ClientSealedValue = serde_json::from_value(Value::Object(
-            token_val["secret"].as_object().unwrap().clone(),
+            token_val
+                .get("secret")
+                .unwrap()
+                .as_object()
+                .unwrap()
+                .clone(),
         ))
         .unwrap();
         assert_eq!(
