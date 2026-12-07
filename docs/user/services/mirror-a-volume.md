@@ -126,8 +126,10 @@ it every 15 minutes. It sends only what changed since the mirror's last point, c
 - **Live · 6 min old**: the mirror holds the volume as of 6 minutes ago, and this copy can take
   over. `ployz volume failover` still takes only
   [a service with one volume](volumes.md#when-a-deploy-handed-it-to-a-server-that-stopped-answering).
-- **Not ready to take over**: `ployz volume failover` can't start from the mirror's newest point
-  yet. It clears at the volume's server's next pull.
+- **Not ready to take over · next pull within 15 min**: `ployz volume failover` can't start from
+  the mirror's newest point yet. The volume's server pulls to it every 15 minutes, and
+  `ployz volume mirror data --to web-2` starts a pull now. With nothing running on the volume, or
+  its server not answering, it shows no time.
 - **Lagging · 52 min old**: the mirror's newest point is older than three pulls, 45 minutes,
   whatever the reason.
 - **Lagging: no room on web-2**: the last pull failed, here because web-2 is full. It shows until
