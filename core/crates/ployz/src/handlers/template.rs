@@ -3,7 +3,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use clap::{ArgAction, ArgMatches, Command};
-use ployz_core::Hint;
+use ployz_core::{Hint, RpcErrorCode};
 use ployz_store::{
     Hostname, TemplateDomainChoice, TemplateInput, TemplateInputKind, TemplatePlanQuery,
     TemplateSpec, TemplatesView,
@@ -15,6 +15,7 @@ use super::input::{self, InputError, Source};
 use super::store;
 use super::{Error, leaf_matches};
 use crate::cli::{base, positional, value};
+use crate::coded::Coded;
 use crate::ui::{self, Cell, Fields, Table};
 
 pub(super) fn group(command: Command) -> Command {
@@ -234,10 +235,17 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             )));
         }
         let mut text = input::read_text(Source::of(path), "a secret").map_err(|err| match err {
-            InputError::Unreadable { source, error } => {
-                Error::usage(format!("{}: {error}", source.name()))
-            }
-            other @ (InputError::TooLong { .. } | InputError::NotText { .. }) => other.into(),
+            InputError::Unreadable {
+                source: Source::Path(path),
+                error,
+            } => Error::caused(
+                error.code(),
+                format!("Can't read --secret-file {path}"),
+                error,
+            ),
+            other @ (InputError::Unreadable { .. }
+            | InputError::TooLong { .. }
+            | InputError::NotText { .. }) => other.into(),
         })?;
         trim_trailing_newline(&mut text);
         user_secrets.insert(key.to_owned(), text);
@@ -270,7 +278,7 @@ pub(super) fn install(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Er
             "none" => TemplateDomainChoice::None,
             host => TemplateDomainChoice::Custom {
                 hostname: Hostname::parse(host.to_owned())
-                    .map_err(|err| Error::usage(format!("Invalid domain {host}: {err}")))?,
+                    .map_err(|err| Error::from(err).context(format!("Invalid domain {host}")))?,
             },
         };
         domains.insert(member.to_owned(), choice);
@@ -384,13 +392,17 @@ fn load_spec(
 ) -> Result<(Option<String>, Option<TemplateSpec>, TemplateSpec), Error> {
     if let Some(path) = matches.get_one::<String>("file") {
         let text = input::read_text(Source::of(path), "a template").map_err(|err| match err {
-            InputError::Unreadable { source, error } => {
-                Error::usage(format!("{}: {error}", source.name()))
-            }
-            other @ (InputError::TooLong { .. } | InputError::NotText { .. }) => other.into(),
+            InputError::Unreadable {
+                source: Source::Path(path),
+                error,
+            } => Error::caused(error.code(), format!("Can't read --file {path}"), error),
+            other @ (InputError::Unreadable { .. }
+            | InputError::TooLong { .. }
+            | InputError::NotText { .. }) => other.into(),
         })?;
-        let spec: TemplateSpec = serde_json::from_str(&text)
-            .map_err(|err| Error::usage(format!("Invalid template JSON: {err}")))?;
+        let spec: TemplateSpec = serde_json::from_str(&text).map_err(|err| {
+            Error::caused(RpcErrorCode::InvalidArgument, "Invalid template JSON", err)
+        })?;
         ployz_store::validate_template_spec(&spec).map_err(|err| Error::usage(err.message))?;
         return Ok((None, Some(spec.clone()), spec));
     }

@@ -8,7 +8,19 @@ use serde_json::{Value, json};
 use super::ToolId;
 use super::input::tool_input;
 use super::machine::{Cx, Effect, Stop, Tool};
-use super::refusal::Refusal;
+use super::refusal::{Call, Refusal};
+
+fn unknown_template(name: &str) -> Refusal {
+    let names: Vec<&str> = ployz_store::template_catalog()
+        .iter()
+        .filter_map(|t| t.id.as_deref())
+        .collect();
+    let closest = ployz_store::did_you_mean(name, names.iter().copied());
+    Refusal::not_found(format!("No template `{name}`"))
+        .with_did_you_mean(closest)
+        .with_valid(names)
+        .with_next(Call::to(ToolId::TemplateList, json!({})))
+}
 
 tool_input! {
     pub(crate) struct TemplateList {
@@ -55,6 +67,23 @@ impl Tool for TemplateList {
                 })
             })
             .collect();
+        if let Some(cat) = self.category.as_deref()
+            && templates.is_empty()
+        {
+            let categories: Vec<&str> = ployz_store::template_catalog()
+                .iter()
+                .map(|spec| spec.category.as_str())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            return Ok(json!({
+                "templates": templates,
+                "note": format!(
+                    "No templates in category `{cat}`. Available categories: {}.",
+                    categories.join(", ")
+                ),
+            }));
+        }
         Ok(json!({ "templates": templates }))
     }
 }
@@ -81,19 +110,7 @@ impl Tool for TemplateShow {
 
     fn plan(self, _cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let Some(spec) = ployz_store::find_template(&self.template) else {
-            let names: Vec<&str> = ployz_store::template_catalog()
-                .iter()
-                .filter_map(|t| t.id.as_deref())
-                .collect();
-            return Err(Refusal::invalid(
-                format!(
-                    "Unknown template `{}`; choose one of: {}",
-                    self.template,
-                    names.join(", ")
-                ),
-                "template",
-            )
-            .into());
+            return Err(unknown_template(&self.template).into());
         };
         Ok(json!({ "template": spec }))
     }
@@ -134,19 +151,7 @@ impl Tool for TemplateInstall {
 
     fn plan(self, cx: &mut Cx<'_>) -> Result<Value, Stop> {
         let Some(spec) = ployz_store::find_template(&self.template) else {
-            let names: Vec<&str> = ployz_store::template_catalog()
-                .iter()
-                .filter_map(|t| t.id.as_deref())
-                .collect();
-            return Err(Refusal::invalid(
-                format!(
-                    "Unknown template `{}`; choose one of: {}",
-                    self.template,
-                    names.join(", ")
-                ),
-                "template",
-            )
-            .into());
+            return Err(unknown_template(&self.template).into());
         };
 
         for input in &spec.inputs {

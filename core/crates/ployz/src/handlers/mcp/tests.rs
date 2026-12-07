@@ -2669,6 +2669,9 @@ mod tool_facts {
         "github",
         "environment_remove",
         "project_remove",
+        "template_list",
+        "template_show",
+        "template_install",
     ];
 
     #[test]

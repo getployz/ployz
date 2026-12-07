@@ -5076,6 +5076,8 @@ fn missing_targets() -> Vec<(&'static str, Value)> {
         ("metrics", json!({ "service": "web", "deployment": 99 })),
         ("volume_show", json!({ "volume": "nope" })),
         ("volume_show", json!({ "environment": "nope" })),
+        ("template_list", json!({ "category": "nope" })),
+        ("template_show", json!({ "template": "nope" })),
     ]
 }
 

@@ -1196,7 +1196,7 @@ pub(crate) const TEMPLATE_INSTALL: Verb = Verb::cloud(
     Run::Result(template::install),
 )
 .docs("cli/templates.md")
-.stdin(&[("file", Stdin::OnDash)]);
+.stdin(&[("--file", Stdin::OnDash), ("--secret-file", Stdin::OnDash)]);
 pub(crate) const TEMPLATE_LS: Verb = Verb::local(
     "template ls",
     Never,
