@@ -14,9 +14,9 @@ use ployz_core::{
 };
 use ployz_decide::{
     baton::{
-        AfterRemoval, Begin, MarkAnswer, PassedOverMark, PeersSay, Start, StartRefused, Starter,
-        Steps, Take, admit_start, after_removal, begin_pass, end_pass, failed_steps, kept_point,
-        mark_answer, mark_holds, point_written_before_start, restart_after, take,
+        Begin, MarkAnswer, PassedOverMark, PeersSay, Start, StartRefused, Starter, Steps, Take,
+        admit_start, begin_pass, end_pass, failed_steps, kept_point, mark_answer, mark_holds,
+        point_written_before_start, restart_after, take,
     },
     snapshots,
 };
@@ -248,96 +248,29 @@ impl LocalMachine {
         let moved = match mark_answer(&mark, &me, Some(record), holder.as_ref()) {
             MarkAnswer::Cleared => return Ok(MarkVerdict::Clear(mark)),
             MarkAnswer::Listed => return Ok(MarkVerdict::Refuse(Why::Listed)),
-            MarkAnswer::Moved(to) => vec![(to, mark.line)],
-            MarkAnswer::Unknown if self.member_removed(mark.holder).await? => {
-                match self.after_removal_of(mark.holder, birth, record).await {
-                    AfterRemoval::Ended => return Ok(MarkVerdict::Clear(mark)),
-                    AfterRemoval::Silent(silent) => {
-                        return Ok(MarkVerdict::Refuse(Why::Silent(
-                            self.name_of(silent.first().copied().unwrap_or(mark.holder))
-                                .await,
-                        )));
-                    }
-                    AfterRemoval::Listed(listings) => listings,
-                }
-            }
+            MarkAnswer::Moved(to) => to,
             MarkAnswer::Unknown => {
                 return Ok(MarkVerdict::Refuse(Why::Silent(
                     self.name_of(mark.holder).await,
+                    mark.holder,
                 )));
             }
         };
         {
             let _records = RECORDS.lock().await;
             if lifecycle.passed_over(birth).await?.contains(&mark) {
-                lifecycle.clear_passed_over(birth, &mark).await?;
-                for (holder, line) in moved {
-                    lifecycle
-                        .mark_passed_over(
-                            birth,
-                            &PassedOverMark {
-                                holder,
-                                line,
-                                ..mark
-                            },
-                        )
-                        .await?;
-                }
+                lifecycle
+                    .mark_passed_over(
+                        birth,
+                        &PassedOverMark {
+                            holder: moved,
+                            ..mark
+                        },
+                    )
+                    .await?;
             }
         }
         Ok(MarkVerdict::Refuse(Why::Moved))
-    }
-
-    async fn after_removal_of(
-        &self,
-        removed: MachineId,
-        birth: &ServiceBirth,
-        own: &Record<MachineIds>,
-    ) -> AfterRemoval<MachineIds> {
-        let me = self.record().id();
-        let mut left: std::collections::BTreeSet<MachineId> = self
-            .record()
-            .unlisted_members(&std::collections::BTreeSet::new())
-            .into_iter()
-            .collect();
-        if let Ok(replicated) = self.replicated()
-            && let Ok(Ok(machines)) = tokio::time::timeout(PEER_ASK, replicated.machines()).await
-        {
-            left.extend(machines.observations.iter().map(|machine| machine.id));
-        }
-        left.retain(|machine| {
-            *machine != me && *machine != removed && !self.record().removes_member(*machine, None)
-        });
-        let answers = futures_util::future::join_all(left.into_iter().map(|machine| async move {
-            let status = match self.replicated() {
-                Ok(replicated) => {
-                    let asked = async {
-                        let peer = replicated.peer(&machine).await.ok()??;
-                        crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
-                    };
-                    tokio::time::timeout(PEER_ASK, asked).await.ok().flatten()
-                }
-                Err(_) => None,
-            };
-            (machine, status)
-        }))
-        .await;
-        after_removal(
-            &me,
-            Some(own),
-            answers.iter().map(|(machine, status)| {
-                (
-                    *machine,
-                    status.as_ref().map(|status| {
-                        status
-                            .batons
-                            .iter()
-                            .find(|kept| kept.birth == *birth)
-                            .map(|kept| &kept.record)
-                    }),
-                )
-            }),
-        )
     }
 
     async fn name_of(&self, machine: MachineId) -> String {
@@ -1405,7 +1338,7 @@ enum MarkVerdict {
 enum Why {
     Listed,
     Moved,
-    Silent(String),
+    Silent(String, MachineId),
 }
 
 impl Why {
@@ -1417,8 +1350,8 @@ impl Why {
             Self::Moved => format!(
                 "{service} failed over to another Server and moved on from there, so it doesn't start here. Deploy again to check with the Server it moved to."
             ),
-            Self::Silent(server) => format!(
-                "{service} failed over past this Server, and {server} doesn't answer, so it doesn't start here. Bring {server} back, or forget it with ployz server forget {server} if it's gone for good."
+            Self::Silent(server, id) => format!(
+                "{service} failed over past this Server, and {server} doesn't answer, so it doesn't start here. Bring {server} back. If it's gone for good, see \"When the failover's server is gone for good\" in the volumes docs; it names the Server with ID {id}."
             ),
         }
     }

@@ -1053,6 +1053,11 @@ pub(in crate::handlers) fn retire(
                 retired.cleared.join(", ")
             ));
         }
+        if retired.unasked {
+            said.push_str(
+                " Couldn't ask the servers it went past; each checks again at its next deploy.",
+            );
+        }
         if !retired.waiting.is_empty() {
             said.push_str(&format!(
                 " {} didn't answer; each checks again at its next deploy.",
@@ -1062,7 +1067,7 @@ pub(in crate::handlers) fn retire(
         said
     };
     out.reply(
-        &json!({ "volume": volume, "service": service, "server": on, "number": number, "cleared": retired.cleared, "waiting": retired.waiting }),
+        &json!({ "volume": volume, "service": service, "server": on, "number": number, "cleared": retired.cleared, "waiting": retired.waiting, "unasked": retired.unasked }),
         || match &old_writer {
             Some(writer) if writer.retired => crate::ui::stream(format!(
                 "Dropped the failover on {on}. Start {service} on {} with ployz volume start-anyway.{}",

@@ -190,25 +190,8 @@ impl LocalMachine {
         machine: MachineId,
         public_key: Option<WireGuardPublicKey>,
     ) -> Result<(), Error> {
-        if self.member_removed_as(machine, public_key).await? {
-            return Err(Error::MemberRemoved(machine));
-        }
-        Ok(())
-    }
-
-    /// Whether this Machine holds evidence that `machine` was removed: its own record, or
-    /// its store showing the Member's row deleted, which it then records.
-    pub(crate) async fn member_removed(&self, machine: MachineId) -> Result<bool, Error> {
-        self.member_removed_as(machine, None).await
-    }
-
-    async fn member_removed_as(
-        &self,
-        machine: MachineId,
-        public_key: Option<WireGuardPublicKey>,
-    ) -> Result<bool, Error> {
         if self.record().removes_member(machine, public_key) {
-            return Ok(true);
+            return Err(Error::MemberRemoved(machine));
         }
         if self
             .replicated()?
@@ -223,9 +206,9 @@ impl LocalMachine {
             self.owner
                 .mutate(move |store| store.remove_members(&[removed]))
                 .await??;
-            return Ok(true);
+            return Err(Error::MemberRemoved(machine));
         }
-        Ok(false)
+        Ok(())
     }
 
     /// The WireGuard key a signed approval gave a joining `machine` here: from its stored

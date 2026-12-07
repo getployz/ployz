@@ -62,6 +62,9 @@ pub struct Retired {
     pub cleared: Vec<String>,
     /// The Servers it went past that didn't answer; each checks again at its next deploy.
     pub waiting: Vec<String>,
+    /// The Servers it went past couldn't be read, so none was asked; each checks again at
+    /// its next deploy.
+    pub unasked: bool,
 }
 
 pub(crate) fn blocked(
@@ -714,15 +717,18 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     .await?
     {
         BatonHanded::Retired { number } => {
-            let (cleared, waiting) = if body.never_started {
+            let rechecked = if body.never_started {
                 recheck_listed(client, &machines, machine, &body.birth).await
             } else {
-                (Vec::new(), Vec::new())
+                Some((Vec::new(), Vec::new()))
             };
+            let unasked = rechecked.is_none();
+            let (cleared, waiting) = rechecked.unwrap_or_default();
             Ok(Retired {
                 number: number.0,
                 cleared,
                 waiting,
+                unasked,
             })
         }
         BatonHanded::Passed { .. } | BatonHanded::Taken { .. } | BatonHanded::Rechecked { .. } => {
@@ -738,7 +744,7 @@ async fn recheck_listed(
     machines: &[MachineObservation],
     retired: MachineId,
     birth: &ServiceBirth,
-) -> (Vec<String>, Vec<String>) {
+) -> Option<(Vec<String>, Vec<String>)> {
     let listed: Vec<MachineId> = client
         .call_shared::<op::BatonStatus>(
             BatonStatusRequest::default(),
@@ -761,8 +767,7 @@ async fn recheck_listed(
                     };
                     skipped.iter().map(|holder| holder.machine).collect()
                 })
-        })
-        .unwrap_or_default();
+        })?;
     let name = |id: MachineId| {
         machines
             .iter()
@@ -787,7 +792,7 @@ async fn recheck_listed(
             _ => waiting.push(name(machine)),
         }
     }
-    (cleared, waiting)
+    Some((cleared, waiting))
 }
 
 pub(crate) fn keep_old_writer(failover: &UnstartedFailover<'_>) -> String {
