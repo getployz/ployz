@@ -8,10 +8,12 @@ use ployz_core::{
     },
 };
 
-use super::{BootGate, PeersSay, first_skip, lists, start_past};
+use super::{BootGate, PeersSay, first_skip, listing};
 use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
-use ployz_decide::baton::PassedOverMark;
+
+type Ask =
+    std::pin::Pin<Box<dyn std::future::Future<Output = (MachineId, Option<BatonStatus>)> + Send>>;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -70,6 +72,7 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
         }],
         mirrors: Vec::new(),
         held_back: Vec::new(),
+        running: Vec::new(),
     }
 }
 
@@ -77,10 +80,10 @@ fn holding(branch: Option<StepDigest>, skipped: char) -> BatonStatus {
 fn a_returning_server_stays_stopped_only_when_a_branch_holder_lists_it() {
     let branch = Some(StepDigest::of("confirmation"));
     let own = old_copy();
-    assert!(lists(&holding(branch, 'a'), &birth(4), machine('a'), &own));
-    assert!(!lists(&holding(branch, 'b'), &birth(4), machine('a'), &own));
-    assert!(!lists(&holding(branch, 'a'), &birth(5), machine('a'), &own));
-    assert!(!lists(&holding(None, 'a'), &birth(4), machine('a'), &own));
+    assert!(listing(&holding(branch, 'a'), &birth(4), machine('a'), &own).is_some());
+    assert!(listing(&holding(branch, 'b'), &birth(4), machine('a'), &own).is_none());
+    assert!(listing(&holding(branch, 'a'), &birth(5), machine('a'), &own).is_none());
+    assert!(listing(&holding(None, 'a'), &birth(4), machine('a'), &own).is_none());
 }
 
 #[test]
@@ -122,7 +125,7 @@ fn a_listing_holds_back_only_the_copy_it_went_past() {
     ];
     for (case, own, holds) in cases {
         assert_eq!(
-            lists(&holding(branch, 'a'), &birth(4), me, &own),
+            listing(&holding(branch, 'a'), &birth(4), me, &own).is_some(),
             holds,
             "{case}"
         );
@@ -171,7 +174,10 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
         tokio::spawn(async move {
             gate.clear_to_restart(&skipped, &old_copy(), || async move {
                 asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                PeersSay::Skipped
+                PeersSay::Skipped {
+                    holder: machine('b'),
+                    line: StepDigest::of("confirmation"),
+                }
             })
             .await
         })
@@ -195,91 +201,35 @@ async fn every_supervisor_start_waits_for_the_real_boot_pass_and_asks_peers_firs
 #[tokio::test(start_paused = true)]
 async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers() {
     let me = machine('a');
-    let silent = std::future::pending::<Option<BatonStatus>>();
-    let lister = async { Some(holding(Some(StepDigest::of("confirmation")), 'a')) };
-    let asks: Vec<
-        std::pin::Pin<Box<dyn std::future::Future<Output = Option<BatonStatus>> + Send>>,
-    > = vec![Box::pin(silent), Box::pin(lister)];
+    let line = StepDigest::of("confirmation");
+    let silent = async {
+        (
+            machine('c'),
+            std::future::pending::<Option<BatonStatus>>().await,
+        )
+    };
+    let lister = async move { (machine('b'), Some(holding(Some(line), 'a'))) };
+    let asks: Vec<Ask> = vec![Box::pin(silent), Box::pin(lister)];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
         first_skip(asks, &birth(4), (me, &old_copy()), deadline).await,
-        PeersSay::Skipped
+        PeersSay::Skipped {
+            holder: machine('b'),
+            line,
+        }
     );
-    let quiet: Vec<
-        std::pin::Pin<Box<dyn std::future::Future<Output = Option<BatonStatus>> + Send>>,
-    > = vec![
-        Box::pin(std::future::pending::<Option<BatonStatus>>()),
-        Box::pin(async { Some(holding(None, 'a')) }),
+    let quiet: Vec<Ask> = vec![
+        Box::pin(async {
+            (
+                machine('c'),
+                std::future::pending::<Option<BatonStatus>>().await,
+            )
+        }),
+        Box::pin(async { (machine('b'), Some(holding(None, 'a'))) }),
     ];
     let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
     assert_eq!(
         first_skip(quiet, &birth(4), (me, &old_copy()), deadline).await,
         PeersSay::NotListed
     );
-}
-
-#[tokio::test(start_paused = true)]
-async fn a_server_a_failover_went_past_starts_again_once_that_failover_is_retired() {
-    let branch = Some(StepDigest::of("confirmation"));
-    let me = machine('a');
-    let own = old_copy();
-    let failover_retired = BatonStatus {
-        batons: vec![KeptBaton {
-            birth: birth(4),
-            record: Record::Passed(Passed {
-                number: Number(8),
-                branch,
-                run: DeploymentLogId::parse("retire").unwrap(),
-                successor: None,
-                volumes: Vec::new(),
-                skipped: vec![Skipped {
-                    machine: me,
-                    number: Number(7),
-                }],
-                gave: Vec::new(),
-                service: None,
-                signed: true,
-            }),
-        }],
-        mirrors: Vec::new(),
-        held_back: Vec::new(),
-    };
-    let cases = [
-        (
-            "the failover was retired",
-            Some(PassedOverMark { branch: None }),
-            Some(failover_retired),
-            Some(PeersSay::NotListed),
-        ),
-        (
-            "the failover still holds",
-            Some(PassedOverMark { branch: None }),
-            Some(holding(branch, 'a')),
-            Some(PeersSay::Skipped),
-        ),
-        (
-            "no peer answers",
-            Some(PassedOverMark { branch: None }),
-            None,
-            Some(PeersSay::NoAnswer),
-        ),
-        ("never marked", None, Some(holding(branch, 'a')), None),
-        (
-            "marked on a line it left since",
-            Some(PassedOverMark {
-                branch: Some(StepDigest::of("earlier")),
-            }),
-            Some(holding(branch, 'a')),
-            None,
-        ),
-    ];
-    for (case, marked, status, expected) in cases {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        let asked = birth(4);
-        let answer = start_past(marked.as_ref(), &own, || {
-            first_skip([async { status }], &asked, (me, &own), deadline)
-        })
-        .await;
-        assert_eq!(answer, expected, "{case}");
-    }
 }

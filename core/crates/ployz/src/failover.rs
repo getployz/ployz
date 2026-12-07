@@ -1,10 +1,10 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use futures_util::{StreamExt as _, stream};
 use ployz_core::{
     CopyMove, DeployIntent, DeployWarning, DockerVolumeName, MachineId, MachineObservation,
-    MachineTarget, Namespace, OperationId, RpcError, RpcErrorCode, SealingPublicKey, ServiceName,
-    SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
+    MachineTarget, Namespace, OldWriter, OperationId, RpcError, RpcErrorCode, SealingPublicKey,
+    ServiceName, SlotId, SnapshotGuid, VolumeBirth, VolumeOrigin,
     authority::{
         ConfirmationStep, ConfirmationTerms, ConfirmedMirror, ConfirmedVolume, RetireStep,
         RetireTerms, Signed, SkippedHolder, StepDigest, Timestamp,
@@ -371,19 +371,31 @@ pub async fn start_anyway_terms(
         Some((kept.birth.clone(), passed.clone(), successor, confirmed))
     });
     let Some((birth, passed, successor, confirmed)) = handed else {
-        let (birth, retired) = status
+        let requested: BTreeSet<VolumeOrigin> = origins.iter().map(|(origin, _)| *origin).collect();
+        let retired_records: Vec<_> = status
             .batons
             .into_iter()
-            .find_map(|kept| match kept.record {
+            .filter_map(|kept| match kept.record {
                 Record::Passed(passed) if passed.successor.is_none() && !passed.gave.is_empty() => {
                     Some((kept.birth, passed))
                 }
                 Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
             })
+            .collect();
+        let (birth, retired) = retired_records
+            .iter()
+            .find(|(_, passed)| passed.gave.iter().copied().collect::<BTreeSet<_>>() == requested)
+            .or_else(|| retired_records.first())
+            .cloned()
             .ok_or_else(not_handed)?;
-        let (holder, failover) = unstarted_failover(client, server, &birth)
+        let (holder, failover) = retired_failover(client, server, &birth)
             .await?
-            .ok_or_else(not_handed)?;
+            .ok_or_else(|| {
+                RpcError::new(
+                    RpcErrorCode::Conflict,
+                    "This Server's copy was retired, and the failover that went past it isn't. Retire the failover first, then start anyway again.",
+                )
+            })?;
         let confirmed = retired_on(&retired, &listed, &origins).ok_or_else(|| {
             RpcError::new(
                 RpcErrorCode::Conflict,
@@ -441,14 +453,14 @@ pub async fn start_anyway_terms(
     )
 }
 
-async fn unstarted_failover(
+async fn retired_failover(
     client: &Client,
     server: MachineId,
     birth: &ServiceBirth,
 ) -> Result<
     Option<(
         MachineId,
-        ployz_core::baton::Held<ployz_core::baton::MachineIds>,
+        ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
     )>,
     RpcError,
 > {
@@ -477,14 +489,16 @@ async fn unstarted_failover(
             .batons
             .into_iter()
             .find_map(|kept| match kept.record {
-                Record::Held(held)
+                Record::Passed(passed)
                     if kept.birth == *birth
-                        && held.branch.is_some()
-                        && held.started.is_empty()
-                        && !held.served
-                        && held.skipped.iter().any(|skipped| skipped.machine == server) =>
+                        && passed.successor.is_none()
+                        && passed.branch.is_some()
+                        && passed
+                            .skipped
+                            .iter()
+                            .any(|skipped| skipped.machine == server) =>
                 {
-                    Some((id, held))
+                    Some((id, passed))
                 }
                 Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
             })
@@ -659,20 +673,13 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
         .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
     let machine = body.machine;
     let machines = client.clone().machines().await.map_err(RpcError::from)?;
-    let named = machines
-        .iter()
-        .find(|observed| observed.machine.id == machine)
-        .map(|observed| observed.machine.name.to_string());
     let warnings = old_copies_on(client, &machines, &body.namespace).await;
-    if let Some(runs_on) = &named
-        && let Some(UnstartedFailover { service, on, .. }) =
-            unstarted_failovers(&warnings, runs_on).find(|failover| *failover.birth == body.birth)
+    if let Some(failover) =
+        unstarted_failovers(&warnings, machine).find(|failover| *failover.birth == body.birth)
     {
         return Err(RpcError::new(
             RpcErrorCode::Conflict,
-            format!(
-                "{service} still runs on {runs_on}, and its failover to {on} never started. Retire the failover on {on} instead to keep {service} on {runs_on}."
-            ),
+            keep_old_writer(&failover),
         ));
     }
     match hand(
@@ -691,30 +698,45 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
     }
 }
 
+pub(crate) fn keep_old_writer(failover: &UnstartedFailover<'_>) -> String {
+    let (service, on, writer) = (failover.service, failover.on, &failover.writer.on);
+    if failover.writer.running {
+        format!(
+            "{service} still runs on {writer}, and its failover to {on} never started. Retire the failover on {on} instead to keep {service} on {writer}."
+        )
+    } else {
+        format!(
+            "{service}'s failover to {on} never started, so {writer} holds its newest data. Retire the failover on {on} instead, then deploy to start {service} on {writer} again."
+        )
+    }
+}
+
 pub(crate) struct UnstartedFailover<'a> {
     pub(crate) service: &'a ServiceName,
     pub(crate) birth: &'a ServiceBirth,
     pub(crate) on: &'a str,
+    pub(crate) writer: &'a OldWriter,
 }
 
-pub(crate) fn unstarted_failovers<'a>(
-    warnings: &'a [DeployWarning],
-    runs_on: &'a str,
-) -> impl Iterator<Item = UnstartedFailover<'a>> {
+pub(crate) fn unstarted_failovers(
+    warnings: &[DeployWarning],
+    writer: MachineId,
+) -> impl Iterator<Item = UnstartedFailover<'_>> {
     warnings.iter().filter_map(move |warning| {
         if let DeployWarning::OldCopy {
             service,
             on,
             birth,
-            runs_on: Some(running),
+            old_writer: Some(old_writer),
             ..
         } = warning
-            && running == runs_on
+            && old_writer.machine_id == writer
         {
             Some(UnstartedFailover {
                 service,
                 birth,
                 on: on.as_str(),
+                writer: old_writer,
             })
         } else {
             None
@@ -789,7 +811,8 @@ pub(crate) fn old_copies_in(
         let (Some(branch), Some(service)) = (&held.branch, &held.service) else {
             continue;
         };
-        let never_started = held.started.is_empty() && !held.served;
+        let never_started =
+            ployz_decide::baton::untouched_take(held, &ployz_core::baton::confirmation_run(branch));
         for skipped in &held.skipped {
             let (mut at, mut number) = (skipped.machine, skipped.number);
             for _ in 0..=seen.len() {
@@ -806,7 +829,7 @@ pub(crate) fn old_copies_in(
                         branch,
                         unanswered,
                         held_back,
-                        runs_on: None,
+                        old_writer: None,
                     };
                 let Some(status) = batons else {
                     found.push(warning(number, None, true, false));
@@ -835,7 +858,11 @@ pub(crate) fn old_copies_in(
                             branch: held.branch,
                             unanswered: false,
                             held_back: false,
-                            runs_on: Some(name.clone()),
+                            old_writer: Some(OldWriter {
+                                on: name.clone(),
+                                machine_id: at,
+                                running: status.running.contains(&kept.birth),
+                            }),
                         });
                     }
                     Record::Held(old) => {

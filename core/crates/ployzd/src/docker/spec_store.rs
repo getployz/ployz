@@ -77,8 +77,10 @@ CREATE TABLE IF NOT EXISTS batons (
     record TEXT NOT NULL CHECK (json_valid(record))
 );
 CREATE TABLE IF NOT EXISTS passed_over (
-    birth  TEXT NOT NULL PRIMARY KEY CHECK (json_valid(birth)),
-    branch TEXT NOT NULL CHECK (json_valid(branch))
+    birth TEXT NOT NULL CHECK (json_valid(birth)),
+    line  TEXT NOT NULL CHECK (json_valid(line)),
+    mark  TEXT NOT NULL CHECK (json_valid(mark)),
+    PRIMARY KEY (birth, line)
 );
 CREATE TABLE IF NOT EXISTS births (
     origin TEXT NOT NULL PRIMARY KEY,

@@ -204,25 +204,29 @@ Retire is signed like a failover. It stops whatever runs on web-1 on the volume,
 there read-only and not in use, and the old copy never starts again.
 
 Once web-1 has learned a failover went past it, a deploy doesn't start the service there either,
-even after web-1 restarts. It asks your other servers first. While the failover's server still has
-the service, the deploy fails with `db failed over to another Server, so it doesn't start here.`
-When no other server answers, it waits until one does. Once the failover is retired, web-1 deploys
-as before.
+even after web-1 restarts. It asks the failover's server first. While that server still has the
+service, the deploy fails with `db failed over to another Server, so it doesn't start here.` When
+that server doesn't answer, the deploy fails until it does. If the service moved on from there, the
+next deploy asks the server it moved to. Once the failover is retired, web-1 deploys as before.
 
 ### When the failover never started
 
-If the failover's copy on web-3 never started and web-1 came back, `db` still runs on web-1 and
-nothing was lost. A deploy says so: `db still runs on web-1, and its failover to web-3 never
-started.` Keep it where it is by retiring the failover:
+If the failover's copy on web-3 never started and web-1 came back, web-1 holds the newest data and
+nothing was lost. A deploy says so. While `db` runs on web-1, it says `db still runs on web-1, and
+its failover to web-3 never started.` Keep it there by retiring the failover:
 
 ```sh
 ployz volume retire data-2 --on web-3
 ```
 
-Retiring the copy on web-1 instead is refused, since `db` would then run nowhere. If web-1's copy
-was already retired, start it again there:
+If `db` isn't running on web-1, the deploy says that instead. Retire the failover the same way,
+then deploy to start `db` on web-1 again.
+
+Retiring the copy on web-1 instead is refused, since web-1 holds the newest data. If web-1's copy
+was already retired, retire the failover first, then start web-1 again:
 
 ```sh
+ployz volume retire data-2 --on web-3
 ployz volume start-anyway data --on web-1
 ```
 

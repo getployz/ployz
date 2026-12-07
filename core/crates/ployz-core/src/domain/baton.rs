@@ -326,6 +326,14 @@ impl Ids for MachineIds {
     type Service = crate::QualifiedService;
 }
 
+/// The run a Data Loss Confirmation's take names as the owner of the number it takes.
+#[must_use]
+pub fn confirmation_run(digest: &crate::authority::StepDigest) -> crate::DeploymentLogId {
+    let digest = digest.to_string();
+    crate::DeploymentLogId::parse(format!("confirm-{}", &digest[..16]))
+        .expect("a hex run id is valid")
+}
+
 /// A Receipt as the runner carries it from the giver to the successor: the giver MACs the
 /// Service birth and the receipt with a key derived from the Cluster's Sealing Key, which
 /// only the Cluster's Servers hold.
@@ -428,6 +436,9 @@ pub struct BatonStatus {
     pub mirrors: Vec<MirroredBaton>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub held_back: Vec<ServiceBirth>,
+    /// The births whose Service Container runs here now.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub running: Vec<ServiceBirth>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

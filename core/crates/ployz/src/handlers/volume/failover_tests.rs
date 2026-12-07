@@ -81,7 +81,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         branch: Some(ployz_core::authority::StepDigest::of(service)),
         unanswered: false,
         held_back: false,
-        runs_on: None,
+        old_writer: None,
     };
     let warnings = vec![
         old("web", 'a', 5, 3),
@@ -95,16 +95,16 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
             number: 7,
             branch: Some(ployz_core::authority::StepDigest::of("db")),
             unanswered: false,
-            runs_on: None,
+            old_writer: None,
         })
     );
     assert_eq!(old_copy(warnings, machine('c'), &db), None);
 }
 
 #[test]
-fn a_retire_of_the_copy_still_running_points_at_the_failover_that_never_started() {
+fn a_retire_of_the_old_writer_points_at_the_failover_that_never_started() {
     let db = ServiceName::parse("db").unwrap();
-    let failover = DeployWarning::OldCopy {
+    let failover = |machine_id: MachineId, running: bool| DeployWarning::OldCopy {
         service: db.clone(),
         on: "db-c".to_owned(),
         machine_id: machine('c'),
@@ -113,21 +113,28 @@ fn a_retire_of_the_copy_still_running_points_at_the_failover_that_never_started(
         branch: Some(ployz_core::authority::StepDigest::of("db")),
         unanswered: false,
         held_back: false,
-        runs_on: Some("db-a".to_owned()),
+        old_writer: Some(ployz_core::OldWriter {
+            on: "db-a".to_owned(),
+            machine_id,
+            running,
+        }),
     };
-    let warnings = vec![failover];
+    let running = vec![failover(machine('a'), true)];
+    assert!(failover_beside(&running, machine('a'), &db).is_some());
+    assert_eq!(failover_beside(&running, machine('c'), &db), None);
     assert_eq!(
-        failover_beside(&warnings, "db-a", &db),
-        Some("db-c".to_owned())
-    );
-    assert_eq!(failover_beside(&warnings, "db-c", &db), None);
-    assert_eq!(
-        failover_beside(&warnings, "db-a", &ServiceName::parse("web").unwrap()),
+        failover_beside(&running, machine('a'), &ServiceName::parse("web").unwrap()),
         None
     );
+    let namesake = vec![failover(machine('b'), true)];
+    assert_eq!(failover_beside(&namesake, machine('a'), &db), None);
     assert_eq!(
-        old_copy(warnings, machine('c'), &db).and_then(|old| old.runs_on),
-        Some("db-a".to_owned())
+        old_copy(running, machine('c'), &db).and_then(|old| old.old_writer),
+        Some(ployz_core::OldWriter {
+            on: "db-a".to_owned(),
+            machine_id: machine('a'),
+            running: true,
+        })
     );
 }
 

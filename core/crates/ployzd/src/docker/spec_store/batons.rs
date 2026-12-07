@@ -59,22 +59,16 @@ impl MachineSpecStore {
     pub async fn passed_over(
         &self,
         birth: &ServiceBirth,
-    ) -> Result<Option<PassedOverMark<MachineIds>>, Error> {
+    ) -> Result<Vec<PassedOverMark<MachineIds>>, Error> {
         let birth = serde_json::to_string(birth)?;
         self.run(move |connection| {
-            connection
-                .query_row(
-                    "SELECT branch FROM passed_over WHERE birth = ?1",
-                    [birth],
-                    |row| row.get::<_, String>(0),
-                )
-                .optional()?
-                .map(|branch| {
-                    Ok(PassedOverMark {
-                        branch: serde_json::from_str(&branch)?,
-                    })
-                })
-                .transpose()
+            let mut statement = connection
+                .prepare("SELECT mark FROM passed_over WHERE birth = ?1 ORDER BY line")?;
+            let marks = statement
+                .query_map([birth], |row| row.get::<_, String>(0))?
+                .map(|mark| Ok(serde_json::from_str(&mark?)?))
+                .collect::<Result<Vec<_>, Error>>()?;
+            Ok(marks)
         })
         .await
     }
@@ -82,26 +76,34 @@ impl MachineSpecStore {
     pub async fn mark_passed_over(
         &self,
         birth: &ServiceBirth,
-        branch: Option<&StepDigest>,
+        mark: &PassedOverMark<MachineIds>,
     ) -> Result<(), Error> {
-        let (birth, branch) = (
+        let (birth, line, mark) = (
             serde_json::to_string(birth)?,
-            serde_json::to_string(&branch)?,
+            serde_json::to_string(&mark.line)?,
+            serde_json::to_string(mark)?,
         );
         self.write(move |connection| {
             connection.execute(
-                "INSERT INTO passed_over (birth, branch) VALUES (?1, ?2) ON CONFLICT (birth) DO UPDATE SET branch = excluded.branch",
-                params![birth, branch],
+                "INSERT INTO passed_over (birth, line, mark) VALUES (?1, ?2, ?3) ON CONFLICT (birth, line) DO UPDATE SET mark = excluded.mark",
+                params![birth, line, mark],
             )?;
             Ok(())
         })
         .await
     }
 
-    pub async fn clear_passed_over(&self, birth: &ServiceBirth) -> Result<(), Error> {
-        let birth = serde_json::to_string(birth)?;
+    pub async fn clear_passed_over(
+        &self,
+        birth: &ServiceBirth,
+        mark: &PassedOverMark<MachineIds>,
+    ) -> Result<(), Error> {
+        let (birth, mark) = (serde_json::to_string(birth)?, serde_json::to_string(mark)?);
         self.write(move |connection| {
-            connection.execute("DELETE FROM passed_over WHERE birth = ?1", [birth])?;
+            connection.execute(
+                "DELETE FROM passed_over WHERE birth = ?1 AND mark = ?2",
+                params![birth, mark],
+            )?;
             Ok(())
         })
         .await
@@ -215,16 +217,45 @@ mod tests {
             moved: false,
         });
         store.keep_baton(&birth, &record).await.unwrap();
-        store.mark_passed_over(&birth, None).await.unwrap();
+        let mark = |holder: char, line: &str| ployz_decide::baton::PassedOverMark {
+            branch: None,
+            holder: MachineId::parse(holder.to_string().repeat(32)).unwrap(),
+            line: ployz_core::authority::StepDigest::of(line),
+        };
+        store
+            .mark_passed_over(&birth, &mark('b', "failover"))
+            .await
+            .unwrap();
+        store
+            .mark_passed_over(&birth, &mark('c', "later failover"))
+            .await
+            .unwrap();
+        store
+            .mark_passed_over(&birth, &mark('d', "failover"))
+            .await
+            .unwrap();
         drop(store);
 
         let reopened = MachineSpecStore::open(&path).await.unwrap();
+        let mut kept = reopened.passed_over(&birth).await.unwrap();
+        kept.sort_by_key(|mark| mark.holder);
+        assert_eq!(
+            kept,
+            vec![mark('c', "later failover"), mark('d', "failover")]
+        );
+        reopened
+            .clear_passed_over(&birth, &mark('b', "failover"))
+            .await
+            .unwrap();
+        assert_eq!(reopened.passed_over(&birth).await.unwrap().len(), 2);
+        reopened
+            .clear_passed_over(&birth, &mark('d', "failover"))
+            .await
+            .unwrap();
         assert_eq!(
             reopened.passed_over(&birth).await.unwrap(),
-            Some(ployz_decide::baton::PassedOverMark { branch: None })
+            vec![mark('c', "later failover")]
         );
-        reopened.clear_passed_over(&birth).await.unwrap();
-        assert_eq!(reopened.passed_over(&birth).await.unwrap(), None);
         assert_eq!(
             reopened.batons().await.unwrap(),
             vec![KeptBaton { birth, record }]

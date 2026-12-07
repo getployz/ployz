@@ -27,7 +27,22 @@ impl LocalMachine {
         &self,
         request: BatonStatusRequest,
     ) -> Result<BatonStatus, Error> {
-        let batons = self.docker()?.lifecycle().batons().await?;
+        let lifecycle = self.docker()?.lifecycle();
+        let batons = lifecycle.batons().await?;
+        let mut running = Vec::new();
+        for kept in &batons {
+            if let Some(container) = kept
+                .record
+                .held()
+                .and_then(ployz_core::baton::Held::service_container)
+                && lifecycle
+                    .governed(container)
+                    .await?
+                    .is_some_and(|governed| governed.running)
+            {
+                running.push(kept.birth.clone());
+            }
+        }
         let key = self.held_sealing_key(self.record().phase());
         let mut mirrors = Vec::new();
         for name in request.mirrors {
@@ -49,6 +64,7 @@ impl LocalMachine {
             batons,
             mirrors,
             held_back: Self::every_held_back(),
+            running,
         })
     }
 
@@ -104,14 +120,11 @@ impl LocalMachine {
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
         let answers = lands.is_empty() && self.answers(body.skipped.machine).await;
-        let never_started = answers
-            && self
-                .never_started(
-                    body.skipped.machine,
-                    &body.birth,
-                    Number(body.skipped.number),
-                )
-                .await;
+        let failover = if answers {
+            self.record_on(body.skipped.machine, &body.birth).await
+        } else {
+            None
+        };
         let number = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -139,7 +152,7 @@ impl LocalMachine {
                     kept.as_ref(),
                     body,
                     &verified.digest,
-                    (answers, never_started),
+                    (answers, failover.as_ref()),
                 )?;
                 if !taken {
                     for volume in &body.volumes {
@@ -153,7 +166,7 @@ impl LocalMachine {
             }
             let asked = Take {
                 proof: Proof::Confirmation(body.baton(verified.digest)),
-                run: confirm_run(&verified.digest),
+                run: ployz_core::baton::confirmation_run(&verified.digest),
                 me,
                 service: Some(QualifiedService::new(
                     body.namespace.clone(),
@@ -515,16 +528,20 @@ fn start_anyway_past(
     kept: Option<&Record<ployz_core::baton::MachineIds>>,
     body: &ConfirmationStep,
     digest: &ployz_core::authority::StepDigest,
-    (answers, never_started): (bool, bool),
+    (answers, failover): (bool, Option<&Record<ployz_core::baton::MachineIds>>),
 ) -> Result<(), Error> {
     if taken_by(kept, digest) {
         return Ok(());
     }
     if let Some(Record::Passed(retired)) = kept
         && retired.successor.is_none()
-        && answers
-        && never_started
     {
+        if !failover.is_some_and(|failover| failover_retired(failover, body)) {
+            return Err(refused(format!(
+                "this Server's copy was retired, so it starts again only once the failover on {} is retired too. Retire it there, then start anyway again",
+                body.skipped.machine
+            )));
+        }
         return retired_on(retired, body);
     }
     if answers {
@@ -534,6 +551,29 @@ fn start_anyway_past(
         )));
     }
     gave_to_skipped(kept, body)
+}
+
+fn failover_retired(
+    failover: &Record<ployz_core::baton::MachineIds>,
+    body: &ConfirmationStep,
+) -> bool {
+    let Record::Passed(passed) = failover else {
+        return false;
+    };
+    let before: Vec<_> = body
+        .before
+        .iter()
+        .map(|holder| (holder.machine, Number(holder.number)))
+        .collect();
+    let skipped: Vec<_> = passed
+        .skipped
+        .iter()
+        .map(|holder| (holder.machine, holder.number))
+        .collect();
+    passed.successor.is_none()
+        && passed.branch.is_some()
+        && passed.number == Number(body.skipped.number)
+        && skipped == before
 }
 
 fn retired_on(
@@ -605,11 +645,6 @@ fn retire_on_line(
         ));
     }
     Ok(())
-}
-
-fn confirm_run(digest: &ployz_core::authority::StepDigest) -> DeploymentLogId {
-    let digest = digest.to_string();
-    DeploymentLogId::parse(format!("confirm-{}", &digest[..16])).expect("a hex run id is valid")
 }
 
 fn retire_run(number: Number) -> DeploymentLogId {

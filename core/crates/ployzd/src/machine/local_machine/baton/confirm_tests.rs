@@ -232,21 +232,21 @@ fn a_resent_start_anyway_answers_once_this_server_took_it() {
     let anyway = start_anyway();
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
-    assert!(start_anyway_past(Some(&passed), &anyway, &digest, (false, false)).is_ok());
+    assert!(start_anyway_past(Some(&passed), &anyway, &digest, (false, None)).is_ok());
     let held = take(
         Some(&passed),
         &Take {
             proof: Proof::Confirmation(anyway.baton(digest)),
-            run: confirm_run(&digest),
+            run: ployz_core::baton::confirmation_run(&digest),
             me: machine('a'),
             service: None,
         },
     )
     .unwrap();
     let took = Record::Held(held);
-    assert!(start_anyway_past(Some(&took), &anyway, &digest, (false, false)).is_ok());
+    assert!(start_anyway_past(Some(&took), &anyway, &digest, (false, None)).is_ok());
     let other = ployz_core::authority::StepDigest::of("another");
-    assert!(start_anyway_past(Some(&took), &anyway, &other, (false, false)).is_err());
+    assert!(start_anyway_past(Some(&took), &anyway, &other, (false, None)).is_err());
 }
 
 #[test]
@@ -262,41 +262,82 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
             Record::Held(_) | Record::Passing(_) => unreachable!(),
         }
     });
+    let failover = |number: u64, successor: Option<MachineId>| {
+        Record::Passed(Passed {
+            number: Number(number),
+            branch: Some(ployz_core::authority::StepDigest::of("failover")),
+            successor,
+            skipped: anyway
+                .before
+                .iter()
+                .map(|holder| Skipped {
+                    machine: holder.machine,
+                    number: Number(holder.number),
+                })
+                .collect(),
+            ..match passed_to(machine('b'), 7) {
+                Record::Passed(passed) => passed,
+                Record::Held(_) | Record::Passing(_) => unreachable!(),
+            }
+        })
+    };
+    let untouched = Record::Held(ployz_core::baton::Held {
+        number: Number(8),
+        branch: Some(ployz_core::authority::StepDigest::of("failover")),
+        owner: ployz_core::baton::confirmation_run(&ployz_core::authority::StepDigest::of(
+            "failover",
+        )),
+        volumes: Vec::new(),
+        started: Vec::new(),
+        skipped: Vec::new(),
+        fault: None,
+        served: false,
+        service: None,
+        moved: false,
+    });
+    let retired_failover = failover(8, None);
     let cases = [
+        ("handed on, the other answers", &passed, (true, None), false),
         (
-            "handed on, the other answers",
+            "handed on, the other answers with its failover retired",
             &passed,
-            (true, false),
+            (true, Some(&retired_failover)),
             false,
         ),
         (
-            "handed on, the other answers and never started",
-            &passed,
-            (true, true),
-            false,
+            "retired, the failover retired at the number skipped",
+            &retired,
+            (true, Some(&retired_failover)),
+            true,
         ),
         (
             "retired, the failover answers and never started",
             &retired,
-            (true, true),
-            true,
+            (true, Some(&untouched)),
+            false,
         ),
         (
-            "retired, the failover answers and started",
+            "retired, the failover retired at another number",
             &retired,
-            (true, false),
+            (true, Some(&failover(9, None))),
+            false,
+        ),
+        (
+            "retired, the failover handed on",
+            &retired,
+            (true, Some(&failover(8, Some(machine('c'))))),
             false,
         ),
         (
             "retired, the failover isn't answering",
             &retired,
-            (false, false),
+            (false, None),
             false,
         ),
     ];
-    for (case, kept, (answers, never_started), starts) in cases {
+    for (case, kept, said, starts) in cases {
         assert_eq!(
-            start_anyway_past(Some(kept), &anyway, &digest, (answers, never_started)).is_ok(),
+            start_anyway_past(Some(kept), &anyway, &digest, said).is_ok(),
             starts,
             "{case}"
         );
@@ -305,13 +346,21 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
     if let Some(volume) = elsewhere.volumes.first_mut() {
         volume.origin = machine_volume();
     }
-    assert!(start_anyway_past(Some(&retired), &elsewhere, &digest, (true, true)).is_err());
+    assert!(
+        start_anyway_past(
+            Some(&retired),
+            &elsewhere,
+            &digest,
+            (true, Some(&retired_failover))
+        )
+        .is_err()
+    );
     assert!(
         take(
             Some(&retired),
             &Take {
                 proof: Proof::Confirmation(anyway.baton(digest)),
-                run: confirm_run(&digest),
+                run: ployz_core::baton::confirmation_run(&digest),
                 me: machine('a'),
                 service: None,
             },

@@ -68,6 +68,7 @@ fn kept(record: Record<MachineIds>) -> Option<BatonStatus> {
         }],
         mirrors: Vec::new(),
         held_back: Vec::new(),
+        running: Vec::new(),
     })
 }
 
@@ -137,15 +138,27 @@ fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
 
 #[test]
 fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running() {
-    let branch = Some(StepDigest::of("confirmation"));
-    let failover = |served: bool| {
-        let Record::Held(failover) = held(3, branch, &[('a', 2)]) else {
+    let branch = StepDigest::of("confirmation");
+    let failover = |owner: DeploymentLogId, served: bool| {
+        let Record::Held(failover) = held(3, Some(branch), &[('a', 2)]) else {
             unreachable!()
         };
-        kept(Record::Held(Held { served, ..failover }))
+        kept(Record::Held(Held {
+            owner,
+            served,
+            ..failover
+        }))
     };
-    let warned = |served: bool| -> Vec<(MachineId, u64, Option<String>)> {
-        let seen = [('a', kept(held(2, None, &[]))), ('c', failover(served))]
+    let took = ployz_core::baton::confirmation_run(&branch);
+    let handed_on = DeploymentLogId::parse("r2").unwrap();
+    let warned = |failover: Option<BatonStatus>, running: bool| {
+        let mut writer = kept(held(2, None, &[]));
+        if let Some(status) = &mut writer
+            && running
+        {
+            status.running.push(birth());
+        }
+        let seen = [('a', writer), ('c', failover)]
             .into_iter()
             .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
             .collect();
@@ -155,22 +168,53 @@ fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running(
                 if let DeployWarning::OldCopy {
                     machine_id,
                     number,
-                    runs_on,
+                    old_writer,
                     ..
                 } = warning
                 {
-                    Some((machine_id, number, runs_on))
+                    Some((machine_id, number, old_writer))
                 } else {
                     None
                 }
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
-    assert_eq!(
-        warned(false),
-        vec![(machine('c'), 3, Some("db-a".to_owned()))]
-    );
-    assert_eq!(warned(true), vec![(machine('a'), 2, None)]);
+    let writer = |running: bool| {
+        Some(OldWriter {
+            on: "db-a".to_owned(),
+            machine_id: machine('a'),
+            running,
+        })
+    };
+    let cases = [
+        (
+            "the take as it was left, the old writer running",
+            failover(took.clone(), false),
+            true,
+            vec![(machine('c'), 3, writer(true))],
+        ),
+        (
+            "the take as it was left, the old writer stopped",
+            failover(took.clone(), false),
+            false,
+            vec![(machine('c'), 3, writer(false))],
+        ),
+        (
+            "the failover served",
+            failover(took, true),
+            true,
+            vec![(machine('a'), 2, None)],
+        ),
+        (
+            "the line passed on since the take",
+            failover(handed_on, false),
+            true,
+            vec![(machine('a'), 2, None)],
+        ),
+    ];
+    for (case, failover, running, expected) in cases {
+        assert_eq!(warned(failover, running), expected, "{case}");
+    }
 }
 
 fn spec(volumes: serde_json::Value, mounts: serde_json::Value) -> ployz_core::RequestedServiceSpec {

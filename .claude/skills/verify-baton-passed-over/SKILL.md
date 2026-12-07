@@ -1,0 +1,50 @@
+---
+name: verify-baton-passed-over
+description: Model-check how a Server a failover went past learns so and deploys again (the supervisor's ask and the passed-over mark it writes, a deploy's gate asking the marked holder, the mark reread under the records lock at admit) and the way back from a failover that never started (a person's read of it, retiring it, and Start anyway on a retired old writer past it), against Servers away, reboots, crashes and hand-overs, with the Stateright model in core/crates/ployz-verify/src/baton_passed_over.rs. Use when a change touches PassedOverMark, mark_answer, listing_line or untouched_take in core/crates/ployz-decide/src/baton.rs, passed_over_gate or the mark write in ployzd's baton.rs, first_skip in baton/held_back.rs, start_anyway_past in baton/confirm.rs, or old_copies_in and start_anyway_terms in ployz's failover.rs.
+---
+
+# Verify a Server gone past deploying again
+
+The model in `core/crates/ployz-verify/src/baton_passed_over.rs` starts with X holding the Baton and running the Service, with Y and Z empty. Servers go away and come back, a copy crashes, and a reboot stops the copy and drops the daemon's in-flight ask and deploy. While the newest holder is away, a failover takes the line on another Server, starting it or not. A deploy's hand-over passes the newest line to another Server without starting it there.
+
+The supervisor's first restart asks the answering peers. A peer whose record holds or passes a line listing it (the real `listing_line`) holds it back. The supervisor then writes a mark naming that holder and line, one per line, as its own step (`Commit`). A deploy runs as two steps. `Gate` asks each marked holder (the real `mark_answer`): a listing or no answer refuses, a line passed on moves that mark to the successor and refuses, and a retired line or a record no longer listing it clears that mark. `Admit`, under the records lock, deletes the marks the gate cleared that are still unchanged, rereads the rest, and refuses while one holds. Otherwise it passes the line to itself and starts the copy.
+
+A person's `Report` reads the newest holder and whether its record is still the take's own (the real `untouched_take` against the Confirmation's run). `Drop` retires that holder at the number the report read. `Retire` stops a gone-past copy and is refused while the newest holder is untouched. `KeepOld` starts a retired Server anyway, past the newest line, only once that line is retired.
+
+The properties:
+
+- `two copies run only where a newer branch went past one of them`.
+- `once a Server learned a line lists it, a deploy there never admits a copy that line still lists, wherever the line is held and whether or not its holder answers`. "Learned" is history the model keeps, whatever the code does with the mark.
+- `a deploy on a Server gone past is refused only while the marked holder doesn't answer, or answers holding the line and listing it, or passed the line on`.
+- `dropping a failover or starting anyway past it never sidelines a line that admitted a start`.
+
+The rows it must reach:
+
+- a deploy is refused while the holder that listed it still does, and while that holder is away;
+- the mark follows the line to the Server it was passed to;
+- a Server gone past deploys again once the line that listed it is dropped;
+- a deploy is refused when the mark lands between its gate and its admit;
+- a failover that never started is dropped, and dropping it is refused once it started;
+- a retired Server starts anyway once the failover that never started is retired;
+- a Retire of the old copy is refused while the failover never started.
+
+## Run it
+
+```
+cd core && cargo test --release -p ployz-verify baton_passed_over -- --nocapture
+```
+
+Green means about 12,900,000 states keep all four properties and reaches every row. It also means each cut leaves its rows unreached: without the gate (`GateIgnoresMark`) no deploy is refused by the holder's answer; with `MarkNeverClears` no Server gone past deploys again; with `AdmitSkipsReread` no admit refuses a mark that landed. Each mutation test must break its property:
+
+- `the_mark_clears_only_on_the_listing_holders_answer`: clearing the mark on any peer's answer with no listing lets a deploy start while the listing holder is away.
+- `the_admit_rereads_the_mark_under_the_records_lock`: a mark written after the gate passed lets the admit start a listed copy.
+- `a_deploy_on_a_server_gone_past_asks_the_marked_holder_first`: a deploy that ignores the mark starts a listed copy.
+- `a_server_keeps_a_mark_for_each_line_that_listed_it`: one mark slot, overwritten by a later line's listing, lets a deploy start once that later line is retired while the earlier line still lists it.
+- `the_mark_survives_a_reboot`: a mark lost on reboot lets a deploy start a listed copy.
+- `the_mark_ends_once_the_listing_ended`: a mark that never clears refuses after the line was retired.
+- `only_the_takes_own_record_counts_as_never_started`: reading "never started" from empty starts and no traffic drops a line that started on another Server and was handed on.
+- `starting_anyway_past_a_failover_needs_its_line_retired`: starting anyway on a live read that the failover never started lets it start afterwards beside the old writer.
+
+## Bounds and blind spots
+
+3 passes, 2 Confirmations, 2 aways, 1 reboot, 1 crash, no Volumes and no data. Each peer answer is read atomically. The person's Report, the Failover target and KeepOld's newest line come from the model's global view, as the CLI's read of answering Servers would give them. A mark that lands after the admit, or that a crash kept from being written, is the unmarked case: the deploy proceeds as it would on a Server that never learned. `verify-baton-past` checks the listing, hold and start gate this model takes as given.

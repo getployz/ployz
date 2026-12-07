@@ -10,6 +10,8 @@ mod baton_local;
 #[cfg(test)]
 mod baton_mesh;
 #[cfg(test)]
+mod baton_passed_over;
+#[cfg(test)]
 mod baton_past;
 #[cfg(test)]
 mod bound_work;

@@ -911,13 +911,17 @@ struct OldCopy {
     number: u64,
     branch: Option<ployz_core::authority::StepDigest>,
     unanswered: bool,
-    runs_on: Option<String>,
+    old_writer: Option<ployz_core::OldWriter>,
 }
 
-fn failover_beside(warnings: &[DeployWarning], on: &str, service: &ServiceName) -> Option<String> {
-    crate::failover::unstarted_failovers(warnings, on)
+fn failover_beside(
+    warnings: &[DeployWarning],
+    server: MachineId,
+    service: &ServiceName,
+) -> Option<String> {
+    crate::failover::unstarted_failovers(warnings, server)
         .find(|failover| failover.service == service)
-        .map(|failover| failover.on.to_owned())
+        .map(|failover| crate::failover::keep_old_writer(&failover))
 }
 
 fn old_copy(
@@ -933,7 +937,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
-            runs_on,
+            old_writer,
             ..
         } = warning
         else {
@@ -944,7 +948,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
-            runs_on,
+            old_writer,
         })
     })
 }
@@ -961,25 +965,20 @@ pub(in crate::handlers) fn retire(
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let (service, volume) = (&at.service, &at.volume);
     let runtime = crate::handlers::runtime()?;
-    let (client, server, birth, number, branch, runs_on) = runtime.block_on(async {
+    let (client, server, birth, number, branch, old_writer) = runtime.block_on(async {
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
         let warnings = crate::failover::old_copies_on(&client, &machines, &at.namespace).await;
-        if let Some(failover) = failover_beside(&warnings, &name_of(&machines, server), service) {
-            return Err(Error::coded(
-                RpcErrorCode::Conflict,
-                format!(
-                    "{service} still runs on {on}, and its failover to {failover} never started. To keep it on {on}, retire the failover instead: ployz volume retire {volume} --on {failover}"
-                ),
-            ));
+        if let Some(refusal) = failover_beside(&warnings, server, service) {
+            return Err(Error::coded(RpcErrorCode::Conflict, refusal));
         }
         let Some(OldCopy {
             birth,
             number,
             branch,
             unanswered,
-            runs_on,
+            old_writer,
         }) = old_copy(warnings, server, service)
         else {
             return Err(Error::not_found(format!(
@@ -992,13 +991,22 @@ pub(in crate::handlers) fn retire(
                 format!("{on} isn't answering. Retire its old {service} once it answers."),
             ));
         }
-        Ok::<_, Error>((client, server, birth, number, branch, runs_on))
+        Ok::<_, Error>((client, server, birth, number, branch, old_writer))
     })?;
-    match &runs_on {
-        Some(runs_on) => asked(
+    match &old_writer {
+        Some(writer) if writer.running => asked(
             root,
             &format!(
-                "Drop the failover of {service} on {on}? {service} keeps running on {runs_on}. Nothing is lost: the copy on {on} never started."
+                "Drop the failover of {service} on {on}? {service} keeps running on {}. Nothing is lost: the copy on {on} never started.",
+                writer.on
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
+        Some(writer) => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}? Nothing is lost: the copy on {on} never started. Deploy next to start {service} on {} again.",
+                writer.on
             ),
             &format!("Dropping the failover of {service}"),
         )?,
@@ -1025,9 +1033,14 @@ pub(in crate::handlers) fn retire(
     })?;
     out.reply(
         &json!({ "volume": volume, "service": service, "server": on, "number": number }),
-        || match &runs_on {
-            Some(runs_on) => crate::ui::stream(format!(
-                "Dropped the failover on {on}. {service} keeps running on {runs_on}."
+        || match &old_writer {
+            Some(writer) if writer.running => crate::ui::stream(format!(
+                "Dropped the failover on {on}. {service} keeps running on {}.",
+                writer.on
+            )),
+            Some(writer) => crate::ui::stream(format!(
+                "Dropped the failover on {on}. Deploy to start {service} on {} again.",
+                writer.on
             )),
             None => crate::ui::stream(format!(
                 "Retired the old {service} on {on}. It never starts there again."

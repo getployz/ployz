@@ -6,7 +6,8 @@
 use std::cmp::Ordering;
 
 use ployz_core::baton::{
-    Fault, Fresh, Held, Ids, Kind, Mount, Number, Pass, Passed, Passing, Proof, Record, Started, To,
+    Fault, Fresh, Held, Ids, Kind, Mount, Number, Pass, Passed, Passing, Proof, Record, Started,
+    To, past_closed,
 };
 
 /// Whether Docker keeps the spec's restart policy for a Container. A Container that mounts
@@ -556,16 +557,21 @@ pub fn take<I: Ids>(record: Option<&Record<I>>, take: &Take<I>) -> Result<Held<I
 
 /// What this Server's peers said when it asked whether a holder on a newer branch lists it
 /// among the holders a confirmation went past.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PeersSay {
-    Skipped,
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PeersSay<I: Ids> {
+    Skipped { holder: I::Machine, line: I::Branch },
     NotListed,
     NoAnswer,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+/// This Server learned that `holder`'s record on `line` lists it, while its own record was
+/// on `branch`.
+#[derive(Clone, Debug, Eq, Hash, PartialEq, serde::Deserialize, serde::Serialize)]
+#[serde(bound = "")]
 pub struct PassedOverMark<I: Ids> {
     pub branch: Option<I::Branch>,
+    pub holder: I::Machine,
+    pub line: I::Branch,
 }
 
 #[must_use]
@@ -574,6 +580,68 @@ pub fn mark_holds<I: Ids>(marked: Option<&PassedOverMark<I>>, own: Option<&Recor
         own.and_then(Record::held)
             .is_some_and(|held| held.branch == mark.branch)
     })
+}
+
+/// The branch of `holder`'s record when it holds or passes a line that lists `me` at a number
+/// `own` has not closed.
+#[must_use]
+pub fn listing_line<'a, I: Ids>(
+    holder: &'a Record<I>,
+    me: &I::Machine,
+    own: Option<&Record<I>>,
+) -> Option<&'a I::Branch> {
+    let held = match holder {
+        Record::Held(held) => held,
+        Record::Passing(passing) => &passing.held,
+        Record::Passed(_) => return None,
+    };
+    let line = held.branch.as_ref()?;
+    held.skipped
+        .iter()
+        .any(|skipped| skipped.machine == *me && !past_closed(own, me, skipped.number))
+        .then_some(line)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum MarkAnswer<I: Ids> {
+    Listed,
+    Cleared,
+    Moved(I::Machine),
+    Unknown,
+}
+
+/// What the marked holder's record, as it answered, says of the line that listed `me`: it
+/// still lists it, the listing ended, the line passed to another Server, or nothing is known.
+#[must_use]
+pub fn mark_answer<I: Ids>(
+    mark: &PassedOverMark<I>,
+    me: &I::Machine,
+    own: Option<&Record<I>>,
+    holder: Option<&Record<I>>,
+) -> MarkAnswer<I> {
+    let Some(holder) = holder else {
+        return MarkAnswer::Unknown;
+    };
+    if holder.branch() != Some(&mark.line) {
+        return MarkAnswer::Unknown;
+    }
+    match holder {
+        Record::Passed(passed) => passed
+            .successor
+            .clone()
+            .map_or(MarkAnswer::Cleared, MarkAnswer::Moved),
+        Record::Held(_) | Record::Passing(_) if listing_line(holder, me, own).is_some() => {
+            MarkAnswer::Listed
+        }
+        Record::Held(_) | Record::Passing(_) => MarkAnswer::Cleared,
+    }
+}
+
+/// `held` is still the record a Confirmation's take left: its run `took` owns the number and
+/// nothing started or served under it.
+#[must_use]
+pub fn untouched_take<I: Ids>(held: &Held<I>, took: &I::Run) -> bool {
+    held.branch.is_some() && held.owner == *took && held.started.is_empty() && !held.served
 }
 
 /// The Containers a daemon start stops: each that runs on a governed Volume and that no
@@ -609,7 +677,108 @@ mod tests {
         baton::{Kind, MachineIds, Mount, Number, Proof, Receipt, Record},
     };
 
-    use super::{Start, StartRefused, Starter, Take, TakeRefused, admit_start, take};
+    use super::{
+        MarkAnswer, PassedOverMark, Start, StartRefused, Starter, Take, TakeRefused, admit_start,
+        mark_answer, take,
+    };
+
+    #[test]
+    fn a_mark_clears_only_once_its_holder_answers_that_the_listing_ended() {
+        let me = MachineId::parse("a".repeat(32)).unwrap();
+        let holder = MachineId::parse("b".repeat(32)).unwrap();
+        let next = MachineId::parse("c".repeat(32)).unwrap();
+        let line = ployz_core::authority::StepDigest::of("failover");
+        let run = DeploymentLogId::parse("run-1").unwrap();
+        let own = Record::Held(ployz_core::baton::Held::<MachineIds> {
+            number: Number(7),
+            branch: None,
+            owner: run.clone(),
+            volumes: Vec::new(),
+            started: Vec::new(),
+            skipped: Vec::new(),
+            fault: None,
+            served: true,
+            service: None,
+            moved: false,
+        });
+        let held = |branch, listed: bool| ployz_core::baton::Held::<MachineIds> {
+            number: Number(8),
+            branch: Some(branch),
+            skipped: if listed {
+                vec![ployz_core::baton::Skipped {
+                    machine: me,
+                    number: Number(7),
+                }]
+            } else {
+                Vec::new()
+            },
+            ..match &own {
+                Record::Held(own) => own.clone(),
+                Record::Passing(_) | Record::Passed(_) => unreachable!(),
+            }
+        };
+        let passed = |successor| {
+            Record::Passed(ployz_core::baton::Passed::<MachineIds> {
+                number: Number(8),
+                branch: Some(line),
+                run: run.clone(),
+                successor,
+                volumes: Vec::new(),
+                skipped: Vec::new(),
+                gave: Vec::new(),
+                service: None,
+                signed: true,
+            })
+        };
+        let passing = Record::Passing(ployz_core::baton::Passing {
+            held: held(line, true),
+            pass: ployz_core::baton::Pass {
+                number: Number(8),
+                to: ployz_core::baton::To::Machine(next),
+                run: run.clone(),
+                volumes: Vec::new(),
+                signed: true,
+            },
+        });
+        let other = ployz_core::authority::StepDigest::of("another");
+        let cases = [
+            ("no answer", None, MarkAnswer::Unknown),
+            (
+                "still lists it",
+                Some(Record::Held(held(line, true))),
+                MarkAnswer::Listed,
+            ),
+            ("passing the line on", Some(passing), MarkAnswer::Listed),
+            (
+                "no longer lists it",
+                Some(Record::Held(held(line, false))),
+                MarkAnswer::Cleared,
+            ),
+            ("retired the line", Some(passed(None)), MarkAnswer::Cleared),
+            (
+                "passed the line on",
+                Some(passed(Some(next))),
+                MarkAnswer::Moved(next),
+            ),
+            (
+                "on another line",
+                Some(Record::Held(held(other, false))),
+                MarkAnswer::Unknown,
+            ),
+        ];
+        let mark = PassedOverMark::<MachineIds> {
+            branch: None,
+            holder,
+            line,
+        };
+        for (case, answered, expected) in cases {
+            assert_eq!(
+                mark_answer(&mark, &me, Some(&own), answered.as_ref()),
+                expected,
+                "{case}"
+            );
+        }
+    }
 
     #[test]
     fn data_moved_in_for_one_service_starts_no_other_service() {
