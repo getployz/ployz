@@ -29,6 +29,9 @@ pub struct RemovalApproval {
 impl Statement for RemovalApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]

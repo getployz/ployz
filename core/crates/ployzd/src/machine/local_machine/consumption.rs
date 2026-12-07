@@ -12,8 +12,11 @@ use ployz_core::{
     DeviceCode, MachineId, Namespace, PreviewRefusal, QualifiedService, SealingPublicKey,
     ServiceName,
     authority::{
-        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, JoinApproval,
-        ProposalRef, RuleId, RuleIdentity, Signed, Timestamp, UnixSeconds, version::Forget,
+        AuthorityRefusal, AutoDeployRule, BuildClaim, CopyVerified, CopyWindow, GrantDigest,
+        JoinApproval, ProposalRef, RuleId, RuleIdentity, SessionClock, Signed, Timestamp,
+        UnixSeconds,
+        trusted_key::{Base64Url, CredentialId},
+        version::Forget,
     },
     first_key::FirstKeyHint,
 };
@@ -105,6 +108,10 @@ CREATE TABLE IF NOT EXISTS confirmations (
 CREATE TABLE IF NOT EXISTS previews (
     namespace TEXT PRIMARY KEY,
     state TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS ended_sessions (
+    grant_digest TEXT PRIMARY KEY,
+    expires_at INTEGER NOT NULL
 );
 CREATE TABLE IF NOT EXISTS holder_declarations (
     holder TEXT NOT NULL,
@@ -1234,6 +1241,52 @@ impl ConsumptionLog {
                         Commit(ConfirmationTake::First)
                     }
                 })
+            })
+        })
+        .await?
+    }
+
+    pub(crate) async fn floor_and_read_session_clock(
+        &self,
+        cluster: SealingPublicKey,
+        read: impl FnOnce() -> Timestamp + Send + 'static,
+    ) -> Result<SessionClock, Error> {
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                let now = floored(tx, read())?;
+                keep_floor(tx, now)?;
+                tx.execute(
+                    "DELETE FROM ended_sessions WHERE expires_at < ?1",
+                    [millis(now)?],
+                )?;
+                let mut statement = tx.prepare("SELECT grant_digest FROM ended_sessions")?;
+                let ended = statement
+                    .query_map([], |row| row.get::<_, String>(0))?
+                    .map(|digest| parsed(&digest?))
+                    .collect::<rusqlite::Result<_>>()?;
+                Ok(Commit(SessionClock {
+                    cluster,
+                    now,
+                    ended,
+                }))
+            })
+        })
+        .await?
+    }
+
+    pub(crate) async fn end_session(
+        &self,
+        grant: GrantDigest,
+        expires_at: Timestamp,
+    ) -> Result<(), Error> {
+        self.run(move |log| {
+            log.transact(Error::ApprovalRecord, |tx| {
+                tx.execute(
+                    "INSERT INTO ended_sessions (grant_digest, expires_at) VALUES (?1, ?2)
+                     ON CONFLICT (grant_digest) DO NOTHING",
+                    params![json(&grant)?, millis(expires_at)?],
+                )?;
+                Ok(Commit(()))
             })
         })
         .await?

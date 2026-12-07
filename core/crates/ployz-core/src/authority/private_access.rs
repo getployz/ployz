@@ -85,6 +85,9 @@ pub struct PrivateAccessApproval {
 
 impl Statement for PrivateAccessApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 /// An approval as it travels: signed by a Device, or answered by a passkey's own prompt

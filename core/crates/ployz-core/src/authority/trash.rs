@@ -79,6 +79,9 @@ pub struct TrashApproval {
 impl Statement for TrashApproval {
     const PURPOSE: Purpose = Purpose::Workflow;
     const TAKES_ASSERTION: bool = true;
+    fn signed_at(&self) -> Option<Timestamp> {
+        Some(self.issued_at)
+    }
 }
 
 /// What a client knows when it drafts an approval.

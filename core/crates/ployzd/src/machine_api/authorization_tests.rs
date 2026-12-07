@@ -515,6 +515,9 @@ async fn sample(case: &Case, machine: &Enforcing) -> Sample {
         (ployz_core::FORGET_MACHINE_CAPABILITY, _) => {
             unary::<op::Forget>(json!({"machine_id": peer}))
         }
+        (ployz_core::END_SESSION_CAPABILITY, _) => {
+            unary::<op::EndSession>(json!({"end": {"body": "{}", "signatures": []}}))
+        }
         (ployz_core::ENSURE_CONTAINER_CAPABILITY, "create, reaches data") => {
             unary::<op::EnsureContainer>(json!({"want": mounting_want()}))
         }
