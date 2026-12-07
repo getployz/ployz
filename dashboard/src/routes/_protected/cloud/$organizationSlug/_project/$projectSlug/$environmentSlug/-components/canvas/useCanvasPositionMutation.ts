@@ -9,24 +9,27 @@ import { getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition, type UpdateCanvasPositionInput } from "#/modules/canvas/canvas-positions";
 import { placeCanvasNodesServerFn, updateCanvasPositionServerFn } from "#/modules/canvas/canvas-positions.functions";
-import type { CanvasResourceNode, CanvasResourceType } from "./types";
+import type { CanvasPositionResourceType, CanvasResourceNode, FlowPosition } from "./types";
+
+export type PositionWrite = {
+  environmentId: string;
+  resourceType: CanvasPositionResourceType;
+  resourceId: string;
+  x: number;
+  y: number;
+};
 
 export function useCanvasPositionMutation(params: {
   organizationId: string;
   organizationSlug: string;
   projectSlug: string;
   environmentSlug: string;
+  resolvePosition?: (node: CanvasResourceNode) => FlowPosition;
 }) {
   const collection = getCanvasPositionsCollection(params.organizationSlug, useCollectionScope());
   const updatePosition = useServerFn(updateCanvasPositionServerFn);
 
-  function writeLocalPosition(input: {
-    environmentId: string;
-    resourceType: CanvasResourceType;
-    resourceId: string;
-    x: number;
-    y: number;
-  }) {
+  function writeLocalPosition(input: PositionWrite) {
     const nextX = Math.round(input.x);
     const nextY = Math.round(input.y);
     const collectionKey = canvasPositionKey(input);
@@ -60,26 +63,8 @@ export function useCanvasPositionMutation(params: {
   }
 
   const mutate = usePacedMutations({
-    onMutate: ({
-      environmentId,
-      resourceType,
-      resourceId,
-      x,
-      y,
-    }: {
-      environmentId: string;
-      resourceType: CanvasResourceType;
-      resourceId: string;
-      x: number;
-      y: number;
-    }) => {
-      writeLocalPosition({
-        environmentId,
-        resourceType,
-        resourceId,
-        x,
-        y,
-      });
+    onMutate: (input: PositionWrite) => {
+      writeLocalPosition(input);
     },
     mutationFn: async ({ transaction }) => {
       // A failed save rolls the drag back. A drag that goes on saves again, so one toast id keeps repeat refusals to one toast.
@@ -91,7 +76,7 @@ export function useCanvasPositionMutation(params: {
             organizationSlug: params.organizationSlug,
             environmentId: modified.environmentId,
             // SAFETY: the canvas writes only the types it draws.
-            resourceType: modified.resourceType as CanvasResourceType,
+            resourceType: modified.resourceType as CanvasPositionResourceType,
             resourceId: modified.resourceId,
             x: Math.round(modified.x),
             y: Math.round(modified.y),
@@ -106,19 +91,49 @@ export function useCanvasPositionMutation(params: {
     strategy: throttleStrategy({ wait: 250, leading: false, trailing: true }),
   });
 
+  const persistBatch = createOptimisticAction<readonly PositionWrite[]>({
+    onMutate: (updates) => {
+      for (const update of updates) writeLocalPosition(update);
+    },
+    mutationFn: async (updates) => {
+      await persistCanvasPositionBatch(
+        updates.map((update) => updatePosition({
+          data: {
+            organizationSlug: params.organizationSlug,
+            environmentId: update.environmentId,
+            resourceType: update.resourceType,
+            resourceId: update.resourceId,
+            x: Math.round(update.x),
+            y: Math.round(update.y),
+          },
+        })),
+        collection,
+      );
+    },
+  });
+
+  const savePositionsBatch = (updates: readonly PositionWrite[]) => {
+    if (updates.length === 0) return;
+    persistBatch(updates).when("settled").catch((error: Error) => {
+      toast.error(toErrorMessage(error, "The position couldn't be saved."), { id: "canvas-position-save" });
+    });
+  };
+
   const onNodeDrag: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
     if (node.type === "pending") return;
+    const world = params.resolvePosition ? params.resolvePosition(node) : node.position;
     mutate({
       environmentId: node.data.environmentId,
       resourceType: node.data.resourceType,
       resourceId: node.data.resourceId,
-      x: node.position.x,
-      y: node.position.y,
+      x: world.x,
+      y: world.y,
     });
   };
 
   return {
     onNodeDrag,
+    savePositionsBatch,
   };
 }
 

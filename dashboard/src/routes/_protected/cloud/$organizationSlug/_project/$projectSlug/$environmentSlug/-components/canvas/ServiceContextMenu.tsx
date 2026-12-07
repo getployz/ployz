@@ -10,6 +10,8 @@ import {
   ContextMenuTrigger,
 } from "#/components/ui/context-menu";
 import { ENVIRONMENT_ROUTE_FROM, ENVIRONMENT_SERVICE_ROUTE_TO } from "#/lib/environment-routes";
+import { useCanvasGroups } from "./CanvasGroupsContext";
+import { GroupContextSubmenu } from "./GroupSubmenu";
 
 const tabs = [
   { tab: "settings", label: "View settings", icon: SettingsIcon },
@@ -26,6 +28,7 @@ export function ServiceContextMenu({
   children: ReactElement;
 }) {
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
+  const groups = useCanvasGroups();
 
   return (
     <ContextMenu>
@@ -48,6 +51,14 @@ export function ServiceContextMenu({
             </ContextMenuItem>
           ))}
         </ContextMenuGroup>
+        {groups !== null && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuGroup>
+              <GroupContextSubmenu target={{ kind: "node", member: { resourceType: "service", resourceId: serviceId } }} />
+            </ContextMenuGroup>
+          </>
+        )}
         <ContextMenuSeparator />
         <ContextMenuGroup>
           <ContextMenuItem variant="destructive" disabled={onDelete === null} onClick={onDelete ?? undefined}>

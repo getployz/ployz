@@ -3,6 +3,7 @@ import type { ConfigListing, DiffView, ServiceListing, VolumeListing } from "@pl
 import { asTestDouble } from "#/lib/test-double";
 import { rowId } from "#/test/ids";
 import { configTrays } from "#/modules/config-store/store-configs";
+import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, volumeTrays } from "./nodes";
 
@@ -187,5 +188,50 @@ describe("Config Store nodes", () => {
     const nodes = buildStoreNodes(store, [], "e");
     expect(canvasNodeOf(nodes, `shared~${"b2".padEnd(32, "0")}`)).toBe("s1");
     expect(canvasNodeOf(nodes, `loose~${"b3".padEnd(32, "0")}`)).toBe("loose");
+  });
+
+  it("emits parent groups before nested child groups and leaf nodes with relative positions, no parent extent, and layered zIndex", () => {
+    const outer: CanvasGroup = {
+      id: "g-outer",
+      organizationId: "org-1",
+      environmentId: "e",
+      parentGroupId: null,
+      name: "Platform",
+      color: "blue",
+      collapsed: false,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    };
+    const inner: CanvasGroup = {
+      ...outer,
+      id: "g-inner",
+      parentGroupId: "g-outer",
+      name: "Data",
+      color: "green",
+    };
+    const positions = [
+      createCanvasPosition({ id: "p1", resourceType: "service", resourceId: "s1", x: 300, y: 240, groupId: "g-inner" }),
+      createCanvasPosition({ id: "p2", resourceType: "service", resourceId: "s2", x: 700, y: 240, groupId: "g-outer" }),
+    ];
+    // Pass inner before outer to verify depth-ascending sorting.
+    const nodes = buildStoreNodes(store, positions, "e", { groups: [inner, outer] });
+    const ids = nodes.map((node) => node.id);
+    expect(ids.indexOf("g-outer")).toBeLessThan(ids.indexOf("g-inner"));
+    expect(ids.indexOf("g-inner")).toBeLessThan(ids.indexOf("s1"));
+    expect(ids.indexOf("g-outer")).toBeLessThan(ids.indexOf("s2"));
+
+    const outerNode = nodes.find((node) => node.id === "g-outer");
+    const innerNode = nodes.find((node) => node.id === "g-inner");
+    const s1Node = nodes.find((node) => node.id === "s1");
+    expect(outerNode?.zIndex).toBe(0);
+    expect(innerNode?.zIndex).toBe(2);
+    expect(innerNode?.parentId).toBe("g-outer");
+    expect(innerNode?.extent).toBeUndefined();
+    expect(s1Node?.zIndex).toBe(20);
+    expect(s1Node?.parentId).toBe("g-inner");
+    expect(s1Node?.extent).toBeUndefined();
+    // Relative child position + parent positions equals world position (300, 240).
+    expect((outerNode?.position.x ?? 0) + (innerNode?.position.x ?? 0) + (s1Node?.position.x ?? 0)).toBe(300);
+    expect((outerNode?.position.y ?? 0) + (innerNode?.position.y ?? 0) + (s1Node?.position.y ?? 0)).toBe(240);
   });
 });

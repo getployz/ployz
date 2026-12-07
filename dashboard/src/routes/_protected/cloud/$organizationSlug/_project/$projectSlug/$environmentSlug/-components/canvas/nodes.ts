@@ -2,30 +2,50 @@ import { volumeWriters } from "#/modules/config-store/volume-sharing";
 import { Position } from "@xyflow/react";
 import type { DiffView, ServiceListing, VolumeListing } from "@ployz/sdk";
 import { serviceChanges } from "#/modules/config-store/store-services";
+import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import { canvasPositionKey, type CanvasPlacement, type CanvasPosition } from "#/modules/canvas/canvas-positions";
 import { SERVICE_NODE_WIDTH, SERVICE_NODE_HEIGHT, SERVICE_NODE_SIZE, VOLUME_TRAY_HEIGHT } from "./constants";
 import { placeNewNodes } from "../../-utils/node-placement";
 import { parseMirrorResourceId } from "#/modules/volume-placement/volume-placement";
+import {
+  CANVAS_LEAF_NODE_Z_INDEX,
+  computeGroupBounds,
+  descendantGroupIds,
+  groupDepth,
+  isGroupVisibleInScope,
+  isNodeVisibleInScope,
+  resolveCanvasGroupColor,
+  SERVICE_EDGE_COLOR,
+  SERVICE_EDGE_SHOWN_COLOR,
+  SERVICE_EDGE_STYLE,
+  serviceEdgeReason,
+  type GroupMemberNodeRect,
+} from "./group-layout";
 import type {
+  CanvasGroupChildPreview,
+  CanvasGroupFlowNode,
+  CanvasRect,
   CanvasResourceNode,
   CanvasStoreServiceNode,
   CanvasStoreVolumeNode,
   CanvasStoreConfigNode,
+  FlowPosition,
   MountedVolume,
   StoreCanvas,
   StoreCanvasService,
   PendingNode,
   ArrivingNode,
   ServiceEdge,
-  ServiceEdgeData,
 } from "./types";
 import type { Arriving } from "#/modules/config-store/store-pending";
 import { mountSetting } from "#/modules/config-store/setting-paths";
 
+export { SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR, serviceEdgeReason };
+
 /** A node's link handles: out of its top, into its bottom, below any trays. */
-const handles = (height: number) => [
-  { type: "source", position: Position.Top, x: SERVICE_NODE_WIDTH / 2, y: 0 },
-  { type: "target", position: Position.Bottom, x: SERVICE_NODE_WIDTH / 2, y: height },
+const handles = (width: number, height: number) => [
+  { type: "source", position: Position.Top, x: width / 2, y: 0 },
+  { type: "target", position: Position.Bottom, x: width / 2, y: height },
 ] satisfies NonNullable<CanvasStoreServiceNode["handles"]>;
 
 /**
@@ -48,9 +68,9 @@ export function volumeTrays(services: readonly Pick<ServiceListing, "id" | "name
   };
 }
 
-type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
+export type CanvasStore = Pick<StoreCanvas, "services" | "unmountedVolumes" | "unmountedConfigs"> & Partial<Pick<StoreCanvas, "arriving">>;
 
-function nodeSizes(store: CanvasStore) {
+export function nodeSizes(store: CanvasStore) {
   const trayCount = new Map(store.services.map(({ service, trays, configTrays }) => [service.id, trays.length + configTrays.length]));
   return {
     sizeOf: (id: string) => ({ ...SERVICE_NODE_SIZE, height: SERVICE_NODE_HEIGHT + (trayCount.get(id) ?? 0) * VOLUME_TRAY_HEIGHT }),
@@ -89,67 +109,262 @@ export function canvasPlacements(store: CanvasStore, canvasPositions: readonly C
   });
 }
 
+export type BuildStoreNodesOptions = {
+  groups?: readonly CanvasGroup[];
+  activeGroupId?: string | null;
+  dropTargetGroupId?: string | null;
+  editingGroupId?: string | null;
+  frozenBounds?: ReadonlyMap<string, CanvasRect> | null;
+  dragOverrides?: ReadonlyMap<string, FlowPosition> | null;
+};
+
 /**
- * Config Store Services, Volumes and Configs where the canvas last put them; positions stay Cloud's, keyed by the node's id. A node without one is drawn where `canvasPlacements` puts it, which the canvas then
- * keeps. A Volume or Config a Service here mounts is a tray under it, not a node. Which node is selected is the route's
- * to say, not React Flow's.
+ * Config Store Services, Volumes, Configs, and Group frames where the canvas last put them; positions stay Cloud's,
+ * keyed by the node's id. Parent groups are always emitted sorted by depth ascending before child groups and leaf
+ * nodes, and children never set `extent: "parent"` so they can be dragged freely across group boundaries.
  */
 export function buildStoreNodes(
   store: CanvasStore,
   canvasPositions: CanvasPosition[],
   environmentId: string,
+  options: BuildStoreNodesOptions = {},
 ): CanvasResourceNode[] {
+  const groups = options.groups ?? [];
+  const activeGroupId = options.activeGroupId ?? null;
+  const dropTargetGroupId = options.dropTargetGroupId ?? null;
+  const editingGroupId = options.editingGroupId ?? null;
+  const frozenBounds = options.frozenBounds ?? null;
+  const dragOverrides = options.dragOverrides ?? null;
+
   const { sizeOf } = nodeSizes(store);
   const positions = new Map([...canvasPositions, ...canvasPlacements(store, canvasPositions)]
     .map((position) => [canvasPositionKey(position), { x: position.x, y: position.y }]));
-  // Every node drawn is placed, stored or new, so a missing place is a node this function forgot to list.
-  const place = (resourceType: CanvasPlacement["resourceType"], resourceId: string) =>
-    positions.get(canvasPositionKey({ resourceType, resourceId })) ?? { x: 0, y: 0 };
+  const validGroupIds = new Set(groups.map((group) => group.id));
+  const groupIdByKey = new Map<string, string | null>();
+  const groupPositions = new Map<string, FlowPosition>();
+  for (const position of canvasPositions) {
+    if (position.resourceType === "group") {
+      groupPositions.set(position.resourceId, { x: position.x, y: position.y });
+      continue;
+    }
+    const valid = position.groupId !== null && validGroupIds.has(position.groupId) ? position.groupId : null;
+    groupIdByKey.set(canvasPositionKey(position), valid);
+  }
+
+  const place = (resourceType: CanvasPlacement["resourceType"], resourceId: string): FlowPosition => {
+    const override = dragOverrides?.get(resourceId);
+    if (override) return override;
+    return positions.get(canvasPositionKey({ resourceType, resourceId })) ?? { x: 0, y: 0 };
+  };
+  const groupOf = (resourceType: "service" | "volume" | "config", resourceId: string): string | null =>
+    groupIdByKey.get(canvasPositionKey({ resourceType, resourceId })) ?? null;
+
+  const nodeRects = new Map<string, GroupMemberNodeRect>();
+  for (const { service } of store.services) {
+    const pos = place("service", service.id);
+    const { width, height } = sizeOf(service.id);
+    nodeRects.set(service.id, { ...pos, width, height, groupId: groupOf("service", service.id) });
+  }
+  for (const volume of store.unmountedVolumes) {
+    const pos = place("volume", volume.id);
+    const { width, height } = sizeOf(volume.id);
+    nodeRects.set(volume.id, { ...pos, width, height, groupId: groupOf("volume", volume.id) });
+  }
+  for (const config of store.unmountedConfigs) {
+    const pos = place("config", config.id);
+    const { width, height } = sizeOf(config.id);
+    nodeRects.set(config.id, { ...pos, width, height, groupId: groupOf("config", config.id) });
+  }
+
+  const computedBounds = computeGroupBounds(groups, nodeRects, groupPositions);
+  const bounds = new Map<string, CanvasRect>(computedBounds);
+  if (frozenBounds) {
+    for (const [groupId, rect] of frozenBounds) {
+      const override = dragOverrides?.get(groupId);
+      bounds.set(groupId, override ? { ...rect, x: override.x, y: override.y } : rect);
+    }
+  } else if (dragOverrides) {
+    for (const group of groups) {
+      const override = dragOverrides.get(group.id);
+      const current = bounds.get(group.id);
+      if (override && current) bounds.set(group.id, { ...current, x: override.x, y: override.y });
+    }
+  }
+
+  const visibleGroups = groups
+    .filter((group) => isGroupVisibleInScope(groups, group, activeGroupId))
+    .sort((a, b) => groupDepth(groups, a.id) - groupDepth(groups, b.id) || a.id.localeCompare(b.id));
+  const visibleGroupIds = new Set(visibleGroups.map((group) => group.id));
+
+  const relativeTo = (world: FlowPosition, parentGroupId: string | null) => {
+    if (parentGroupId !== null && parentGroupId !== activeGroupId && visibleGroupIds.has(parentGroupId)) {
+      const parentRect = bounds.get(parentGroupId);
+      if (parentRect) {
+        return {
+          parentId: parentGroupId,
+          position: { x: world.x - parentRect.x, y: world.y - parentRect.y },
+        };
+      }
+    }
+    return { parentId: undefined, position: world };
+  };
+
+  const groupNodes: CanvasGroupFlowNode[] = visibleGroups.flatMap((group) => {
+    const rect = bounds.get(group.id);
+    if (!rect) return [];
+    const depth = groupDepth(groups, group.id);
+    const { parentId, position } = relativeTo({ x: rect.x, y: rect.y }, group.parentGroupId);
+    const subtreeIds = new Set<string>([group.id, ...descendantGroupIds(groups, group.id)]);
+
+    const directChildren: CanvasGroupChildPreview[] = [
+      ...store.services
+        .filter(({ service }) => groupOf("service", service.id) === group.id)
+        .map(({ service }) => ({ kind: "service" as const, id: service.id, name: service.name, source: service.source })),
+      ...store.unmountedVolumes
+        .filter((volume) => groupOf("volume", volume.id) === group.id)
+        .map((volume) => ({ kind: "volume" as const, id: volume.id, name: volume.name })),
+      ...store.unmountedConfigs
+        .filter((config) => groupOf("config", config.id) === group.id)
+        .map((config) => ({ kind: "config" as const, id: config.id, name: config.name })),
+      ...groups
+        .filter((candidate) => candidate.parentGroupId === group.id)
+        .map((candidate) => ({ kind: "group" as const, id: candidate.id, name: candidate.name, color: resolveCanvasGroupColor(candidate.color) })),
+    ];
+
+    let serviceCount = 0;
+    let resourceCount = 0;
+    let stagedCount = 0;
+    for (const item of store.services) {
+      const assigned = groupOf("service", item.service.id);
+      if (assigned !== null && subtreeIds.has(assigned)) {
+        serviceCount += 1;
+        if (item.changeCount > 0 || item.service.change !== null) stagedCount += 1;
+      }
+    }
+    for (const volume of store.unmountedVolumes) {
+      const assigned = groupOf("volume", volume.id);
+      if (assigned !== null && subtreeIds.has(assigned)) {
+        resourceCount += 1;
+        if (volume.change !== null) stagedCount += 1;
+      }
+    }
+    for (const config of store.unmountedConfigs) {
+      const assigned = groupOf("config", config.id);
+      if (assigned !== null && subtreeIds.has(assigned)) {
+        resourceCount += 1;
+        if (config.change !== null) stagedCount += 1;
+      }
+    }
+
+    const groupNode: CanvasGroupFlowNode = {
+      id: group.id,
+      type: "canvasGroup",
+      position,
+      width: rect.width,
+      height: rect.height,
+      measured: { width: rect.width, height: rect.height },
+      style: { width: rect.width, height: rect.height },
+      draggable: true,
+      zIndex: group.collapsed ? 15 + depth : depth * 2,
+      data: {
+        group,
+        resourceType: "group",
+        resourceId: group.id,
+        environmentId,
+        isFrame: !group.collapsed,
+        bounds: rect,
+        directChildren,
+        serviceCount,
+        resourceCount,
+        stagedCount,
+        isDropTarget: dropTargetGroupId === group.id,
+        isEditingName: editingGroupId === group.id,
+      },
+    };
+    if (parentId !== undefined) groupNode.parentId = parentId;
+    if (group.collapsed) groupNode.handles = handles(rect.width, rect.height);
+    return [groupNode];
+  });
+
   // React Flow draws a node at its width and height, so that is its measured size too. A drag needs it, and a new node
   // object from this rebuild would otherwise drop the size React Flow measured, since an unchanged size isn't measured again.
-  const sized = (height: number) => ({ width: SERVICE_NODE_WIDTH, height, measured: { width: SERVICE_NODE_WIDTH, height }, handles: handles(height) });
-  const node = { ...sized(SERVICE_NODE_HEIGHT), draggable: true };
-  return [
-    ...store.services.map((service) => {
-      const { height } = sizeOf(service.service.id);
-      return {
-        ...node,
-        ...sized(height),
-        id: service.service.id,
-        type: "storeService",
-        position: place("service", service.service.id),
-        data: { ...service, resourceType: "service", resourceId: service.service.id, environmentId },
-      } satisfies CanvasStoreServiceNode;
-    }),
-    ...store.unmountedVolumes.map((volume) => {
-      const { height } = sizeOf(volume.id);
-      return {
-        ...node,
-        ...sized(height),
-        id: volume.id,
-        type: "storeVolume",
-        position: place("volume", volume.id),
-        data: { volume, resourceType: "volume", resourceId: volume.id, environmentId },
-      } satisfies CanvasStoreVolumeNode;
-    }),
-    ...store.unmountedConfigs.map((config) => ({
-      ...node,
+  const sized = (height: number) => ({
+    width: SERVICE_NODE_WIDTH,
+    height,
+    measured: { width: SERVICE_NODE_WIDTH, height },
+    handles: handles(SERVICE_NODE_WIDTH, height),
+  });
+  const baseLeaf = { ...sized(SERVICE_NODE_HEIGHT), draggable: true, zIndex: CANVAS_LEAF_NODE_Z_INDEX };
+
+  const serviceNodes: CanvasStoreServiceNode[] = store.services.flatMap((service) => {
+    const groupId = groupOf("service", service.service.id);
+    if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
+    const { height } = sizeOf(service.service.id);
+    const { parentId, position } = relativeTo(place("service", service.service.id), groupId);
+    const node: CanvasStoreServiceNode = {
+      ...baseLeaf,
+      ...sized(height),
+      id: service.service.id,
+      type: "storeService",
+      position,
+      data: { ...service, resourceType: "service", resourceId: service.service.id, environmentId },
+    };
+    if (parentId !== undefined) node.parentId = parentId;
+    return [node];
+  });
+
+  const volumeNodes: CanvasStoreVolumeNode[] = store.unmountedVolumes.flatMap((volume) => {
+    const groupId = groupOf("volume", volume.id);
+    if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
+    const { height } = sizeOf(volume.id);
+    const { parentId, position } = relativeTo(place("volume", volume.id), groupId);
+    const node: CanvasStoreVolumeNode = {
+      ...baseLeaf,
+      ...sized(height),
+      id: volume.id,
+      type: "storeVolume",
+      position,
+      data: { volume, resourceType: "volume", resourceId: volume.id, environmentId },
+    };
+    if (parentId !== undefined) node.parentId = parentId;
+    return [node];
+  });
+
+  const configNodes: CanvasStoreConfigNode[] = store.unmountedConfigs.flatMap((config) => {
+    const groupId = groupOf("config", config.id);
+    if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
+    const { parentId, position } = relativeTo(place("config", config.id), groupId);
+    const node: CanvasStoreConfigNode = {
+      ...baseLeaf,
       id: config.id,
       type: "storeConfig",
-      position: place("config", config.id),
+      position,
       data: { config, resourceType: "config", resourceId: config.id, environmentId },
-    } satisfies CanvasStoreConfigNode)),
-    // Where its creator put it, which is saved before the Store is asked, so the answer lands in the same spot. It
-    // holds still until the Store answers, since a drag before then has no node to save.
-    ...(store.arriving ?? []).map((arriving) => ({
+    };
+    if (parentId !== undefined) node.parentId = parentId;
+    return [node];
+  });
+
+  // Where its creator put it, which is saved before the Store is asked, so the answer lands in the same spot. It
+  // holds still until the Store answers, since a drag before then has no node to save.
+  const pendingNodes: PendingNode[] = (store.arriving ?? []).flatMap((arriving) => {
+    const groupId = groupOf(arriving.node, arriving.id);
+    if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
+    const { parentId, position } = relativeTo(place(arriving.node, arriving.id), groupId);
+    const node: PendingNode = {
       ...SERVICE_NODE_SIZE,
       id: arriving.id,
       type: "pending",
-      position: place(arriving.node, arriving.id),
+      position,
       draggable: false,
+      zIndex: CANVAS_LEAF_NODE_Z_INDEX,
       data: { name: arriving.name },
-    } satisfies PendingNode)),
-  ];
+    };
+    if (parentId !== undefined) node.parentId = parentId;
+    return [node];
+  });
+
+  return [...groupNodes, ...serviceNodes, ...volumeNodes, ...configNodes, ...pendingNodes];
 }
 
 /** What this tab is adding that the Store has not answered yet: a Domain arrives on its Service's card, not as a node. */
@@ -157,13 +372,6 @@ export function arrivingNodes(arriving: readonly Arriving[], answered: readonly 
   const ids = new Set(answered.map((listing) => listing.id));
   return arriving.flatMap(({ node, id, name }) => node !== "domain" && !ids.has(id) ? [{ node, id, name }] : []);
 }
-
-export const SERVICE_EDGE_COLOR = "color-mix(in oklab, var(--muted-foreground) 65%, var(--background))";
-export const SERVICE_EDGE_SHOWN_COLOR = "var(--muted-foreground)";
-const SERVICE_EDGE_STYLE = { stroke: SERVICE_EDGE_COLOR, strokeWidth: 1, strokeDasharray: "6 6" };
-
-export const serviceEdgeReason = ({ reader, read, keys }: ServiceEdgeData) =>
-  `${reader} references ${keys.map((key) => `${read}.${key}`).join(", ")}`;
 
 /**
  * Links from each Service to the Services here it reads, from a variable or a file of a Config it mounts: the
