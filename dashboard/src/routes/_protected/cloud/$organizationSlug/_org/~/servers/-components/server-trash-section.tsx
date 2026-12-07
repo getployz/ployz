@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ArchiveRestoreIcon, FileQuestionIcon, HardDriveIcon, Trash2Icon } from "lucide-react";
@@ -8,11 +8,13 @@ import { SettingsEmpty, SettingsList, SettingsListItem } from "#/components/sett
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { Button } from "#/components/ui/button";
 import { Checkbox } from "#/components/ui/checkbox";
+import { Spinner } from "#/components/ui/spinner";
 import { OPERATE_REFUSED } from "#/modules/machines/server-policy.hooks";
 import { bytesText } from "#/modules/metrics/metric-chart-data";
 import { useRoleGate } from "#/modules/organization/members.queries";
-import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { problemOf } from "#/modules/passkeys/passkey-statement";
+import { keptAnswer, serverDistrust, type Kept } from "#/modules/passkeys/kept-answer";
+import { passkeyFailure, ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { PasskeyDeclined, problemOf } from "#/modules/passkeys/passkey-statement";
 import { approvedTrash } from "#/modules/trash/trash-approval";
 import { emptyServerTrashServerFn, restoreServerTrashServerFn } from "#/modules/trash/trash.functions";
 import { serverTrash, serverTrashKey } from "#/modules/trash/trash.queries";
@@ -64,11 +66,18 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
     setPicked(new Set());
     return queryClient.invalidateQueries({ queryKey: serverTrashKey(organizationSlug, server.id) });
   };
+  const approved = useRef<Kept<string> | null>(null);
   const restore = useMutation({
-    mutationFn: async () => restoreServerTrashServerFn({
-      data: { organizationSlug, machineId: server.id, approval: await approvedTrash(queryClient, organizationSlug, server.id, "restore", ids) },
-    }),
+    mutationFn: async () => {
+      approved.current = await keptAnswer(approved.current, ids.join(), () => approvedTrash(queryClient, organizationSlug, server.id, "restore", ids));
+      return restoreServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval: approved.current.answer } })
+        .catch((error) => { throw serverDistrust(error); });
+    },
+    onError: (error) => {
+      if (error instanceof PasskeyDeclined) approved.current = null;
+    },
     onSuccess: async ({ restored, failed }) => {
+      approved.current = null;
       if (restored.length > 0) toast(restored.length === 1 ? `${restored[0]?.name} restored` : `${entries(restored.length)} restored`);
       for (const failure of failed) toast.error(`Couldn't restore ${nameOf(trash, [failure.id])}`, { description: failure.reason });
       await settle();
@@ -90,8 +99,8 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
       action={empty ? undefined : (
         <>
           <Button variant="outline" size="sm" disabled={idle} title={gate.reason} onClick={() => restore.mutate()}>
-            <ArchiveRestoreIcon data-icon="inline-start" />
-            {restore.isPending ? "Authenticating…" : "Restore"}
+            {restore.isPending ? <Spinner data-icon="inline-start" /> : <ArchiveRestoreIcon data-icon="inline-start" />}
+            Restore
           </Button>
           <Button variant="destructive" size="sm" disabled={idle} title={gate.reason} onClick={() => setEmptying(true)}>
             <Trash2Icon data-icon="inline-start" />
@@ -100,7 +109,7 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         </>
       )}
     >
-      {restore.isError ? (
+      {restore.isError && problemOf(restore.error, (error) => error.message).cancelled !== true ? (
         <SettingsRow label="Couldn't restore" hint={<ProblemAlert problem={problemOf(restore.error, (error) => error.message)} organizationSlug={organizationSlug} from="trash" />} commit="none" />
       ) : null}
       {empty ? <SettingsEmpty title="Trash is empty" /> : (
@@ -139,15 +148,19 @@ function TrashEntries({ organizationSlug, server, trash }: { organizationSlug: s
         title={`Delete ${nameOf(trash, ids)}?`}
         place={server.name}
         confirmLabel="Delete"
-        pendingLabel="Authenticating"
+        pendingLabel="Deleting…"
+        failed={passkeyFailure({ organizationSlug, from: "trash" })}
         callbacks={{
           load: async () => ({ items: chosen.map((entry) => ({ kind: "volume" as const, name: entry.name, detail: bytesText(entry.used_bytes) })), evidence: ids }),
-          confirm: async (named) => {
+          approve: async (named) => {
             const approval = await approvedTrash(queryClient, organizationSlug, server.id, "empty", named);
-            const emptied = await emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } });
-            await settle();
-            if (emptied.failed.length > 0) throw new Error(emptied.failed.map((failure) => `Couldn't delete ${nameOf(trash, [failure.id])}: ${failure.reason}`).join(" "));
-            toast(`${nameOf(trash, emptied.emptied)} deleted`);
+            return async () => {
+              const emptied = await emptyServerTrashServerFn({ data: { organizationSlug, machineId: server.id, approval } })
+                .catch((error) => { throw serverDistrust(error); });
+              await settle();
+              if (emptied.failed.length > 0) throw new Error(emptied.failed.map((failure) => `Couldn't delete ${nameOf(trash, [failure.id])}: ${failure.reason}`).join(" "));
+              toast(`${nameOf(trash, emptied.emptied)} deleted`);
+            };
           },
         }}
       />

@@ -1,14 +1,15 @@
 import type { Signed } from "@ployz/sdk";
 import { passkeyDeviceStep } from "@ployz/sdk/authority";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { Button } from "#/components/ui/button";
 import { Spinner } from "#/components/ui/spinner";
 import { approveDeviceServerFn } from "#/modules/devices/device-approval.functions";
 import { deviceApprovalQueryOptions } from "#/modules/devices/device-approval.queries";
 import type { DeviceMember } from "#/modules/devices/tables";
+import { keptAnswer, type Kept } from "#/modules/passkeys/kept-answer";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
+import { PasskeyDeclined, passkeyDeclined, problemOf, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import { passkeysQueryOptions, trustedEverywhere } from "#/modules/passkeys/passkeys.queries";
 
 /** How long a passkey's approval of a Device stays open on the Servers, as Cloud keeps it. */
@@ -41,12 +42,17 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
     () => (pending?.terms ? draftOf(pending.key, pending.terms, Date.now()).code : null),
     [pending?.key, pending?.terms],
   );
+  const approved = useRef<Kept<string> | null>(null);
   const approve = useMutation({
     mutationFn: async () => {
       const terms = pending?.terms;
       if (!pending || !terms) return;
-      const approval = await approveDevice(pending.key, terms).catch((error) => { throw passkeyDeclined(error); });
-      await approveDeviceServerFn({ data: { organizationSlug, code, key: pending.key, approval: JSON.stringify(approval) } });
+      approved.current = await keptAnswer(approved.current, JSON.stringify([pending.key, terms]),
+        async () => JSON.stringify(await approveDevice(pending.key, terms).catch((error) => { throw passkeyDeclined(error); })));
+      await approveDeviceServerFn({ data: { organizationSlug, code, key: pending.key, approval: approved.current.answer } });
+    },
+    onError: (error) => {
+      if (error instanceof PasskeyDeclined) approved.current = null;
     },
   });
 
@@ -73,14 +79,14 @@ export function DeviceTrust({ organizationSlug, code }: { organizationSlug: stri
         </p>
       </div>
       <p className="font-mono text-2xl tracking-widest">{shown}</p>
-      <Button className="w-full" disabled={approve.isPending} onClick={() => approve.mutate()}>
+      <Button className="w-full" disabled={approve.isPending || untrusted} onClick={() => approve.mutate()}>
         {approve.isPending ? <Spinner data-icon="inline-start" /> : null}
         Approve
       </Button>
       {approve.isError
         ? <ProblemAlert problem={problemOf(approve.error, (error) => error.message)} organizationSlug={organizationSlug} from="device" />
         : untrusted
-          ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet, so they won't take this approval.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
+          ? <ProblemAlert problem={{ message: "Your servers don't trust your passkey yet.", passkey: "untrusted" }} organizationSlug={organizationSlug} from="device" />
           : null}
     </div>
   );

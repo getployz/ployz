@@ -19,6 +19,8 @@ import type { LostVolumeName } from "#/modules/machines/server-operations.server
 import { removedToast } from "./removed-toast";
 import { waitForMachineRemoveAttempt } from "#/modules/machines/machine-removal.queries";
 import { signRemovalInOrganization } from "#/modules/machines/removal-approval";
+import { serverDistrust } from "#/modules/passkeys/kept-answer";
+import { passkeyFailure } from "#/modules/passkeys/passkey-problem";
 import type { RuntimeMachineRecord } from "#/modules/runtime/runtime.collection";
 import type { RoleGate } from "#/modules/organization/members.queries";
 import { RowWarning } from "#/components/settings/row-warning";
@@ -91,9 +93,10 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
         title={`Remove ${machine.name}?`}
         place={machine.name}
         confirmLabel="Remove"
-        pendingLabel="Removing"
+        pendingLabel="Removing…"
+        failed={passkeyFailure({ organizationSlug, from: "server" })}
         sentence={(items) => <>
-          {machine.name} will be removed from your cluster.
+          {machine.name} leaves your cluster.
           {items.length === 0 ? null : <> These volumes are only on {machine.name} and <span className="text-destructive">will be lost</span>:</>}
           {last ? " Nothing deploys until you add another server." : null}
         </>}
@@ -105,28 +108,30 @@ export function RemoveServerSection({ machine, organizationSlug, last, offline, 
             namesRef.current = names;
             return { items: volumes(rust, names), evidence: rust };
           },
-          confirm: async (identities) => {
-            abortRef.current?.abort();
-            const abort = new AbortController();
-            abortRef.current = abort;
-            // Leaving the page stops the wait too, checked once the enqueue returns and after every poll. It's the location,
-            // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
-            const stillHere = markHere();
+          approve: async (identities) => {
             const approval = last ? undefined : approvalText(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
-            const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval } });
-            const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
-              () => abort.signal.aborted || !stillHere());
-            if (result === "aborted") return;
-            if ("release" in result) {
-              if (result.release.kind === "released") clusterReleased();
-              const { warning, message } = removedToast(machine.name, result);
-              if (warning) toast.warning(message);
-              else toast(message);
-              void navigate({ to: "/cloud/$organizationSlug/~/servers", params: { organizationSlug } });
-              return;
-            }
-            const { rust } = withMissingDataLossIdentities({ rust: identities, cloud: [] }, result.missing);
-            return { items: volumes(rust, namesRef.current), evidence: rust };
+            return async () => {
+              abortRef.current?.abort();
+              const abort = new AbortController();
+              abortRef.current = abort;
+              // Leaving the page stops the wait too, checked once the enqueue returns and after every poll. It's the location,
+              // not the mount: this section unmounts once the Server leaves the runtime, and that user should still land on Servers.
+              const stillHere = markHere();
+              const queued = await enqueueMachineRemoveServerFn({ data: { organizationSlug, machineId: machine.id, confirmDataLoss: identities, approval } });
+              const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, queued.id,
+                () => abort.signal.aborted || !stillHere()).catch((error) => { throw serverDistrust(error); });
+              if (result === "aborted") return;
+              if ("release" in result) {
+                if (result.release.kind === "released") clusterReleased();
+                const { warning, message } = removedToast(machine.name, result);
+                if (warning) toast.warning(message);
+                else toast(message);
+                void navigate({ to: "/cloud/$organizationSlug/~/servers", params: { organizationSlug } });
+                return;
+              }
+              const { rust } = withMissingDataLossIdentities({ rust: identities, cloud: [] }, result.missing);
+              return { items: volumes(rust, namesRef.current), evidence: rust };
+            };
           },
         }}
       />
@@ -171,15 +176,18 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
     return { items: lost.map(({ name }): DeletionItem => ({ kind: "volume", name })), evidence: lost };
   };
 
-  const forget = async () => {
-    const stillHere = markHere();
+  const approve = async () => {
     const approval = approvalText(await signRemovalInOrganization(queryClient, organizationSlug, machine.id));
-    const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID(), approval } });
-    const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, answer.id, () => !stillHere());
-    if (result === "aborted") return;
-    if ("missing" in result) throw new Error(`${machine.name} changed while it was being forgotten. Try again.`);
-    toast(`${machine.name} forgotten`);
-    void navigate({ to: "/cloud/$organizationSlug/~/servers", params: { organizationSlug } });
+    return async () => {
+      const stillHere = markHere();
+      const answer = await forgetServerServerFn({ data: { organizationSlug, machineId: machine.id, requestId: crypto.randomUUID(), approval } });
+      const result = await waitForMachineRemoveAttempt(queryClient, organizationSlug, answer.id, () => !stillHere())
+        .catch((error) => { throw serverDistrust(error); });
+      if (result === "aborted") return;
+      if ("missing" in result) throw new Error(`${machine.name} changed while it was being forgotten. Try again.`);
+      toast(`${machine.name} forgotten`);
+      void navigate({ to: "/cloud/$organizationSlug/~/servers", params: { organizationSlug } });
+    };
   };
 
   return (
@@ -200,14 +208,15 @@ function ForgetServerRow({ machine, organizationSlug, gate }: { machine: Runtime
         title={`Forget ${machine.name}?`}
         place={machine.name}
         confirmLabel="Forget"
-        pendingLabel="Forgetting"
+        pendingLabel="Forgetting…"
+        failed={passkeyFailure({ organizationSlug, from: "server" })}
         sentence={(items) => <>
-          {machine.name} will be removed from your cluster.{" "}
+          {machine.name} leaves your cluster.{" "}
           {items.length === 0
             ? <>Any volumes only on {machine.name} <span className="text-destructive">will be lost</span>.</>
             : <>These volumes are only on {machine.name} and <span className="text-destructive">will be lost</span>:</>}
         </>}
-        callbacks={{ load, confirm: forget }}
+        callbacks={{ load, approve }}
       />
     </>
   );
