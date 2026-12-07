@@ -241,6 +241,10 @@ pub struct DomainStaged {
     pub domain: Domain,
     /// Its Service, when this changed it; empty when it already was so.
     pub staged: Vec<SettingPath>,
+    /// The references to `PLOYZ_PUBLIC_DOMAIN` that removing the Service's last domain left broken.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<crate::BrokenReference>>", optional)]
+    pub broken: Vec<crate::BrokenReference>,
 }
 
 /// A domain given to a Service, or the one it already had.
@@ -581,6 +585,7 @@ pub(crate) fn add_domain(
                 .then(|| SettingPath::whole(&add.service))
                 .into_iter()
                 .collect(),
+            broken: Vec::new(),
         },
         added,
         free_prefix: free,
@@ -681,6 +686,7 @@ pub(crate) fn set_generated_domain(
             .then(|| SettingPath::whole(&set.service))
             .into_iter()
             .collect(),
+        broken: Vec::new(),
     })
 }
 
@@ -1111,10 +1117,20 @@ pub(crate) fn remove_domain(
             .retain(|managed| managed.prefix != *prefix),
     }
     scope::save_working(tx, &mut environment, trusted)?;
+    let missing = crate::Missing::Variable {
+        from: found.service.clone(),
+    };
+    let broken = crate::rules::broken(&environment.working, &std::collections::BTreeMap::new())
+        .into_iter()
+        .filter(|reference| {
+            reference.reads == ployz_core::config::PUBLIC_DOMAIN_KEY && reference.missing == missing
+        })
+        .collect();
     Ok(DomainStaged {
         environment: environment.summary,
         staged: vec![SettingPath::whole(&found.service)],
         domain: found,
+        broken,
     })
 }
 

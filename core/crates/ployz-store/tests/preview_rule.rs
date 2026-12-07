@@ -819,3 +819,190 @@ fn a_preview_runs_a_service_that_runs_the_image_of_one_it_builds() {
         "worker runs in the preview"
     );
 }
+
+#[test]
+fn a_preview_resolves_public_domain_from_generated_domain_and_omits_it_for_custom_only() {
+    // 1. Service with both generated and custom domain: preview clears custom route and resolves
+    // PLOYZ_PUBLIC_DOMAIN to the preview's generated hostname, matching the signed preview rule.
+    let (store, who) = shop();
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                environment: at("staging"),
+                service: ServiceName::parse("web").unwrap(),
+                hostname: Some(Hostname::parse("app.example.com").unwrap()),
+                prefix: None,
+                port: None,
+            },
+            &cloud(),
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &Edit {
+                environment: at("staging"),
+                expect: None,
+                changes: vec![ployz_store::Change::Set {
+                    path: SettingPath::parse("db.env.WEBHOOK_URL").unwrap(),
+                    value: serde_json::json!("https://${{ web.PLOYZ_PUBLIC_DOMAIN }}/"),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::Command::Publish(ployz_store::Publish {
+                id: None,
+                environment: at("staging"),
+                version: None,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: None,
+            }),
+        )
+        .unwrap();
+    let rule = sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(5)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(5), &cloud()).unwrap();
+    let admitted = automated.admitted.first().expect("the preview deploys");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let db = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "db")
+        .unwrap();
+    let expected_url = format!("https://web-{}.acme.ployz.app/", claimed.intent.namespace);
+    assert_eq!(
+        db.container.environment.get("WEBHOOK_URL"),
+        Some(&EnvValue::Text(expected_url))
+    );
+    let template =
+        ployz_core::authority::preview_template(db, &claimed.intent.namespace, true).unwrap();
+    assert_eq!(
+        rule.preview
+            .as_ref()
+            .unwrap()
+            .pinned
+            .iter()
+            .find(|pinned| pinned.name.as_str() == "db")
+            .unwrap()
+            .template,
+        template
+    );
+
+    // 2. Custom-domain-only service: preview clears custom route so PLOYZ_PUBLIC_DOMAIN is absent,
+    // omitting WEBHOOK_URL with a broken warning instead of leaking app.example.com or crashing.
+    let (store, who) = shop();
+    store
+        .write_trusted(
+            &who,
+            &ployz_store::RemoveDomain {
+                environment: at("staging"),
+                domain: "web".into(),
+            },
+            &cloud(),
+        )
+        .unwrap();
+    store
+        .write_trusted(
+            &who,
+            &AddDomain {
+                environment: at("staging"),
+                service: ServiceName::parse("web").unwrap(),
+                hostname: Some(Hostname::parse("app.example.com").unwrap()),
+                prefix: None,
+                port: None,
+            },
+            &cloud(),
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &Edit {
+                environment: at("staging"),
+                expect: None,
+                changes: vec![ployz_store::Change::Set {
+                    path: SettingPath::parse("web.env.WEBHOOK_URL").unwrap(),
+                    value: serde_json::json!("https://${{ PLOYZ_PUBLIC_DOMAIN }}/"),
+                }],
+            },
+        )
+        .unwrap();
+    store
+        .write(
+            &who,
+            &ployz_store::Command::Publish(ployz_store::Publish {
+                id: None,
+                environment: at("staging"),
+                version: None,
+                message: None,
+                accept_volume_loss: Vec::new(),
+                rule: None,
+            }),
+        )
+        .unwrap();
+    let rule = sign_previews(&store, &who);
+    store
+        .system(
+            &who.organization,
+            &SystemEvent::PullRequest(opened(6)),
+            &cloud(),
+        )
+        .unwrap();
+    let automated = store.write_trusted(&who, &asked(6), &cloud()).unwrap();
+    let admitted = automated.admitted.first().expect("the preview deploys");
+    let claimed = store
+        .claim(&admitted.deployment.id, &RunnerId::parse("runner").unwrap())
+        .unwrap();
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert!(!web.container.environment.contains_key("WEBHOOK_URL"));
+    assert!(claimed.deployment.warnings.iter().any(|warning| matches!(
+        warning,
+        ployz_store::DeploymentWarning::NotSet {
+            variable,
+            broken: true,
+            ..
+        } if variable == "WEBHOOK_URL"
+    )));
+    let template =
+        ployz_core::authority::preview_template(web, &claimed.intent.namespace, false).unwrap();
+    assert_eq!(
+        rule.service(&ServiceName::parse("web").unwrap())
+            .unwrap()
+            .template,
+        template
+    );
+    let diff: ployz_store::DiffView = store
+        .read(
+            &who,
+            &ployz_store::DiffQuery {
+                environment: at("pr-6"),
+            },
+        )
+        .unwrap();
+    assert!(diff.broken.iter().any(|reference| {
+        reference.reads == "PLOYZ_PUBLIC_DOMAIN"
+            && reference.missing
+                == ployz_store::Missing::Variable {
+                    from: ServiceName::parse("web").unwrap(),
+                }
+    }));
+}
