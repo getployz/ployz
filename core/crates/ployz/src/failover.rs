@@ -321,6 +321,7 @@ pub async fn start_anyway_terms(
         .await
         .map_err(crate::connect::rpc_error)?;
     let mut listed = Vec::with_capacity(volumes.len());
+    let mut origins = Vec::with_capacity(volumes.len());
     for volume in volumes {
         let mut points: Vec<(SnapshotGuid, i64)> = client
             .call_shared::<op::ListSnapshots>(
@@ -345,12 +346,13 @@ pub async fn start_anyway_terms(
             )
             .await
             .map_err(crate::connect::rpc_error)?;
-        if let Some(ployz_core::VolumeCopy::Root {
-            newest: Some(newest),
-            ..
-        }) = inspected.copy
-        {
-            points.push((newest.guid, newest.created_unix_seconds));
+        if let Some(ployz_core::VolumeCopy::Root { origin, newest, .. }) = inspected.copy {
+            if let Some(newest) = newest {
+                points.push((newest.guid, newest.created_unix_seconds));
+            }
+            if let Some(origin) = origin {
+                origins.push((origin, volume));
+            }
         }
         listed.push((volume, points));
     }
@@ -360,18 +362,59 @@ pub async fn start_anyway_terms(
             "This Server didn't hand a Service on these volumes to another Server, so there is nothing to start anyway.",
         )
     };
-    let (birth, passed, successor, confirmed) = status
-        .batons
-        .into_iter()
-        .find_map(|kept| {
-            let Record::Passed(passed) = kept.record else {
-                return None;
-            };
-            let successor = passed.successor?;
-            let confirmed = given_on(&passed, &listed)?;
-            Some((kept.birth, passed, successor, confirmed))
-        })
-        .ok_or_else(not_handed)?;
+    let handed = status.batons.iter().find_map(|kept| {
+        let Record::Passed(passed) = &kept.record else {
+            return None;
+        };
+        let successor = passed.successor?;
+        let confirmed = given_on(passed, &listed)?;
+        Some((kept.birth.clone(), passed.clone(), successor, confirmed))
+    });
+    let Some((birth, passed, successor, confirmed)) = handed else {
+        let (birth, retired) = status
+            .batons
+            .into_iter()
+            .find_map(|kept| match kept.record {
+                Record::Passed(passed) if passed.successor.is_none() && !passed.gave.is_empty() => {
+                    Some((kept.birth, passed))
+                }
+                Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
+            })
+            .ok_or_else(not_handed)?;
+        let (holder, failover) = unstarted_failover(client, server, &birth)
+            .await?
+            .ok_or_else(not_handed)?;
+        let confirmed = retired_on(&retired, &listed, &origins).ok_or_else(|| {
+            RpcError::new(
+                RpcErrorCode::Conflict,
+                "This Server has no snapshot of these volumes to start from. Take one, then start anyway again.",
+            )
+        })?;
+        let service = retired.service.clone().ok_or_else(not_handed)?;
+        let cluster = cluster_key(client, server, "This Server").await?;
+        return terms(
+            cluster,
+            TermsOf {
+                service: service.name,
+                birth,
+                skipped: SkippedHolder {
+                    machine: holder,
+                    number: failover.number.0,
+                },
+                before: failover
+                    .skipped
+                    .iter()
+                    .map(|skipped| SkippedHolder {
+                        machine: skipped.machine,
+                        number: skipped.number.0,
+                    })
+                    .collect(),
+                handing_to: None,
+                target: server,
+                volumes: confirmed,
+            },
+        );
+    };
     let service = passed.service.clone().ok_or_else(not_handed)?;
     let cluster = cluster_key(client, server, "This Server").await?;
     terms(
@@ -396,6 +439,92 @@ pub async fn start_anyway_terms(
             volumes: confirmed,
         },
     )
+}
+
+async fn unstarted_failover(
+    client: &Client,
+    server: MachineId,
+    birth: &ServiceBirth,
+) -> Result<
+    Option<(
+        MachineId,
+        ployz_core::baton::Held<ployz_core::baton::MachineIds>,
+    )>,
+    RpcError,
+> {
+    let machines = client.clone().machines().await.map_err(RpcError::from)?;
+    let statuses = futures_util::future::join_all(
+        machines
+            .iter()
+            .map(|observed| observed.machine.id)
+            .filter(|id| *id != server)
+            .map(|id| async move {
+                let status = client
+                    .call_shared::<op::BatonStatus>(
+                        BatonStatusRequest::default(),
+                        Call::once()
+                            .to(&MachineTarget::from(&id))
+                            .within(Deadline::Target(OLD_COPY_READ)),
+                    )
+                    .await
+                    .ok();
+                (id, status)
+            }),
+    )
+    .await;
+    Ok(statuses.into_iter().find_map(|(id, status)| {
+        status?
+            .batons
+            .into_iter()
+            .find_map(|kept| match kept.record {
+                Record::Held(held)
+                    if kept.birth == *birth
+                        && held.branch.is_some()
+                        && held.started.is_empty()
+                        && !held.served
+                        && held.skipped.iter().any(|skipped| skipped.machine == server) =>
+                {
+                    Some((id, held))
+                }
+                Record::Held(_) | Record::Passing(_) | Record::Passed(_) => None,
+            })
+    }))
+}
+
+fn retired_on(
+    retired: &ployz_core::baton::Passed<ployz_core::baton::MachineIds>,
+    listed: &[(&DockerVolumeName, Vec<(SnapshotGuid, i64)>)],
+    origins: &[(ployz_core::VolumeOrigin, &DockerVolumeName)],
+) -> Option<Vec<ConfirmedVolume>> {
+    if retired.gave.len() != listed.len() {
+        return None;
+    }
+    retired
+        .gave
+        .iter()
+        .map(|origin| {
+            let name = origins
+                .iter()
+                .find_map(|(held, name)| (held == origin).then_some(*name))?;
+            let (point, created) = listed
+                .iter()
+                .find(|(listed, _)| *listed == name)?
+                .1
+                .iter()
+                .max_by_key(|(_, created)| *created)
+                .copied()?;
+            Some(ConfirmedVolume {
+                name: name.clone(),
+                origin: *origin,
+                point,
+                taken_at: Timestamp::from_millis(
+                    u64::try_from(created).unwrap_or(0).saturating_mul(1000),
+                )
+                .ok()?,
+                mirror: None,
+            })
+        })
+        .collect()
 }
 
 fn given_on(
@@ -525,10 +654,27 @@ async fn cluster_key(
 }
 
 pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired, RpcError> {
-    let machine = step
+    let body = step
         .open()
-        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?
-        .machine;
+        .map_err(|refusal| RpcError::invalid_argument(refusal.to_string()))?;
+    let machine = body.machine;
+    let machines = client.clone().machines().await.map_err(RpcError::from)?;
+    let named = machines
+        .iter()
+        .find(|observed| observed.machine.id == machine)
+        .map(|observed| observed.machine.name.to_string());
+    let warnings = old_copies_on(client, &machines, &body.namespace).await;
+    if let Some(runs_on) = &named
+        && let Some((service, _, on)) =
+            unstarted_failovers(&warnings, runs_on).find(|(_, birth, _)| **birth == body.birth)
+    {
+        return Err(RpcError::new(
+            RpcErrorCode::Conflict,
+            format!(
+                "{service} still runs on {runs_on}, and its failover to {on} never started. Retire the failover on {on} instead to keep {service} on {runs_on}."
+            ),
+        ));
+    }
     match hand(
         client,
         machine,
@@ -543,6 +689,29 @@ pub async fn retire(client: &Client, step: Signed<RetireStep>) -> Result<Retired
             "the Server answered a Retire with another step",
         )),
     }
+}
+
+/// Each failover that never started while its Service still runs on `runs_on`: its
+/// Service, its birth and the failover's Server.
+pub(crate) fn unstarted_failovers<'a>(
+    warnings: &'a [DeployWarning],
+    runs_on: &'a str,
+) -> impl Iterator<Item = (&'a ServiceName, &'a ServiceBirth, &'a str)> {
+    warnings.iter().filter_map(move |warning| {
+        if let DeployWarning::OldCopy {
+            service,
+            on,
+            birth,
+            runs_on: Some(running),
+            ..
+        } = warning
+            && running == runs_on
+        {
+            Some((service, birth, on.as_str()))
+        } else {
+            None
+        }
+    })
 }
 
 const OLD_COPY_READ: std::time::Duration = std::time::Duration::from_secs(3);
@@ -600,11 +769,11 @@ pub(crate) fn old_copies_in(
     namespace: &Namespace,
 ) -> Vec<DeployWarning> {
     let mut found: Vec<DeployWarning> = Vec::new();
-    for kept in seen
-        .values()
-        .filter_map(|(_, status)| status.as_ref())
-        .flat_map(|status| &status.batons)
-        .filter(|kept| kept.birth.namespace == *namespace)
+    for (holder, holder_name, kept) in seen
+        .iter()
+        .filter_map(|(id, (name, status))| Some((*id, name, status.as_ref()?)))
+        .flat_map(|(id, name, status)| status.batons.iter().map(move |kept| (id, name, kept)))
+        .filter(|(_, _, kept)| kept.birth.namespace == *namespace)
     {
         let Record::Held(held) = &kept.record else {
             continue;
@@ -612,6 +781,7 @@ pub(crate) fn old_copies_in(
         let (Some(branch), Some(service)) = (&held.branch, &held.service) else {
             continue;
         };
+        let never_started = held.started.is_empty() && !held.served;
         for skipped in &held.skipped {
             let (mut at, mut number) = (skipped.machine, skipped.number);
             for _ in 0..=seen.len() {
@@ -628,6 +798,7 @@ pub(crate) fn old_copies_in(
                         branch,
                         unanswered,
                         held_back,
+                        runs_on: None,
                     };
                 let Some(status) = batons else {
                     found.push(warning(number, None, true, false));
@@ -644,6 +815,21 @@ pub(crate) fn old_copies_in(
                     break;
                 }
                 match &there.record {
+                    Record::Held(old)
+                        if never_started && (old.served || !old.started.is_empty()) =>
+                    {
+                        found.push(DeployWarning::OldCopy {
+                            service: service.name.clone(),
+                            on: holder_name.clone(),
+                            machine_id: holder,
+                            birth: kept.birth.clone(),
+                            number: held.number.0,
+                            branch: held.branch,
+                            unanswered: false,
+                            held_back: false,
+                            runs_on: Some(name.clone()),
+                        });
+                    }
                     Record::Held(old) => {
                         found.push(warning(old.number, old.branch, false, held_back));
                     }

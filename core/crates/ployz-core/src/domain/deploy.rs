@@ -1298,6 +1298,11 @@ pub enum DeployWarning {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         #[ts(as = "Option<bool>", optional)]
         held_back: bool,
+        /// This copy is a failover that never started, while the Service still runs on the
+        /// Server named here: retiring this one keeps it running there.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        runs_on: Option<String>,
     },
     /// The admitted storage budget leaves less than one GiB beyond the OS reserve.
     StorageHeadroom {
@@ -1558,6 +1563,7 @@ impl Display for DeployWarning {
                     None => write!(f, " {left_on} didn't say whether that copy wrote anything after the move."),
                 }
             }
+            Self::OldCopy { service, on, runs_on: Some(runs_on), .. } => write!(f, "{service} still runs on {runs_on}, and its failover to {on} never started. Retire the failover on {on} to keep {service} on {runs_on}; nothing is lost."),
             Self::OldCopy { service, on, unanswered: true, .. } => write!(f, "An old {service} may still be running on {on}. Retire it there once {on} answers."),
             Self::OldCopy { service, on, held_back: true, .. } => write!(f, "An old {service} on {on} is kept stopped. Retire it there so it never starts again."),
             Self::OldCopy { service, on, .. } => write!(f, "In use by an old {service} on {on}. Retire it there to stop it for good."),

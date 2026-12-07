@@ -203,6 +203,31 @@ ployz volume retire data-2 --on web-1
 Retire is signed like a failover. It stops whatever runs on web-1 on the volume, keeps its data
 there read-only and not in use, and the old copy never starts again.
 
+Once web-1 has learned a failover went past it, a deploy doesn't start the service there either,
+even after web-1 restarts. It asks your other servers first. While the failover's server still has
+the service, the deploy fails with `db failed over to another Server, so it doesn't start here.`
+When no other server answers, it waits until one does. Once the failover is retired, web-1 deploys
+as before.
+
+### When the failover never started
+
+If the failover's copy on web-3 never started and web-1 came back, `db` still runs on web-1 and
+nothing was lost. A deploy says so: `db still runs on web-1, and its failover to web-3 never
+started.` Keep it where it is by retiring the failover:
+
+```sh
+ployz volume retire data-2 --on web-3
+```
+
+Retiring the copy on web-1 instead is refused, since `db` would then run nowhere. If web-1's copy
+was already retired, start it again there:
+
+```sh
+ployz volume start-anyway data --on web-1
+```
+
+It starts from web-1's own data, so nothing is lost. Deploy next.
+
 ### When a deploy handed it to a server that stopped answering
 
 If a deploy moved the service and the server it moved to stopped answering, start it again where
@@ -224,7 +249,8 @@ more is refused before anything is signed.
 
 A server that only lost its network and never restarted keeps its old copy running until you
 retire it once it answers. A server that restarts while every server that went past it is away
-starts its old copy as before, after 3 seconds of asking. And a server a deploy in flight was
+starts its old copy as before, after 3 seconds of asking, and a deploy can start it there too
+until that server has heard about the failover from another server. And a server a deploy in flight was
 handing the service to may run a copy too: the failover question names it as a server where the
 service may still be running.
 

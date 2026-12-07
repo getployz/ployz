@@ -14,8 +14,8 @@ use ployz_core::{
 };
 use ployz_decide::{
     baton::{
-        Begin, Start, StartRefused, Starter, Steps, Take, admit_start, begin_pass, end_pass,
-        restart_after, take,
+        Begin, PassedOver, PeersSay, Start, StartRefused, Starter, Steps, Take, admit_start,
+        begin_pass, end_pass, restart_after, take,
     },
     snapshots,
 };
@@ -107,6 +107,7 @@ impl LocalMachine {
         {
             return Ok(());
         }
+        self.passed_over_gate(containers, &governed).await?;
         let _records = RECORDS.lock().await;
         let batons = lifecycle.batons().await?;
         let run = run.cloned().unwrap_or_else(person_run);
@@ -170,6 +171,51 @@ impl LocalMachine {
             .keep_baton(&birth, &Record::Held(admitted))
             .await?;
         Ok(())
+    }
+
+    async fn mark_passed_over(
+        &self,
+        birth: &ServiceBirth,
+        record: &Record<MachineIds>,
+    ) -> Result<(), Error> {
+        self.docker()?
+            .lifecycle()
+            .mark_passed_over(birth, record.branch())
+            .await
+            .map_err(Error::from)
+    }
+
+    async fn passed_over_gate(
+        &self,
+        containers: &ContainerRuntime,
+        governed: &Governed,
+    ) -> Result<(), Error> {
+        let lifecycle = containers.lifecycle();
+        let named = {
+            let _records = RECORDS.lock().await;
+            naming(&lifecycle.batons().await?, &governed.origins()).cloned()
+        };
+        let Some(KeptBaton { birth, record }) = named else {
+            return Ok(());
+        };
+        let marked = lifecycle.passed_over(&birth).await?;
+        let service = &governed.service;
+        match held_back::start_past(marked.as_ref(), &record, || self.peers_on(&birth, &record))
+            .await
+        {
+            None => Ok(()),
+            Some(PassedOver::Clear) => {
+                lifecycle.clear_passed_over(&birth).await?;
+                tracing::info!(%service, ?birth, "no peer lists this Server past anymore; it starts again");
+                Ok(())
+            }
+            Some(PassedOver::Listed) => Err(refused(format!(
+                "{service} failed over to another Server, so it doesn't start here. Retire the copy you don't keep with ployz volume retire, then deploy again."
+            ))),
+            Some(PassedOver::Unheard) => Err(refused(format!(
+                "{service} failed over to another Server, and no other Server answers to say where it runs now, so it doesn't start here. Deploy again once another Server answers."
+            ))),
+        }
     }
 
     async fn genesis(
@@ -976,7 +1022,15 @@ impl LocalMachine {
             return Ok(Restart::Skipped);
         };
         if !gate
-            .clear_to_restart(&birth, &record, || self.peers_on(&birth, &record))
+            .clear_to_restart(&birth, &record, || async {
+                let said = self.peers_on(&birth, &record).await;
+                if said == PeersSay::Skipped
+                    && let Err(error) = self.mark_passed_over(&birth, &record).await
+                {
+                    tracing::warn!(?birth, error = %inline(&error), "couldn't keep the mark that a newer branch went past this Server");
+                }
+                said
+            })
             .await
         {
             tracing::warn!(container = %governed.container, ?birth, "kept a Service Container stopped: a newer branch went past this Server");

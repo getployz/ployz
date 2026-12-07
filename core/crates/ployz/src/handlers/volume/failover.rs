@@ -43,17 +43,15 @@ pub(in crate::handlers) fn start_anyway_command(command: Command) -> Command {
 }
 
 pub(in crate::handlers) fn retire_command(command: Command) -> Command {
-    store::scoped(
-        command.about(
-            "Stop an old copy of a Volume's service for good, on a Server a failover went past",
-        ),
-    )
+    store::scoped(command.about(
+        "Stop an old copy of a Volume's service for good, or drop a failover that never started",
+    ))
     .arg(positional("volume", true).help("Volume name"))
     .arg(
         value("on", None)
             .value_name("SERVER")
             .required(true)
-            .help("The Server the old copy is on"),
+            .help("The Server the old copy or the failover is on"),
     )
     .arg(crate::cli::yes("Retire without asking"))
 }
@@ -707,13 +705,16 @@ pub(in crate::handlers) fn start_anyway(
         .first()
         .map(|confirmed| when(confirmed.taken_at))
         .unwrap_or_default();
-    asked(
-        root,
-        &format!(
+    let question = if terms.before.iter().any(|holder| holder.machine == server) {
+        format!(
+            "{service}'s failover to {silent} never started. Start it again on {on} from {volume}? Nothing is lost."
+        )
+    } else {
+        format!(
             "{service} was handed to {silent}. Start it again on {on} from {volume} as of {point}? Anything {silent} wrote after that may be lost, and {on} refuses while {silent} answers."
-        ),
-        &format!("Starting {service} anyway"),
-    )?;
+        )
+    };
+    asked(root, &question, &format!("Starting {service} anyway"))?;
     let signer = device_signer(root)?;
     let step = signed_confirmation(&signer, &terms)?;
     let started = pending.finish(&runtime, &client, step, |step| {
@@ -910,6 +911,13 @@ struct OldCopy {
     number: u64,
     branch: Option<ployz_core::authority::StepDigest>,
     unanswered: bool,
+    runs_on: Option<String>,
+}
+
+fn failover_beside(warnings: &[DeployWarning], on: &str, service: &ServiceName) -> Option<String> {
+    crate::failover::unstarted_failovers(warnings, on)
+        .find(|(named, _, _)| *named == service)
+        .map(|(_, _, failover)| failover.to_owned())
 }
 
 fn old_copy(
@@ -925,6 +933,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
+            runs_on,
             ..
         } = warning
         else {
@@ -935,6 +944,7 @@ fn old_copy(
             number,
             branch,
             unanswered,
+            runs_on,
         })
     })
 }
@@ -951,16 +961,25 @@ pub(in crate::handlers) fn retire(
         .ok_or_else(|| Error::usage("name the Server with --on"))?;
     let (service, volume) = (&at.service, &at.volume);
     let runtime = crate::handlers::runtime()?;
-    let (client, server, birth, number, branch) = runtime.block_on(async {
+    let (client, server, birth, number, branch, runs_on) = runtime.block_on(async {
         let mut client = crate::handlers::route::connect(matches, context(matches)).await?;
         let machines = client.machines().await?;
         let server = named(&machines, &on)?;
         let warnings = crate::failover::old_copies_on(&client, &machines, &at.namespace).await;
+        if let Some(failover) = failover_beside(&warnings, &name_of(&machines, server), service) {
+            return Err(Error::coded(
+                RpcErrorCode::Conflict,
+                format!(
+                    "{service} still runs on {on}, and its failover to {failover} never started. To keep it on {on}, retire the failover instead: ployz volume retire {volume} --on {failover}"
+                ),
+            ));
+        }
         let Some(OldCopy {
             birth,
             number,
             branch,
             unanswered,
+            runs_on,
         }) = old_copy(warnings, server, service)
         else {
             return Err(Error::not_found(format!(
@@ -973,15 +992,24 @@ pub(in crate::handlers) fn retire(
                 format!("{on} isn't answering. Retire its old {service} once it answers."),
             ));
         }
-        Ok::<_, Error>((client, server, birth, number, branch))
+        Ok::<_, Error>((client, server, birth, number, branch, runs_on))
     })?;
-    asked(
-        root,
-        &format!(
-            "Stop the old {service} on {on} for good? Its data stays there, read-only and not in use."
-        ),
-        &format!("Retiring the old {service}"),
-    )?;
+    match &runs_on {
+        Some(runs_on) => asked(
+            root,
+            &format!(
+                "Drop the failover of {service} on {on}? {service} keeps running on {runs_on}. Nothing is lost: the copy on {on} never started."
+            ),
+            &format!("Dropping the failover of {service}"),
+        )?,
+        None => asked(
+            root,
+            &format!(
+                "Stop the old {service} on {on} for good? Its data stays there, read-only and not in use."
+            ),
+            &format!("Retiring the old {service}"),
+        )?,
+    }
     let signer = device_signer(root)?;
     runtime.block_on(async {
         let terms = crate::failover::retire_terms(&client, server, birth, (number, branch)).await?;
@@ -997,10 +1025,13 @@ pub(in crate::handlers) fn retire(
     })?;
     out.reply(
         &json!({ "volume": volume, "service": service, "server": on, "number": number }),
-        || {
-            crate::ui::stream(format!(
+        || match &runs_on {
+            Some(runs_on) => crate::ui::stream(format!(
+                "Dropped the failover on {on}. {service} keeps running on {runs_on}."
+            )),
+            None => crate::ui::stream(format!(
                 "Retired the old {service} on {on}. It never starts there again."
-            ));
+            )),
         },
     )
 }

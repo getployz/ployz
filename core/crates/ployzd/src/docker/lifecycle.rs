@@ -236,6 +236,28 @@ impl Lifecycle {
         Ok(self.specs.batons().await?)
     }
 
+    pub async fn passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+    ) -> Result<Option<Option<ployz_core::authority::StepDigest>>, Error> {
+        Ok(self.specs.passed_over(birth).await?)
+    }
+
+    pub async fn mark_passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+        branch: Option<&ployz_core::authority::StepDigest>,
+    ) -> Result<(), Error> {
+        Ok(self.specs.mark_passed_over(birth, branch).await?)
+    }
+
+    pub async fn clear_passed_over(
+        &self,
+        birth: &ployz_core::baton::ServiceBirth,
+    ) -> Result<(), Error> {
+        Ok(self.specs.clear_passed_over(birth).await?)
+    }
+
     /// Record that this Machine is forgetting its copy of `name`, which carries `origin`.
     pub async fn forgot(
         &self,

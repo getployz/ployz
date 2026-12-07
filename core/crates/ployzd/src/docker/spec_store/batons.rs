@@ -55,6 +55,58 @@ impl MachineSpecStore {
         .await
     }
 
+    /// The branch this Machine's line of `birth` was on when its peers' ask found a newer
+    /// branch listing it, while that mark lasts.
+    ///
+    /// # Errors
+    /// The database's, and a row this store wrote that no longer decodes.
+    pub async fn passed_over(
+        &self,
+        birth: &ServiceBirth,
+    ) -> Result<Option<Option<StepDigest>>, Error> {
+        let birth = serde_json::to_string(birth)?;
+        self.run(move |connection| {
+            connection
+                .query_row(
+                    "SELECT branch FROM passed_over WHERE birth = ?1",
+                    [birth],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?
+                .map(|branch| serde_json::from_str(&branch).map_err(Error::from))
+                .transpose()
+        })
+        .await
+    }
+
+    pub async fn mark_passed_over(
+        &self,
+        birth: &ServiceBirth,
+        branch: Option<&StepDigest>,
+    ) -> Result<(), Error> {
+        let (birth, branch) = (
+            serde_json::to_string(birth)?,
+            serde_json::to_string(&branch)?,
+        );
+        self.write(move |connection| {
+            connection.execute(
+                "INSERT INTO passed_over (birth, branch) VALUES (?1, ?2) ON CONFLICT (birth) DO UPDATE SET branch = excluded.branch",
+                params![birth, branch],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn clear_passed_over(&self, birth: &ServiceBirth) -> Result<(), Error> {
+        let birth = serde_json::to_string(birth)?;
+        self.write(move |connection| {
+            connection.execute("DELETE FROM passed_over WHERE birth = ?1", [birth])?;
+            Ok(())
+        })
+        .await
+    }
+
     /// Record that a root of `origin` is here, as a Create or a Deploy's Prepare finds or
     /// makes it, and answer what the ledger's check would decide. Only a birth the ledger
     /// never held becomes Ready; an ended one stays ended.
@@ -163,9 +215,13 @@ mod tests {
             moved: false,
         });
         store.keep_baton(&birth, &record).await.unwrap();
+        store.mark_passed_over(&birth, None).await.unwrap();
         drop(store);
 
         let reopened = MachineSpecStore::open(&path).await.unwrap();
+        assert_eq!(reopened.passed_over(&birth).await.unwrap(), Some(None));
+        reopened.clear_passed_over(&birth).await.unwrap();
+        assert_eq!(reopened.passed_over(&birth).await.unwrap(), None);
         assert_eq!(
             reopened.batons().await.unwrap(),
             vec![KeptBaton { birth, record }]

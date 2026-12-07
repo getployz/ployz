@@ -135,6 +135,44 @@ fn a_plan_shows_a_skipped_server_that_isnt_answering_and_none_once_retired() {
     );
 }
 
+#[test]
+fn a_plan_points_at_a_failover_that_never_started_not_at_the_copy_still_running() {
+    let branch = Some(StepDigest::of("confirmation"));
+    let failover = |served: bool| {
+        let Record::Held(failover) = held(3, branch, &[('a', 2)]) else {
+            unreachable!()
+        };
+        kept(Record::Held(Held { served, ..failover }))
+    };
+    let warned = |served: bool| -> Vec<(MachineId, u64, Option<String>)> {
+        let seen = [('a', kept(held(2, None, &[]))), ('c', failover(served))]
+            .into_iter()
+            .map(|(fill, batons)| (machine(fill), (format!("db-{fill}"), batons)))
+            .collect();
+        old_copies_in(&seen, &app())
+            .into_iter()
+            .filter_map(|warning| {
+                if let DeployWarning::OldCopy {
+                    machine_id,
+                    number,
+                    runs_on,
+                    ..
+                } = warning
+                {
+                    Some((machine_id, number, runs_on))
+                } else {
+                    None
+                }
+            })
+            .collect()
+    };
+    assert_eq!(
+        warned(false),
+        vec![(machine('c'), 3, Some("db-a".to_owned()))]
+    );
+    assert_eq!(warned(true), vec![(machine('a'), 2, None)]);
+}
+
 fn spec(volumes: serde_json::Value, mounts: serde_json::Value) -> ployz_core::RequestedServiceSpec {
     serde_json::from_value(serde_json::json!({
         "name": "db",

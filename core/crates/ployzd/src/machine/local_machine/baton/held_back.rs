@@ -6,6 +6,7 @@ use ployz_core::{
     authority::StepDigest,
     baton::{BatonStatus, MachineIds, Number, Record, ServiceBirth, past_closed},
 };
+use ployz_decide::baton::{PassedOver, PeersSay, mark_holds, passed_over};
 use tokio::time::Instant;
 
 use crate::{boot_pass::BootPassWait, machine::local_machine::LocalMachine};
@@ -15,13 +16,6 @@ const PEER_ASK: Duration = Duration::from_secs(3);
 type Hold = (ServiceBirth, Option<StepDigest>, Number);
 
 static HELD_BACK: std::sync::Mutex<Vec<Hold>> = std::sync::Mutex::new(Vec::new());
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum PeersSay {
-    Skipped,
-    NotListed,
-    NoAnswer,
-}
 
 pub(crate) struct BootGate {
     boot: BootPassWait,
@@ -95,6 +89,35 @@ impl LocalMachine {
         tokio::time::timeout(PEER_ASK, asked).await.unwrap_or(false)
     }
 
+    pub(super) async fn never_started(
+        &self,
+        machine: MachineId,
+        birth: &ServiceBirth,
+        number: Number,
+    ) -> bool {
+        let Ok(replicated) = self.replicated() else {
+            return false;
+        };
+        let asked = async {
+            let Ok(Some(peer)) = replicated.peer(&machine).await else {
+                return None;
+            };
+            crate::mesh_peer::baton_status(peer.management_address(), PEER_ASK).await
+        };
+        let Ok(Some(status)) = tokio::time::timeout(PEER_ASK, asked).await else {
+            return false;
+        };
+        status.batons.iter().any(|kept| {
+            kept.birth == *birth
+                && kept.record.held().is_some_and(|held| {
+                    held.number == number
+                        && held.branch.is_some()
+                        && held.started.is_empty()
+                        && !held.served
+                })
+        })
+    }
+
     pub(super) fn hold_back(birth: &ServiceBirth, own: &Record<MachineIds>) {
         let mut held = HELD_BACK
             .lock()
@@ -124,6 +147,17 @@ impl LocalMachine {
 
 fn hold(birth: &ServiceBirth, own: &Record<MachineIds>) -> Hold {
     (birth.clone(), own.branch().cloned(), own.number())
+}
+
+pub(super) async fn start_past<F: Future<Output = PeersSay>>(
+    marked: Option<&Option<StepDigest>>,
+    own: &Record<MachineIds>,
+    ask: impl FnOnce() -> F,
+) -> Option<PassedOver> {
+    if !mark_holds(marked, Some(own)) {
+        return None;
+    }
+    Some(passed_over(ask().await))
 }
 
 pub(super) async fn first_skip<F: Future<Output = Option<BatonStatus>>>(

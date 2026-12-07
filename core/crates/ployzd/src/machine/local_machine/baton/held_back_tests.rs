@@ -8,9 +8,10 @@ use ployz_core::{
     },
 };
 
-use super::{BootGate, PeersSay, first_skip, lists};
+use super::{BootGate, PeersSay, first_skip, lists, start_past};
 use crate::boot_pass::boot_pass_signal;
 use crate::machine::local_machine::LocalMachine;
+use ployz_decide::baton::PassedOver;
 
 fn machine(fill: char) -> MachineId {
     MachineId::parse(fill.to_string().repeat(32)).unwrap()
@@ -215,4 +216,68 @@ async fn a_peer_that_lists_this_server_holds_it_back_while_another_never_answers
         first_skip(quiet, &birth(4), (me, &old_copy()), deadline).await,
         PeersSay::NotListed
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_server_a_failover_went_past_starts_again_once_that_failover_is_retired() {
+    let branch = Some(StepDigest::of("confirmation"));
+    let me = machine('a');
+    let own = old_copy();
+    let failover_retired = BatonStatus {
+        batons: vec![KeptBaton {
+            birth: birth(4),
+            record: Record::Passed(Passed {
+                number: Number(8),
+                branch,
+                run: DeploymentLogId::parse("retire").unwrap(),
+                successor: None,
+                volumes: Vec::new(),
+                skipped: vec![Skipped {
+                    machine: me,
+                    number: Number(7),
+                }],
+                gave: Vec::new(),
+                service: None,
+                signed: true,
+            }),
+        }],
+        mirrors: Vec::new(),
+        held_back: Vec::new(),
+    };
+    let cases = [
+        (
+            "the failover was retired",
+            Some(None),
+            Some(failover_retired),
+            Some(PassedOver::Clear),
+        ),
+        (
+            "the failover still holds",
+            Some(None),
+            Some(holding(branch, 'a')),
+            Some(PassedOver::Listed),
+        ),
+        (
+            "no peer answers",
+            Some(None),
+            None,
+            Some(PassedOver::Unheard),
+        ),
+        ("never marked", None, Some(holding(branch, 'a')), None),
+        (
+            "marked on a line it left since",
+            Some(Some(StepDigest::of("earlier"))),
+            Some(holding(branch, 'a')),
+            None,
+        ),
+    ];
+    for (case, marked, status, expected) in cases {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        let asked = birth(4);
+        let answer = start_past(marked.as_ref(), &own, || {
+            first_skip([async { status }], &asked, (me, &own), deadline)
+        })
+        .await;
+        assert_eq!(answer, expected, "{case}");
+    }
 }

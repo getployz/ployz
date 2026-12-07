@@ -7,7 +7,8 @@ use ployz_core::baton::{
     Confirmation, Held, Ids, Kind, Number, Pass, Proof, Record, Skipped, Started, To, past_closed,
 };
 use ployz_decide::baton::{
-    Begin, Start, Starter, Steps, Take, admit_start, begin_pass, end_pass, take,
+    Begin, PassedOver, PeersSay, Start, Starter, Steps, Take, admit_start, begin_pass, end_pass,
+    mark_holds, passed_over, take,
 };
 use serde::{Deserialize, Serialize};
 use stateright::{Model, Property};
@@ -56,7 +57,7 @@ impl Ids for Past {
 
 const MAX_PASSES: u8 = 4;
 const MAX_CONFIRMATIONS: u8 = 2;
-const MAX_AWAY: u8 = 2;
+const MAX_AWAY: u8 = 3;
 const MAX_REBOOTS: u8 = 1;
 const MAX_CRASHES: u8 = 1;
 
@@ -69,6 +70,8 @@ struct Host {
     restart_pending: bool,
     asked: bool,
     hold: Option<(Option<u8>, Number)>,
+    mark: Option<Option<u8>>,
+    learned: Option<Option<u8>>,
     stamp: Number,
 }
 
@@ -82,6 +85,12 @@ enum Event {
     NewCopyRestartedPastListing,
     NewCopyRestartedPastHold,
     LateRetireRefused,
+    DeployRefusedListed,
+    DeployRefusedUnheard,
+    DeployedAfterDrop,
+    Dropped,
+    KeptOld,
+    RetireRefusedUnstarted,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq)]
@@ -91,6 +100,8 @@ struct State {
     ran_listed: bool,
     signed_retire: Option<(Server, Option<u8>, Number)>,
     retired_live: bool,
+    deployed_listed: bool,
+    refused_unlisted: bool,
     passes: u8,
     confirmations: u8,
     aways: u8,
@@ -171,6 +182,9 @@ enum Change {
     HoldIgnoresBranch,
     RetireIgnoresBranch,
     RefuseAnyListedTarget,
+    GateIgnoresMark,
+    MarkNeverClears,
+    RebootClearsMark,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -181,7 +195,10 @@ enum Action {
     Crash(Server),
     Restart(Server),
     Failover(Server),
+    FailoverUnstarted(Server),
     StaleFailover(Server),
+    Drop(Server),
+    KeepOld(Server),
     StartAnyway(Server),
     Deploy(Server),
     Retire(Server),
@@ -221,6 +238,48 @@ impl BatonPast {
         })
     }
 
+    fn peers_say(self, state: &State, server: Server) -> PeersSay {
+        if self.peers_list(state, server) {
+            PeersSay::Skipped
+        } else if SERVERS
+            .into_iter()
+            .any(|peer| peer != server && !state.host(peer).away)
+        {
+            PeersSay::NotListed
+        } else {
+            PeersSay::NoAnswer
+        }
+    }
+
+    fn gate(self, state: &mut State, server: Server) -> bool {
+        let host = state.host(server);
+        let marked = host.mark.filter(|_| !self.has(Change::GateIgnoresMark));
+        if !mark_holds(marked.as_ref(), host.record.as_ref()) {
+            return true;
+        }
+        let answer = passed_over(self.peers_say(state, server));
+        let dropped = SERVERS.into_iter().any(|peer| {
+            matches!(state.record(peer), Some(Record::Passed(passed)) if passed.successor.is_none() && passed.branch.is_some())
+        });
+        let refusal = match answer {
+            PassedOver::Clear if !self.has(Change::MarkNeverClears) => {
+                state.event = dropped.then_some(Event::DeployedAfterDrop);
+                let host = state.host_mut(server);
+                host.mark = None;
+                host.learned = None;
+                return true;
+            }
+            PassedOver::Clear => {
+                state.refused_unlisted = true;
+                None
+            }
+            PassedOver::Listed => Some(Event::DeployRefusedListed),
+            PassedOver::Unheard => Some(Event::DeployRefusedUnheard),
+        };
+        state.event = refusal;
+        false
+    }
+
     fn held_back(self, host: &Host) -> bool {
         match (host.hold, &host.record) {
             (Some(_), _) if self.has(Change::HoldForBirth) => true,
@@ -236,7 +295,7 @@ impl BatonPast {
         self,
         state: &mut State,
         confirmation: Confirmation<Past>,
-        anyway: bool,
+        (anyway, starts): (bool, bool),
     ) -> Option<()> {
         let target = confirmation.target;
         let own = state.record(target).cloned();
@@ -279,12 +338,18 @@ impl BatonPast {
             _ => Some(Event::RetakenTookOver),
         };
         state.confirmations += 1;
-        first_start(
-            state,
-            target,
-            Record::Held(held),
-            Starter::Run { number, run },
-        );
+        if starts {
+            first_start(
+                state,
+                target,
+                Record::Held(held),
+                Starter::Run { number, run },
+            );
+        } else {
+            let host = state.host_mut(target);
+            host.stamp = held.number;
+            host.record = Some(Record::Held(held));
+        }
         Some(())
     }
 }
@@ -314,7 +379,7 @@ impl BatonPast {
         }
         let asking = !host.asked;
         if asking {
-            let listed = self.peers_list(state, server);
+            let listed = self.peers_say(state, server) == PeersSay::Skipped;
             let host = state.host_mut(server);
             host.asked = true;
             if listed {
@@ -322,6 +387,8 @@ impl BatonPast {
                     .record
                     .as_ref()
                     .map(|record| (record.branch().copied(), record.number()));
+                host.mark = host.record.as_ref().map(|record| record.branch().copied());
+                host.learned = host.mark;
                 return Some(());
             }
         }
@@ -424,6 +491,8 @@ impl Model for BatonPast {
             restart_pending: false,
             asked: false,
             hold: None,
+            mark: None,
+            learned: None,
             stamp: Number::FIRST,
         };
         let x = Host {
@@ -452,6 +521,8 @@ impl Model for BatonPast {
             ran_listed: false,
             signed_retire: None,
             retired_live: false,
+            deployed_listed: false,
+            refused_unlisted: false,
             passes: 0,
             confirmations: 0,
             aways: 0,
@@ -494,6 +565,7 @@ impl Model for BatonPast {
                 && state.confirmations < MAX_CONFIRMATIONS
             {
                 actions.push(Action::Failover(server));
+                actions.push(Action::FailoverUnstarted(server));
                 actions.push(Action::StartAnyway(server));
                 if state.host(past).stamp < state.record(past).map_or(Number::FIRST, Record::number)
                 {
@@ -513,9 +585,21 @@ impl Model for BatonPast {
                 if holder.is_some_and(|(from, _)| from != server && !state.host(from).away) {
                     actions.push(Action::HandOver(server));
                 }
-                if holder.is_some_and(|(from, _)| from == server) {
+                if let Some(Record::Held(held)) = state.record(server) {
                     actions.push(Action::Deploy(server));
+                    if holder.is_some_and(|(newest, _)| newest == server)
+                        && held.branch.is_some()
+                        && held.started.is_empty()
+                    {
+                        actions.push(Action::Drop(server));
+                    }
                 }
+            }
+            if state.confirmations < MAX_CONFIRMATIONS
+                && matches!(state.record(server), Some(Record::Passed(passed)) if passed.successor.is_none())
+                && holder.is_some_and(|(newest, _)| unstarted(state, newest))
+            {
+                actions.push(Action::KeepOld(server));
             }
         }
     }
@@ -537,6 +621,9 @@ impl Model for BatonPast {
                 host.restart_pending = true;
                 host.asked = false;
                 host.hold = None;
+                if self.has(Change::RebootClearsMark) {
+                    host.mark = None;
+                }
             }
             Action::Crash(server) => {
                 state.crashes += 1;
@@ -545,7 +632,9 @@ impl Model for BatonPast {
                 host.restart_pending = true;
             }
             Action::Restart(server) => self.restart(&mut state, server)?,
-            Action::Failover(target) | Action::StaleFailover(target) => {
+            Action::Failover(target)
+            | Action::FailoverUnstarted(target)
+            | Action::StaleFailover(target) => {
                 let (past, number) = state.newest_holder()?;
                 let number = if action == Action::StaleFailover(target) {
                     state.host(past).stamp
@@ -564,7 +653,33 @@ impl Model for BatonPast {
                     handing_to: None,
                     volumes: Vec::new(),
                 };
-                self.confirm(&mut state, confirmation, false)?;
+                let starts = action != Action::FailoverUnstarted(target);
+                self.confirm(&mut state, confirmation, (false, starts))?;
+            }
+            Action::KeepOld(target) => {
+                let (past, number) = state.newest_holder()?;
+                let confirmation = Confirmation {
+                    branch: state.confirmations + 1,
+                    target,
+                    skipped: Skipped {
+                        machine: past,
+                        number,
+                    },
+                    before: skipped(state.record(past)?).to_vec(),
+                    handing_to: None,
+                    volumes: Vec::new(),
+                };
+                self.confirm(&mut state, confirmation, (true, true))?;
+                if state.event != Some(Event::OpenRefused) {
+                    state.event = Some(Event::KeptOld);
+                }
+            }
+            Action::Drop(server) => {
+                let number = state.record(server)?.number();
+                let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire(number))?;
+                state.passes += 1;
+                state.host_mut(server).record = Some(record);
+                state.event = Some(Event::Dropped);
             }
             Action::StartAnyway(target) => {
                 let (past, number) = state.newest_holder()?;
@@ -585,14 +700,24 @@ impl Model for BatonPast {
                     handing_to: None,
                     volumes: Vec::new(),
                 };
-                self.confirm(&mut state, confirmation, true)?;
+                self.confirm(&mut state, confirmation, (true, true))?;
             }
             Action::Deploy(server) => {
                 let run = Run::Deploy(state.passes);
                 let Record::Held(held) = BatonPast::pass(&state, server, To::Itself, run)? else {
                     return None;
                 };
+                if !self.gate(&mut state, server) {
+                    return Some(state);
+                }
                 state.passes += 1;
+                let container = Container {
+                    server,
+                    number: held.number,
+                    branch: held.branch,
+                };
+                state.deployed_listed |= state.host(server).learned == Some(held.branch)
+                    && state.listed_by_answering(container);
                 let (number, stamp) = (held.number, state.host(server).stamp);
                 first_start(
                     &mut state,
@@ -603,6 +728,12 @@ impl Model for BatonPast {
                 state.host_mut(server).stamp = stamp;
             }
             Action::Retire(server) => {
+                if state.newest_holder().is_some_and(|(newest, _)| {
+                    newest != server && !state.host(newest).away && unstarted(&state, newest)
+                }) {
+                    state.event = Some(Event::RetireRefusedUnstarted);
+                    return Some(state);
+                }
                 let old = state.record(server)?;
                 let (branch, number) = (old.branch().copied(), old.number());
                 let record = BatonPast::pass(&state, server, To::Nobody, Run::Retire(number))?;
@@ -690,6 +821,12 @@ impl Model for BatonPast {
             Property::always(RETIRES_ONLY_GONE_PAST, |_, state: &State| {
                 !state.retired_live
             }),
+            Property::always(MARKED_NEVER_DEPLOYS_LISTED, |_, state: &State| {
+                !state.deployed_listed
+            }),
+            Property::always(MARK_REFUSES_ONLY_LISTED_OR_UNHEARD, |_, state: &State| {
+                !state.refused_unlisted
+            }),
             Property::always(HOLDS_ONLY_GONE_PAST, |model: &Self, state: &State| {
                 SERVERS.into_iter().all(|server| {
                     let host = state.host(server);
@@ -710,6 +847,10 @@ impl Model for BatonPast {
     }
 }
 
+fn unstarted(state: &State, server: Server) -> bool {
+    matches!(state.record(server), Some(Record::Held(held)) if held.branch.is_some() && held.started.is_empty() && !held.served)
+}
+
 fn one_live(state: &State) -> bool {
     SERVERS
         .into_iter()
@@ -723,6 +864,9 @@ const ONE_LIVE: &str = "two copies run only where a newer branch went past one o
 const RETIRED_STAYS_DOWN: &str = "a copy Retire stopped never runs again";
 const RETIRES_ONLY_GONE_PAST: &str = "a Retire stops only a copy a newer branch went past";
 const HOLDS_ONLY_GONE_PAST: &str = "the supervisor holds back only a copy a newer branch went past";
+const MARKED_NEVER_DEPLOYS_LISTED: &str = "once a Server learned a newer branch went past it, a deploy never starts a copy there that an answering holder lists";
+const MARK_REFUSES_ONLY_LISTED_OR_UNHEARD: &str =
+    "a deploy on a Server gone past is refused only while a holder lists it or no peer answers";
 const LISTED_STAYS_DOWN: &str = "after a daemon start, the supervisor never restarts a copy an answering holder on a newer branch lists at its number or an older one";
 
 fn shipped_or(model: &BatonPast) -> bool {
@@ -778,6 +922,42 @@ const COVERAGE: &[Coverage<BatonPast, Change>] = &[
         omit: Some(Change::HoldForBirth),
         reached: |_, state| state.event == Some(Event::NewCopyRestartedPastHold),
     },
+    Coverage {
+        name: "a deploy on a Server gone past is refused while a holder lists it",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::DeployRefusedListed),
+    },
+    Coverage {
+        name: "a deploy on a Server gone past is refused while no peer answers",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::DeployRefusedUnheard),
+    },
+    Coverage {
+        name: "a failover that never started is dropped",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::Dropped),
+    },
+    Coverage {
+        name: "a Server gone past deploys again once the failover is dropped",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::DeployedAfterDrop),
+    },
+    Coverage {
+        name: "a Retire of the running copy is refused while the failover never started",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::RetireRefusedUnstarted),
+    },
+    Coverage {
+        name: "a retired Server starts anyway past a failover that never started",
+        on: shipped_or,
+        omit: None,
+        reached: |_, state| state.event == Some(Event::KeptOld),
+    },
 ];
 
 fn story(path: &[(State, Option<Action>)]) -> String {
@@ -823,6 +1003,9 @@ fn story(path: &[(State, Option<Action>)]) -> String {
                         number.0
                     )),
             );
+            if let Some(mark) = host.mark {
+                let _ = writeln!(story, "      marked passed over on {mark:?}");
+            }
         }
     }
     story
@@ -873,6 +1056,30 @@ mod tests {
     #[test]
     fn a_late_retire_names_the_line_it_was_signed_for() {
         breaks(changed(Change::RetireIgnoresBranch), RETIRES_ONLY_GONE_PAST);
+    }
+
+    #[test]
+    fn a_deploy_on_a_server_gone_past_asks_its_peers_first() {
+        breaks(
+            changed(Change::GateIgnoresMark),
+            MARKED_NEVER_DEPLOYS_LISTED,
+        );
+    }
+
+    #[test]
+    fn the_passed_over_mark_survives_a_reboot() {
+        breaks(
+            changed(Change::RebootClearsMark),
+            MARKED_NEVER_DEPLOYS_LISTED,
+        );
+    }
+
+    #[test]
+    fn the_passed_over_mark_ends_once_no_answering_holder_lists_it() {
+        breaks(
+            changed(Change::MarkNeverClears),
+            MARK_REFUSES_ONLY_LISTED_OR_UNHEARD,
+        );
     }
 
     #[test]

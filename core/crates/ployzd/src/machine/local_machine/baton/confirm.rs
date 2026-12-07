@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use ployz_core::{
     DeploymentLogId, QualifiedService, VolumeOrigin,
     authority::{
@@ -102,6 +104,14 @@ impl LocalMachine {
         let containers = self.docker()?;
         let lifecycle = containers.lifecycle();
         let answers = lands.is_empty() && self.answers(body.skipped.machine).await;
+        let never_started = answers
+            && self
+                .never_started(
+                    body.skipped.machine,
+                    &body.birth,
+                    Number(body.skipped.number),
+                )
+                .await;
         let number = {
             let _records = RECORDS.lock().await;
             let batons = lifecycle.batons().await?;
@@ -125,7 +135,12 @@ impl LocalMachine {
                     .map_err(Error::ConfirmationRefused)?;
             }
             if lands.is_empty() {
-                start_anyway_past(kept.as_ref(), body, &verified.digest, answers)?;
+                start_anyway_past(
+                    kept.as_ref(),
+                    body,
+                    &verified.digest,
+                    (answers, never_started),
+                )?;
                 if !taken {
                     for volume in &body.volumes {
                         self.still_at(volume).await?;
@@ -500,10 +515,17 @@ fn start_anyway_past(
     kept: Option<&Record<ployz_core::baton::MachineIds>>,
     body: &ConfirmationStep,
     digest: &ployz_core::authority::StepDigest,
-    answers: bool,
+    (answers, never_started): (bool, bool),
 ) -> Result<(), Error> {
     if taken_by(kept, digest) {
         return Ok(());
+    }
+    if let Some(Record::Passed(retired)) = kept
+        && retired.successor.is_none()
+        && answers
+        && never_started
+    {
+        return retired_on(retired, body);
     }
     if answers {
         return Err(refused(format!(
@@ -512,6 +534,21 @@ fn start_anyway_past(
         )));
     }
     gave_to_skipped(kept, body)
+}
+
+fn retired_on(
+    retired: &Passed<ployz_core::baton::MachineIds>,
+    body: &ConfirmationStep,
+) -> Result<(), Error> {
+    let named: HashSet<VolumeOrigin> = body.volumes.iter().map(|volume| volume.origin).collect();
+    let held: HashSet<VolumeOrigin> = retired.gave.iter().copied().collect();
+    if retired.gave.is_empty() || named != held || named.len() != body.volumes.len() {
+        return Err(refused(
+            "this Server held the service on other volumes than the confirmation names; confirm again"
+                .to_owned(),
+        ));
+    }
+    Ok(())
 }
 
 fn gave_to_skipped(

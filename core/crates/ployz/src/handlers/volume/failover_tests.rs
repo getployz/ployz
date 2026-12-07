@@ -7,7 +7,7 @@ use ployz_core::{
 use ployz_store::VolumeName;
 
 use super::{
-    OldCopy, Pending, in_the_way, may_have_landed, old_copy, only_service, pick,
+    OldCopy, Pending, failover_beside, in_the_way, may_have_landed, old_copy, only_service, pick,
     record_start_anyway, resumes, service_of, signed_confirmation,
 };
 use crate::failover::FailoverChoice;
@@ -81,6 +81,7 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
         branch: Some(ployz_core::authority::StepDigest::of(service)),
         unanswered: false,
         held_back: false,
+        runs_on: None,
     };
     let warnings = vec![
         old("web", 'a', 5, 3),
@@ -94,9 +95,40 @@ fn a_retire_stops_only_the_old_copy_of_the_volumes_service_on_the_named_server()
             number: 7,
             branch: Some(ployz_core::authority::StepDigest::of("db")),
             unanswered: false,
+            runs_on: None,
         })
     );
     assert_eq!(old_copy(warnings, machine('c'), &db), None);
+}
+
+#[test]
+fn a_retire_of_the_copy_still_running_points_at_the_failover_that_never_started() {
+    let db = ServiceName::parse("db").unwrap();
+    let failover = DeployWarning::OldCopy {
+        service: db.clone(),
+        on: "db-c".to_owned(),
+        machine_id: machine('c'),
+        birth: birth(4),
+        number: 8,
+        branch: Some(ployz_core::authority::StepDigest::of("db")),
+        unanswered: false,
+        held_back: false,
+        runs_on: Some("db-a".to_owned()),
+    };
+    let warnings = vec![failover];
+    assert_eq!(
+        failover_beside(&warnings, "db-a", &db),
+        Some("db-c".to_owned())
+    );
+    assert_eq!(failover_beside(&warnings, "db-c", &db), None);
+    assert_eq!(
+        failover_beside(&warnings, "db-a", &ServiceName::parse("web").unwrap()),
+        None
+    );
+    assert_eq!(
+        old_copy(warnings, machine('c'), &db).and_then(|old| old.runs_on),
+        Some("db-a".to_owned())
+    );
 }
 
 #[test]

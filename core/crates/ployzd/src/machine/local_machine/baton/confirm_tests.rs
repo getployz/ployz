@@ -232,7 +232,7 @@ fn a_resent_start_anyway_answers_once_this_server_took_it() {
     let anyway = start_anyway();
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
-    assert!(start_anyway_past(Some(&passed), &anyway, &digest, false).is_ok());
+    assert!(start_anyway_past(Some(&passed), &anyway, &digest, (false, false)).is_ok());
     let held = take(
         Some(&passed),
         &Take {
@@ -244,9 +244,9 @@ fn a_resent_start_anyway_answers_once_this_server_took_it() {
     )
     .unwrap();
     let took = Record::Held(held);
-    assert!(start_anyway_past(Some(&took), &anyway, &digest, false).is_ok());
+    assert!(start_anyway_past(Some(&took), &anyway, &digest, (false, false)).is_ok());
     let other = ployz_core::authority::StepDigest::of("another");
-    assert!(start_anyway_past(Some(&took), &anyway, &other, false).is_err());
+    assert!(start_anyway_past(Some(&took), &anyway, &other, (false, false)).is_err());
 }
 
 #[test]
@@ -254,7 +254,70 @@ fn start_anyway_refuses_while_the_server_it_goes_past_answers() {
     let anyway = start_anyway();
     let digest = ployz_core::authority::StepDigest::of("anyway");
     let passed = passed_to(machine('b'), 7);
-    assert!(start_anyway_past(Some(&passed), &anyway, &digest, true).is_err());
+    let retired = Record::Passed(Passed {
+        successor: None,
+        volumes: Vec::new(),
+        ..match passed_to(machine('b'), 7) {
+            Record::Passed(passed) => passed,
+            Record::Held(_) | Record::Passing(_) => unreachable!(),
+        }
+    });
+    let cases = [
+        (
+            "handed on, the other answers",
+            &passed,
+            (true, false),
+            false,
+        ),
+        (
+            "handed on, the other answers and never started",
+            &passed,
+            (true, true),
+            false,
+        ),
+        (
+            "retired, the failover answers and never started",
+            &retired,
+            (true, true),
+            true,
+        ),
+        (
+            "retired, the failover answers and started",
+            &retired,
+            (true, false),
+            false,
+        ),
+        (
+            "retired, the failover isn't answering",
+            &retired,
+            (false, false),
+            false,
+        ),
+    ];
+    for (case, kept, (answers, never_started), starts) in cases {
+        assert_eq!(
+            start_anyway_past(Some(kept), &anyway, &digest, (answers, never_started)).is_ok(),
+            starts,
+            "{case}"
+        );
+    }
+    let mut elsewhere = anyway.clone();
+    if let Some(volume) = elsewhere.volumes.first_mut() {
+        volume.origin = machine_volume();
+    }
+    assert!(start_anyway_past(Some(&retired), &elsewhere, &digest, (true, true)).is_err());
+    assert!(
+        take(
+            Some(&retired),
+            &Take {
+                proof: Proof::Confirmation(anyway.baton(digest)),
+                run: confirm_run(&digest),
+                me: machine('a'),
+                service: None,
+            },
+        )
+        .is_ok()
+    );
 }
 
 #[test]
