@@ -340,6 +340,36 @@ pub struct VolumeCopies {
     /// The Server with its writable copy.
     pub writer: Option<ServerRef>,
     pub mirror: Option<Mirror>,
+    /// Every Mirror the writer's Server keeps, which a move or a failover can land on.
+    #[serde(default)]
+    pub mirrors: Vec<PlacedMirror>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct PlacedMirror {
+    pub server: ServerRef,
+    /// As `ployz volume ls` words it: `Live · 6 min old`, `Copying · 40%`.
+    pub state: String,
+    /// When its newest point was taken; none until it holds a whole copy.
+    pub newest_at: Option<Timestamp>,
+}
+
+/// The answer to `CloudQuery::Snapshots`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct SnapshotsAnswer {
+    /// The Server that writes the Volume and holds its snapshots.
+    pub server: ServerName,
+    pub snapshots: Vec<PlacedSnapshot>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
+pub struct PlacedSnapshot {
+    /// The name a rollback takes.
+    pub snapshot: String,
+    pub kind: ployz_core::baton::SnapshotKind,
+    pub taken_at: Timestamp,
+    #[ts(type = "number")]
+    pub used_bytes: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]

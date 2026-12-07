@@ -1307,6 +1307,7 @@
                     "whoami.privateDns",
                     "whoami.replicas",
                     "whoami.restartPolicy",
+                    "whoami.snapshotBeforeStart",
                     "whoami.startCommand",
                     "whoami.stopGracePeriod",
                     "whoami.stopSignal",
@@ -1408,6 +1409,7 @@
                     "whoami.privateDns",
                     "whoami.replicas",
                     "whoami.restartPolicy",
+                    "whoami.snapshotBeforeStart",
                     "whoami.startCommand",
                     "whoami.stopGracePeriod",
                     "whoami.stopSignal",
@@ -6974,8 +6976,7 @@
     "tool": "volume_move",
     "input": {
       "to": "db-2",
-      "volume": "pgdata",
-      "wait_seconds": 300
+      "volume": "pgdata"
     },
     "place": {
       "project": "shop",
@@ -7008,6 +7009,16 @@
                 "query": "servers",
                 "only": null
               }
+            },
+            {
+              "at": "store",
+              "ask": {
+                "query": "namespace",
+                "environment": {
+                  "project": "shop",
+                  "environment": null
+                }
+              }
             }
           ]
         },
@@ -7027,6 +7038,21 @@
               "message": "no Ployz Cloud in this transcript",
               "details": null
             }
+          },
+          {
+            "value": {
+              "authored": [],
+              "environment": {
+                "id": "00000000-0000-4000-8000-000000000002",
+                "name": "production",
+                "project": "shop",
+                "revision": 1
+              },
+              "namespace": "shop-production",
+              "routes": [],
+              "services": {},
+              "view": "namespace"
+            }
           }
         ]
       },
@@ -7042,8 +7068,7 @@
                 "tool": "volume_move",
                 "input": {
                   "to": "db-2",
-                  "volume": "pgdata",
-                  "wait_seconds": 300
+                  "volume": "pgdata"
                 }
               },
               "writes": "none",
@@ -7058,8 +7083,7 @@
     "tool": "volume_move",
     "input": {
       "to": "db-2",
-      "volume": "pgdata",
-      "wait_seconds": 300
+      "volume": "pgdata"
     },
     "place": {
       "project": "shop",
@@ -7082,8 +7106,7 @@
                 "tool": "volume_move",
                 "input": {
                   "to": "db-2",
-                  "volume": "pgdata",
-                  "wait_seconds": 300
+                  "volume": "pgdata"
                 }
               },
               "writes": "none",

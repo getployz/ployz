@@ -20,7 +20,7 @@ case "${1:-}" in
     held() { cat "$run/authenticator.credentials" 2>/dev/null || echo 0; }
     add_once() {
       if ! kill -0 "$(cat "$run/authenticator.pid" 2>/dev/null)" 2>/dev/null; then
-        ab open "$base/cloud/ada/~/account" >/dev/null
+        ab open "$base/cloud/ada/~/security" >/dev/null
         rm -f "$run/authenticator" "$run/authenticator.credentials"
         setsid nohup node "$dash/scripts/verify/authenticator.mjs" "$(ab get cdp-url)" "$base" "$run/authenticator" \
           > "$run/authenticator.log" 2>&1 < /dev/null &
@@ -29,7 +29,7 @@ case "${1:-}" in
         [ -s "$run/authenticator.credentials" ] || { cat "$run/authenticator.log" >&2; exit 1; }
       fi
       before=$(held)
-      ab open "$base/cloud/ada/~/account" >/dev/null; ab wait --text "Passkeys" >/dev/null; sleep 2
+      ab open "$base/cloud/ada/~/security" >/dev/null; ab wait --text "Passkeys" >/dev/null; sleep 2
       seeded=$(ab snapshot | grep -c ' · Added ' || true)
       ab click "@$(ab snapshot -i | grep -oE 'button "Add passkey" \[ref=e[0-9]+' | grep -oE 'e[0-9]+$')" >/dev/null
       for _ in $(seq 30); do [ "$(ab snapshot | grep -c ' · Added ' || true)" -gt "$seeded" ] && break; sleep 1; done
@@ -48,7 +48,7 @@ case "${1:-}" in
     ;;
   trust)
     [ -s "$run/cluster" ] || { echo "passkey.sh: no cluster; run up.sh with SERVERS=N" >&2; exit 1; }
-    ab open "$base/cloud/ada/~/account" >/dev/null; ab wait --text "Passkeys" >/dev/null
+    ab open "$base/cloud/ada/~/security" >/dev/null; ab wait --text "Passkeys" >/dev/null
     check=$(code) || { echo "passkey.sh: no passkey waits for approval" >&2; exit 1; }
     "$wt/core/scripts/verify-cluster" cli "$(cat "$run/cluster")" -- device approve "$check" --yes
     ;;

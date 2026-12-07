@@ -21,6 +21,7 @@ export type OperationAsked = {
 export const OPERATION_WORDS = {
   set: { title: (name: string) => `Change ${name}`, asked: (name: string) => `this change to ${name}` },
   remove_mirror: { title: (name: string) => `Remove the mirror of ${name}`, asked: (name: string) => `removing the mirror of ${name}` },
+  rollback: { title: (name: string) => `Roll back ${name}`, asked: (name: string) => `rolling back ${name}` },
   set_cluster_name: { title: (name: string) => `Rename the Cluster to ${name}`, asked: (name: string) => `renaming the Cluster to ${name}` },
   set_ingress_doors: { title: (name: string) => `Switch web traffic ${name}`, asked: (name: string) => `switching web traffic ${name}` },
   set_private_access: { title: (name: string) => `Turn Private Access ${name}`, asked: (name: string) => `turning Private Access ${name}` },
