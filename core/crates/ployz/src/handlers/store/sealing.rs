@@ -6,6 +6,8 @@
 //! sealed to only when it is the one this computer pinned for the Organization, and a
 //! secret's plain text never goes to Cloud. The in-process Store seals every secret itself.
 
+use std::collections::BTreeMap;
+
 use ployz_core::{
     Hint, RpcErrorCode, SealedIdentity, SealingPublicKey, ServiceName, UppercaseHost,
     image_registry, is_image_reference, login_host, seal_login, seal_value,
@@ -95,12 +97,14 @@ impl Store<'_> {
             return Err(unexpected("an Edit's targets"));
         };
         let environment_id = bound(&environment)?;
+        let created_images = BTreeMap::new();
         let context = SealingContext {
             recipient: &recipient,
             organization: &organization,
             environment_id,
             environment: &environment,
             services: &services,
+            created_images: &created_images,
         };
         seal_edit_in(&mut edit, &context, registry, &refused)?;
         Ok(edit)
@@ -150,15 +154,27 @@ impl Store<'_> {
             return Err(unexpected("an Edit's targets"));
         };
         let environment_id = bound(&environment)?;
+        let mut created_images = BTreeMap::new();
         for command in &mut batch.commands {
             match command {
                 BatchCommand::CreateService(create) => {
-                    if !services.iter().any(|target| target.name == create.name) {
-                        services.push(SealingService {
-                            name: create.name.clone(),
-                            service: Uuid::parse_str(create.id.as_str()).ok(),
-                            image: create.image.clone(),
-                        });
+                    let entry = SealingService {
+                        name: create.name.clone(),
+                        service: Uuid::parse_str(create.id.as_str()).ok(),
+                        image: None,
+                    };
+                    if let Some(existing) = services
+                        .iter_mut()
+                        .find(|target| target.name == create.name)
+                    {
+                        *existing = entry;
+                    } else {
+                        services.push(entry);
+                    }
+                    if let Some(image) = &create.image {
+                        created_images.insert(create.name.clone(), image.clone());
+                    } else {
+                        created_images.remove(&create.name);
                     }
                 }
                 BatchCommand::Edit(edit) => {
@@ -168,6 +184,7 @@ impl Store<'_> {
                         environment_id,
                         environment: &environment,
                         services: &services,
+                        created_images: &created_images,
                     };
                     seal_edit_in(edit, &context, None, &refused)?;
                 }
@@ -286,6 +303,7 @@ struct SealingContext<'a> {
     environment_id: Uuid,
     environment: &'a EnvironmentSummary,
     services: &'a [SealingService],
+    created_images: &'a BTreeMap<ServiceName, String>,
 }
 
 fn seal_edit_in(
@@ -335,6 +353,7 @@ fn seal_edit_in(
                  set {service}.registryCredential --secret --username octo"
             )));
         }
+        let set = set.or_else(|| context.created_images.get(service).map(String::as_str));
         let named = context
             .services
             .iter()
@@ -487,7 +506,7 @@ mod tests {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         use ployz_core::Keypair;
-        use ployz_core::config::ClientSealedValue;
+        use ployz_core::config::{ClientSealedValue, Generator};
         use ployz_store::{
             Change, CreateService, DATABASE_PASSWORD, EnvironmentId, EnvironmentName,
             EnvironmentRef, ProjectName, Revision, SecretInput, ServiceLineageId, SettingPath,
@@ -578,10 +597,14 @@ mod tests {
                         value: json!({
                             "env": {
                                 "POSTGRES_PASSWORD": {
-                                    "value": SecretInput::Generate.to_value(),
+                                    "value": SecretInput::Generate(None).to_value(),
                                     "exported": true,
                                 },
                                 "API_TOKEN": SecretInput::Seal("super-secret-plaintext".to_owned()).to_value(),
+                                "HEX_KEY": SecretInput::Generate(Some(
+                                    Generator::new(64, "0-9a-f").unwrap(),
+                                ))
+                                .to_value(),
                             }
                         }),
                     }],
@@ -596,7 +619,7 @@ mod tests {
                         },
                         Change::Set {
                             path: SettingPath::parse("api.env.AUTO_SECRET").unwrap(),
-                            value: SecretInput::Generate.to_value(),
+                            value: SecretInput::Generate(None).to_value(),
                         },
                     ],
                 }),
@@ -650,6 +673,16 @@ mod tests {
         let (api_token, token_gen) = open(&db_patch["env"]["API_TOKEN"], created_id);
         assert_eq!(api_token, "super-secret-plaintext");
         assert_eq!(token_gen, None);
+
+        let (hex_key, hex_gen) = open(&db_patch["env"]["HEX_KEY"], created_id);
+        assert_eq!(hex_key.len(), 64);
+        assert!(
+            hex_key
+                .bytes()
+                .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+            "{hex_key}"
+        );
+        assert_eq!(hex_gen.as_deref(), Some(r#"${{ secret(64, "0-9a-f") }}"#));
 
         let BatchCommand::Edit(api_edit) = &sealed.commands[2] else {
             panic!("expected api edit");
@@ -740,7 +773,7 @@ mod tests {
                 expect: None,
                 changes: vec![Change::Set {
                     path: SettingPath::parse("db.env.POSTGRES_PASSWORD").unwrap(),
-                    value: SecretInput::Generate.to_value(),
+                    value: SecretInput::Generate(None).to_value(),
                 }],
             })],
             expect: None,
@@ -749,5 +782,160 @@ mod tests {
             .seal_batch(generated.clone(), |e| local_store.fail(e))
             .unwrap();
         assert_eq!(local_result, generated);
+    }
+
+    #[test]
+    fn seal_batch_uses_created_service_image_and_overrides_stale_cloud_lineage() {
+        use ployz_core::config::ClientSealedValue;
+        use ployz_core::{Keypair, SealedLogin};
+        use ployz_store::{
+            Change, CreateService, EnvironmentId, EnvironmentName, EnvironmentRef, ProjectName,
+            Revision, SecretInput, ServiceLineageId, SettingPath,
+        };
+        use serde_json::{Value, json};
+
+        let keypair = Keypair::generate();
+        let public = keypair.public();
+        let org = "org-1";
+        let env_id = Uuid::parse_str("00000000-0000-4000-8000-000000000010").unwrap();
+        let stale_api_id = Uuid::parse_str("00000000-0000-4000-8000-000000000020").unwrap();
+        let fresh_api_id = Uuid::parse_str("00000000-0000-4000-8000-000000000021").unwrap();
+        let app_id = Uuid::parse_str("00000000-0000-4000-8000-000000000030").unwrap();
+
+        let url = crate::cloud::account::testing::fake_cloud(move |route, _body| {
+            assert_eq!(route, "POST /api/config/sealing");
+            let targets = View::SealingTargets(SealingTargetsView::Edit {
+                organization: org.to_owned(),
+                environment: EnvironmentSummary {
+                    id: EnvironmentId::parse(env_id.to_string()).unwrap(),
+                    project: ProjectName::parse("shop").unwrap(),
+                    name: EnvironmentName::parse("production").unwrap(),
+                    revision: Revision(1),
+                },
+                services: vec![SealingService {
+                    name: ServiceName::parse("api").unwrap(),
+                    service: Some(stale_api_id),
+                    image: Some("docker.io/acme/stale:1".to_owned()),
+                }],
+            });
+            (
+                200,
+                json!({
+                    "state": "ready",
+                    "publicKey": public,
+                    "targets": targets,
+                }),
+            )
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let config = dir.path().join("config.yaml");
+        Pins::beside(&config)
+            .set(
+                org,
+                sealing_pin::Pin {
+                    public_key: public,
+                    server: ployz_core::MachineName::parse("server-1").unwrap(),
+                },
+            )
+            .unwrap();
+        let root = crate::cli::command()
+            .try_get_matches_from([
+                "ployz",
+                "--json",
+                "--ployz-config",
+                config.to_str().unwrap(),
+                "service",
+                "add",
+                "app",
+            ])
+            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let store = Store::for_test(
+            Backend::Cloud(runtime, crate::cloud::account::testing::token(&url)),
+            &root,
+        );
+
+        let batch = Batch {
+            environment: EnvironmentRef::default(),
+            commands: vec![
+                BatchCommand::CreateService(CreateService {
+                    id: ServiceLineageId::parse(app_id.to_string()).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse("app").unwrap(),
+                    image: Some("ghcr.io/acme/app:1".to_owned()),
+                    template: None,
+                }),
+                BatchCommand::CreateService(CreateService {
+                    id: ServiceLineageId::parse(fresh_api_id.to_string()).unwrap(),
+                    environment: EnvironmentRef::default(),
+                    name: ServiceName::parse("api").unwrap(),
+                    image: Some("ghcr.io/acme/api:2".to_owned()),
+                    template: None,
+                }),
+                BatchCommand::Edit(Edit {
+                    environment: EnvironmentRef::default(),
+                    expect: None,
+                    changes: vec![
+                        Change::Set {
+                            path: SettingPath::parse("app.registryCredential").unwrap(),
+                            value: json!({ "username": "octo", "secret": "ghp_plaintext_token" }),
+                        },
+                        Change::Set {
+                            path: SettingPath::parse("api.env.TOKEN").unwrap(),
+                            value: SecretInput::Seal("fresh-api-secret".to_owned()).to_value(),
+                        },
+                    ],
+                }),
+            ],
+            expect: None,
+        };
+
+        let sealed = store.seal_batch(batch, |e| store.fail(e)).unwrap();
+        let wire = serde_json::to_string(&sealed).unwrap();
+        assert!(!wire.contains("ghp_plaintext_token"), "{wire}");
+        assert!(!wire.contains("fresh-api-secret"), "{wire}");
+
+        let BatchCommand::Edit(edit) = &sealed.commands[2] else {
+            panic!("expected edit");
+        };
+        let Change::Set {
+            value: login_val, ..
+        } = &edit.changes[0]
+        else {
+            panic!("expected login set");
+        };
+        let sealed_login: SealedLogin = serde_json::from_value(login_val.clone()).unwrap();
+        assert_eq!(sealed_login.host, "ghcr.io");
+        let opened_login = keypair.open_login(&sealed_login).unwrap();
+        assert_eq!(opened_login.username.as_deref(), Some("octo"));
+        assert_eq!(opened_login.password, "ghp_plaintext_token");
+
+        let Change::Set {
+            value: token_val, ..
+        } = &edit.changes[1]
+        else {
+            panic!("expected token set");
+        };
+        let sealed_token: ClientSealedValue = serde_json::from_value(Value::Object(
+            token_val["secret"].as_object().unwrap().clone(),
+        ))
+        .unwrap();
+        assert_eq!(
+            sealed_token.value.scope,
+            ployz_core::SealedScope::Service(fresh_api_id)
+        );
+        let fresh_identity = SealedIdentity {
+            organization: org.to_owned(),
+            environment: env_id,
+            service: fresh_api_id,
+        };
+        assert_eq!(
+            keypair.open(&fresh_identity, &sealed_token).as_deref(),
+            Some("fresh-api-secret")
+        );
     }
 }

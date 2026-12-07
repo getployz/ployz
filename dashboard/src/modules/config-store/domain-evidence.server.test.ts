@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
 import type { OrganizationClusterDomain } from "#/modules/cluster-domain/tables";
+import type { ClaimedAction } from "#/modules/sandbox/claim-required.server";
 import { ClusterReach, DomainEvidenceDeps, type Observed, gatherDomainEvidence, observedOf, tunnelEvidence } from "./domain-evidence.server";
 import type { StoreCall, StoreRead } from "./store.contract";
 
@@ -159,32 +160,57 @@ describe("gatherDomainEvidence for batch commands", () => {
   } as never);
 
   const runWith = (command: ConfigCommand, options?: { loaded?: OrganizationClusterDomain | null }) => {
-    const calls = { load: 0, reserve: 0, claimed: [] as Array<readonly [string, string]> };
+    const calls = { load: 0, reserve: 0, claimed: [] as Array<readonly [string, ClaimedAction]> };
     const deps = {
       activeCloudflare: () => Effect.succeed(null),
       loadClusterDomain: () => Effect.sync(() => { calls.load += 1; return options?.loaded ?? null; }),
       reserveClusterDomain: () => Effect.sync(() => { calls.reserve += 1; return hostedRow; }),
-      requireClaimed: (organizationId: string, action: string) => Effect.sync(() => { calls.claimed.push([organizationId, action] as const); }),
+      requireClaimed: (organizationId: string, action: ClaimedAction) => Effect.sync(() => { calls.claimed.push([organizationId, action] as const); return undefined; }),
     };
     const effect = gatherDomainEvidence("org-batch", write(command), unread).pipe(
-      Effect.provideService(DomainEvidenceDeps, deps as never),
+      Effect.provideService(DomainEvidenceDeps, deps),
     ) as Effect.Effect<ConfigDomainEvidence, unknown>;
     return Effect.runPromise(effect).then((evidence) => ({ evidence, calls }));
   };
 
-  it("reserves the Cluster Domain when a batch contains a generated add_domain", async () => {
-    const { evidence, calls } = await runWith({
+  it("reserves the Cluster Domain when a batch contains a generated add_domain with null or omitted hostname", async () => {
+    const omittedHostname = asTestDouble<ConfigCommand>()({
+      command: "batch",
+      environment: here,
+      commands: [
+        { command: "create_service", id: "00000000-0000-4000-8000-000000000001", environment: here, name: "web", image: "nginx:1.27" },
+        { command: "add_domain", environment: here, service: "web", prefix: null, port: 8080 },
+      ],
+    } as never);
+    const nullHostname: ConfigCommand = {
       command: "batch",
       environment: here,
       commands: [
         { command: "create_service", id: "00000000-0000-4000-8000-000000000001", environment: here, name: "web", image: "nginx:1.27" },
         { command: "add_domain", environment: here, service: "web", hostname: null, prefix: null, port: 8080 },
       ],
-    });
-    expect(calls.reserve).toBe(1);
-    expect(calls.load).toBe(0);
+    };
+    for (const batch of [nullHostname, omittedHostname]) {
+      const { evidence, calls } = await runWith(batch);
+      expect(calls.reserve).toBe(1);
+      expect(calls.load).toBe(0);
+      expect(calls.claimed).toEqual([]);
+      expect(evidence.cluster_domain?.name).toBe("acme.ployz.test");
+    }
+  });
+
+  it("does not reserve a Cluster Domain when a batch mixes generated and custom add_domain commands", async () => {
+    const { calls } = await runWith({
+      command: "batch",
+      environment: here,
+      commands: [
+        { command: "add_domain", environment: here, service: "web", hostname: null, prefix: null, port: 8080 },
+        { command: "add_domain", environment: here, service: "web", hostname: "app.example.com", prefix: null, port: null },
+      ],
+    }, { loaded: hostedRow });
+    expect(calls.reserve).toBe(0);
+    expect(calls.load).toBe(1);
     expect(calls.claimed).toEqual([]);
-    expect(evidence.cluster_domain?.name).toBe("acme.ployz.test");
   });
 
   it("makes zero extra domain reservation calls for a non-domain batch", async () => {

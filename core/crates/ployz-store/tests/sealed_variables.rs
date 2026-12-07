@@ -320,6 +320,87 @@ fn a_generated_secret_is_sealed_to_the_cluster_and_refused_without_a_server() {
 }
 
 #[test]
+fn a_client_sealed_generated_secret_replaces_plaintext_and_keeps_an_existing_sealed_secret() {
+    let store = backend::open();
+    shop(&store);
+    set(&store, "web.env.PASSWORD", json!("plain-before"));
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!("plain-before"));
+
+    let mut first = password(1);
+    first["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    let edited = edit(&store, "web.env.PASSWORD", first).unwrap();
+    assert_eq!(staged(&edited), ["web.env.PASSWORD"]);
+    assert_eq!(value(&store, "web.env.PASSWORD"), json!({ "secret": true }));
+
+    // A retried client-sealed generate keeps the sealed value already stored.
+    let mut second = password(2);
+    second["secret"]["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+    let retried = edit(&store, "web.env.PASSWORD", second).unwrap();
+    assert!(staged(&retried).is_empty(), "{retried:?}");
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    assert_eq!(
+        json!(web.container.environment["PASSWORD"]),
+        backend::client_sealed(&uuid(2), &uuid(3), "PASSWORD", 1)["value"]
+    );
+}
+
+#[test]
+fn a_generated_secret_honors_a_custom_generator_and_refuses_an_invalid_one() {
+    let store = backend::open();
+    shop(&store);
+    let (keypair, trusted) = cluster();
+    let hex_spec = r#"${{ secret(64, "0-9a-f") }}"#;
+    let edited = edit_trusted(
+        &store,
+        "web.env.HEX_KEY",
+        json!({ "secret": { "generate": hex_spec } }),
+        &trusted,
+    )
+    .unwrap();
+    assert_eq!(staged(&edited), ["web.env.HEX_KEY"]);
+    assert_eq!(value(&store, "web.env.HEX_KEY"), json!({ "secret": true }));
+
+    let claimed = claim(&store);
+    let web = claimed
+        .intent
+        .target
+        .iter()
+        .find(|spec| spec.name.as_str() == "web")
+        .unwrap();
+    let EnvValue::Sealed(sealed_val) = &web.container.environment["HEX_KEY"] else {
+        panic!("{:?}", web.container.environment);
+    };
+    let identity = web.container.sealed_identity.clone().unwrap();
+    let sealed = ClientSealedValue {
+        sealed_for: identity.environment,
+        value: sealed_val.clone(),
+    };
+    let opened = keypair.open(&identity, &sealed).unwrap();
+    assert_eq!(opened.len(), 64);
+    assert!(
+        opened
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
+        "{opened}"
+    );
+
+    for invalid in [
+        json!({ "secret": { "generate": "not-a-generator" } }),
+        json!({ "secret": { "generate": "${{ secret(1) }}" } }),
+        json!({ "secret": { "generate": false } }),
+    ] {
+        let error = edit_trusted(&store, "web.env.BAD_KEY", invalid, &trusted).unwrap_err();
+        assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
+    }
+}
+
+#[test]
 fn a_sealed_value_skips_the_text_and_typed_address_checks_that_need_its_plaintext() {
     let store = backend::open();
     shop(&store);

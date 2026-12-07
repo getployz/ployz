@@ -288,3 +288,44 @@ fn a_batch_refuses_a_custom_domain_and_rolls_back_earlier_commands() {
     assert_eq!(error.code, RpcErrorCode::InvalidArgument, "{error:?}");
     assert!(services(&store, &who).is_empty());
 }
+
+#[test]
+fn a_batch_with_a_client_sealed_generated_secret_replays_idempotently() {
+    let (store, who) = shop();
+    let make_batch = |n: u8| {
+        let mut sealed = backend::client_sealed(&uuid(2), &uuid(3), "POSTGRES_PASSWORD", n);
+        sealed["generated"] = json!(r#"${{ secret(32, "a-zA-Z") }}"#);
+        database(json!({ "POSTGRES_PASSWORD": { "secret": sealed } }))
+    };
+
+    let first = store.write(&who, &make_batch(1)).unwrap().results;
+    let [
+        Written::Service(_),
+        Written::Volume(_),
+        Written::Edited(edited),
+    ] = first.as_slice()
+    else {
+        panic!("unexpected batch results: {first:?}");
+    };
+    assert_eq!(
+        edited
+            .staged
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>(),
+        ["db.env.POSTGRES_PASSWORD"]
+    );
+
+    // Retrying the batch with a freshly sealed generated value replays CreateService
+    // and keeps the original sealed secret untouched.
+    let retried = store.write(&who, &make_batch(2)).unwrap().results;
+    let [
+        Written::Service(_),
+        Written::Volume(_),
+        Written::Edited(retried_edit),
+    ] = retried.as_slice()
+    else {
+        panic!("unexpected retried batch results: {retried:?}");
+    };
+    assert!(retried_edit.staged.is_empty(), "{retried_edit:?}");
+}

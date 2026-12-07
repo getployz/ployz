@@ -37,14 +37,18 @@ const BatchCommands = Schema.Struct({ command: Schema.Literal("batch"), commands
 
 type StoreAsked = Extract<StoreCall, { operation: "read" }>["query"] | Extract<StoreCall, { operation: "write" }>["command"];
 
-/** Whether `asked` is a `batch` containing at least one generated `add_domain` (`hostname` absent or null). */
+/** Whether `asked` is a `batch` with at least one generated `add_domain` (`hostname` absent or null) and no custom `add_domain`. */
 function batchAddsGeneratedDomain(asked: StoreAsked): boolean {
   const batch = Option.getOrUndefined(Schema.decodeUnknownOption(BatchCommands)(asked));
   if (batch === undefined) return false;
-  return batch.commands.some((inner) => {
+  let generated = false;
+  for (const inner of batch.commands) {
     const add = Option.getOrUndefined(Schema.decodeUnknownOption(AddDomainAnyHostname)(inner));
-    return add !== undefined && (add.hostname ?? null) === null;
-  });
+    if (add === undefined) continue;
+    if ((add.hostname ?? null) !== null) return false;
+    generated = true;
+  }
+  return generated;
 }
 
 /** External lookups `gatherDomainEvidence` performs; production defaults unless a test provides its own. */
@@ -280,8 +284,7 @@ export const gatherDomainEvidence = Effect.fn("ConfigStore.gatherDomainEvidence"
     if (cloudflare !== null) edit.tunnel = { target: cloudflare.target, reached: [] };
     return edit;
   });
-  if (batchedGenerated) return yield* editEvidence(true);
-  if (wanted === undefined) return nothing;
+  if (wanted === undefined) return yield* editEvidence(true);
   if ("command" in wanted) {
     if (wanted.command !== "admit") {
       const generates = wanted.command === "set_generated_domain" || (adding !== undefined && (adding.hostname ?? null) === null);
