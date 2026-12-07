@@ -46,6 +46,7 @@ import {
   descendantMembers,
   findDropTargetGroup,
   groupAncestorChain,
+  resolveGroupSlotPosition,
   resolveReleasedPositions,
   type GroupMemberNodeRect,
   type ReleasedNodeInput,
@@ -285,9 +286,38 @@ export function CanvasFlow({
       const currentGroupId = groupIdOf(member);
       if (currentGroupId === targetGroupId) return;
       pinGroupPositionIfEmptied(currentGroupId, key, currentBounds);
+
+      let nextPos = memberPos;
+      if (targetGroupId !== null) {
+        const memberRects: CanvasRect[] = [];
+        const obstacles: CanvasRect[] = [];
+        const collect = (resourceType: "service" | "volume" | "config", resourceId: string) => {
+          const itemKey = canvasPositionKey({ resourceType, resourceId });
+          if (itemKey === key) return;
+          const pos = worldPositionMap.get(itemKey);
+          if (!pos) return;
+          const rect: CanvasRect = { ...pos, ...sizeOf(resourceId) };
+          obstacles.push(rect);
+          if (groupIdByKey.get(itemKey) === targetGroupId) memberRects.push(rect);
+        };
+        for (const { service } of store.services) collect("service", service.id);
+        for (const volume of store.unmountedVolumes) collect("volume", volume.id);
+        for (const config of store.unmountedConfigs) collect("config", config.id);
+        for (const group of canvasGroups) {
+          if (group.parentGroupId !== targetGroupId) continue;
+          const rect = currentBounds.get(group.id);
+          if (rect) {
+            memberRects.push(rect);
+            obstacles.push(rect);
+          }
+        }
+        const slot = resolveGroupSlotPosition(currentBounds.get(targetGroupId), memberRects, sizeOf(member.resourceId), obstacles);
+        if (slot) nextPos = slot;
+      }
+
       groupMutation.assignNodesToGroup({
         groupId: targetGroupId,
-        nodes: [{ resourceType: member.resourceType, resourceId: member.resourceId, x: memberPos.x, y: memberPos.y }],
+        nodes: [{ resourceType: member.resourceType, resourceId: member.resourceId, x: nextPos.x, y: nextPos.y }],
       });
     },
     nestGroupInGroup: (groupId, parentGroupId) => {

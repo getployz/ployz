@@ -25,6 +25,7 @@ import {
   isGroupVisibleInScope,
   isNodeVisibleInScope,
   nextDefaultGroupName,
+  resolveGroupSlotPosition,
   resolveReleasedPositions,
   type GroupMemberNodeRect,
 } from "./group-layout";
@@ -270,6 +271,27 @@ describe("resolveReleasedPositions", () => {
         expect(separated).toBe(true);
       }
     }
+  });
+});
+
+describe("resolveGroupSlotPosition", () => {
+  it("places a menu-assigned node adjacent to existing group members without colliding with obstacles", () => {
+    const webRect = { x: 960, y: 0, width: SERVICE_NODE_WIDTH, height: SERVICE_NODE_HEIGHT };
+    const groupBounds = {
+      x: webRect.x - GROUP_PAD_X,
+      y: webRect.y - GROUP_PAD_TOP,
+      width: webRect.width + GROUP_PAD_X * 2,
+      height: webRect.height + GROUP_PAD_TOP + GROUP_PAD_BOTTOM,
+    };
+    const slot = resolveGroupSlotPosition(
+      groupBounds,
+      [webRect],
+      { width: SERVICE_NODE_WIDTH, height: SERVICE_NODE_HEIGHT },
+      [webRect],
+    );
+    expect(slot).toEqual({ x: 1272, y: 0 });
+    expect(Math.abs((slot?.x ?? 1) % 24)).toBe(0);
+    expect(Math.abs((slot?.y ?? 1) % 24)).toBe(0);
   });
 });
 

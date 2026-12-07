@@ -377,6 +377,59 @@ export function resolveReleasedPositions(
   return resolved;
 }
 
+const GROUP_SLOT_GAP = 24;
+
+/**
+ * Picks a grid-snapped, non-overlapping slot inside `targetGroupBounds` when adding a node via the Group menu,
+ * so the group wraps tightly around its members instead of stretching across unrelated nodes.
+ */
+export function resolveGroupSlotPosition(
+  targetGroupBounds: CanvasRect | undefined,
+  memberRects: readonly CanvasRect[],
+  nodeSize: { width: number; height: number },
+  obstacles: readonly CanvasRect[],
+): FlowPosition | null {
+  if (!targetGroupBounds) return null;
+
+  const candidates: FlowPosition[] = [];
+  if (memberRects.length === 0) {
+    candidates.push({
+      x: snapToGrid(targetGroupBounds.x + GROUP_PAD_X, GRID_X),
+      y: snapToGrid(targetGroupBounds.y + GROUP_PAD_TOP, GRID_Y),
+    });
+  } else {
+    const minX = Math.min(...memberRects.map((rect) => rect.x));
+    const minY = Math.min(...memberRects.map((rect) => rect.y));
+    const maxX = Math.max(...memberRects.map((rect) => rect.x + rect.width));
+    const maxY = Math.max(...memberRects.map((rect) => rect.y + rect.height));
+    const stepX = Math.max(GRID_X, Math.ceil((nodeSize.width + GROUP_SLOT_GAP) / GRID_X) * GRID_X);
+    const stepY = Math.max(GRID_Y, Math.ceil((nodeSize.height + GROUP_SLOT_GAP) / GRID_Y) * GRID_Y);
+
+    candidates.push(
+      { x: snapToGrid(maxX + GROUP_SLOT_GAP, GRID_X), y: snapToGrid(minY, GRID_Y) },
+      { x: snapToGrid(minX, GRID_X), y: snapToGrid(maxY + GROUP_SLOT_GAP, GRID_Y) },
+      { x: snapToGrid(minX - stepX, GRID_X), y: snapToGrid(minY, GRID_Y) },
+      { x: snapToGrid(maxX + GROUP_SLOT_GAP, GRID_X), y: snapToGrid(maxY + GROUP_SLOT_GAP, GRID_Y) },
+    );
+    for (let row = 1; row <= 4; row++) {
+      for (let col = 0; col <= 3; col++) {
+        candidates.push({
+          x: snapToGrid(minX + col * stepX, GRID_X),
+          y: snapToGrid(maxY + GROUP_SLOT_GAP + (row - 1) * stepY, GRID_Y),
+        });
+      }
+    }
+  }
+
+  for (const pos of candidates) {
+    const rect: CanvasRect = { x: pos.x, y: pos.y, width: nodeSize.width, height: nodeSize.height };
+    if (!hasCollision(rect, obstacles)) return pos;
+  }
+
+  const fallback = placeNewNodes(obstacles, [nodeSize])[0];
+  return fallback ? { x: snapToGrid(fallback.x, GRID_X), y: snapToGrid(fallback.y, GRID_Y) } : candidates[0] ?? null;
+}
+
 /**
  * Builds Service reference edges scoped to `activeGroupId`:
  * - Filters out endpoints outside `activeGroupId` when drilled in.
