@@ -145,7 +145,7 @@ export function findEmptyAffectedCanvasGroups(
     const parentId = parents.get(groupId) ?? null;
     if (parentId !== null) {
       childCounts.set(parentId, Math.max(0, (childCounts.get(parentId) ?? 1) - 1));
-      queue.push(parentId);
+      if (affectedGroupIds.has(parentId)) queue.push(parentId);
     }
   }
   return removedGroupIds;

@@ -1,5 +1,7 @@
 import { useServerFn } from "@tanstack/react-start";
+import { DeleteOperationItemNotFoundError } from "@tanstack/query-db-collection";
 import { Schema } from "effect";
+import { toast } from "sonner";
 import type {
   Batch,
   ConfigCommand,
@@ -9,14 +11,17 @@ import type {
   TemplateSecretSlot,
   TemplateSpec,
 } from "@ployz/sdk";
+import { getCanvasGroupsCollection, getCanvasPositionsCollection } from "#/collections/collections";
 import { useCollectionScope } from "#/collections/use-collection-scope";
+import { toErrorMessage } from "#/lib/error-message";
 import {
   createCanvasGroupServerFn,
   removeCanvasGroupServerFn,
 } from "#/modules/canvas/canvas-groups.functions";
 import type { CanvasGroupMemberInput } from "#/modules/canvas/canvas-groups";
+import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import { fetchStoreView, templatePlanQuery } from "#/modules/config-store/store-view.queries";
-import { useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import { madeSecret } from "#/modules/sealing/made-secret";
 import { useSealing } from "#/modules/sealing/use-sealing";
 import {
@@ -27,7 +32,10 @@ import {
   SNAP_GRID,
 } from "../../$projectSlug/$environmentSlug/-components/canvas/constants";
 import type { FlowPosition } from "../../$projectSlug/$environmentSlug/-components/canvas/types";
-import { usePlaceNewNode } from "../../$projectSlug/$environmentSlug/-components/canvas/useCanvasPositionMutation";
+import {
+  usePlaceNewNode,
+  writeLatestCanvasPositions,
+} from "../../$projectSlug/$environmentSlug/-components/canvas/useCanvasPositionMutation";
 import type { CreatedService, NewServicePlacement } from "./useServiceCreator";
 
 export type InstallTemplateOptions = {
@@ -37,6 +45,8 @@ export type InstallTemplateOptions = {
   inputs?: Record<string, JsonValue>;
   secretInputs?: Record<string, string>;
   domains?: Record<string, TemplateDomainChoice>;
+  /** Suppresses `store-write.ts`'s default error toast on Batch refusal when the caller shows it inline. */
+  showRefusalInline?: boolean;
 };
 
 export type InstallTemplateTiming = {
@@ -205,11 +215,25 @@ function membersOfGroup(group: PlannedTemplateGroup, positions: NodePositions): 
  * one `sealer()` round trip, commits the atomic `Batch`, rolls back created canvas groups on any
  * seal or Batch failure, and runs any post-batch custom `AddDomain` commands once the Batch lands.
  */
+async function deleteIfSynced<TKey extends string>(
+  collection: { utils: { writeDelete: (key: TKey) => Promise<void> } },
+  key: TKey,
+) {
+  try {
+    await collection.utils.writeDelete(key);
+  } catch (error) {
+    if (error instanceof DeleteOperationItemNotFoundError) return;
+    throw error;
+  }
+}
+
 export function useInstallTemplate(organizationSlug: string) {
   const scope = useCollectionScope();
   const writer = useStoreWriter(organizationSlug);
   const place = usePlaceNewNode(organizationSlug);
   const sealing = useSealing(organizationSlug);
+  const groupsCollection = getCanvasGroupsCollection(organizationSlug, scope);
+  const positionsCollection = getCanvasPositionsCollection(organizationSlug, scope);
   const createCanvasGroupFn = useServerFn(createCanvasGroupServerFn);
   const removeCanvasGroupFn = useServerFn(removeCanvasGroupServerFn);
 
@@ -250,9 +274,16 @@ export function useInstallTemplate(organizationSlug: string) {
     const createdGroupIds: string[] = [];
     const rollbackGroups = async () => {
       for (const groupId of [...createdGroupIds].reverse()) {
-        await removeCanvasGroupFn({
+        const removed = await removeCanvasGroupFn({
           data: { organizationSlug, environmentId: plan.environment.id, groupId },
-        }).catch(() => {});
+        }).catch(() => null);
+        if (removed) {
+          const { childGroups, positions: released } = removed.data;
+          if (childGroups.length > 0) await groupsCollection.utils.writeUpsert(childGroups).catch(() => {});
+          if (released.length > 0) await writeLatestCanvasPositions(positionsCollection, released).catch(() => {});
+        }
+        await deleteIfSynced(positionsCollection, canvasPositionKey({ resourceType: "group", resourceId: groupId })).catch(() => {});
+        await deleteIfSynced(groupsCollection, groupId).catch(() => {});
       }
     };
 
@@ -260,7 +291,7 @@ export function useInstallTemplate(organizationSlug: string) {
       if (grouped) {
         const createGroupTree = async (group: PlannedTemplateGroup, parentGroupId: string | null) => {
           const id = crypto.randomUUID();
-          await createCanvasGroupFn({
+          const created = await createCanvasGroupFn({
             data: {
               organizationSlug,
               environmentId: plan.environment.id,
@@ -272,6 +303,10 @@ export function useInstallTemplate(organizationSlug: string) {
             },
           });
           createdGroupIds.push(id);
+          const { group: groupRow, position, members, childGroups } = created.data;
+          await groupsCollection.utils.writeUpsert([groupRow, ...childGroups]);
+          const positionRows = [...(position ? [position] : []), ...members];
+          if (positionRows.length > 0) await writeLatestCanvasPositions(positionsCollection, positionRows);
           for (const child of group.children ?? []) {
             await createGroupTree(child, id);
           }
@@ -335,11 +370,26 @@ export function useInstallTemplate(organizationSlug: string) {
       return applyTemplateSecrets(plan.batch, plan.secretSlots, new Map(entries));
     };
 
-    const batchWrite = writer.commit(shown, [], () => (sealed ??= seal()));
+    const batchWrite = writer.commit(shown, [], () =>
+      (sealed ??= seal().catch((error) => {
+        sealed = undefined;
+        throw error;
+      })),
+    );
+    if (options.showRefusalInline) showRefusalInline(batchWrite);
     const persisted = batchWrite.then(
       async (written) => {
         for (const domain of plan.postBatchDomains) {
-          await writer.commit({ command: "add_domain", ...domain });
+          const domainWrite = writer.commit({ command: "add_domain", ...domain });
+          showRefusalInline(domainWrite);
+          try {
+            await domainWrite;
+          } catch (error) {
+            const label = domain.hostname ?? domain.service;
+            toast.error(`Template staged, but ${label} couldn’t be attached.`, {
+              description: toErrorMessage(error, "Attach a domain from the service’s Networking tab."),
+            });
+          }
         }
         return written;
       },

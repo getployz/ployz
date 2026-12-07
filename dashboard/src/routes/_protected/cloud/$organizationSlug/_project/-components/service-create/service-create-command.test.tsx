@@ -11,7 +11,7 @@ import * as regionHooks from "#/modules/machines/server-regions.hooks";
 import { sealingQueryOptions } from "#/modules/sealing/sealing.queries";
 import type { StoreWriteResult } from "#/modules/config-store/store.contract";
 import * as functions from "#/modules/config-store/store.functions";
-import { useStoreWriter } from "#/modules/config-store/store-write";
+import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-write";
 import * as creators from "./useServiceCreator";
 import * as installer from "./use-install-template";
 import { ServiceCreateCommand } from "./service-create-command";
@@ -123,10 +123,12 @@ function setup({
           },
         ],
       };
+      const batchWrite = writer.commit(batch);
+      if (options.showRefusalInline) showRefusalInline(batchWrite);
       return {
         service: { id: "0-0-0-0-db" },
         grouped: (options.template.groups?.length ?? 0) > 0,
-        persisted: writer.commit(batch),
+        persisted: batchWrite,
       };
     };
   });
@@ -310,4 +312,19 @@ it("opens the Configure form when clicking Customize or selecting a template wit
     inputs: {},
     secretInputs: { API_TOKEN: "super-secret-token" },
   });
+});
+
+it("pressing Enter on a focused Customize button does not trigger cmdk selection of the highlighted template", async () => {
+  const { installSpy, sent } = setup({ project: saved, database: saved });
+
+  const customizePostgres = await screen.findByRole("button", { name: "Customize PostgreSQL" });
+  customizePostgres.focus();
+  await act(async () => {
+    fireEvent.keyDown(customizePostgres, { key: "Enter" });
+    fireEvent.click(customizePostgres);
+  });
+
+  expect(await screen.findByText("Configure PostgreSQL")).toBeTruthy();
+  expect(installSpy).not.toHaveBeenCalled();
+  expect(sent).toEqual([]);
 });

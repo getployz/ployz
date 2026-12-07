@@ -210,8 +210,12 @@ function TemplateOption({
         variant="ghost"
         size="sm"
         aria-label={`Customize ${template.name}`}
+        className="h-7 shrink-0 px-2 text-xs text-muted-foreground hover:text-foreground"
         disabled={disabled}
         onPointerDown={(event) => event.stopPropagation()}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" || event.key === " ") event.stopPropagation();
+        }}
         onClick={(event) => {
           event.stopPropagation();
           onCustomize();
@@ -429,7 +433,7 @@ function useServiceCreateActions({
         await props.onCreated(created, stillHere());
         return;
       }
-      showRefusalInline(created.persisted);
+      if (kind === "service") showRefusalInline(created.persisted);
       // A new Project's canvas has nothing cached to show the Service in before the Store has it.
       try {
         await created.persisted;
@@ -465,6 +469,7 @@ function useServiceCreateActions({
         inputs: submission?.inputs,
         secretInputs: submission?.secretInputs,
         domains: submission?.domains,
+        showRefusalInline: props.mode !== "service",
       }),
     );
 
@@ -524,6 +529,9 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
         if (panel.kind === "root" || event.key !== "Escape") {
           return;
         }
+        if (panel.kind === "template-configure" && document.querySelector('[role="listbox"]')) {
+          return;
+        }
 
         event.preventDefault();
         event.stopPropagation();
@@ -581,7 +589,7 @@ export function ServiceCreateCommand(props: ServiceCreateCommandProps) {
               />
             </CommandPrimitive.Input>
         </SourcePickerInput>
-        <CommandList>
+        <CommandList className={panel.kind === "template" ? "max-h-[400px]" : undefined}>
           {panel.kind === "root" ? (
             <RootPanel
               mode={mode}

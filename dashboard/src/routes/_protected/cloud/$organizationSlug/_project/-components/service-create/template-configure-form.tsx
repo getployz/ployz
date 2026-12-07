@@ -291,7 +291,10 @@ export function TemplateConfigureForm({
                   disabled={disabled}
                   onValueChange={(next) => {
                     if (next === "generated" || next === "custom" || next === "none") {
-                      setDomains((prev) => ({ ...prev, [service.key]: { ...draft, mode: next } }));
+                      setDomains((prev) => ({
+                        ...prev,
+                        [service.key]: { ...(prev[service.key] ?? { mode: "generated", hostname: "" }), mode: next },
+                      }));
                     }
                   }}
                 >
@@ -317,7 +320,10 @@ export function TemplateConfigureForm({
                     onChange={(event) =>
                       setDomains((prev) => ({
                         ...prev,
-                        [service.key]: { ...draft, hostname: event.target.value },
+                        [service.key]: {
+                          ...(prev[service.key] ?? { mode: "generated", hostname: "" }),
+                          hostname: event.target.value,
+                        },
                       }))
                     }
                   />

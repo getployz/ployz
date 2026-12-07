@@ -3,8 +3,10 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import type { ClientSealedValue, ConfigCommand, ConfigWritten, TemplatePlanView, TemplateSpec } from "@ployz/sdk";
+import { toast } from "sonner";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { asTestDouble } from "#/lib/test-double";
+import * as collections from "#/collections/collections";
 import * as scopes from "#/collections/use-collection-scope";
 import * as canvasGroupFns from "#/modules/canvas/canvas-groups.functions";
 import * as functions from "#/modules/config-store/store.functions";
@@ -83,12 +85,31 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function mockCanvasCollections() {
+  const groupUpsert = vi.fn(async () => {});
+  const groupDelete = vi.fn(async () => {});
+  const posUpsert = vi.fn(async () => {});
+  const posDelete = vi.fn(async () => {});
+  vi.spyOn(collections, "getCanvasGroupsCollection").mockReturnValue(
+    asTestDouble<ReturnType<typeof collections.getCanvasGroupsCollection>>()({
+      utils: { writeUpsert: groupUpsert, writeDelete: groupDelete },
+    }),
+  );
+  vi.spyOn(collections, "getCanvasPositionsCollection").mockReturnValue(
+    asTestDouble<ReturnType<typeof collections.getCanvasPositionsCollection>>()({
+      utils: { writeUpsert: posUpsert, writeDelete: posDelete },
+    }),
+  );
+  return { groupUpsert, groupDelete, posUpsert, posDelete };
+}
+
 describe("useInstallTemplate", () => {
-  it("stages in one CanvasGroupNode, seals all secrets in one sealer() call with zero plaintext in template_plan, and runs post-batch custom AddDomain", async () => {
+  it("stages in one CanvasGroupNode, upserts local collections, seals all secrets in one sealer() call with zero plaintext in template_plan, and runs post-batch custom AddDomain", async () => {
     const queryClient = new QueryClient();
     const scope = { queryClient, sessionId: "session", userId: "user" };
     vi.spyOn(scopes, "useCollectionScope").mockReturnValue(scope);
     vi.spyOn(placementMod, "usePlaceNewNode").mockReturnValue(vi.fn());
+    const { groupUpsert, posUpsert } = mockCanvasCollections();
 
     const plan = makePlan({
       postBatchDomains: [{
@@ -110,8 +131,19 @@ describe("useInstallTemplate", () => {
       return { ok: true, value: { written: "batch", results: [] } as ConfigWritten };
     });
 
-    const createGroupSpy = vi.fn().mockResolvedValue({ group: { id: "grp" }, position: null, members: [], childGroups: [] });
-    const removeGroupSpy = vi.fn().mockResolvedValue({ removed: true, childGroups: [], positions: [] });
+    const now = new Date();
+    const createGroupSpy = vi.fn().mockImplementation(async ({ data }: { data: { id: string } }) => ({
+      data: {
+        group: { id: data.id, organizationId: "org", environmentId: ENV_ID, name: "n8n", parentGroupId: null, color: "slate", collapsed: false, createdAt: now, updatedAt: now },
+        position: { id: "pos-grp", organizationId: "org", environmentId: ENV_ID, resourceType: "group", resourceId: data.id, x: 100, y: 200, groupId: null, createdAt: now, updatedAt: now },
+        members: [
+          { id: "pos-1", organizationId: "org", environmentId: ENV_ID, resourceType: "service", resourceId: N8N_ID, x: 120, y: 240, groupId: data.id, createdAt: now, updatedAt: now },
+        ],
+        childGroups: [],
+      },
+      txid: 1,
+    }));
+    const removeGroupSpy = vi.fn().mockResolvedValue({ data: { removed: true, childGroups: [], positions: [] }, txid: 2 });
     vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation(createGroupSpy as never);
     vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockImplementation(removeGroupSpy as never);
 
@@ -151,8 +183,10 @@ describe("useInstallTemplate", () => {
     expect(sealerSpy).toHaveBeenCalledTimes(1);
     expect(sealFn).toHaveBeenCalledTimes(3);
 
-    // Canvas group created with pre-minted member IDs and never rolled back.
+    // Canvas group created with pre-minted member IDs, upserted locally, and never rolled back.
     expect(createGroupSpy).toHaveBeenCalledTimes(1);
+    expect(groupUpsert).toHaveBeenCalledTimes(1);
+    expect(posUpsert).toHaveBeenCalledTimes(1);
     expect(removeGroupSpy).not.toHaveBeenCalled();
 
     // Batch followed by top-level AddDomain for custom hostname.
@@ -168,11 +202,13 @@ describe("useInstallTemplate", () => {
     expect(serializedBatch).toContain(`"ciphertext":"cipher:${N8N_ID}:API_TOKEN"`);
   });
 
-  it("rolls back the created CanvasGroupNode when Batch is refused", async () => {
+  it("rolls back the created CanvasGroupNode and local collections when Batch is refused, honoring showRefusalInline", async () => {
     const queryClient = new QueryClient();
     const scope = { queryClient, sessionId: "session", userId: "user" };
     vi.spyOn(scopes, "useCollectionScope").mockReturnValue(scope);
     vi.spyOn(placementMod, "usePlaceNewNode").mockReturnValue(vi.fn());
+    const { groupDelete, posDelete } = mockCanvasCollections();
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
 
     const plan = makePlan({ secretSlots: [] });
     vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({ ok: true, value: { view: "template_plan", ...plan } });
@@ -181,8 +217,88 @@ describe("useInstallTemplate", () => {
       refusal: { code: "conflict", message: "n8n already exists.", details: null },
     });
 
-    const createGroupSpy = vi.fn().mockResolvedValue({ group: { id: "grp" }, position: null, members: [], childGroups: [] });
-    const removeGroupSpy = vi.fn().mockResolvedValue({ removed: true, childGroups: [], positions: [] });
+    const now = new Date();
+    const createGroupSpy = vi.fn().mockImplementation(async ({ data }: { data: { id: string } }) => ({
+      data: {
+        group: { id: data.id, organizationId: "org", environmentId: ENV_ID, name: "n8n", parentGroupId: null, color: "slate", collapsed: false, createdAt: now, updatedAt: now },
+        position: null,
+        members: [],
+        childGroups: [],
+      },
+      txid: 1,
+    }));
+    const removeGroupSpy = vi.fn().mockResolvedValue({ data: { removed: true, childGroups: [], positions: [] }, txid: 2 });
+    vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation(createGroupSpy as never);
+    vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockImplementation(removeGroupSpy as never);
+    vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn() });
+
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useInstallTemplate("acme"), { wrapper });
+
+    await act(async () => {
+      const created = await result.current({
+        template: N8N_SPEC,
+        target: { store: { project: "shop", environment: "production" }, environmentId: ENV_ID, position: { x: 0, y: 0 } },
+        showRefusalInline: true,
+      });
+      await expect(created.persisted).rejects.toThrow("n8n already exists.");
+    });
+
+    expect(createGroupSpy).toHaveBeenCalledTimes(1);
+    expect(removeGroupSpy).toHaveBeenCalledTimes(1);
+    expect(groupDelete).toHaveBeenCalledTimes(1);
+    expect(posDelete).toHaveBeenCalledTimes(1);
+    expect(toastError).not.toHaveBeenCalled();
+    const createdCall = createGroupSpy.mock.calls[0]?.[0] as { data: { id: string } } | undefined;
+    const removedCall = removeGroupSpy.mock.calls[0]?.[0] as { data: { groupId: string } } | undefined;
+    expect(createdCall?.data.id).toBeTruthy();
+    expect(removedCall?.data.groupId).toBe(createdCall?.data.id);
+  });
+
+  it("keeps the staged template and tries remaining domains when a post-batch custom domain is refused", async () => {
+    const queryClient = new QueryClient();
+    const scope = { queryClient, sessionId: "session", userId: "user" };
+    vi.spyOn(scopes, "useCollectionScope").mockReturnValue(scope);
+    vi.spyOn(placementMod, "usePlaceNewNode").mockReturnValue(vi.fn());
+    mockCanvasCollections();
+    const toastError = vi.spyOn(toast, "error").mockImplementation(() => "");
+
+    const plan = makePlan({
+      secretSlots: [],
+      postBatchDomains: [
+        { environment: { project: "shop", environment: "production" }, service: "n8n", hostname: "taken.example.com", port: 5678 },
+        { environment: { project: "shop", environment: "production" }, service: "n8n", hostname: "second.example.com", port: 5678 },
+      ],
+    });
+    vi.spyOn(functions, "readStoreViewServerFn").mockResolvedValue({ ok: true, value: { view: "template_plan", ...plan } });
+    const attempted: string[] = [];
+    vi.spyOn(functions, "writeStoreServerFn").mockImplementation(async ({ data }) => {
+      if (data.command.command === "batch") {
+        return { ok: true, value: { written: "batch", results: [] } as ConfigWritten };
+      }
+      if (data.command.command === "add_domain") {
+        attempted.push(data.command.hostname ?? "");
+        if (data.command.hostname === "taken.example.com") {
+          return { ok: false, refusal: { code: "conflict", message: "taken.example.com is already in use.", details: null } };
+        }
+        return { ok: true, value: { written: "batch", results: [] } as ConfigWritten };
+      }
+      throw new Error(`Unexpected command ${data.command.command}`);
+    });
+
+    const now = new Date();
+    const createGroupSpy = vi.fn().mockImplementation(async ({ data }: { data: { id: string } }) => ({
+      data: {
+        group: { id: data.id, organizationId: "org", environmentId: ENV_ID, name: "n8n", parentGroupId: null, color: "slate", collapsed: false, createdAt: now, updatedAt: now },
+        position: null,
+        members: [],
+        childGroups: [],
+      },
+      txid: 1,
+    }));
+    const removeGroupSpy = vi.fn();
     vi.spyOn(canvasGroupFns, "createCanvasGroupServerFn").mockImplementation(createGroupSpy as never);
     vi.spyOn(canvasGroupFns, "removeCanvasGroupServerFn").mockImplementation(removeGroupSpy as never);
     vi.spyOn(sealingMod, "useSealing").mockReturnValue({ state: "ready", prepare: vi.fn(), sealer: vi.fn() });
@@ -197,14 +313,12 @@ describe("useInstallTemplate", () => {
         template: N8N_SPEC,
         target: { store: { project: "shop", environment: "production" }, environmentId: ENV_ID, position: { x: 0, y: 0 } },
       });
-      await expect(created.persisted).rejects.toThrow("n8n already exists.");
+      await expect(created.persisted).resolves.toMatchObject({ written: "batch" });
     });
 
-    expect(createGroupSpy).toHaveBeenCalledTimes(1);
-    expect(removeGroupSpy).toHaveBeenCalledTimes(1);
-    const createdCall = createGroupSpy.mock.calls[0]?.[0] as { data: { id: string } } | undefined;
-    const removedCall = removeGroupSpy.mock.calls[0]?.[0] as { data: { groupId: string } } | undefined;
-    expect(createdCall?.data.id).toBeTruthy();
-    expect(removedCall?.data.groupId).toBe(createdCall?.data.id);
+    expect(attempted).toEqual(["taken.example.com", "second.example.com"]);
+    expect(removeGroupSpy).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledTimes(1);
+    expect(toastError.mock.calls[0]?.[0]).toContain("Template staged, but taken.example.com");
   });
 });

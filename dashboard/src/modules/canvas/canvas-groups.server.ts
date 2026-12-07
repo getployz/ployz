@@ -465,21 +465,21 @@ export const assignCanvasNodesToGroup = Effect.fn("Canvas.assignNodesToGroup")(f
   }));
 });
 
-export type LiveEnvironmentResourceIds = {
+export type EnvironmentResourceIds = {
   readonly services: ReadonlySet<string>;
   readonly volumes: ReadonlySet<string>;
   readonly configs: ReadonlySet<string>;
 };
 
 /**
- * Deletes stale canvas member positions whose resources no longer exist after a Config Store Discard,
+ * Deletes canvas member positions for the exact resources removed by a Config Store Discard,
  * and removes any canvas groups that those discarded members left completely empty (preserving
- * manually created empty groups that lost no members).
+ * manually created empty groups and concurrent in-flight placements).
  */
 export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups")(function* (
   organizationId: string,
   environmentId: string,
-  live: LiveEnvironmentResourceIds,
+  discarded: EnvironmentResourceIds,
 ) {
   return yield* withMutationResult(Effect.gen(function* () {
     const database = yield* Database;
@@ -498,21 +498,21 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
         inArray(environmentCanvasNodePosition.resourceType, ["service", "volume", "config"]),
       ));
 
-    const isLive = (resourceType: string, resourceId: string) => {
-      if (resourceType === "service") return live.services.has(resourceId);
-      if (resourceType === "volume") return live.volumes.has(resourceId);
-      if (resourceType === "config") return live.configs.has(resourceId);
-      return true;
+    const isDiscarded = (resourceType: string, resourceId: string) => {
+      if (resourceType === "service") return discarded.services.has(resourceId);
+      if (resourceType === "volume") return discarded.volumes.has(resourceId);
+      if (resourceType === "config") return discarded.configs.has(resourceId);
+      return false;
     };
 
-    const staleRows: typeof memberRows = [];
-    const liveRows: typeof memberRows = [];
+    const discardedRows: typeof memberRows = [];
+    const remainingRows: typeof memberRows = [];
     for (const row of memberRows) {
-      if (isLive(row.resourceType, row.resourceId)) liveRows.push(row);
-      else staleRows.push(row);
+      if (isDiscarded(row.resourceType, row.resourceId)) discardedRows.push(row);
+      else remainingRows.push(row);
     }
 
-    if (staleRows.length === 0) {
+    if (discardedRows.length === 0) {
       const emptyGroupIds: string[] = [];
       return { removedGroupIds: emptyGroupIds, removedPositionCount: 0 };
     }
@@ -522,15 +522,15 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
       .where(and(
         eq(environmentCanvasNodePosition.organizationId, organizationId),
         eq(environmentCanvasNodePosition.environmentId, environmentId),
-        inArray(environmentCanvasNodePosition.id, staleRows.map((row) => row.id)),
+        inArray(environmentCanvasNodePosition.id, discardedRows.map((row) => row.id)),
       ));
 
     const affectedGroupIds = new Set<string>();
-    for (const row of staleRows) {
+    for (const row of discardedRows) {
       if (row.groupId !== null) affectedGroupIds.add(row.groupId);
     }
 
-    const removedGroupIds = findEmptyAffectedCanvasGroups(parents, liveRows, affectedGroupIds);
+    const removedGroupIds = findEmptyAffectedCanvasGroups(parents, remainingRows, affectedGroupIds);
     if (removedGroupIds.length > 0) {
       yield* database.drizzle
         .delete(environmentCanvasNodePosition)
@@ -550,6 +550,6 @@ export const pruneDiscardedCanvasGroups = Effect.fn("Canvas.pruneDiscardedGroups
         ));
     }
 
-    return { removedGroupIds, removedPositionCount: staleRows.length };
+    return { removedGroupIds, removedPositionCount: discardedRows.length };
   }));
 });
