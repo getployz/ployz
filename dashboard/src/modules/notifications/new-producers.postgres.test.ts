@@ -358,7 +358,7 @@ describe("server-offline producer", () => {
         incomplete: [],
       }, { generation: machineRow.clusterKey }));
       const seen = yield* provide(seeCluster(forgetOrgId));
-      const forgotten = yield* provide(forgetCluster(forgetOrgId, seen.seen));
+      const forgotten = yield* provide(forgetCluster(forgetOrgId, seen.seen, Effect.succeed<string[]>([])));
       expect(forgotten.kind).toBe("forgotten");
       const after = yield* provide(listInboxNotifications({ userId: ownerId }, { scope: "organization", organizationSlug: "forget-org" }));
       expect(after.active).toHaveLength(0);
