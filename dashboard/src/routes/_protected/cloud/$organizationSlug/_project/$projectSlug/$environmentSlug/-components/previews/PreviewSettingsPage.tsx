@@ -23,9 +23,9 @@ import { showRefusalInline, useStoreWriter } from "#/modules/config-store/store-
 import { useOrganizationName } from "#/modules/organization/organization-state.queries";
 import { invalidatePreviews, usePreviewRule, usePreviewRuleDraft, usePreviews } from "#/modules/previews/previews.queries";
 import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
-import { problemOf } from "#/modules/passkeys/passkey-statement";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { PreviewSignRefused, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
+import { answerLost, previewProblem, signPreviewEnd, signPreviewRule } from "#/modules/previews/preview-signing";
 import { writeFailure } from "#/modules/previews/preview-writes";
 import { PreviewsRefused, useServerName } from "./preview-parts";
 import { startFromChoices } from "./start-from";
@@ -330,8 +330,10 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
 }) {
   const writer = useStoreWriter(params.organizationSlug);
   const { queryClient } = useCollectionScope();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"passkey" | "saving" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
+  const [unanswered, setUnanswered] = useState(false);
+  const [rules] = useState(() => keptAnswer<Signed>());
   const name = useServerName(params.organizationSlug);
   const names = servers.map(name);
   const built = ruleView.sources.map((source) => source.service);
@@ -340,22 +342,26 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
     organizationSlug: params.organizationSlug, queryClient, view: ruleView, repositoryId, servers,
     query: { project: params.projectSlug, repository: view.repository, start_from: startFrom },
   });
-  const refused = draft.error === null ? null : problemOf(draft.error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure));
+  const refused = draft.error === null ? null : previewProblem(draft.error);
   const shownFailure = failed ?? refused;
 
   const sign = async () => {
-    if (busy || draft.data === undefined) return;
-    setBusy(true);
+    const drafted = draft.data;
+    if (busy !== null || drafted === undefined) return;
+    setBusy("passkey");
     setFailed(null);
     try {
-      const rule = await signPreviewRule(draft.data);
+      const rule = await rules.of(drafted.body, () => signPreviewRule(drafted));
+      setBusy("saving");
       await save(rule);
       toast.success(turningOn ? "Previews are on" : "Saved", { description: turningOn ? "Each pull request now has a Deploy as a preview link." : "Live previews pick it up at their next deploy." });
       onSigned();
     } catch (error) {
-      setFailed(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
+      if (!answerLost(error)) rules.drop();
+      setUnanswered(answerLost(error));
+      setFailed(previewProblem(error));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   const save = async (rule: Signed) => {
@@ -368,11 +374,11 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
   };
 
   return (
-    <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+    <Dialog open onOpenChange={(next) => { if (!next && busy === null) onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{turningOn ? "Turn on previews" : "Save preview settings"}</DialogTitle>
-          <DialogDescription>Your servers check this themselves.</DialogDescription>
+          <DialogDescription>{turningOn ? "Each pull request gets a Deploy as a preview link." : "Live previews pick it up at their next deploy."}</DialogDescription>
         </DialogHeader>
         <div className="flex max-h-72 flex-col gap-1 overflow-y-auto">
           <Term label="Who">Members of {organizationName} deploy pull requests to {view.repository}</Term>
@@ -390,10 +396,10 @@ function SignSheet({ view, params, repositoryId, ruleView, startFrom, servers, l
         </div>
         {shownFailure !== null ? <ProblemAlert problem={shownFailure} organizationSlug={params.organizationSlug} from="preview" /> : null}
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-          <Button disabled={busy || draft.data === undefined} onClick={() => void sign()}>
-            {busy || draft.isPending ? <Spinner data-icon="inline-start" /> : null}
-            Authenticate
+          <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
+          <Button disabled={busy !== null || draft.data === undefined} onClick={() => void sign()}>
+            {busy !== null || draft.isPending ? <Spinner data-icon="inline-start" /> : null}
+            {busy === "saving" ? (turningOn ? "Turning on…" : "Saving…") : unanswered ? "Try again" : turningOn ? "Turn on" : "Save"}
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -407,14 +413,17 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
 }) {
   const writer = useStoreWriter(params.organizationSlug);
   const { queryClient } = useCollectionScope();
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<"passkey" | "turning off" | null>(null);
   const [failed, setFailed] = useState<Problem | null>(null);
+  const [unanswered, setUnanswered] = useState(false);
+  const [endings] = useState(() => keptAnswer<Signed>());
   const off = async () => {
-    if (busy || ruleView === null) return;
-    setBusy(true);
+    if (busy !== null || ruleView === null) return;
+    setBusy("passkey");
     setFailed(null);
     try {
-      const rule = await signPreviewEnd(params.organizationSlug, ruleView);
+      const rule = await endings.of(view.repository, () => signPreviewEnd(params.organizationSlug, ruleView));
+      setBusy("turning off");
       const write = writer.commit({
         command: "set_pr_plan", project: params.projectSlug, repository: view.repository, start_from: null, preview_rule: rule,
       });
@@ -424,13 +433,15 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
       toast.success("Previews are off", view.live > 0 ? { description: `${plural(view.live, "preview")} closing.` } : undefined);
       onClose();
     } catch (error) {
-      setFailed(problemOf(error, (failure) => failure instanceof PreviewSignRefused ? failure.message : writeFailure(failure)));
+      if (!answerLost(error)) endings.drop();
+      setUnanswered(answerLost(error));
+      setFailed(previewProblem(error));
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   };
   return (
-    <Dialog open onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
+    <Dialog open onOpenChange={(next) => { if (!next && busy === null) onClose(); }}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Turn off previews?</DialogTitle>
@@ -443,10 +454,10 @@ function TurnOffSheet({ view, params, ruleView, onClose }: {
         {ruleView === null ? <p className="text-sm text-muted-foreground">Reading your servers…</p> : null}
         {failed !== null ? <ProblemAlert problem={failed} organizationSlug={params.organizationSlug} from="preview" /> : null}
         <DialogFooter>
-          <DialogClose render={<Button variant="outline" disabled={busy} />}>Cancel</DialogClose>
-          <Button variant="destructive" disabled={busy || ruleView === null} onClick={() => void off()}>
-            {busy ? <Spinner data-icon="inline-start" /> : null}
-            Turn off
+          <DialogClose render={<Button variant="outline" disabled={busy !== null} />}>Cancel</DialogClose>
+          <Button variant="destructive" disabled={busy !== null || ruleView === null} onClick={() => void off()}>
+            {busy === null ? null : <Spinner data-icon="inline-start" />}
+            {busy === "turning off" ? "Turning off…" : unanswered ? "Try again" : "Turn off"}
           </Button>
         </DialogFooter>
       </DialogContent>

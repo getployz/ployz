@@ -9,17 +9,19 @@ import { Badge } from "#/components/ui/badge";
 import { Button } from "#/components/ui/button";
 import { Input } from "#/components/ui/input";
 import { Spinner } from "#/components/ui/spinner";
-import { toErrorMessage } from "#/lib/error-message";
+import { mayPassOnRetry, toErrorMessage } from "#/lib/error-message";
+import { refusal } from "#/lib/refusal";
 import {
   authKeyProblem,
   type ObservedServer,
   type PrivateAccessWant,
   TAILSCALE_MACHINES_URL,
 } from "#/modules/private-access/private-access";
-import { ProblemAlert } from "#/modules/passkeys/passkey-problem";
+import { ProblemAlert, SecurityHint } from "#/modules/passkeys/passkey-problem";
 import { problemOf } from "#/modules/passkeys/passkey-statement";
-import type { Problem } from "#/modules/passkeys/passkey-trouble";
-import { KeyNotApproved, sealAndApprove } from "#/modules/private-access/approved-key";
+import { markUntrusted, type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
+import { keptAnswer } from "#/modules/deploy-approval/kept-answer";
+import { type BrowserOn, KeyNotApproved, sealAndApprove } from "#/modules/private-access/approved-key";
 import { setPrivateAccessServerFn } from "#/modules/private-access/private-access.functions";
 import { landAnswer, lastAnswerOptions, type PrivateAccessAnswer, privateAccessQueryOptions } from "#/modules/private-access/private-access.queries";
 
@@ -47,17 +49,21 @@ export function Integrations({ organizationSlug }: { organizationSlug: string })
 /** The Tailscale section's one flow at a time: the Connect form, a Connect in flight on it, or the Turn off dialog. */
 type Tailscale =
   | { readonly at: "idle"; readonly offRefusal: string | null }
-  | { readonly at: "form"; readonly key: string; readonly refusal: Problem | null }
-  | { readonly at: "connecting"; readonly key: string }
+  | { readonly at: "form"; readonly key: string; readonly refusal: Problem | null; readonly unanswered?: true }
+  | { readonly at: "connecting"; readonly key: string; readonly sending: boolean }
   | { readonly at: "turning_off" };
 
 const IDLE: Tailscale = { at: "idle", offRefusal: null };
+
+const refusalOf = (message: string) => refusalProblem(markUntrusted(refusal("refused", message)));
+const distrusts = (message: string) => refusalOf(message).passkey === "untrusted";
 
 export function TailscaleSection({ organizationSlug, editable }: { organizationSlug: string; editable: boolean }) {
   const queryClient = useQueryClient();
   const query = useQuery(privateAccessQueryOptions(organizationSlug));
   const observed = query.data ?? null;
   const [state, setState] = useState<Tailscale>(IDLE);
+  const [approvals] = useState(() => keptAnswer<BrowserOn>());
   const last = useQuery(lastAnswerOptions(organizationSlug)).data ?? null;
   const rows = observed?.servers.map((server) => ({ ...server, state: stateOf(server, last) })) ?? [];
   const placed = rows.filter((row) => row.state !== "none").length;
@@ -71,15 +77,30 @@ export function TailscaleSection({ organizationSlug, editable }: { organizationS
   /** A request's answer moves the section only if it still shows the flow that sent it. */
   const settleFrom = (from: "connecting" | "turning_off", next: Tailscale) => setState((now) => now.at === from ? next : now);
   const connect = async (key: string) => {
-    setState({ at: "connecting", key });
+    setState({ at: "connecting", key, sending: false });
+    let sealed: BrowserOn;
     try {
-      const sealed = await sealAndApprove(queryClient, organizationSlug, key);
-      const changed = await setPrivateAccessServerFn({ data: { organizationSlug, to: "on", on: sealed } });
-      await settle({ to: "on", changed, at: Date.now() });
-      settleFrom("connecting", changed.failures.length === 0 ? IDLE : { at: "form", key: "", refusal: null });
+      sealed = await approvals.of(key, () => sealAndApprove(queryClient, organizationSlug, key));
     } catch (error) {
-      settleFrom("connecting", { at: "form", key, refusal: problemOf(error, (failure) => failure instanceof KeyNotApproved ? failure.message : toErrorMessage(failure, "Your servers didn't answer. Try again.")) });
+      return settleFrom("connecting", { at: "form", key, refusal: problemOf(error, (failure) => failure instanceof KeyNotApproved ? failure.message : toErrorMessage(failure, "Your servers didn't answer. Try again.")) });
     }
+    settleFrom("connecting", { at: "connecting", key, sending: true });
+    try {
+      const changed = await setPrivateAccessServerFn({ data: { organizationSlug, to: "on", on: sealed } });
+      approvals.drop();
+      await settle({ to: "on", changed, at: Date.now() });
+      const distrusted = changed.failures.some((failure) => distrusts(failure.message));
+      settleFrom("connecting", changed.failures.length === 0 ? IDLE : { at: "form", key: distrusted ? key : "", refusal: null });
+    } catch (error) {
+      const message = toErrorMessage(error, "Your servers didn't answer. Try again.");
+      if (mayPassOnRetry(error)) return settleFrom("connecting", { at: "form", key, unanswered: true, refusal: { message } });
+      approvals.drop();
+      settleFrom("connecting", { at: "form", key, refusal: refusalOf(message) });
+    }
+  };
+  const leave = () => {
+    approvals.drop();
+    setState(IDLE);
   };
 
   return (
@@ -104,16 +125,18 @@ export function TailscaleSection({ organizationSlug, editable }: { organizationS
             {failures.map((failure) => <li key={failure.id}>{failure.message}</li>)}
           </ul>
         )}
+        {failures.some((failure) => distrusts(failure.message)) ? <SecurityHint passkey="untrusted" organizationSlug={organizationSlug} from="private-access" /> : null}
       </SettingsRow>
       {formOpen ? (
         <ConnectForm
           organizationSlug={organizationSlug}
           authKey={state.key}
           pending={state.at === "connecting"}
+          action={state.at === "connecting" && state.sending ? "Connecting…" : state.at === "form" && state.unanswered === true ? "Try again" : "Connect"}
           refusal={state.at === "form" ? state.refusal : null}
           onKey={(key) => setState({ at: "form", key, refusal: state.at === "form" ? state.refusal : null })}
           onConnect={(key) => void connect(key)}
-          onCancel={() => setState(IDLE)}
+          onCancel={leave}
         />
       ) : null}
       {on ? <Routers rows={rows} /> : null}
@@ -203,10 +226,11 @@ function Routers({ rows }: { rows: readonly (ObservedServer & { state: RowState 
   );
 }
 
-function ConnectForm({ organizationSlug, authKey, pending, refusal, onKey, onConnect, onCancel }: {
+function ConnectForm({ organizationSlug, authKey, pending, action, refusal, onKey, onConnect, onCancel }: {
   organizationSlug: string;
   authKey: string;
   pending: boolean;
+  action: string;
   refusal: Problem | null;
   onKey: (key: string) => void;
   onConnect: (key: string) => void;
@@ -232,7 +256,7 @@ function ConnectForm({ organizationSlug, authKey, pending, refusal, onKey, onCon
             <Input aria-label="Auth key" type="password" value={authKey} autoFocus spellCheck={false} autoComplete="off" disabled={pending}
               aria-invalid={problem !== null} aria-describedby={problem === null ? undefined : "auth-key-problem"} className="font-mono"
               onChange={(event) => onKey(event.target.value)} />
-            <Button type="submit" size="sm" disabled={pending || authKey === "" || problem !== null}>{pending ? <Spinner /> : null}Connect</Button>
+            <Button type="submit" size="sm" disabled={pending || authKey === "" || problem !== null}>{pending ? <Spinner /> : null}{action}</Button>
             <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={onCancel}>Cancel</Button>
           </div>
         )}

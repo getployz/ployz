@@ -144,8 +144,8 @@ Your servers deploy a push only under an automatic deploy rule you approve from 
 every future push, so each approval is its own prompt.
 
 In the dashboard, connect a service to its repository and click **Save**. Save shows the
-repository and branch, the builder, the servers and each service's settings, and **Save with
-passkey** signs the rule with what you save, in one prompt. A later Save asks again only when it
+repository and branch, the builder, the servers and each service's settings, and **Save**
+asks for your passkey once, for the rule and what you save. A later Save asks again only when it
 changes something the rule covers. Each branch deploys under its own rule, which covers every service that builds from that
 branch, whatever its **Auto-deploy**. One Save renews one branch's rule. If it changes services on
 another branch too, that branch's pushes show **On hold** under **Automatic deploys** until your
@@ -186,6 +186,8 @@ they are now. Use it when pushes to the branch are on hold, after you add a serv
 is refused. Save or discard any staged changes first. Approving again pins Ployz's own builder.
 
 **Revoke** ends that rule with one prompt, and leaves the environment's other rules as they are.
+If your servers don't trust your passkey, the dialog says so before it asks, with a link to
+**Security**. If Ployz Cloud doesn't answer, **Try again** doesn't ask for your passkey again.
 Pushes to its branch stop deploying under it, each server refuses
 the rule once it sees the ending, and a Save never approves it again. A **Deploy** of a service the rule built shows the rule again, as
 `Approves pushes from acme/web on main`, and your passkey signs it with the deploy. **Approve

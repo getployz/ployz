@@ -99,7 +99,7 @@ export const linkDeploy = Effect.fn("DeployLink.link")(function* (caller: Caller
   return presented.refused === undefined ? yield* linked(caller, presented) : { refused: presented.refused };
 });
 
-const UNSIGNED_IN_SANDBOX = refusal("conflict", "This deploy needs a signature, and in an Agent sandbox only the computer that added your servers signs. Deploy from there.");
+const UNSIGNED_IN_SANDBOX = refusal("conflict", "In an Agent sandbox, only the computer that added your servers can approve this deploy. Deploy from there.");
 
 const linked = Effect.fn("DeployLink.linked")(function* (caller: Caller, proposal: { readonly id: string; readonly status: DeployLinked["status"] }, prefix = "Waiting for approval") {
   const { app } = yield* AppConfig;
