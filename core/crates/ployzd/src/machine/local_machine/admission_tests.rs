@@ -813,10 +813,10 @@ async fn a_trash_restore_of_an_entry_not_listed_readable_changes_nothing() {
 }
 
 /// A copy put back in place of the one a stateful Service ran on is not the data its
-/// Baton last stopped on, so the Baton retires as for a delete and the next start takes
-/// a fresh genesis instead of refusing that point forever.
+/// Baton last stopped on, so the Baton keeps its number and forgets only that point:
+/// otherwise every later start, a deploy's included, refuses the data put back.
 #[tokio::test]
-async fn a_trash_restore_in_place_of_a_copy_retires_its_baton() {
+async fn a_trash_restore_in_place_of_a_copy_forgets_the_point_its_baton_fixed() {
     use ployz_core::baton::{Held, MachineIds, Mount, Number, Record, ServiceBirth};
     let fixture = fixture().await;
     let dir = crate::test_dir::TestDir::new("replace-trash");
@@ -873,9 +873,18 @@ async fn a_trash_restore_in_place_of_a_copy_retires_its_baton() {
     };
     machine.restore_trash(&request).await.unwrap();
     let batons = runtime.lifecycle().batons().await.unwrap();
-    assert!(
-        crate::docker::baton_gate::naming(&batons, &[origin]).is_none(),
-        "{batons:?}"
+    let Some(Record::Held(kept)) =
+        crate::docker::baton_gate::naming(&batons, &[origin]).map(|kept| kept.record.clone())
+    else {
+        panic!("{batons:?}");
+    };
+    assert_eq!(kept.number, Number(4));
+    assert_eq!(
+        kept.volumes,
+        vec![Mount {
+            volume: origin,
+            point: None
+        }]
     );
 }
 

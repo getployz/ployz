@@ -511,6 +511,43 @@ impl LocalMachine {
         }
     }
 
+    /// Before a Trash restore puts other data in place of the root that carries `origin`,
+    /// the Held record naming it forgets the point it fixed there: the first start under
+    /// it then takes that data as it stands, as after a genesis.
+    ///
+    /// # Errors
+    /// The error of a read or a write of the record.
+    pub(super) async fn unfix_point(&self, origin: VolumeOrigin) -> Result<(), Error> {
+        let Some(containers) = self.containers.as_ref() else {
+            return Ok(());
+        };
+        let lifecycle = containers.lifecycle();
+        let _records = RECORDS.lock().await;
+        let batons = lifecycle.batons().await?;
+        let Some(KeptBaton {
+            birth,
+            record: Record::Held(held),
+        }) = naming(&batons, &[origin])
+        else {
+            return Ok(());
+        };
+        let mut held = held.clone();
+        let mut fixed = false;
+        for mount in &mut held.volumes {
+            if mount.volume == origin && mount.point.take().is_some() {
+                fixed = true;
+            }
+        }
+        if fixed {
+            lifecycle.keep_baton(birth, &Record::Held(held)).await?;
+            tracing::info!(
+                ?birth,
+                "the Baton forgot its point on a Volume a restore replaces"
+            );
+        }
+        Ok(())
+    }
+
     /// Refuse a cut of the writer root of `name`, which carries `origin`, when a Baton record
     /// here names it: a stateful Service's data changes Server only by a hand-over, which
     /// `ployz service move` runs.
