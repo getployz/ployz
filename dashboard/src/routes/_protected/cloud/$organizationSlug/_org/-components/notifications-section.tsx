@@ -1,11 +1,10 @@
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from "#/components/ui/select";
+import { Switch } from "#/components/ui/switch";
 import {
-  NOTIFICATION_CHANNELS,
   NOTIFICATION_TYPE_IDS,
   NOTIFICATION_TYPES,
-  type NotificationChannel,
   type NotificationSettings,
   type SetNotificationChannel,
+  type SetNotificationInApp,
 } from "#/modules/notifications/notification-types";
 import { SettingsRow, SettingsSection } from "#/components/settings/settings-section";
 import { docsUrl } from "#/lib/docs";
@@ -15,12 +14,11 @@ export const LOG_SHIPPING_DOCS = docsUrl("/docs/self-hosting#keep-logs-and-metri
 
 const LINK = "underline underline-offset-4 hover:text-foreground";
 
-const CHANNEL_LABELS = { email: "Email", none: "None" } satisfies Record<NotificationChannel, string>;
-
-/** One row per email type. With no Mailer the rows still show what each type would do, and can't be changed. */
-export function NotificationsSection({ settings, onChange }: {
+/** One row per type, with In-app and Email switches. With no Mailer the Email switches show their choice and can't be changed. */
+export function NotificationsSection({ settings, onInAppChange, onChannelChange }: {
   settings: NotificationSettings;
-  onChange: (change: SetNotificationChannel) => void;
+  onInAppChange: (change: SetNotificationInApp) => void;
+  onChannelChange: (change: SetNotificationChannel) => void;
 }) {
   return (
     <SettingsSection
@@ -31,7 +29,6 @@ export function NotificationsSection({ settings, onChange }: {
       )}
     >
       {NOTIFICATION_TYPE_IDS.map((type) => {
-        const channel = settings.channels[type];
         const { label, description } = NOTIFICATION_TYPES[type];
         const needsShipping = type === "crash" && !settings.shippingOn;
         return (
@@ -39,29 +36,22 @@ export function NotificationsSection({ settings, onChange }: {
             key={type}
             label={label}
             hint={needsShipping ? (
-              <>Crash emails need Cloud log shipping. <a href={LOG_SHIPPING_DOCS} target="_blank" rel="noreferrer" className={LINK}>Set up log shipping</a></>
+              <>Crash notifications need Cloud log shipping. <a href={LOG_SHIPPING_DOCS} target="_blank" rel="noreferrer" className={LINK}>Set up log shipping</a></>
             ) : description}
             commit="change"
             control={(
-              <Select
-                value={channel}
-                disabled={!settings.mailOn}
-                onValueChange={(next) => {
-                  const chosen = NOTIFICATION_CHANNELS.find((candidate) => candidate === next);
-                  if (chosen && chosen !== channel) onChange({ type, channel: chosen });
-                }}
-              >
-                <SelectTrigger aria-label={label}>
-                  <SelectValue>{CHANNEL_LABELS[channel]}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectGroup>
-                    {NOTIFICATION_CHANNELS.map((option) => (
-                      <SelectItem key={option} value={option} label={CHANNEL_LABELS[option]}>{CHANNEL_LABELS[option]}</SelectItem>
-                    ))}
-                  </SelectGroup>
-                </SelectContent>
-              </Select>
+              <div className="flex items-center gap-4">
+                <span className="flex items-center gap-2 text-sm">
+                  <Switch aria-label={`${label}: In-app`} checked={settings.inApp[type]}
+                    onCheckedChange={(inApp) => onInAppChange({ type, inApp })} />
+                  In-app
+                </span>
+                <span className="flex items-center gap-2 text-sm">
+                  <Switch aria-label={`${label}: Email`} checked={settings.channels[type] === "email"} disabled={!settings.mailOn}
+                    onCheckedChange={(checked) => onChannelChange({ type, channel: checked ? "email" : "none" })} />
+                  Email
+                </span>
+              </div>
             )}
           />
         );

@@ -9,10 +9,18 @@ const settings = (mailOn: boolean, shippingOn = true): NotificationSettings => (
   mailOn,
   shippingOn,
   channels: { uptime: "none", "deploy-failed": "email", "upgrade-failed": "email", crash: "email" },
-  inApp: { uptime: true, "deploy-failed": true, "upgrade-failed": true, crash: true },
+  inApp: { uptime: true, "deploy-failed": false, "upgrade-failed": true, crash: true },
 });
 
-const row = (name: string) => screen.getByRole<HTMLButtonElement>("combobox", { name });
+const toggle = (name: string) => screen.getByRole("switch", { name });
+const disabled = (name: string) => toggle(name).hasAttribute("data-disabled");
+
+function show(value: NotificationSettings) {
+  const onInAppChange = vi.fn();
+  const onChannelChange = vi.fn();
+  render(<NotificationsSection settings={value} onInAppChange={onInAppChange} onChannelChange={onChannelChange} />);
+  return { onInAppChange, onChannelChange };
+}
 
 describe("NotificationsSection", () => {
   afterEach(() => {
@@ -20,34 +28,38 @@ describe("NotificationsSection", () => {
     document.body.replaceChildren();
   });
 
-  it("saves a new choice for its type only", async () => {
-    const onChange = vi.fn();
-    render(<NotificationsSection settings={settings(true)} onChange={onChange} />);
+  it("saves In-app and Email separately, for their type only", () => {
+    const { onInAppChange, onChannelChange } = show(settings(true));
 
-    fireEvent.click(row("Failed GitHub deploys"));
-    const none = await screen.findByRole("option", { name: "None" });
-    fireEvent.mouseMove(none);
-    fireEvent.click(none);
+    fireEvent.click(toggle("Failed GitHub deploys: In-app"));
+    expect(onInAppChange).toHaveBeenCalledExactlyOnceWith({ type: "deploy-failed", inApp: true });
+    expect(onChannelChange).not.toHaveBeenCalled();
 
-    expect(onChange).toHaveBeenCalledExactlyOnceWith({ type: "deploy-failed", channel: "none" });
+    fireEvent.click(toggle("Failed GitHub deploys: Email"));
+    expect(onChannelChange).toHaveBeenCalledExactlyOnceWith({ type: "deploy-failed", channel: "none" });
+
+    fireEvent.click(toggle("Uptime incidents: Email"));
+    expect(onChannelChange).toHaveBeenLastCalledWith({ type: "uptime", channel: "email" });
   });
 
-  it("disables every row and says why when this Cloud has no Mailer", () => {
-    render(<NotificationsSection settings={settings(false)} onChange={vi.fn()} />);
+  it("disables only Email, and says why, when this Cloud has no Mailer", () => {
+    const { onInAppChange } = show(settings(false));
 
-    for (const trigger of screen.getAllByRole<HTMLButtonElement>("combobox")) {
-      expect(trigger.hasAttribute("data-disabled")).toBe(true);
-    }
+    expect(disabled("Uptime incidents: Email")).toBe(true);
+    expect(disabled("Crashed services: Email")).toBe(true);
+    expect(disabled("Uptime incidents: In-app")).toBe(false);
+    fireEvent.click(toggle("Uptime incidents: In-app"));
+    expect(onInAppChange).toHaveBeenCalledExactlyOnceWith({ type: "uptime", inApp: false });
     expect(screen.getByText(/Email isn't set up on this Cloud/u)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Set up email" }).getAttribute("href")).toMatch(/^https?:\/\//);
   });
 
   it("keeps the crash row, still changeable, and says to set up log shipping when this Cloud keeps no logs", () => {
-    render(<NotificationsSection settings={settings(true, false)} onChange={vi.fn()} />);
+    show(settings(true, false));
 
-    expect(row("Crashed services").textContent).toContain("Email");
-    expect(row("Crashed services").hasAttribute("data-disabled")).toBe(false);
-    expect(screen.getByText(/Crash emails need Cloud log shipping/u)).toBeTruthy();
+    expect(disabled("Crashed services: Email")).toBe(false);
+    expect(disabled("Crashed services: In-app")).toBe(false);
+    expect(screen.getByText(/Crash notifications need Cloud log shipping/u)).toBeTruthy();
     expect(screen.getByRole("link", { name: "Set up log shipping" }).getAttribute("href")).toMatch(/^https?:\/\//);
     expect(screen.queryByText("When a service exits with an error or runs out of memory.")).toBeNull();
     expect(screen.getByText("When a check goes down, and when it recovers.")).toBeTruthy();
