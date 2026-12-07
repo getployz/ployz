@@ -84,7 +84,7 @@ async fn add_here(
     )
     .await?;
     let set = client
-        .call::<op::SetKey>(SetKeyRequest { key: line.clone() }, Call::keyed())
+        .call::<op::SetKey>(SetKeyRequest { key: line.clone() }, Call::converging())
         .await?;
     let here = client.entry_machine();
     let others: Vec<_> = client

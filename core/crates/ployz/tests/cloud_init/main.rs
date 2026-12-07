@@ -885,7 +885,7 @@ async fn initialized_machine_yes_refuses_reset_without_explicit_reset() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -947,7 +947,7 @@ async fn rerun_on_the_founded_machine_does_not_claim_to_found_it() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -1011,7 +1011,7 @@ async fn invalid_cluster_network_does_not_reset_an_initialized_machine() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -1082,7 +1082,7 @@ async fn reset_enroll_posts_the_rotated_public_key() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();
@@ -1154,7 +1154,7 @@ async fn reset_enroll_does_not_occupy_the_name_with_the_pre_reset_key() {
                 wireguard_mtu: None,
                 pinned: Default::default(),
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();

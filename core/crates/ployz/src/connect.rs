@@ -50,7 +50,7 @@ use crate::context::{
 
 pub use crate::cluster::{
     Budgeted, Call, Carried, Client, Deadline, MachineImagesObservation, Once, Pacing, Repeat,
-    Replay, Wait, Waiting,
+    Replays, Wait, Waiting, replay,
 };
 
 pub(crate) const UNARY_RETRY_DELAYS: [Duration; 3] = [

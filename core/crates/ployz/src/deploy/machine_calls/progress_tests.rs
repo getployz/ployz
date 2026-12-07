@@ -179,7 +179,7 @@ async fn a_keyed_pull_whose_server_stops_reporting_is_not_resent() {
                 registry_auth: None,
                 registry_login: None,
             },
-            Call::keyed().to(&MachineTarget::from(&machine())),
+            Call::converging().to(&MachineTarget::from(&machine())),
         )
         .await
         .unwrap_err();

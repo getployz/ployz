@@ -133,7 +133,7 @@ async fn a_dropped_stop_reply_is_retried_and_both_attempts_are_in_the_ledger() {
     client
         .call::<op::EnsureContainer>(
             stop("app-production-web-1"),
-            Call::keyed().to(&MachineTarget::parse("web-1").unwrap()),
+            Call::converging().to(&MachineTarget::parse("web-1").unwrap()),
         )
         .await
         .unwrap();
@@ -177,7 +177,7 @@ async fn a_disconnect_after_a_web_2_stop_leaves_web_2_offline() {
     let result = client
         .call::<op::EnsureContainer>(
             stop("app-production-web-2"),
-            Call::keyed().to(&MachineTarget::parse("web-2").unwrap()),
+            Call::converging().to(&MachineTarget::parse("web-2").unwrap()),
         )
         .await;
 
@@ -284,7 +284,7 @@ async fn an_unmodeled_command_is_recorded_and_answers_unimplemented() {
                     anonymous_volumes: ployz_core::AnonymousVolumes::keep(),
                 },
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap_err();
@@ -358,7 +358,7 @@ async fn a_held_copy_leaves_every_live_route_and_only_its_run_brings_it_back() {
                     rule: None,
                     versions: Vec::new(),
                 },
-                Call::keyed().toward(on_web_1.as_ref()),
+                Call::converging().toward(on_web_1.as_ref()),
             )
             .await
             .unwrap()
@@ -542,7 +542,7 @@ async fn runtime_changes_send_the_snapshot_then_only_the_rows_a_change_touched()
         .await
         .call::<op::EnsureContainer>(
             stop("app-production-web-1"),
-            Call::keyed().to(&MachineTarget::parse("web-1").unwrap()),
+            Call::converging().to(&MachineTarget::parse("web-1").unwrap()),
         )
         .await
         .unwrap();
@@ -613,11 +613,11 @@ async fn set_ingress_doors_runs_the_holder_and_caddy_once() {
     let target = MachineTarget::parse("web-1").unwrap();
 
     let first = client
-        .call::<op::SetIngressDoors>(request(), Call::keyed().to(&target))
+        .call::<op::SetIngressDoors>(request(), Call::converging().to(&target))
         .await
         .unwrap();
     let again = client
-        .call::<op::SetIngressDoors>(request(), Call::keyed().to(&target))
+        .call::<op::SetIngressDoors>(request(), Call::converging().to(&target))
         .await
         .unwrap();
 

@@ -259,7 +259,7 @@ async fn on(
             // A forget only raises floors, so a resend after a lost reply is harmless.
             .call::<op::ForgetVersions>(
                 batch.clone(),
-                Call::keyed().to(&target).budget(TARGET_RPC_TIMEOUT),
+                Call::converging().to(&target).budget(TARGET_RPC_TIMEOUT),
             )
             .await
             .map_err(crate::connect::rpc_error);

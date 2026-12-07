@@ -1063,7 +1063,7 @@ async fn enroll_pushing(
 /// Set the Server's push target. The Server may have taken it even when no answer came.
 async fn set_push_target(client: &mut Client, url: Option<url::Url>) {
     let _ = client
-        .call::<op::SetPushTarget>(SetPushTargetRequest { url }, Call::keyed())
+        .call::<op::SetPushTarget>(SetPushTargetRequest { url }, Call::converging())
         .await;
 }
 
@@ -1087,7 +1087,7 @@ async fn set_cloud_management_client(
             SetManagementClientRequest::Set {
                 label: ManagementClientLabel::cloud(),
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?;
     let capability = response.capability.ok_or_else(|| {

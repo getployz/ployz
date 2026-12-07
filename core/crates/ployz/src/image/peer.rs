@@ -29,7 +29,7 @@ impl PeerSource {
         let opened = client
             .call::<op::EnsureImageIngest>(
                 EnsureImageIngestRequest {},
-                Call::keyed().to(&MachineTarget::from(&machine)),
+                Call::converging().to(&MachineTarget::from(&machine)),
             )
             .await?;
         Ok(Self {
@@ -57,7 +57,7 @@ impl PeerSource {
                     platform: platform.to_owned(),
                     id: None,
                 },
-                Call::keyed().to(&MachineTarget::from(dest)),
+                Call::converging().to(&MachineTarget::from(dest)),
             )
             .await
             .map(drop)
@@ -89,7 +89,7 @@ impl PeerSource {
                 platform: platform.to_owned(),
                 id: Some(id),
             },
-            Call::keyed().to(&target),
+            Call::converging().to(&target),
         );
         let heard = asking.call::<op::AwaitPeerPullSent>(
             AwaitPeerPullSentRequest { pull: id },

@@ -59,7 +59,7 @@ mod session;
 
 pub use crate::deploy::cleanup::HandedBack;
 pub(crate) use call::setup_outcome;
-pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replay, Wait, Waiting};
+pub use call::{Budgeted, Call, Deadline, Once, Pacing, Repeat, Replays, Wait, Waiting, replay};
 pub(crate) use container_health::HealthWaitError;
 pub(crate) use fan_out::{fan_out, fan_out_entry_last};
 pub(crate) use routes::FullRoutes;
@@ -1960,7 +1960,7 @@ async fn depart(
     let departed = match client
         .call::<op::Leave>(
             LeaveRequest {},
-            Call::keyed().to(&MachineTarget::from(&machine)),
+            Call::converging().to(&MachineTarget::from(&machine)),
         )
         .await
     {
@@ -1994,7 +1994,7 @@ pub(crate) async fn forget(
                 machine_id,
                 approval,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .map_err(RpcError::from)?

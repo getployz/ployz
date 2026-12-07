@@ -321,7 +321,7 @@ async fn recover_with(
                 code: code.clone(),
                 backup,
             },
-            Call::keyed().waiting(Wait::standard()),
+            Call::converging().waiting(Wait::standard()),
         )
         .await?;
     Ok(recovered.public_key)

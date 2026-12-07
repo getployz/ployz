@@ -642,7 +642,7 @@ async fn ensure(
                 rule: None,
                 versions: Vec::new(),
             },
-            Call::keyed().to(&MachineTarget::from(&machine_id)),
+            Call::converging().to(&MachineTarget::from(&machine_id)),
         )
         .await
         .unwrap()

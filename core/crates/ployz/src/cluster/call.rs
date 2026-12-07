@@ -1,14 +1,17 @@
 //! The one way the Client sends a unary RPC.
 //!
-//! A call site says what may be sent again ([`Replay`]) through the constructor it picks:
-//! [`Call::read`], [`Call::keyed`] or [`Call::once`]. Reads and keyed mutations go out again
-//! after a failure a resend can fix; a call made once never does. The engine never mints a
-//! key: a keyed call is sent again only because its request already carries the key the
-//! Server dedupes it by.
+//! A call site says what may be sent again ([`replay`]) through the constructor it picks:
+//! [`Call::read`], [`Call::keyed`], [`Call::converging`] or [`Call::once`]. Reads, keyed
+//! mutations and converging mutations go out again after a failure a resend can fix; a call
+//! made once never does. The engine never mints a key. Each RPC's catalog row declares how
+//! its Machine tells a resend from a new request ([`ployz_core::Resend`]), and a call whose
+//! constructor that declaration doesn't admit ([`Replays`]) does not compile: `read` sends
+//! only a `Read` route, `keyed` only a `Keyed` one, `converging` only a `WantedState` one,
+//! and `once` any route.
 
-use std::time::Duration;
+use std::{marker::PhantomData, time::Duration};
 
-use ployz_core::{MachineTarget, OpaquePayload, Retry, Rpc, RpcResponse};
+use ployz_core::{MachineTarget, OpaquePayload, Retry, Rpc, RpcResponse, resend};
 use tokio::time::Instant;
 
 use super::Client;
@@ -19,16 +22,35 @@ use crate::{
     setup_retry::{self, Expected},
 };
 
-/// What a call site lets the engine send again.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Replay {
+/// What a call site lets the engine send again, one type per constructor.
+pub mod replay {
     /// A read: nothing changes, so every resend is safe.
-    Read,
+    #[derive(Clone, Copy, Debug)]
+    pub struct Read;
     /// A mutation whose request carries the key the Server dedupes it by.
-    Keyed,
-    /// A mutation no key protects: a lost reply is reported, never repeated.
-    Once,
+    #[derive(Clone, Copy, Debug)]
+    pub struct Keyed;
+    /// A mutation that sets a wanted state, so a resend sets the same state again.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Converging;
+    /// A mutation nothing protects: a lost reply is reported, never repeated.
+    #[derive(Clone, Copy, Debug)]
+    pub struct Once;
 }
+
+/// A [`replay`] that may send an RPC whose catalog row declares `R`, a
+/// [`ployz_core::resend`] type.
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot send an RPC whose catalog row declares `{R}`",
+    label = "this call's constructor doesn't match the route's declared resend",
+    note = "Call::read() needs a route the catalog declares Read, Call::keyed() one it declares Keyed and Call::converging() one it declares WantedState; use the constructor matching the row, or Call::once()"
+)]
+pub trait Replays<R> {}
+
+impl Replays<resend::Read> for replay::Read {}
+impl Replays<resend::Keyed> for replay::Keyed {}
+impl Replays<resend::WantedState> for replay::Converging {}
+impl<R> Replays<R> for replay::Once {}
 
 /// Where a call waits for a Machine that is restarting, in the Machine's own words.
 #[derive(Clone, Copy, Debug)]
@@ -75,21 +97,22 @@ impl Deadline {
     const SETUP_READ: Duration = Duration::from_secs(5);
 }
 
-/// The constructors of a call: [`Call::read`], [`Call::keyed`] and [`Call::once`].
+/// The constructors of a call: [`Call::read`], [`Call::keyed`], [`Call::converging`] and
+/// [`Call::once`].
 #[derive(Clone, Copy, Debug)]
 pub struct Call;
 
 impl Call {
     /// A read, sent again after a failure a resend can fix.
     #[must_use]
-    pub const fn read() -> Repeat<'static> {
-        Repeat::new(Replay::Read)
+    pub const fn read() -> Repeat<'static, replay::Read> {
+        Repeat::new()
     }
 
     /// A [`Self::read`] of one Machine under the targeted-read budget: after it the Machine
     /// counts as silent.
     #[must_use]
-    pub fn target_read(target: &MachineTarget) -> Budgeted<'_> {
+    pub fn target_read(target: &MachineTarget) -> Budgeted<'_, replay::Read> {
         Self::read()
             .to(target)
             .budget(crate::connect::target_read_timeout())
@@ -97,8 +120,14 @@ impl Call {
 
     /// A mutation whose request carries its key, sent again after a failure a resend can fix.
     #[must_use]
-    pub const fn keyed() -> Repeat<'static> {
-        Repeat::new(Replay::Keyed)
+    pub const fn keyed() -> Repeat<'static, replay::Keyed> {
+        Repeat::new()
+    }
+
+    /// A mutation that sets a wanted state, sent again after a failure a resend can fix.
+    #[must_use]
+    pub const fn converging() -> Repeat<'static, replay::Converging> {
+        Repeat::new()
     }
 
     /// A mutation no key protects, sent once.
@@ -113,8 +142,8 @@ impl Call {
 /// retrying one, and a caller that never waits for a Machine to restart never carries the
 /// wait loop.
 pub trait Pacing: sealed::Sealed + Sized {
-    /// What this call lets the engine send again.
-    fn replay(&self) -> Replay;
+    /// What this call lets the engine send again, a [`replay`] type.
+    type Replay;
 
     #[doc(hidden)]
     fn send(
@@ -127,50 +156,51 @@ pub trait Pacing: sealed::Sealed + Sized {
 
 mod sealed {
     pub trait Sealed {}
-    impl Sealed for super::Repeat<'_> {}
-    impl Sealed for super::Budgeted<'_> {}
-    impl Sealed for super::Waiting<'_> {}
+    impl<R> Sealed for super::Repeat<'_, R> {}
+    impl<R> Sealed for super::Budgeted<'_, R> {}
+    impl<R> Sealed for super::Waiting<'_, R> {}
     impl Sealed for super::Once<'_> {}
 }
 
-/// A call that goes out again: [`Call::read`] or [`Call::keyed`]. Sent as it is, it takes
-/// the entry's default retries; a budget or a wait changes how long it keeps trying.
+/// A call that goes out again: [`Call::read`], [`Call::keyed`] or [`Call::converging`]. Sent
+/// as it is, it takes the entry's default retries; a budget or a wait changes how long it
+/// keeps trying.
 #[derive(Clone, Copy, Debug)]
-pub struct Repeat<'a> {
-    replay: Replay,
+pub struct Repeat<'a, R> {
+    replay: PhantomData<R>,
     target: Option<&'a MachineTarget>,
 }
 
-impl Repeat<'static> {
-    const fn new(replay: Replay) -> Self {
+impl<R> Repeat<'static, R> {
+    const fn new() -> Self {
         Self {
-            replay,
+            replay: PhantomData,
             target: None,
         }
     }
 }
 
-impl<'a> Repeat<'a> {
+impl<'a, R> Repeat<'a, R> {
     /// Send to `target`, through the entry.
     #[must_use]
-    pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b> {
+    pub const fn to<'b>(self, target: &'b MachineTarget) -> Repeat<'b, R> {
         self.toward(Some(target))
     }
 
     /// [`Self::to`], when the call may be for the entry itself.
     #[must_use]
-    pub const fn toward<'b>(self, target: Option<&'b MachineTarget>) -> Repeat<'b> {
+    pub const fn toward<'b>(self, target: Option<&'b MachineTarget>) -> Repeat<'b, R> {
         Repeat {
-            replay: self.replay,
+            replay: PhantomData,
             target,
         }
     }
 
     /// Stop trying after one budget across every attempt, so a vanished Machine costs it once.
     #[must_use]
-    pub const fn budget(self, budget: Duration) -> Budgeted<'a> {
+    pub const fn budget(self, budget: Duration) -> Budgeted<'a, R> {
         Budgeted {
-            replay: self.replay,
+            replay: PhantomData,
             target: self.target,
             budget,
         }
@@ -178,19 +208,17 @@ impl<'a> Repeat<'a> {
 
     /// Keep trying, a second apart, while the Machine restarts or the Cluster forms.
     #[must_use]
-    pub const fn waiting(self, wait: Wait<'a>) -> Waiting<'a> {
+    pub const fn waiting(self, wait: Wait<'a>) -> Waiting<'a, R> {
         Waiting {
-            replay: self.replay,
+            replay: PhantomData,
             target: self.target,
             wait,
         }
     }
 }
 
-impl Pacing for Repeat<'_> {
-    fn replay(&self) -> Replay {
-        self.replay
-    }
+impl<R> Pacing for Repeat<'_, R> {
+    type Replay = R;
 
     async fn send(
         self,
@@ -206,16 +234,14 @@ impl Pacing for Repeat<'_> {
 
 /// A [`Repeat`] with one budget across every attempt: [`Repeat::budget`].
 #[derive(Clone, Copy, Debug)]
-pub struct Budgeted<'a> {
-    replay: Replay,
+pub struct Budgeted<'a, R> {
+    replay: PhantomData<R>,
     target: Option<&'a MachineTarget>,
     budget: Duration,
 }
 
-impl Pacing for Budgeted<'_> {
-    fn replay(&self) -> Replay {
-        self.replay
-    }
+impl<R> Pacing for Budgeted<'_, R> {
+    type Replay = R;
 
     async fn send(
         self,
@@ -230,16 +256,14 @@ impl Pacing for Budgeted<'_> {
 
 /// A [`Repeat`] that waits for a restarting Machine: [`Repeat::waiting`].
 #[derive(Clone, Copy, Debug)]
-pub struct Waiting<'a> {
-    replay: Replay,
+pub struct Waiting<'a, R> {
+    replay: PhantomData<R>,
     target: Option<&'a MachineTarget>,
     wait: Wait<'a>,
 }
 
-impl Pacing for Waiting<'_> {
-    fn replay(&self) -> Replay {
-        self.replay
-    }
+impl<R> Pacing for Waiting<'_, R> {
+    type Replay = R;
 
     async fn send(
         self,
@@ -292,9 +316,7 @@ impl<'a> Once<'a> {
 }
 
 impl Pacing for Once<'_> {
-    fn replay(&self) -> Replay {
-        Replay::Once
-    }
+    type Replay = replay::Once;
 
     async fn send(
         self,
@@ -312,8 +334,8 @@ impl Client {
     /// Issue one unary RPC, as `call` says. The response type is derived from the RPC, so a
     /// request cannot be paired with the wrong response.
     ///
-    /// A call made once sends once. A read or keyed mutation redials the same connection and
-    /// sends again, up to three more times: transient transport drops (`Attempt`, tonic
+    /// A call made once sends once. A read, keyed or converging mutation redials the same
+    /// connection and sends again, up to three more times: transient transport drops (`Attempt`, tonic
     /// `Unavailable` and `DeadlineExceeded`) retry, and so does a failure the entry's router
     /// reported, on the channel it came back on. Domain `Remote` errors and other gRPC status
     /// codes are not retried.
@@ -325,7 +347,7 @@ impl Client {
     pub async fn call<T: Rpc>(
         &mut self,
         request: T::Request,
-        call: impl Pacing,
+        call: impl Pacing<Replay: Replays<T::ResendKind>>,
     ) -> Result<T::Response, ConnectError> {
         let payload = T::into_request(request).encode()?;
         call.send(self, T::PATH, payload)

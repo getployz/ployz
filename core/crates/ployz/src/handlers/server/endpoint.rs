@@ -198,7 +198,7 @@ async fn enter(
     };
     match apply_timeout(
         Some(TARGET_RPC_TIMEOUT),
-        client.call::<op::SelectEndpoint>(request, Call::keyed()),
+        client.call::<op::SelectEndpoint>(request, Call::converging()),
     )
     .await
     {

@@ -89,7 +89,10 @@ pub(crate) async fn sign_waiting_join(
         return Ok(false);
     };
     client
-        .call::<op::ApproveJoin>(ployz_core::ApproveJoinRequest { approval }, Call::keyed())
+        .call::<op::ApproveJoin>(
+            ployz_core::ApproveJoinRequest { approval },
+            Call::converging(),
+        )
         .await?;
     Ok(true)
 }

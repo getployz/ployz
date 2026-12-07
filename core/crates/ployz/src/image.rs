@@ -384,7 +384,7 @@ async fn hold(client: &mut Client, source: &MachineId, image: &str) -> Result<()
                 registry_auth: None,
                 registry_login: None,
             },
-            Call::keyed().to(&MachineTarget::from(source)),
+            Call::converging().to(&MachineTarget::from(source)),
         )
         .await
         .map(drop)
@@ -441,7 +441,7 @@ async fn registry_pull(
                 registry_auth: None,
                 registry_login,
             },
-            Call::keyed().to(&MachineTarget::from(dest)),
+            Call::converging().to(&MachineTarget::from(dest)),
         )
         .await
         .or_else(|error| pulls_on_create(answered_by(dest, error).pulling(image, policy)))

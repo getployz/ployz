@@ -517,7 +517,7 @@ async fn publish_material(
                     private_key_pem: private_key.to_owned(),
                 },
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .map(|_| ())
@@ -530,7 +530,7 @@ async fn clear_material(client: &mut ployz::connect::Client, hostname: &str) {
                 hostname: CertificateHost::parse(hostname).unwrap(),
                 change: CertificateMaterialChange::Clear,
             },
-            Call::keyed(),
+            Call::converging(),
         )
         .await
         .unwrap();

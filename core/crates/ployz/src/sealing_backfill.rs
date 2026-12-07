@@ -445,7 +445,7 @@ impl BackfillClient for Client {
     ) -> Result<SealingPublicKey, RpcError> {
         self.call::<op::GenerateSealingKey>(
             GenerateSealingKeyRequest { replaces },
-            Call::keyed()
+            Call::converging()
                 .to(&MachineTarget::from(&generator))
                 .budget(crate::connect::target_read_timeout()),
         )
@@ -466,7 +466,7 @@ impl BackfillClient for Client {
                 machine: recipient,
                 public_key,
             },
-            Call::keyed()
+            Call::converging()
                 .to(&MachineTarget::from(&holder))
                 .budget(crate::connect::target_read_timeout()),
         )
@@ -490,7 +490,7 @@ impl BackfillClient for Client {
                 public_key,
                 replaces,
             },
-            Call::keyed()
+            Call::converging()
                 .to(&MachineTarget::from(&recipient))
                 .budget(crate::connect::target_read_timeout()),
         )
