@@ -3795,8 +3795,6 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
     }
 }
 
-/// An answering Server's storage refusal stops the whole Deploy under the runner, whichever
-/// side of a down Server it is listed on.
 #[test]
 fn an_answering_servers_storage_refusal_wins_over_a_down_server_in_either_order() {
     let mut db = requested(ServiceMode::Replicated {
