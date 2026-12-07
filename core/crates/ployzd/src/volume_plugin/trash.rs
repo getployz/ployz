@@ -632,7 +632,7 @@ impl VolumeStorage {
         match (entry.place, promote) {
             (TrashPlace::Root, false) => self.pin(&layout, &entry).await,
             (TrashPlace::Root, true) => match replace {
-                None => self.promote(&pool, &datasets, &entry).await,
+                None => self.promote(&pool, &datasets, &entry, true).await,
                 Some(replace) => self.replace(&pool, &datasets, &entry, replace).await,
             },
             (TrashPlace::Slot | TrashPlace::Copy, _) => {
@@ -650,7 +650,7 @@ impl VolumeStorage {
     ) -> std::result::Result<TrashRestored, RpcError> {
         let name = &entry.name;
         let Some(current) = Self::dataset(datasets, pool, name)? else {
-            let restored = self.promote(pool, datasets, entry).await?;
+            let restored = self.promote(pool, datasets, entry, false).await?;
             self.register_restored(&DatasetLayout::of(pool).root(name))
                 .await?;
             return Ok(restored);
@@ -690,8 +690,7 @@ impl VolumeStorage {
             .filter(|dataset| dataset.name != current.name && !dataset.name.starts_with(&within))
             .cloned()
             .collect();
-        self.admit_restore(pool, &without, entry.dataset, false)
-            .await?;
+        self.admit_promote(pool, &without, entry).await?;
         let replaced = self.discard(&current.name, TrashPlace::Root, name).await?;
         let kept = |mut error: RpcError| {
             error.message = format!(
@@ -717,7 +716,10 @@ impl VolumeStorage {
             was: entry.was.clone(),
             ..*entry
         };
-        let restored = self.promote(pool, &datasets, &moved).await.map_err(kept)?;
+        let restored = self
+            .promote(pool, &datasets, &moved, false)
+            .await
+            .map_err(kept)?;
         self.register_restored(&DatasetLayout::of(pool).root(name))
             .await?;
         Ok(TrashRestored {
@@ -874,12 +876,16 @@ impl VolumeStorage {
                 .into());
             }
         };
-        let held = entry.dataset.refquota;
-        if held < requested {
-            self.grow_bound(pool, datasets, &entry.dataset.name, held, requested)
+        let refused = |error: RpcError| PluginError::from(error.message);
+        if entry.dataset.refquota < requested {
+            let grown = Dataset {
+                refquota: requested,
+                ..entry.dataset.clone()
+            };
+            self.admit_restore(pool, datasets, &grown, false).await?;
+            self.set_verified(&entry.dataset.name, "refquota", &requested.to_string())
                 .await?;
         }
-        let refused = |error: RpcError| PluginError::from(error.message);
         let epoch = self.restore_epoch(&entry).await.map_err(refused)?;
         let entry = Entry {
             pin: Some(Pin {
@@ -888,7 +894,7 @@ impl VolumeStorage {
             }),
             ..entry
         };
-        self.promote(pool, datasets, &entry)
+        self.promote(pool, datasets, &entry, true)
             .await
             .map_err(refused)?;
         Ok(true)
@@ -900,6 +906,7 @@ impl VolumeStorage {
         pool: &MachinePool,
         datasets: &[Dataset],
         entry: &Entry<'_>,
+        hidden: bool,
     ) -> std::result::Result<TrashRestored, RpcError> {
         let id = entry.id;
         let name = &entry.name;
@@ -910,9 +917,47 @@ impl VolumeStorage {
                 "Trash entry {id} isn't being restored any more."
             )));
         };
-        if Self::dataset(datasets, pool, name)?.is_some()
-            || Self::slot(datasets, pool, name).is_some()
-        {
+        if Self::dataset(datasets, pool, name)?.is_some() {
+            return Err(RpcError::conflict(format!(
+                "Volume {name} already has a copy on this Server; delete it, then run this again."
+            )));
+        }
+        self.admit_promote(pool, datasets, entry).await?;
+        // A delete stopped before it settled the entry left it mountable.
+        self.settle_entry(path).await?;
+        let mut marks = vec![
+            Write::Set(Mark::Epoch, epoch.to_string()),
+            Write::Set(Mark::TrashRestored, id.to_string()),
+            Write::Inherit(Mark::Cut),
+            Write::Inherit(Mark::Promote),
+            Write::Inherit(Mark::Seed),
+        ];
+        if hidden {
+            marks.push(Write::Set(Mark::Restored, "on".to_owned()));
+        }
+        self.marks(path).apply(&marks).await?;
+        self.zfs(&["set", "readonly=off", path]).await?;
+        if !hidden {
+            entry.was.put_back(self, path).await?;
+        }
+        self.ensure_root(datasets, &layout.root_parent()).await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"), None);
+        let root = layout.root(name);
+        self.zfs(&["rename", path, &root]).await?;
+        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"), None);
+        self.finish_restore(&layout, &root, id).await
+    }
+
+    /// Refuses a promote of `entry` beside a slot of its Volume, another restore of it, a
+    /// Container expecting other data, or a Pool without room for it.
+    async fn admit_promote(
+        &self,
+        pool: &MachinePool,
+        datasets: &[Dataset],
+        entry: &Entry<'_>,
+    ) -> std::result::Result<(), RpcError> {
+        let name = &entry.name;
+        if Self::slot(datasets, pool, name).is_some() {
             return Err(RpcError::conflict(format!(
                 "Volume {name} already has a copy on this Server; delete it, then run this again."
             )));
@@ -921,7 +966,7 @@ impl VolumeStorage {
             .pinned_entries(pool, datasets, name)
             .await?
             .into_iter()
-            .find(|other| *other != id)
+            .find(|other| *other != entry.id)
         {
             return Err(RpcError::conflict(format!(
                 "Volume {name} is also being restored on this Server from Trash entry {other}. Pick the one to keep. Delete the other with `sudo ployz volume trash empty ID`, or stop restoring it and it expires in 7 days."
@@ -938,25 +983,7 @@ impl VolumeStorage {
             })?;
         self.admit_restore(pool, datasets, entry.dataset, false)
             .await?;
-        // A delete stopped before it settled the entry left it mountable.
-        self.settle_entry(path).await?;
-        self.marks(path)
-            .apply(&[
-                Write::Set(Mark::Epoch, epoch.to_string()),
-                Write::Set(Mark::Restored, "on".to_owned()),
-                Write::Set(Mark::TrashRestored, id.to_string()),
-                Write::Inherit(Mark::Cut),
-                Write::Inherit(Mark::Promote),
-                Write::Inherit(Mark::Seed),
-            ])
-            .await?;
-        self.zfs(&["set", "readonly=off", path]).await?;
-        self.ensure_root(datasets, &layout.root_parent()).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Readied"), None);
-        let root = layout.root(name);
-        self.zfs(&["rename", path, &root]).await?;
-        crate::faults::kill_inside(crate::faults::Point::Verb("Trash.Promoted"), None);
-        self.finish_restore(&layout, &root, id).await
+        Ok(())
     }
 
     /// The last steps of a promote, which a call run again repeats; it answers that the

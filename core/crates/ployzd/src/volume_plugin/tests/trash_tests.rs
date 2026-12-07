@@ -341,6 +341,30 @@ async fn a_replace_refuses_a_copy_with_data_of_its_own_unless_asked_for_any() {
 }
 
 #[tokio::test]
+async fn a_replace_stopped_after_its_rename_leaves_a_root_that_mounts() {
+    let test = test_dir();
+    let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);
+    set_property(
+        &test,
+        "",
+        "fail-command",
+        &format!("inherit ployz:trash-was {ROOT}"),
+    );
+
+    let reply = plugin.replace(&entry, "empty").await;
+
+    assert!(reply.get("Err").is_some(), "{reply}");
+    assert_eq!(
+        property(&test, ROOT, "test:rows").as_deref(),
+        Some("marker42")
+    );
+    let mounted = plugin
+        .post("/VolumeDriver.Mount", json!({"Name": "data"}))
+        .await;
+    assert_eq!(mounted.pointer("/Err"), Some(&json!("")), "{mounted}");
+}
+
+#[tokio::test]
 async fn a_replace_the_pool_cannot_hold_keeps_the_current_copy() {
     let test = test_dir();
     let (plugin, entry) = emptied_beside_its_trash(&test, vec![]);

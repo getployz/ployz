@@ -273,9 +273,14 @@ async fn restore_replacing(
     }
     let restored = restore_on(root, server, id, Some(replace)).await;
     let started = change(&control, server, &held, ContainerAction::Start).await;
-    let restored = restored?;
-    started?;
-    Ok(restored)
+    match (restored, started) {
+        (Ok(restored), started) => started.map(|()| restored),
+        (Err(error), Ok(())) => Err(error),
+        (Err(error), Err(start)) => {
+            crate::ui::warn(start.report().message);
+            Err(error)
+        }
+    }
 }
 
 async fn running_on(
@@ -322,16 +327,24 @@ async fn change(
     action: ContainerAction,
 ) -> Result<(), Error> {
     let cancellation = tokio_util::sync::CancellationToken::new();
+    let mut failed = None;
     for service in services {
         let outcomes = client
             .clone()
             .change_observed_service(service, action, None, None, &cancellation)
             .await;
         if let Some(failure) = outcomes.failures.into_iter().next() {
-            return Err(Error::from(failure.error.error).context(format!(
+            let error = Error::from(failure.error.error).context(format!(
                 "Couldn't {action} {} on {}.",
                 service.identity, server.name
-            )));
+            ));
+            if action == ContainerAction::Stop {
+                return Err(error);
+            }
+            if let Some(earlier) = failed.replace(error) {
+                crate::ui::warn(earlier.report().message);
+            }
+            continue;
         }
         crate::ui::stream(format_args!(
             "{} {} on {}.",
@@ -345,7 +358,7 @@ async fn change(
             server.name
         ));
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 async fn restore_here(
