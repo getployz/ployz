@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Signed, Subject, VolumeRun } from "@ployz/sdk";
+import type { Act, AcceptedLoss, CloudQuery, CopiesAnswer, EnvironmentRef, MachineId, Operation, OperationsAnswer, OwnedNamespace, ServersAnswer, Signed, SnapshotsAnswer, Subject, VolumeRun } from "@ployz/sdk";
 import { Clock, Data, Effect } from "effect";
 import { type StoreResult } from "#/modules/config-store/store.contract";
 import { refused, SERVERS_UNANSWERED_MESSAGE, StoreRefused } from "#/lib/refusal";
@@ -26,6 +26,7 @@ import {
   forgetServer,
   type OperationCall,
   removeServer,
+  rollbackVolume,
   runVolume,
   setServer,
   refusedFor,
@@ -42,6 +43,7 @@ import { observeVolumeCopies, rpcErrorCode, sdkFailureMessage } from "#/modules/
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { dockerVolumeName } from "#/modules/runtime/naming";
 import { refreshMirror } from "#/modules/volume-copies/mirror-sync/mirror-sync.refresh.server";
+import { mirrorOnto, mirrorsOf, snapshotsOf } from "#/modules/volumes/volumes.server";
 import { Conflict, NotFound, Validation } from "#/server/public-error";
 import { unixSeconds } from "#/lib/time-range";
 
@@ -127,6 +129,7 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
   const names = yield* serverNames(organizationId, [...observed.copies.map((copy) => copy.machine_id), ...observed.unanswered]);
   const server = (machine: MachineId) => ({ machine, name: names.get(machine) ?? machine });
   const now = unixSeconds(Date.now());
+  const mirrors = yield* mirrorsOf(organizationId, { project: owned.project, environment: owned.environment });
   return answer<CopiesAnswer>({
     volumes: named.map(({ id, name }) => {
       const held = observed.copies.filter((copy) => copy.name === dockerVolumeName(namespace, id));
@@ -136,6 +139,7 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
         volume: name,
         writer: writer === undefined ? null : server(writer.machine_id),
         mirror: mirror === undefined ? null : { server: server(mirror.machine_id), synced_at: null },
+        mirrors: mirrors.get(id) ?? [],
       };
     }),
     seen: {
@@ -147,6 +151,15 @@ const copies = Effect.fn("CallCloud.copies")(function* (caller: Caller, namespac
       unanswered: observed.unanswered.map((machine) => names.get(machine) ?? machine),
     },
   });
+});
+
+const snapshots = Effect.fn("CallCloud.snapshots")(function* (caller: Caller, namespace: string, volume: string) {
+  const organizationId = caller.organization.id;
+  const owned = (yield* owners(organizationId)).find((row) => row.namespace === namespace);
+  const lacking = refusedFor(caller, "volumes:read", landsIn((yield* namespaceEnvironments(organizationId)).get(namespace) ?? null));
+  if (lacking !== null) return lacking;
+  if (owned === undefined) return noSuch("Namespace");
+  return answer<SnapshotsAnswer>(yield* snapshotsOf(organizationId, { project: owned.project, environment: owned.environment }, volume));
 });
 
 /**
@@ -273,6 +286,8 @@ const ask = Effect.fn("CallCloud.ask")(function* (caller: Caller, query: CloudQu
       return yield* readActivity(caller, query);
     case "copies":
       return yield* copies(caller, query.namespace, query.volume);
+    case "snapshots":
+      return yield* snapshots(caller, query.namespace, query.volume);
     case "operations": {
       const operations = yield* operationsOn(organizationId, query.subject, query.attempt, query.limit);
       const settled = query.subject.kind === "server" && query.attempt === null ? yield* settledDrain(organizationId, query.subject.machine, null) : null;
@@ -315,10 +330,10 @@ const deployDecision = Effect.fn("CallCloud.deployDecision")(function* (caller: 
   return { decision: decision.effect, reason, rule: `${decision.rule.id} (${decision.rule.source})` };
 });
 
-const volumeRunInput = (run: VolumeRun, name: string): VolumeRunInput => {
+const volumeRunInput = (run: Exclude<VolumeRun, { run: "mirror" | "rollback" }>, name: string): VolumeRunInput => {
   switch (run.run) {
-    case "mirror":
-      return { kind: "mirror", args: { to: run.to.name, machine: run.to.machine } };
+    case "resize":
+      return { kind: "resize", args: { maximum_bytes: run.maximum_bytes } };
     case "sync":
       return { kind: "sync", args: { full: run.full } };
     case "move":
@@ -331,6 +346,10 @@ const volumeRunInput = (run: VolumeRun, name: string): VolumeRunInput => {
       return { kind: "restore", args: { from: run.from.name, machine: run.from.machine } };
   }
 };
+
+export type SignedSteps = { readonly removal?: Signed | undefined; readonly copy?: Signed | undefined };
+
+const MIRROR_REQUIRES = "servers:operate" satisfies Permission;
 
 const lossOf = (action: Act["action"]): AcceptedLoss | null | undefined =>
   "loss" in action ? action.loss : action.action === "volume" && "loss" in action.run ? action.run.loss : undefined;
@@ -345,7 +364,7 @@ const policyChangeOf = (set: Extract<Act["action"], { action: "set_server" }>): 
   ...(set.pool !== undefined && { pool: set.pool.action === "set" ? set.pool.value : null }),
 });
 
-const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, removal?: Signed) {
+const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, digest, action, approved: confirmed }: Act, approved: string | null, { removal, copy }: SignedSteps) {
   const organizationId = caller.organization.id;
   const call: OperationCall = {
     key: attempt, approved: approved ?? confirmed ?? null, loss: lossOf(action), removal, ...(caller.via === "agent" && { act: { digest, action } }),
@@ -429,23 +448,46 @@ const act = Effect.fn("CallCloud.act")(function* (caller: Caller, { attempt, dig
       );
     case "volume": {
       // Its Environment is known only once found; the permission is known now, so a token without it never waits on Servers.
-      const quickSync = action.run.run === "sync" && !action.run.full;
-      const lacking = refusedFor(caller, quickSync ? OPERATIONS["volume.sync"].requires : VOLUME_OPERATIONS[volumeRunInput(action.run, "").kind].requires, "store");
+      const { run } = action;
+      const quickSync = run.run === "sync" && !run.full;
+      const requires = quickSync ? OPERATIONS["volume.sync"].requires
+        : run.run === "mirror" ? MIRROR_REQUIRES
+        : run.run === "rollback" ? OPERATIONS["volume.rollback"].requires
+        : VOLUME_OPERATIONS[volumeRunInput(run, "").kind].requires;
+      const lacking = refusedFor(caller, requires, "store");
       if (lacking !== null) return lacking;
       const found = yield* beforeWrite(findVolume(organizationId, action.volume));
       if (found === null) return noSuch("Volume");
+      const now = unixSeconds(Date.now());
+      if (run.run === "mirror") {
+        const outside = refusedFor(caller, MIRROR_REQUIRES, landsIn(found.environmentId));
+        if (outside !== null) return outside;
+        yield* mirrorOnto(organizationId, found.environment, action.volume, run.to);
+        return answer<Operation>({
+          attempt: dashedAttempt(attempt), run: `mirror ${found.name}`, state: "done", requested_at: now, ended_at: now,
+          reason: `${run.to.name} started a mirror of ${found.name} and copies it in the background.`, servers: [], kept: [], unanswered: [],
+        });
+      }
+      if (run.run === "rollback") {
+        if (found.environmentId === null) return noSuch("Volume");
+        const rolled = yield* rollbackVolume(caller, { volumeId: action.volume, environment: found.environment, environmentId: found.environmentId, snapshot: run.snapshot }, call, copy);
+        if (!rolled.ok) return { ok: false, refusal: rolled.refusal } as const;
+        return answer<Operation>({
+          attempt: dashedAttempt(attempt), run: `rollback ${found.name}`, state: "done", requested_at: now, ended_at: now,
+          reason: `Restored ${found.name} to ${run.snapshot} as new volume ${rolled.restored}, mounted in its place. Deploy to start on it.`, servers: [], kept: [], unanswered: [],
+        });
+      }
       if (quickSync) {
         const unsynced = refusedFor(caller, OPERATIONS["volume.sync"].requires, landsIn(found.environmentId));
         if (unsynced !== null) return unsynced;
         const synced = yield* refreshMirror({ userId: caller.userId, organizationId }, found.environment, action.volume);
         if (!synced.ok) return synced;
-        const now = unixSeconds(Date.now());
         return answer<Operation>({
           attempt: dashedAttempt(attempt), run: `sync ${found.name}`, state: "done", requested_at: now, ended_at: now,
           reason: synced.lines.join("\n"), servers: [], kept: [], unanswered: [],
         });
       }
-      const input = { volumeId: action.volume, environment: found.environment, ...volumeRunInput(action.run, found.name) };
+      const input = { volumeId: action.volume, environment: found.environment, ...volumeRunInput(run, found.name) };
       return yield* admitted(yield* runVolume(caller, input, call), { kind: "volume", volume: action.volume }, "Volume");
     }
   }
@@ -466,9 +508,9 @@ const refusalOf = (error: Failure, acting: boolean) => {
     : refused("unavailable", "Cloud couldn't answer this. Try again.");
 };
 
-export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, removal?: Signed) =>
+export const callCloud = (caller: Caller, call: CloudCall, approved: string | null = null, carried: SignedSteps = {}) =>
   Effect.gen(function* (): Effect.fn.Return<StoreResult<unknown>, CloudError, CloudServices> {
-    return "act" in call ? yield* act(caller, call.act, approved, removal) : yield* ask(caller, call.ask);
+    return "act" in call ? yield* act(caller, call.act, approved, carried) : yield* ask(caller, call.ask);
   }).pipe(
     Effect.catch((error) => Effect.succeed(error instanceof BeforeWrite ? refusalOf(error.error, false) : refusalOf(error, "act" in call))),
     Effect.withSpan("CallCloud", { attributes: { call: "act" in call ? call.act.action.action : call.ask.query } }),

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import type { AcceptedLoss, Act, DestructiveEffect, EnvironmentRef, MachineId, MachineName, ServerRef, ServiceVerb, Signed } from "@ployz/sdk";
 import { Effect } from "effect";
 import { type OperationAsked, operationTitle } from "#/modules/operations/asked";
-import { gateOperation, hasApprover, operationDigest } from "#/modules/operations/gate.server";
+import { agentRefusal, gateOperation, hasApprover, OPERATION_MOVED, operationDigest } from "#/modules/operations/gate.server";
 import { proposeCall, type ProposalPlace } from "#/modules/proposals/proposal-link.server";
 import { callerEnvironment, type Caller } from "#/modules/identity/actor";
 import { hasActiveMachineRemoveAttempt, machineRemovalInProgress } from "#/modules/machines/machine-removal.repository";
@@ -25,7 +25,8 @@ import { planCliServerUpgrade, requestRollout } from "#/modules/server-upgrade/s
 import type { VolumeRunInput } from "#/modules/volume-run/volume-run";
 import { admitRun } from "#/modules/volume-run/volume-run.rows.server";
 import { planVolumeRun } from "#/modules/volume-run/volume-run.cluster.server";
-import { SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
+import { landRollback, planRollback } from "#/modules/volumes/volumes.server";
+import { refusal, SERVERS_UNANSWERED_MESSAGE } from "#/lib/refusal";
 import { Conflict, Forbidden, NotFound } from "#/server/public-error";
 
 export type OperationCall = {
@@ -252,6 +253,35 @@ export const runVolume = (
         ? { ok: true, id: inserted.run.id } as const
         : { ok: false, refusal: inserted.refusal, busy: inserted.busy } as const));
   }))));
+
+export const rollbackAsked = (volumeId: string, snapshot: string, plan: Effect.Success<ReturnType<typeof planRollback>>): OperationAsked => ({
+  subject: `volume:${volumeId}`,
+  action: "volume.rollback",
+  verb: "rollback",
+  name: `${plan.volume.name} to ${snapshot}, taken ${new Date(plan.point.takenAtSeconds * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`,
+  preview: { volume: volumeId, machine: plan.server.machine, point: plan.point.guid },
+  effects: [{ kind: "restores_volume", name: plan.volume.name, node: volumeId, path: `volumes.${plan.volume.name}` }],
+  ployz: `ployz volume rollback ${plan.volume.name} --to ${snapshot}`,
+});
+
+export const rollbackVolume = (
+  caller: Caller,
+  input: { readonly volumeId: string; readonly environment: EnvironmentRef; readonly environmentId: string; readonly snapshot: string },
+  call: OperationCall,
+  copy: Signed | undefined,
+) =>
+  holding(caller, "volume.rollback", input.environmentId, Effect.gen(function* () {
+    const plan = yield* planRollback(caller.organization.id, input.environment, input.volumeId, input.snapshot);
+    const asked = rollbackAsked(input.volumeId, input.snapshot, plan);
+    if (copy === undefined) {
+      const { project, environment } = input.environment;
+      if (call.act === undefined || project == null || environment == null || !(yield* hasApprover(caller.organization.id))) return refused(agentRefusal(asked));
+      const place = { environmentId: input.environmentId, project, environment, namespace: null };
+      return refused(yield* proposed(caller, place, call.act, asked));
+    }
+    if (call.approved !== operationDigest(asked)) return refused(refusal("conflict", OPERATION_MOVED));
+    return { ok: true, restored: yield* landRollback(caller.organization.id, input.environment, plan, copy) } as const;
+  }));
 
 /** What a stop or restart interrupts, as a person says yes to it; a start interrupts nothing. */
 const interrupts = (input: {

@@ -371,7 +371,15 @@ export const OPERATION_PARITY = {
         body: VOLUME_RUN_BODIES.resize,
         options: { volume: { via: ":id" }, environment: { via: "environment" }, size: { via: "maximum_bytes" }, wait: CLI_FOLLOWS },
       },
-      agent: { absent: "No agent tool resizes a deployed Volume; its volume_update is refused with the CLI command." },
+      agent: {
+        tool: "volume_update",
+        options: {
+          volume: { via: "volume" },
+          environment: AGENT_ENVIRONMENT,
+          size: { via: "size" },
+          wait: { omitted: "The agent reads the run with volume_show." },
+        },
+      },
       ui: {
         fn: "resizeVolumeServerFn",
         input: ResizeVolumeInput,
@@ -389,12 +397,24 @@ export const OPERATION_PARITY = {
     options: Schema.Struct({ volume: Name, environment: Name, guid: Name, name: Name, at: Schema.Number }),
     surfaces: {
       cli: { absent: "The CLI's restore copies from a Server (volume.restore); restoring a snapshot is the dashboard's." },
-      agent: { absent: "No agent tool restores a snapshot." },
+      agent: { absent: "The agent rolls a Volume back to a snapshot through volume.rollback, which a person approves." },
       ui: {
         fn: "stageRestoreServerFn",
         input: StageRestoreInput,
         options: { volume: { via: "volumeId" }, environment: { via: "environment" }, guid: { via: "guid" }, name: { via: "name" }, at: { via: "at" } },
       },
+    },
+  }),
+  "volume.rollback": operation({
+    options: Schema.Struct({ volume: Name, environment: Name, snapshot: Name }),
+    surfaces: {
+      cli: { absent: "`ployz volume rollback` reaches the Servers through Server Access, not a Cloud run." },
+      agent: {
+        tool: "volume_restore",
+        selects: "snapshot",
+        options: { volume: { via: "volume" }, environment: AGENT_ENVIRONMENT, snapshot: { via: "snapshot" } },
+      },
+      ui: { absent: "The dashboard's Roll back stages the restore (volume.seed) and the person signs it on the page." },
     },
   }),
   "service.restart": serviceStopping(),
@@ -404,7 +424,7 @@ export const OPERATION_PARITY = {
     options: Schema.Struct({ service: Name, environment: Name, from: Name, to: Name }),
     surfaces: {
       cli: { absent: "`ployz service move` reaches the Servers through Server Access, not a Cloud run." },
-      agent: { absent: "No agent tool moves a Service's copy." },
+      agent: { absent: "The agent's volume_move stages a Service's move with its Volume; no agent tool moves a Service that has none." },
       ui: {
         fn: "moveServiceServerFn",
         input: MoveServiceInput,

@@ -1345,7 +1345,7 @@
       "title": "Create a Volume"
     },
     {
-      "description": "Change one thing about a Volume per call: its size limit, its name, or whether several containers may write to it. A new size or name is staged until the next deploy.",
+      "description": "Change one thing about a Volume per call: its size limit, its name, or whether several containers may write to it. A new name, or a size before its first deploy, is staged until the next deploy.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -1372,7 +1372,7 @@
             "type": "boolean"
           },
           "size": {
-            "description": "New storage limit, e.g. `20GB`. Fails once a Deployment has fixed the Volume's storage.",
+            "description": "New storage limit, e.g. `20GB`. A deployed Volume only grows, right away, as a run.",
             "examples": [
               "10GiB"
             ],
@@ -2400,7 +2400,7 @@
       "title": "Show logs"
     },
     {
-      "description": "Show where each Volume's data lives: which Server has the writable copy, which has a read-only one (a Mirror or a move's old copy), and whether it is deployed. When exactly one Volume is shown, it lists recent runs and how each ended.",
+      "description": "Show where each Volume's data lives: which Server has the writable copy, which hold a Mirror, and whether it is deployed. When exactly one Volume is shown, it lists its snapshots, recent runs and how each ended.",
       "destructive": false,
       "gate": "never",
       "idempotent": true,
@@ -2747,7 +2747,7 @@
       "title": "Clean a leftover"
     },
     {
-      "description": "Give a Volume its one Mirror on another Server, bring that Mirror up to date, or with remove delete its read-only copies. A new Mirror is copied as a run. An existing one is sent what changed since its last sync, and the call returns before the download ends. Check the run with `volume_show`. May need a person.",
+      "description": "Mirror a Volume onto another Server, bring a Mirror up to date, or with remove delete its read-only copies. A new Mirror copies in the background, and an existing one is sent what changed since its last sync; the call returns before either ends. Check it with `volume_show`. May need a person.",
       "destructive": true,
       "gate": "cloud",
       "idempotent": false,
@@ -2789,7 +2789,7 @@
             "type": "string"
           },
           "server": {
-            "description": "Server to hold the Mirror, e.g. `db-2`, not the one with the writable copy. Omit to sync the existing Mirror.",
+            "description": "Server to hold a Mirror, e.g. `db-2`, not the one with the writable copy. Omit to sync the existing Mirror.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -2823,7 +2823,7 @@
       "title": "Mirror, sync or unmirror a Volume"
     },
     {
-      "description": "Move a Volume and the Service using it to another Server, right away. The Service is down only for the final copy. The old Server keeps a read-only old copy that never refreshes, which `volume_mirror` with remove deletes. Make the same call again to continue a move that stopped. Returns the run. May need a person.",
+      "description": "Move a Volume and the Service using it to another Server. For a Volume one Service writes, the move is staged into a new Volume and the next deploy runs it, stopping the Service only for the final copy; the Server needs a Mirror of it first, from `volume_mirror`. Any other Volume moves right away, as a run. May need a person.",
       "destructive": true,
       "gate": "cloud",
       "idempotent": true,
@@ -2944,7 +2944,7 @@
       "title": "Release a Volume from its run"
     },
     {
-      "description": "Make one Server's copy the Volume's writable copy when no Server has one, right away. It must be the only copy left, and a Mirror's copy lacks anything written after its last sync. The Service stays down until the next deploy. Returns the run. May need a person.",
+      "description": "Make one Server's copy the Volume's writable copy when no Server has one, right away, or roll the Volume back to a snapshot. The copy must be the only one left, and a Mirror's lacks anything written after its last sync. Either way the Service runs on the restored data only after the next deploy. May need a person.",
       "destructive": true,
       "gate": "cloud",
       "idempotent": true,
@@ -2961,7 +2961,7 @@
             "type": "string"
           },
           "from": {
-            "description": "Server whose copy becomes the writable copy, e.g. `db-2`.",
+            "description": "Server whose copy becomes the writable copy, e.g. `db-2`. Not with snapshot.",
             "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$",
             "type": "string"
           },
@@ -2973,6 +2973,10 @@
           "request_key": {
             "description": "Any key you pick for this run. Reuse it to get that run back instead of starting another.",
             "pattern": "^[A-Za-z0-9_-]{8,64}$",
+            "type": "string"
+          },
+          "snapshot": {
+            "description": "Roll back instead, to one of the Volume's snapshots by name: it is restored into a new Volume mounted in this one's place, and a person approves it.",
             "type": "string"
           },
           "volume": {
@@ -2988,8 +2992,7 @@
           }
         },
         "required": [
-          "volume",
-          "from"
+          "volume"
         ],
         "type": "object"
       },
@@ -2999,7 +3002,7 @@
         "type": "object"
       },
       "read_only": false,
-      "title": "Restore a Volume from a Server's copy"
+      "title": "Restore a Volume from a copy or snapshot"
     },
     {
       "description": "Remove an Environment: its Services come off the Servers, then it waits in Trash until deleted with its Volumes' data. A silent Server holds up its part until it answers or is removed. Returns in_trash, removed or removing, with what is left and the Servers it waits on. undo restores it. May need a person.",

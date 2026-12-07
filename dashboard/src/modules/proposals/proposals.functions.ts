@@ -3,7 +3,9 @@ import type { Change } from "@ployz/sdk";
 import { Effect, Schema } from "effect";
 import { requireAccess } from "#/modules/organization/access.server";
 import { askerConnections, askerNames, decideProposal, fillDeploy, getProposal, pendingProposals, type ProposalView } from "#/modules/proposals/proposals.server";
+import { rolledBack } from "#/modules/proposals/proposal";
 import { Decision } from "#/modules/proposals/proposal-decision";
+import { planRollback, stageRollback, unstageRollback } from "#/modules/volumes/volumes.server";
 import { authenticated, runActor, strictValidator } from "#/server/tanstack";
 
 const withAsker = (access: { readonly userId: string; readonly organization: { readonly id: string } }, proposals: readonly ProposalView[]) =>
@@ -46,6 +48,37 @@ export const decideProposalServerFn = createServerFn({ method: "POST" })
     if (!decided.ok) return decided;
     const [proposal] = yield* withAsker(access, [decided.proposal]);
     return proposal === undefined ? { ok: false as const, message: "No such proposal." } : { ok: true as const, proposal };
+  })));
+
+export const stageRollbackServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, id: Schema.String })))
+  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
+    yield* requireAccess(context.actor, data.organizationSlug, "approvals:answer");
+    const access = yield* requireAccess(context.actor, data.organizationSlug, "servers:operate");
+    const proposal = yield* getProposal(access.organization.id, data.id);
+    const rolls = proposal.status === "presented" ? rolledBack(proposal.steps) : null;
+    if (rolls === null) return { ok: false as const, message: "This proposal isn't a rollback waiting for approval." };
+    const environment = { project: proposal.project, environment: proposal.environment };
+    return yield* planRollback(access.organization.id, environment, rolls.volume, rolls.snapshot).pipe(
+      Effect.flatMap((plan) => stageRollback(access, environment, plan)),
+      Effect.map((terms) => ({ ok: true as const, terms })),
+      Effect.catchTags({
+        Validation: (refused) => Effect.succeed({ ok: false as const, message: refused.message }),
+        NotFound: (missing) => Effect.succeed({ ok: false as const, message: missing.message }),
+      }),
+    );
+  })));
+
+export const unstageRollbackServerFn = createServerFn({ method: "POST" })
+  .middleware(authenticated)
+  .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, id: Schema.String, into: Schema.String })))
+  .handler(({ context, data }) => runActor(context, Effect.gen(function* () {
+    const access = yield* requireAccess(context.actor, data.organizationSlug, "servers:operate");
+    const proposal = yield* getProposal(access.organization.id, data.id);
+    const rolls = proposal.status === "presented" ? rolledBack(proposal.steps) : null;
+    if (rolls === null) return;
+    yield* unstageRollback(access, { project: proposal.project, environment: proposal.environment }, rolls.volume, data.into);
   })));
 
 /** A Pending value the approval page made and sealed: set to a sealed secret, and nothing else. */

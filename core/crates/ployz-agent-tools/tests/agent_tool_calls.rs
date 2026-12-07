@@ -2625,46 +2625,197 @@ fn server_set_leaves_turning_web_traffic_on_to_the_terminal() {
     );
 }
 
+fn placed_on_web_1(volume: &str, mirrors: &[(&str, char)]) -> Value {
+    let mirrors = mirrors
+        .iter()
+        .map(|(name, letter)| json!({ "server": server(name, *letter), "state": "current", "newest_at": null }))
+        .collect::<Vec<_>>();
+    json!({
+        "volumes": [{ "volume": volume, "writer": server("web-1", 'a'), "mirrors": mirrors }],
+        "seen": servers(&[])["seen"],
+    })
+}
+
 #[test]
-fn a_second_mirror_is_refused_rather_than_replacing_the_first() {
+fn a_second_mirror_is_added_beside_the_first() {
     let store = with_volume();
+    let mut acted = Vec::new();
     let mut cloud = |cloud: Cloud| match cloud {
         Cloud::Ask(CloudQuery::Servers { .. }) => {
-            Ok(servers(&[("db-1", 'a'), ("db-2", 'b'), ("db-3", 'c')]))
+            Ok(servers(&[("web-1", 'a'), ("web-2", 'b'), ("web-3", 'c')]))
         }
-        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(json!({
-            "volumes": [{
-                "volume": "pgdata",
-                "writer": server("db-1", 'a'),
-                "mirror": { "server": server("db-3", 'c'), "synced_at": null },
-            }],
-            "seen": servers(&[])["seen"],
-        })),
+        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed_on_web_1("pgdata", &[("web-3", 'c')])),
         Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
-        Cloud::Act(act) => panic!("a conflict acts on nothing: {act:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(operation(&act, "done"))
+        }
     };
 
-    let run = drive(
+    for (server, key) in [("web-2", "mirror-1"), ("web-3", "mirror-2")] {
+        drive(
+            &store,
+            in_org(),
+            "volume_mirror",
+            json!({ "volume": "pgdata", "server": server }),
+            key,
+            &mut cloud,
+        )
+        .ok();
+    }
+
+    let [
+        Action::Volume {
+            run: VolumeRun::Mirror { to },
+            ..
+        },
+        Action::Volume {
+            run: VolumeRun::Sync { full: false },
+            ..
+        },
+    ] = acted.as_slice()
+    else {
+        panic!("a new Server gets a Mirror, a mirrored one a sync: {acted:?}");
+    };
+    assert_eq!(to.name.as_str(), "web-2");
+}
+
+#[test]
+fn a_deployed_volume_grows_as_a_run_and_never_shrinks() {
+    let store = deployed_sized(Some("10GB"));
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Operations(_)) => Ok(json!({ "operations": [] })),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(operation(&act, "done"))
+        }
+    };
+
+    let shrink = drive(
         &store,
         in_org(),
-        "volume_mirror",
-        json!({ "volume": "pgdata", "server": "db-2" }),
-        "mirror-1",
+        "volume_update",
+        json!({ "volume": "data", "size": "5GB" }),
+        "size-1",
         &mut cloud,
     );
+    assert_eq!(shrink.writes, 0);
+    let refusal = shrink.refused();
+    assert_eq!(refusal.field.as_deref(), Some("size"));
+    assert!(refusal.message.contains("10 GB"), "{}", refusal.message);
 
-    assert_eq!(run.writes, 0);
-    let refusal = run.refused();
+    let grown = drive(
+        &store,
+        in_org(),
+        "volume_update",
+        json!({ "volume": "data", "size": "20GB" }),
+        "size-2",
+        &mut cloud,
+    );
+    grown.ok();
+    let [
+        Action::Volume {
+            run: VolumeRun::Resize { maximum_bytes },
+            ..
+        },
+    ] = acted.as_slice()
+    else {
+        panic!("only the grow acts, as a resize: {acted:?}");
+    };
+    assert_eq!(u64::from(*maximum_bytes), 20_000_000_000);
+}
+
+#[test]
+fn a_volume_one_service_writes_moves_with_it_at_the_next_deploy() {
+    let store = deployed_shop();
+    let mirrors = std::cell::RefCell::new(vec![]);
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("web-1", 'a'), ("web-2", 'b')])),
+        Cloud::Ask(CloudQuery::Copies { .. }) => Ok(placed_on_web_1("data", &mirrors.borrow())),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => panic!("a staged move acts on nothing: {act:?}"),
+    };
+    let mut moved = |key: &str, to: &str| {
+        drive(
+            &store,
+            in_org(),
+            "volume_move",
+            json!({ "volume": "data", "to": to }),
+            key,
+            &mut cloud,
+        )
+    };
+
+    let bare = moved("move-1", "web-2");
+    assert_eq!(bare.writes, 0);
+    let refusal = bare.refused();
     assert_eq!(refusal.code, RpcErrorCode::Conflict);
-    assert_eq!(refusal.writes, Writes::None);
-    assert!(refusal.message.contains("db-3"), "{}", refusal.message);
     assert_eq!(
         refusal.next,
         [Call::new(
             "volume_mirror",
-            json!({ "volume": "pgdata", "remove": true })
+            json!({ "volume": "data", "server": "web-2" })
         )]
     );
+
+    mirrors.borrow_mut().push(("web-2", 'b'));
+    assert_eq!(
+        moved("move-2", "web-1").refused().field.as_deref(),
+        Some("to")
+    );
+    let staged = moved("move-3", "web-2");
+    assert_eq!(staged.writes, 1);
+    let staged = staged.ok();
+    assert_eq!(staged["staged"], true, "{staged}");
+    assert_eq!(staged["service"], "web");
+    assert_eq!(staged["to"], "web-2");
+}
+
+#[test]
+fn a_restore_takes_a_server_or_a_snapshot_and_a_snapshot_rolls_back() {
+    let store = with_volume();
+    let mut acted = Vec::new();
+    let mut cloud = |cloud: Cloud| match cloud {
+        Cloud::Ask(CloudQuery::Servers { .. }) => Ok(servers(&[("db-1", 'a'), ("db-2", 'b')])),
+        Cloud::Ask(query) => panic!("unexpected read: {query:?}"),
+        Cloud::Act(act) => {
+            acted.push(act.action.clone());
+            Ok(operation(&act, "done"))
+        }
+    };
+
+    for (input, key) in [
+        (json!({ "volume": "pgdata" }), "restore-1"),
+        (
+            json!({ "volume": "pgdata", "from": "db-2", "snapshot": "ployz-auto-1" }),
+            "restore-2",
+        ),
+    ] {
+        let refusal = drive(&store, in_org(), "volume_restore", input, key, &mut cloud).refused();
+        assert_eq!(refusal.code.as_str(), "invalid_argument");
+    }
+    drive(
+        &store,
+        in_org(),
+        "volume_restore",
+        json!({ "volume": "pgdata", "snapshot": "ployz-auto-1" }),
+        "restore-3",
+        &mut cloud,
+    )
+    .ok();
+
+    let [
+        Action::Volume {
+            run: VolumeRun::Rollback { snapshot },
+            ..
+        },
+    ] = acted.as_slice()
+    else {
+        panic!("only the snapshot restore acts, as a rollback: {acted:?}");
+    };
+    assert_eq!(snapshot, "ployz-auto-1");
 }
 
 #[test]
@@ -3183,6 +3334,10 @@ fn deployment_list_activity_reads_one_environment_or_the_organization() {
 /// [`shop`] with `web` (Volume `data`, domain `app.example.com`) and `api` run by
 /// one finished Deploy.
 fn deployed_shop() -> ConfigStore {
+    deployed_sized(None)
+}
+
+fn deployed_sized(size: Option<&str>) -> ConfigStore {
     let store = shop();
     let added = |store: &ConfigStore, tool: &str, input: Value, key: &str| {
         call(store, tool, input, key).ok()
@@ -3202,7 +3357,7 @@ fn deployed_shop() -> ConfigStore {
     added(
         &store,
         "volume_add",
-        json!({ "name": "data", "service": "web", "path": "/data" }),
+        json!({ "name": "data", "service": "web", "path": "/data", "size": size }),
         "add-data",
     );
     added(

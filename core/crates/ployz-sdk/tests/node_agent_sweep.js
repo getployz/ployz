@@ -17,7 +17,7 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ployz-sdk-sweep-"));
 fs.copyFileSync(path.join(pkg, "index.js"), path.join(dir, "index.js"));
 fs.copyFileSync(path.join(pkg, "runtime-logs.js"), path.join(dir, "runtime-logs.js"));
 fs.copyFileSync(path.join(pkg, "wrap.js"), path.join(dir, "wrap.js"));
-fs.copyFileSync(addon, path.join(dir, "ployz-sdk.node"));
+require("./place-addon.js")(addon, dir);
 const sdk = require(dir);
 
 const ORG = "acme";
@@ -66,7 +66,11 @@ const cloudAnswers = {
     notes: [],
     seen: fresh,
   }),
-  copies: () => ({ volumes: [{ volume: "pgdata", writer: db1, mirror: { server: db2, synced_at: NOW } }], seen: fresh }),
+  copies: () => ({
+    volumes: [{ volume: "pgdata", writer: db1, mirror: { server: db2, synced_at: NOW }, mirrors: [{ server: db2, state: "Live", newest_at: NOW }] }],
+    seen: fresh,
+  }),
+  snapshots: () => ({ server: "db-1", snapshots: [{ snapshot: "manual-0193f0c2", kind: "manual", taken_at: NOW, used_bytes: 2 * U32_MAX }] }),
   operations: () => ({ operations: [operation("mirror")] }),
 };
 
@@ -224,6 +228,8 @@ const FIXTURES = [
   ["volume_mirror", { volume: "pgdata", remove: true }],
   ["volume_release", { volume: "pgdata", wait_seconds: 0 }],
   ["volume_restore", { volume: "pgdata", from: "db-2", wait_seconds: 0 }],
+  ["volume_restore", { volume: "pgdata", snapshot: "manual-0193f0c2" }],
+  ["volume_update", { volume: "pgdata", size: "20GiB" }],
   ["config_remove", { config: "proxy", file: "nginx.conf" }],
   ["domain_remove", { domain: "store" }],
   ["service_rename", { service: "web", to: "www" }],

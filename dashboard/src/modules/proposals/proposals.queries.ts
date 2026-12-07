@@ -5,6 +5,8 @@ import {
   decideProposalServerFn,
   getProposalServerFn,
   listPendingProposalsServerFn,
+  stageRollbackServerFn,
+  unstageRollbackServerFn,
 } from "#/modules/proposals/proposals.functions";
 
 export type ProposalView = NonNullable<Awaited<ReturnType<typeof getProposalServerFn>>>;
@@ -43,6 +45,10 @@ export function proposalOptions(organizationSlug: string, id: string) {
 
 /** Approve every step, or deny with a reason. */
 export const decideProposal = proposals.decide;
+
+export const stageRollback = (organizationSlug: string, id: string) => stageRollbackServerFn({ data: { organizationSlug, id } });
+
+export const unstageRollback = (organizationSlug: string, id: string, into: string) => unstageRollbackServerFn({ data: { organizationSlug, id, into } });
 
 export const landProposal = proposals.land;
 
