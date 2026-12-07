@@ -18,12 +18,10 @@ import { SettingsSection } from "#/components/settings/settings-section";
 import { useMemberGate } from "#/modules/organization/members.queries";
 import { type TrustAsk, type TrustAsksView, trustAsksQueryOptions } from "#/modules/passkeys/passkeys.queries";
 
-/** How long the Servers take an approval of a passkey after it is given, as for a computer's. */
 const APPROVAL_WINDOW_MS = 10 * 60_000;
 
 type Terms = NonNullable<TrustAsksView["terms"]>;
 
-/** The member's passkey trusted on the Servers `terms` names, as the one step of a bundle this person's passkey answers. */
 async function approvePasskey(ask: TrustAsk, terms: Terms): Promise<Signed> {
   const now = Date.now();
   const draft = passkeyPasskeyStep({
@@ -33,7 +31,6 @@ async function approvePasskey(ask: TrustAsk, terms: Terms): Promise<Signed> {
   return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
 }
 
-/** Members' passkeys waiting for an owner or admin to trust them; nothing until one asks. */
 export function TrustAsksSection({ organizationSlug }: { organizationSlug: string }) {
   const gate = useMemberGate(organizationSlug, "servers:shell");
   const { data } = useQuery({ ...trustAsksQueryOptions(organizationSlug), enabled: gate.allowed });

@@ -210,7 +210,6 @@ const askedCodes = Effect.fn("Passkeys.asked")(function* (organizationId: string
   return new Set(rows.map(({ code }) => code));
 });
 
-/** Ask the Organization's owners and admins to trust your passkey `code` on its Servers. Asking again changes nothing. */
 export const askTrust = Effect.fn("Passkeys.askTrust")(function* (actor: Actor, organizationSlug: string, code: string) {
   const { organizationId } = yield* member(actor, organizationSlug);
   const { drizzle } = yield* Database;
@@ -219,10 +218,6 @@ export const askTrust = Effect.fn("Passkeys.askTrust")(function* (actor: Actor, 
   yield* drizzle.insert(passkeyTrustAsk).values({ organizationId, userId: actor.userId, passkeyCode: code }).onConflictDoNothing();
 });
 
-/**
- * The passkeys members asked to have trusted, oldest ask first, each with what every Server says of it, for an owner or
- * admin to trust; one every answering Server trusts is no longer waiting. `members` are the Servers a trust can name.
- */
 export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor, organizationSlug: string) {
   const { organization } = yield* requireAccess(actor, organizationSlug, "servers:shell");
   const { drizzle } = yield* Database;
@@ -256,7 +251,6 @@ export const trustAsks = Effect.fn("Passkeys.trustAsks")(function* (actor: Actor
   };
 });
 
-/** The key a trust step names, by the fields Cloud compares with the passkey a member filed. */
 const TrustedInStep = Schema.Struct({
   body: Schema.fromJsonString(Schema.Struct({
     change: Schema.Struct({
@@ -268,11 +262,6 @@ const TrustedInStep = Schema.Struct({
 
 const NOT_THIS_PASSKEY = "That approval names another passkey. Try again.";
 
-/**
- * Hand an owner or admin's passkey approval of a member's passkey `code` to every Server it names, while that member
- * asked for it here. Each Server checks the approval itself. Answers the Servers that trust it now and why any refused;
- * once none refused, the ask is done.
- */
 export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
   actor: Actor,
   input: { readonly organizationSlug: string; readonly userId: string; readonly code: string; readonly step: Signed },
@@ -342,7 +331,6 @@ export const approvalOf = (passkeys: readonly { code: string; trusted: TrustedPa
 type ServerPasskeys = {
   readonly id: string | null; readonly server: string;
   readonly passkeys: readonly { code: string; trusted: TrustedPasskey }[] | null; readonly keys: Against["trusted"] | null;
-  /** The Server as a key trust names it, when it answered. */
   readonly member?: KeyMember | null;
 };
 

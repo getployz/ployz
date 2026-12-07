@@ -34,7 +34,6 @@ export function ownPasskeysQueryOptions() {
   });
 }
 
-/** Members' passkeys waiting for an owner or admin to trust them, polled while one waits. */
 export function trustAsksQueryOptions(organizationSlug: string) {
   return queryOptions({
     queryKey: ["passkeys", organizationSlug, "asks"],

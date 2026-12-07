@@ -40,7 +40,6 @@ export async function restoreSignedWithProposal(queryClient: QueryClient, organi
   return { body: draft.step, signatures: [], proposal: await signWithPasskey(draft.bundle, "workflow") };
 }
 
-/** Takes a staged restore back out of the Environment: its new Volume, and the mounts it took from `source`. */
 export function undoRestoreCommand(environment: EnvironmentRef, staged: RestoreStaged, source: string): ConfigCommand {
   const mounts = staged.staged.filter((path) => path.endsWith(`.${mountSetting(source)}`));
   return {

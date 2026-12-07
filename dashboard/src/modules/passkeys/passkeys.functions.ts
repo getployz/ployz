@@ -37,19 +37,16 @@ export const installKeyServerFn = createServerFn({ method: "GET" })
 
 const PasskeyCode = Schema.String.check(Schema.isPattern(/^[a-z2-7]{10}$/));
 
-/** Asks the Organization's owners and admins to trust one of your passkeys. */
 export const askTrustServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, code: PasskeyCode })))
   .handler(({ context, data }) => runActor(context, askTrust(context.actor, data.organizationSlug, data.code)));
 
-/** Members' passkeys waiting for an owner or admin to trust them. */
 export const trustAsksServerFn = createServerFn({ method: "GET" })
   .middleware(authenticated)
   .validator(strictValidator(InOrganization))
   .handler(({ context, data }) => runActor(context, trustAsks(context.actor, data.organizationSlug)));
 
-/** An owner or admin's passkey approval of a member's passkey, handed to every Server it names. */
 export const trustMemberPasskeyServerFn = createServerFn({ method: "POST" })
   .middleware(authenticated)
   .validator(strictValidator(Schema.Struct({ organizationSlug: Schema.String, userId: Schema.String, code: PasskeyCode, step: SignedJson })))

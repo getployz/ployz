@@ -44,7 +44,6 @@ export const organizationPasskeyCopy = pgTable("organization_passkey_copy", {
   check("organization_passkey_copy_copy_check", sql`${table.copy} ~ '^[A-Za-z0-9+/]{107}=$'`),
 ]);
 
-/** A member asking an Organization's owners and admins to trust one of their passkeys on its Servers. */
 export const passkeyTrustAsk = pgTable("passkey_trust_ask", {
   organizationId: uuid("organization_id").notNull().references(() => organization.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull(),

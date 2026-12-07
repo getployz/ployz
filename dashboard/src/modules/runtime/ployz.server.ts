@@ -161,7 +161,6 @@ export interface PloyzSession {
   readonly startAnywayTerms: (server: MachineId, volumes: string[]) => Effect.Effect<ConfirmationTerms, PloyzSdkError>;
   readonly confirmStart: (step: Signed) => Effect.Effect<ConfirmedStart, PloyzSdkError>;
   readonly retire: (step: Signed) => Effect.Effect<Retired, PloyzSdkError>;
-  /** Hand a key trust a person's passkey approved to each Server it names; one answer per Server. */
   readonly trustKey: (step: Signed) => Effect.Effect<KeyTrustAnswer[], PloyzSdkError>;
   readonly snapshotVolume: (machine: MachineTarget, dockerVolume: string, request: string) => Effect.Effect<VolumeSnapshotTaken, PloyzSdkError>;
   readonly listSnapshots: (machine: MachineTarget, dockerVolume: string) => Effect.Effect<VolumeSnapshots, PloyzSdkError>;

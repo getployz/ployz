@@ -224,18 +224,12 @@ export const removeServer = (
 
 const Linked = Schema.Struct({ url: Schema.String });
 
-/** Why a person who could otherwise do this asks for it, or the refusal when they may not ask. */
 const askRefusal = (caller: Caller, requires: Permission) => {
   if (caller.via !== "dashboard" || kindOf(caller) !== "full") return "Ask from the dashboard, signed in as yourself.";
   if (decide(caller, "approvals:answer").effect === "deny") return refusalFor("approvals:answer");
   return decide(caller, requires, { lands: "organization" }).effect === "deny" ? null : "You can do this yourself.";
 };
 
-/**
- * File a person's Remove or Forget of Server `machineId` that their role doesn't allow as a proposal for exactly that
- * removal: an owner or admin approves it, and it runs as them. `confirmed` is what the person's dialog showed lost, for
- * a Remove. Answers the approval link, or why it can't be asked.
- */
 export const askRemoval = (caller: Caller, machineId: MachineId, confirmed: readonly DataLossIdentity[] | null) =>
   Effect.gen(function* () {
     const forget = confirmed === null;

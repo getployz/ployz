@@ -32,7 +32,6 @@ export type DeletionCallbacks<Evidence> = {
   /** Starts the deletion from the evidence shown. Resolves with a fresh check when the servers changed; the dialog asks again. */
   confirm: (evidence: Evidence) => Promise<void | DeletionCheck<Evidence>>;
 } | {
-  /** Asks the person to approve the evidence shown, and resolves with the call that starts the deletion. A call that fails is tried again with the same approval. */
   approve: (evidence: Evidence) => Promise<Deletes<Evidence>>;
 });
 
@@ -52,7 +51,6 @@ export type DeletionDialogProps<Evidence> = {
   /** Replaces "You're deleting from {place}:", given the items as listed now: empty until the check is in. */
   sentence?: (items: readonly DeletionItem[]) => ReactNode;
   callbacks: DeletionCallbacks<Evidence>;
-  /** What a failed confirm shows in place of its message: `null` for nothing, `undefined` to keep the message. */
   failed?: (error: Error) => ReactNode | undefined;
 };
 

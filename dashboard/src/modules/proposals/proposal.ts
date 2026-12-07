@@ -80,7 +80,6 @@ export const rolledBack = (steps: readonly ProposalStep[]) => {
   return null;
 };
 
-/** Whether Servers check the approver's passkey for these steps, so approving them asks for it. */
 export const asksPasskey = (steps: readonly ProposalStep[]) => steps.some(isDeploy) || removedServer(steps) !== null || rolledBack(steps) !== null;
 
 /** Why a Deploy's proposal was denied when its Environment moved after it was asked for. */

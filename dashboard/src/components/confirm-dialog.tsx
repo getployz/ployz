@@ -29,7 +29,6 @@ export function ConfirmDialog({
   title: ReactNode;
   /** One description, announced whole: it may hold blocks, like a list, as well as a sentence. */
   description?: ReactNode;
-  /** Why the last confirm didn't go through, with its way on. */
   failure?: ReactNode;
   actionLabel?: string;
   cancelLabel?: string;

@@ -558,7 +558,6 @@ const askerNow = Effect.fn("Proposals.askerNow")(function* (row: ProposalRow, as
   return { caller, credential, gate: { permissions: access.permissions, environment: access.environment } satisfies AskerGate };
 });
 
-/** Whoever approved a step the asker's role doesn't hold, as the step runs: from the dashboard, with what they hold now. */
 const deciderNow = Effect.fn("Proposals.deciderNow")(function* (row: ProposalRow, lacks: Permission) {
   if (row.decidedByUserId === null) return { refusal: "Nobody approved it." };
   const access = yield* requireAccessById({ userId: row.decidedByUserId }, row.organizationId, lacks);
@@ -731,8 +730,7 @@ const BundleOperation = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.
  * What the decider's passkey signed to approve `row` as it stands, or why it doesn't approve it. A Deploy's tap that
  * signed versions or a rule signed one bundle for the Servers, which approves the proposal when its operation is the
  * statement's. Anything else answers the statement itself. Either way the answer must come from a passkey of the
- * decider's that a Server trusts. Steps no Server checks a passkey for need none: the decider names the operation they
- * saw instead.
+ * decider's that a Server trusts.
  */
 const approvalSigned = Effect.fn("Proposals.approvalSigned")(function* (decider: Decider, row: ProposalRow, approve: Extract<ProposalDecision, { approve: unknown }>["approve"]) {
   const statement = yield* Effect.promise(() => proposalStatement(row));

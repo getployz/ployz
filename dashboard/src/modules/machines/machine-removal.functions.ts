@@ -58,7 +58,6 @@ export const forgetServerServerFn = createServerFn({
       forgetServerFromDashboard(context.caller, data.machineId, data.requestId, removal ?? undefined))),
   );
 
-/** Asks an owner or admin to remove or forget a Server: the approval link. */
 export const askServerRemovalServerFn = createServerFn({
   method: "POST",
 })

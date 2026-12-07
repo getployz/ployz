@@ -79,7 +79,6 @@ function KeysError({ reset }: ErrorComponentProps) {
   );
 }
 
-/** Your passkeys, then the computers you approved, each with where your servers trust it. */
 export function PasskeyList({ organizationSlug, view, onAdd, adding = false }: { organizationSlug: string; view: PasskeysView; onAdd?: () => void; adding?: boolean }) {
   if (view.passkeys.length === 0 && view.devices.length === 0) {
     return (

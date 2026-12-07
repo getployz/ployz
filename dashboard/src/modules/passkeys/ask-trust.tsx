@@ -6,7 +6,6 @@ import { CopyBlock } from "#/modules/machines/add-server/copy-block";
 import { askTrustServerFn } from "./passkeys.functions";
 import { passkeysQueryOptions, type PasskeyRow, trustedEverywhere } from "./passkeys.queries";
 
-/** Asks the Organization's owners and admins to trust `passkey`; once asked, says so. */
 export function AskToBeTrusted({ organizationSlug, passkey }: { organizationSlug: string; passkey: Pick<PasskeyRow, "code" | "asked"> }) {
   const queryClient = useQueryClient();
   const ask = useMutation({
@@ -25,7 +24,6 @@ export function AskToBeTrusted({ organizationSlug, passkey }: { organizationSlug
   );
 }
 
-/** For a refusal of an untrusted passkey: the command a trusted device runs, and the ask to an owner or admin. */
 export function UntrustedPasskeyNext({ organizationSlug }: { organizationSlug: string }) {
   const { data } = useQuery(passkeysQueryOptions(organizationSlug));
   const passkey = data?.passkeys.find((row) => !trustedEverywhere(row));

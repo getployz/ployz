@@ -44,7 +44,6 @@ export function ProblemAlert({ problem, ...where }: Where & { problem: Problem }
   );
 }
 
-/** For a dialog's `failed`: a passkey's trouble with its way on, and nothing at all for a cancelled identity step. */
 export const passkeyFailure = (where: Where) => (error: Error) =>
   error instanceof PasskeyDeclined ? <ProblemAlert problem={error.problem} {...where} /> : undefined;
 
