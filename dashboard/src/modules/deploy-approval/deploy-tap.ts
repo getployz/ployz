@@ -10,11 +10,12 @@ import { Option, Schema } from "effect";
 import { StoreRefused } from "#/lib/refusal";
 import type { AdmitDeploy } from "#/modules/config-store/admit-deploy";
 import { environmentKey } from "#/modules/config-store/environment-ref";
+import { type SessionOwner, sessionFor, signInSession } from "#/modules/passkeys/browser-session";
 import { type OnlyPasskey, signWithPasskey } from "#/modules/passkeys/passkey-statement";
 import type { Problem } from "#/modules/passkeys/passkey-trouble";
 import { LOSS_MARK } from "#/modules/volume-placement/volume-placement.review";
 import type { DeployPlan, DeploySource, DeployTap } from "./deploy-tap.server";
-import { draftSource, type OwnerOf, priorFor, withdrawalsOf } from "./source-step";
+import { draftSource, type OwnerOf, priorFor, type VersionsAsked, withdrawalsOf } from "./source-step";
 
 /** What the Store refuses a plan with while a copied sealed value, such as a Database Preset's password, has no value yet. */
 export const Pending = Schema.Struct({
@@ -76,6 +77,7 @@ export function reviewed(prepared: Prepared, planned: DeployPlan): Prepared {
     ask: {
       namespace: plan.namespace, services: [], draft: null, passkeys: [], command: prepared.command, plan: plan.version,
       prior: null, held: prepared.held, names: new Map(), picks: plan.picks ?? [], away: planned.tap.kind === "ready" ? planned.tap.away : [],
+      inSession: null,
     },
   };
 }
@@ -170,6 +172,7 @@ export type Ask = {
   readonly names: ReadonlyMap<string, string>;
   readonly picks: readonly PlannedPick[];
   readonly away: readonly string[];
+  readonly inSession: VersionsAsked | null;
 };
 
 /** Why a Deploy goes without the automatic deploy rule it needs, so pushes wait; `unchecked` when they may not. */
@@ -228,14 +231,17 @@ export async function prepareDeploy(
   const selecting = (chosen: readonly PlannedPick[]) =>
     chosen.map(({ commit, builder_service, run_services }) => ({ commit, builder_service, run_services }));
   let draft: VersionsDraft | null = null;
+  let draftedFrom: VersionsAsked = asked;
   try {
     const draftWith = (chosen: readonly PlannedPick[]) => rule === null || ownerOf === undefined ? Promise.resolve(null)
       : draftSource(chosen.length === 0 ? asked : { ...asked, selected: selecting(chosen) }, rule.view, gate.members, ownerOf, rule.on);
     let drafted = await draftWith(signing);
     const all = picksToSign(picks, picked, "new");
     if (drafted?.kind === "drafted" && drafted.draft?.source !== undefined && all.length > signing.length) drafted = await draftWith(all);
-    if (drafted?.kind === "drafted") draft = drafted.draft;
-    else if (signing.length > 0 && drafted !== null) return { kind: "refused", message: drafted.reason };
+    if (drafted?.kind === "drafted") {
+      draft = drafted.draft;
+      draftedFrom = drafted.asked;
+    } else if (signing.length > 0 && drafted !== null) return { kind: "refused", message: drafted.reason };
     else {
       // Without the rule, only a push placed on a Server the kept rule doesn't name waits, unless the draft named more.
       if (drafted?.kind === "held") held = { reason: drafted.reason, unchecked: rule !== null && rule.unchecked && !drafted.drafted };
@@ -251,6 +257,7 @@ export async function prepareDeploy(
       namespace: plan.namespace, services: draft.steps.map((step) => step.service), draft, passkeys: gate.passkeys,
       command: bound, plan: plan.version, prior: rule === null || draft.source === undefined ? null : priorFor(rule.view, draft.source), held, picks,
       away: gate.away,
+      inSession: onlyVersions(draft) ? draftedFrom : null,
       names: new Map((plan.target ?? []).flatMap((spec) => {
         const id = spec.container.labels?.["cloud.ployz.service.id"];
         return id === undefined ? [] : [[id, spec.name] as const];
@@ -259,23 +266,38 @@ export async function prepareDeploy(
   };
 }
 
+const decodeSteps = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Struct({ steps: Schema.Array(Schema.Struct({ kind: Schema.String })) })));
+
+const onlyVersions = (draft: VersionsDraft) => draft.source === undefined && (draft.selected ?? []).length === 0
+  && Option.match(decodeSteps(draft.bundle), { onNone: () => false, onSome: ({ steps }) => steps.every(({ kind }) => kind === "deploy") });
+
 export type Answer = { readonly versions: PostedVersion[]; readonly rule?: SavedRule; readonly selected?: SignedPick[] };
 
-/** `ask`'s versions and rule, each a step of the one bundle the person's passkey answers, as the Deploy posts them. */
-export async function signVersions(ask: Ask): Promise<Answer> {
+async function answerBundle(ask: Ask & { readonly draft: VersionsDraft }, owner: SessionOwner | null) {
+  const place = owner === null || ask.inSession === null ? null : { ...owner, cluster: ask.inSession.cluster };
+  const session = place === null ? null : await sessionFor(place, ask.passkeys);
+  if (session === null || ask.inSession === null) return { draft: ask.draft, proposal: await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys) };
+  const { versionSteps } = await import("@ployz/sdk/authority");
+  const now = Date.now();
+  const draft = versionSteps({ ...ask.inSession, issued_at: now, expires_at: now + WINDOW_MS, signer: "session" });
+  if (draft === null) throw new Error("This browser couldn't draft the deploy.");
+  return { draft, proposal: await signInSession(session, draft.bundle, "workflow") };
+}
+
+export async function signVersions(ask: Ask, owner: SessionOwner | null = null): Promise<Answer> {
   if (ask.draft === null) return { versions: [] };
-  const proposal = await signWithPasskey(ask.draft.bundle, "workflow", ask.passkeys);
-  const versions = ask.draft.steps.map((step) => {
+  const { draft, proposal } = await answerBundle({ ...ask, draft: ask.draft }, owner);
+  const versions = draft.steps.map((step) => {
     const posted: PostedVersion = { statement: { body: step.body, signatures: [], proposal }, births: step.births };
     if (step.tag !== undefined) posted.pin = { tag: step.tag, image: step.image };
     if (step.source !== undefined) posted.source = step.source;
     return posted;
   });
-  const picked = (ask.draft.selected ?? []).map((step): SignedPick => ({ body: step.body, signatures: [], proposal }));
+  const picked = (draft.selected ?? []).map((step): SignedPick => ({ body: step.body, signatures: [], proposal }));
   const selected = picked.length === 0 ? {} : { selected: picked };
-  const source = ask.draft.source;
+  const source = draft.source;
   if (source === undefined) return { versions, ...selected };
-  const withdrawals = withdrawalsOf(ask.draft, proposal);
+  const withdrawals = withdrawalsOf(draft, proposal);
   const rule: SavedRule = { rule: { body: source.body, signatures: [], proposal }, births: source.births ?? {}, prior: ask.prior };
   return { versions, ...selected, rule: withdrawals.length > 0 ? { ...rule, withdrawals } : rule };
 }

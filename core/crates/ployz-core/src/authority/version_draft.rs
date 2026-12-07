@@ -58,6 +58,12 @@ pub struct VersionsAsked {
     /// Source step drafts, or else the live rule `source` keeps.
     #[serde(default)]
     pub selected: Vec<SelectedAsked>,
+    #[serde(default = "passkey_signer")]
+    pub signer: SignerKey,
+}
+
+const fn passkey_signer() -> SignerKey {
+    SignerKey::Passkey(super::OwnPrompt::Passkey)
 }
 
 /// A Git Service's source as the Store relays it, and its branch's latest commit as Cloud
@@ -631,7 +637,7 @@ impl VersionsAsked {
                 super::deploy::ChangeError::Digest(error) => DraftError::Canonical(error),
                 super::deploy::ChangeError::Mounts(error) => DraftError::Birth(error),
             })?;
-        let signer = SignerKey::Passkey(super::OwnPrompt::Passkey);
+        let signer = self.signer;
         let mut steps = Vec::new();
         let mut listed = Vec::new();
         for (index, change) in (0_u32..).zip(&approved) {

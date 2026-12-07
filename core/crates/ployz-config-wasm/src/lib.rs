@@ -5,11 +5,11 @@
 use ployz_core::OperationId;
 use ployz_core::authority::{
     AutoDeployRule, CommitApproval, ConfirmationStep, ConfirmationTerms, CopyStep, CopyTerms,
-    JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms, Passkey, PasskeyPublicKey,
-    PreviewBasis, PrivateAccessApproval, PrivateAccessTerms, Recover, RecoveryDeclaration,
-    RemovalApproval, RemovalTerms, RetireStep, RetireTerms, RuleBasis, RuleTerms, SessionGrant,
-    SessionTerms, SignerKey, Timestamp, TrashApproval, TrashTerms, version_draft,
-    version_draft::VersionsAsked,
+    EndSession, GrantDigest, JoinApproval, KeyMember, KeyStep, MirrorStopStep, MirrorStopTerms,
+    OwnSession, Passkey, PasskeyPublicKey, PreviewBasis, PrivateAccessApproval, PrivateAccessTerms,
+    Recover, RecoveryDeclaration, RemovalApproval, RemovalTerms, RetireStep, RetireTerms,
+    RuleBasis, RuleTerms, SessionGrant, SessionTerms, Signed, SignerKey, Timestamp, TrashApproval,
+    TrashTerms, version_draft, version_draft::VersionsAsked,
 };
 use ployz_core::config::{
     ConfigError, Generator, TemplateToken, parse_env_file, parse_service_setting, template_tokens,
@@ -245,6 +245,21 @@ pub fn session_grant_body(input: &str) -> Result<String, JsError> {
         serde_json::from_str(input).map_err(|error| JsError::new(&error.to_string()))?;
     ployz_core::authority::canonical::to_canonical(&SessionGrant::drafted(&terms))
         .map_err(|error| JsError::new(&error.to_string()))
+}
+
+/// The End of the session `grant` started, for its own key to sign, in canonical form.
+///
+/// # Errors
+/// Rejects a malformed grant.
+#[wasm_bindgen]
+pub fn end_session_body(grant: &str) -> Result<String, JsError> {
+    let grant: Signed<SessionGrant> =
+        serde_json::from_str(grant).map_err(|error| JsError::new(&error.to_string()))?;
+    ployz_core::authority::canonical::to_canonical(&EndSession {
+        grant: GrantDigest::of(&grant),
+        signer: OwnSession::Session,
+    })
+    .map_err(|error| JsError::new(&error.to_string()))
 }
 
 /// The removal of one Mirror as step 0 of a bundle a passkey answers, as

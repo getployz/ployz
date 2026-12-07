@@ -8,7 +8,9 @@ import { StoreRefused } from "#/lib/refusal";
 import { environmentKey } from "#/modules/config-store/environment-ref";
 import { invalidateViews } from "#/modules/config-store/store-view.queries";
 import { useStoreWriter } from "#/modules/config-store/store-write";
+import { answeredInSession, dropSession, type SessionOwner, sessionOver } from "#/modules/passkeys/browser-session";
 import { ProblemAlert, useProblemToast } from "#/modules/passkeys/passkey-problem";
+import { useSessionOwner } from "#/modules/passkeys/use-browser-session";
 import { passkeyDeclined } from "#/modules/passkeys/passkey-statement";
 import { type Problem, refusalProblem } from "#/modules/passkeys/passkey-trouble";
 import { useSealing } from "#/modules/sealing/use-sealing";
@@ -45,6 +47,7 @@ export function warnHeld(held: Held | null) {
  */
 export function useDeployTap(organizationSlug: string) {
   const writer = useStoreWriter(organizationSlug);
+  const owner = useSessionOwner(organizationSlug);
   const scope = useCollectionScope();
   const ownerOf = ownerLookup(scope.queryClient, organizationSlug);
   const [open, setOpen] = useState<Open | null>(null);
@@ -110,13 +113,13 @@ export function useDeployTap(organizationSlug: string) {
     setOpen(null);
   }
 
-  async function approve(current: Open) {
+  async function approve(current: Open, signer: SessionOwner | null): Promise<void> {
     let answer = current.answer;
     try {
       if (answer === undefined) {
         setBusy("passkey");
         try {
-          answer = await signVersions(current.ask);
+          answer = await signVersions(current.ask, signer);
         } catch (error) {
           return setOpen({ ...current, problem: passkeyDeclined(error).problem });
         }
@@ -132,6 +135,12 @@ export function useDeployTap(organizationSlug: string) {
           pending.current = { plan: current.ask.plan, place: environmentKey(current.ask.command.environment), answer, held: current.ask.held };
         }
         return close(current, error);
+      }
+      const cluster = current.ask.inSession?.cluster;
+      if (error instanceof StoreRefused && signer !== null && cluster !== undefined && sessionOver(error.message)
+        && answeredInSession(answer?.versions[0]?.statement)) {
+        await dropSession({ ...signer, cluster });
+        return await approve({ ...current, answer: undefined }, null);
       }
       if (error instanceof StoreRefused) return await replan(current, refusalProblem(error));
       // The Store may have admitted it: a resend carries the same Deploy and versions, so it can't admit twice.
@@ -189,7 +198,7 @@ export function useDeployTap(organizationSlug: string) {
       busy={busy !== null}
       stuck={open.stuck === "cancel"}
       action={busy === "deploying" ? "Deploying…" : open.answer !== undefined || open.stuck === "replan" ? "Try again" : "Deploy"}
-      onApprove={() => void (open.stuck === "replan" ? again(open) : approve(open))}
+      onApprove={() => void (open.stuck === "replan" ? again(open) : approve(open, owner))}
       onCancel={() => close(open, new DeployNotSent())}
     />
   );

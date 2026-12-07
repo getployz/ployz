@@ -24,6 +24,8 @@ We'll confirm we've received it, keep you updated while we fix it, and credit yo
 
 Ployz runs your apps on **your own Servers**. **Ployz Cloud** holds your settings, runs the dashboard and coordinates deploys, but it can't get your Servers to run anything you didn't sign.
 
+**None of these can get your Servers to run anything without a trusted signature: your passkey, this browser for 15 minutes after you used your passkey, an approved computer, an automatic deploy rule you signed, or root on the Server itself.**
+
 Think of it as three zones:
 
 1. **On your Servers: trusted.** Anyone logged into one of your Servers (root, or a user in its `ployz` group), and any computer you've approved with `ployz device approve`, can do anything across the whole cluster: deploy, read every secret and Volume. We don't try to protect your cluster from people you've let onto it.
@@ -47,7 +49,7 @@ How serious a report is depends on which of these lines it crosses.
 ## In scope
 
 - Someone who isn't signed in reads or changes data, or runs code.
-- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about.
+- **Ployz Cloud, or a Cloud-only credential (session, agent token), on its own and at any moment, gets secrets or Volume data out, adds a Server, a Device or a key your Servers accept signatures from, or gets a Server to run a workload without a trusted signature for it.** This is the one we most want to hear about. A dashboard session in the 15 minutes after someone used their passkey counts as that person's signature for deploys and Server removals; outside those 15 minutes, or for anything else, Cloud alone doing any of this is in scope.
 - A CI key changes anything beyond the image of a signed version, or removes something.
 - A member gets past a Protected environment's approval, or past a permission rule.
 - A user of one Organization reads or changes another Organization's resources.

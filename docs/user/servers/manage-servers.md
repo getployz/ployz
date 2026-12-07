@@ -1241,7 +1241,8 @@ never sent anything. `ployz server rm` and `ployz server forget` do this from yo
 (see [What needs an approved device](#what-needs-an-approved-device)), and answering y, or passing `--yes`, is your yes. The
 **Remove server** and **Forget server** dialogs do it through Ployz Cloud: confirm the dialog,
 then choose **Use passkey** on the **Verify your identity** card. Your passkey approves that one
-removal, and the server that forgets checks it. Use a passkey your servers trust (see
+removal, and the server that forgets checks it. For 15 minutes after you use your passkey, the
+dialogs don't ask again in that browser; see [This browser](../account/security.md#this-browser). Use a passkey your servers trust (see
 [Add a passkey](#add-a-passkey)); if yours isn't trusted, the dialog links to **Security**. An
 approval lasts 15 minutes. If the removal fails, **Try again** sends it again without asking for
 your passkey a second time.

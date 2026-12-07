@@ -310,6 +310,25 @@ export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
   return { trusted, refused, done: everywhere, waiting };
 });
 
+export const endBrowserSession = Effect.fn("Passkeys.endBrowserSession")(function* (
+  actor: Actor,
+  input: { readonly organizationSlug: string; readonly end: Signed },
+) {
+  const { organization } = yield* requireAccess(actor, input.organizationSlug, "servers:read");
+  const loaded = yield* loadOrganizationConnections(organization.id);
+  if (loaded.kind !== "ready" || loaded.connections.length === 0) return { everywhere: false };
+  const ployz = yield* Ployz;
+  const expect = loaded.sealingPublicKey === null ? null : { sealingPublicKey: loaded.sealingPublicKey, allowUnverified: true };
+  const answers = yield* Effect.scoped(Effect.gen(function* () {
+    const session = yield* ployz.connect({ connections: loaded.connections, timeoutMs: SERVER_REACH_TIMEOUT_MS, expect });
+    return yield* session.endSession(input.end);
+  })).pipe(
+    Effect.tapError((error) => Effect.logWarning("Couldn't hand a browser session's End to the Servers.", { organizationId: organization.id, error })),
+    Effect.orElseSucceed(() => null),
+  );
+  return { everywhere: answers !== null && answers.length > 0 && answers.every((answer) => answer.answer === "ended") };
+});
+
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };
 
 const signedInDevices = Effect.fn("Passkeys.signedInDevices")(function* (userId: string) {
