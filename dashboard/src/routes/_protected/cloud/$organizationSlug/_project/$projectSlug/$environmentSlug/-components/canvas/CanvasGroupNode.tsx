@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { Button } from "#/components/ui/button";
 import { Card, CardAction, CardContent, CardFooter, CardHeader, CardTitle } from "#/components/ui/card";
+import { Input } from "#/components/ui/input";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,17 +34,17 @@ import type { CanvasGroupChildPreview, CanvasGroupNodeData } from "./types";
 
 const EXPANDED_TINTS = {
   neutral: "border-border bg-secondary/70",
-  blue: "border-info-border bg-info-soft/45",
-  green: "border-success-border bg-success-soft/45",
-  amber: "border-warning-border bg-warning-soft/45",
+  blue: "border-chart-1/35 bg-chart-1/10",
+  green: "border-chart-3/35 bg-chart-3/10",
+  amber: "border-chart-4/35 bg-chart-4/10",
   purple: "border-chart-6/35 bg-chart-6/10",
 } satisfies Record<CanvasGroupColor, string>;
 
 const COLOR_SWATCHES = {
   neutral: { label: "Neutral", dotClass: "bg-muted-foreground/50" },
-  blue: { label: "Blue", dotClass: "bg-info" },
-  green: { label: "Green", dotClass: "bg-success" },
-  amber: { label: "Amber", dotClass: "bg-warning" },
+  blue: { label: "Blue", dotClass: "bg-chart-1" },
+  green: { label: "Green", dotClass: "bg-chart-3" },
+  amber: { label: "Amber", dotClass: "bg-chart-4" },
   purple: { label: "Purple", dotClass: "bg-chart-6" },
 } satisfies Record<CanvasGroupColor, { label: string; dotClass: string }>;
 
@@ -102,7 +103,7 @@ function GroupTitleEditor({
       else onCancel();
     };
     return (
-      <input
+      <Input
         ref={inputRef}
         type="text"
         value={draft}
@@ -120,10 +121,7 @@ function GroupTitleEditor({
             onCancel();
           }
         }}
-        className={cn(
-          "nodrag nopan min-w-0 flex-1 rounded-md border border-input bg-background px-1.5 py-0.5 text-sm font-medium text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring",
-          className,
-        )}
+        className={cn("nodrag nopan flex-1 bg-background", className)}
       />
     );
   }

@@ -264,3 +264,124 @@ it("removes a group by promoting child groups and members to its parent, applyin
   expect(unassigned).toHaveLength(1);
   expect(unassigned[0]).toMatchObject({ resourceId: svc, groupId: null, x: 25, y: 38 });
 });
+
+it("serializes concurrent create+wrap and reparent so PostgreSQL can never commit a cycle", async () => {
+  const actor = { userId: owner };
+  const envRace = "00000000-0000-4000-8000-00000000cb90";
+
+  for (let round = 0; round < 10; round++) {
+    const a = (await run(createCanvasGroup(actor, {
+      organizationSlug: SLUG_A,
+      environmentId: envRace,
+      name: `RaceA-${round}`,
+    }))).data.group;
+    const b = (await run(createCanvasGroup(actor, {
+      organizationSlug: SLUG_A,
+      environmentId: envRace,
+      name: `RaceB-${round}`,
+    }))).data.group;
+
+    const [createResult, updateResult] = await Promise.all([
+      run(Effect.result(createCanvasGroup(actor, {
+        organizationSlug: SLUG_A,
+        environmentId: envRace,
+        name: `RaceC-${round}`,
+        parentGroupId: a.id,
+        childGroupIds: [b.id],
+      }))),
+      run(Effect.result(updateCanvasGroup(actor, {
+        organizationSlug: SLUG_A,
+        environmentId: envRace,
+        groupId: a.id,
+        parentGroupId: b.id,
+      }))),
+    ]);
+
+    // Exactly one wins and the other is refused as a cycle.
+    expect(createResult._tag === "Success" && updateResult._tag === "Success").toBe(false);
+    expect(createResult._tag === "Success" || updateResult._tag === "Success").toBe(true);
+    const failed = createResult._tag === "Failure" ? createResult.failure : updateResult._tag === "Failure" ? updateResult.failure : null;
+    expect(failed).toBeInstanceOf(Validation);
+  }
+
+  // Verify the entire persisted hierarchy for this environment is acyclic.
+  const rows = await harness.db.select().from(environmentCanvasGroup).where(and(
+    eq(environmentCanvasGroup.organizationId, ORG_A),
+    eq(environmentCanvasGroup.environmentId, envRace),
+  ));
+  const parentById = new Map(rows.map((row) => [row.id, row.parentGroupId]));
+  for (const row of rows) {
+    const visited = new Set<string>();
+    let current: string | null = row.id;
+    while (current !== null) {
+      expect(visited.has(current)).toBe(false);
+      visited.add(current);
+      current = parentById.get(current) ?? null;
+    }
+  }
+});
+
+it("does not overwrite positions of nodes that already left a group before removeCanvasGroup runs", async () => {
+  const actor = { userId: owner };
+  const envRemove = "00000000-0000-4000-8000-00000000cb91";
+  const svcStayed = "00000000-0000-4000-8000-00000000cb92";
+  const svcMovedAway = "00000000-0000-4000-8000-00000000cb93";
+  const svcInsideChild = "00000000-0000-4000-8000-00000000cb94";
+
+  const removedGroup = (await run(createCanvasGroup(actor, {
+    organizationSlug: SLUG_A, environmentId: envRemove, name: "ToRemove",
+  }))).data.group;
+  const otherGroup = (await run(createCanvasGroup(actor, {
+    organizationSlug: SLUG_A, environmentId: envRemove, name: "Other",
+  }))).data.group;
+  const childGroup = (await run(createCanvasGroup(actor, {
+    organizationSlug: SLUG_A, environmentId: envRemove, name: "Child", parentGroupId: removedGroup.id,
+  }))).data.group;
+
+  await run(assignCanvasNodesToGroup(actor, {
+    organizationSlug: SLUG_A,
+    environmentId: envRemove,
+    groupId: removedGroup.id,
+    nodes: [
+      { resourceType: "service", resourceId: svcStayed, x: 100, y: 100 },
+      { resourceType: "service", resourceId: svcMovedAway, x: 200, y: 100 },
+    ],
+  }));
+  await run(assignCanvasNodesToGroup(actor, {
+    organizationSlug: SLUG_A,
+    environmentId: envRemove,
+    groupId: childGroup.id,
+    nodes: [{ resourceType: "service", resourceId: svcInsideChild, x: 300, y: 100 }],
+  }));
+
+  // Before removal runs, svcMovedAway moves to otherGroup at a new position.
+  await run(assignCanvasNodesToGroup(actor, {
+    organizationSlug: SLUG_A,
+    environmentId: envRemove,
+    groupId: otherGroup.id,
+    nodes: [{ resourceType: "service", resourceId: svcMovedAway, x: 960, y: 480 }],
+  }));
+
+  await run(removeCanvasGroup(actor, {
+    organizationSlug: SLUG_A,
+    environmentId: envRemove,
+    groupId: removedGroup.id,
+    releasedPositions: [
+      { resourceType: "service", resourceId: svcStayed, x: 120, y: 144 },
+      // Stale release entry for a node that already moved to otherGroup.
+      { resourceType: "service", resourceId: svcMovedAway, x: 24, y: 24 },
+      // Shifted descendant of promoted expanded childGroup.
+      { resourceType: "service", resourceId: svcInsideChild, x: 420, y: 220 },
+    ],
+  }));
+
+  const positions = await harness.db.select().from(environmentCanvasNodePosition).where(and(
+    eq(environmentCanvasNodePosition.organizationId, ORG_A),
+    eq(environmentCanvasNodePosition.environmentId, envRemove),
+  ));
+  const byId = new Map(positions.map((p) => [p.resourceId, p]));
+
+  expect(byId.get(svcStayed)).toMatchObject({ groupId: null, x: 120, y: 144 });
+  expect(byId.get(svcMovedAway)).toMatchObject({ groupId: otherGroup.id, x: 960, y: 480 });
+  expect(byId.get(svcInsideChild)).toMatchObject({ groupId: childGroup.id, x: 420, y: 220 });
+});

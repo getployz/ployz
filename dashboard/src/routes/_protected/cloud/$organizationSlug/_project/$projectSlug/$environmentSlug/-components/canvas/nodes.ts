@@ -17,7 +17,6 @@ import {
   resolveCanvasGroupColor,
   SERVICE_EDGE_COLOR,
   SERVICE_EDGE_SHOWN_COLOR,
-  SERVICE_EDGE_STYLE,
   serviceEdgeReason,
   type GroupMemberNodeRect,
 } from "./group-layout";
@@ -26,16 +25,15 @@ import type {
   CanvasGroupFlowNode,
   CanvasRect,
   CanvasResourceNode,
+  CanvasResourceType,
   CanvasStoreServiceNode,
   CanvasStoreVolumeNode,
   CanvasStoreConfigNode,
   FlowPosition,
   MountedVolume,
   StoreCanvas,
-  StoreCanvasService,
   PendingNode,
   ArrivingNode,
-  ServiceEdge,
 } from "./types";
 import type { Arriving } from "#/modules/config-store/store-pending";
 import { mountSetting } from "#/modules/config-store/setting-paths";
@@ -151,44 +149,98 @@ export function buildStoreNodes(
     groupIdByKey.set(canvasPositionKey(position), valid);
   }
 
-  const place = (resourceType: CanvasPlacement["resourceType"], resourceId: string): FlowPosition => {
-    const override = dragOverrides?.get(resourceId);
-    if (override) return override;
-    return positions.get(canvasPositionKey({ resourceType, resourceId })) ?? { x: 0, y: 0 };
-  };
+  const basePlace = (resourceType: CanvasPlacement["resourceType"], resourceId: string): FlowPosition =>
+    positions.get(canvasPositionKey({ resourceType, resourceId })) ?? { x: 0, y: 0 };
   const groupOf = (resourceType: "service" | "volume" | "config", resourceId: string): string | null =>
     groupIdByKey.get(canvasPositionKey({ resourceType, resourceId })) ?? null;
 
-  const nodeRects = new Map<string, GroupMemberNodeRect>();
+  const baseNodeRects = new Map<string, GroupMemberNodeRect>();
   for (const { service } of store.services) {
-    const pos = place("service", service.id);
+    const pos = basePlace("service", service.id);
     const { width, height } = sizeOf(service.id);
-    nodeRects.set(service.id, { ...pos, width, height, groupId: groupOf("service", service.id) });
+    baseNodeRects.set(service.id, { ...pos, width, height, groupId: groupOf("service", service.id) });
   }
   for (const volume of store.unmountedVolumes) {
-    const pos = place("volume", volume.id);
+    const pos = basePlace("volume", volume.id);
     const { width, height } = sizeOf(volume.id);
-    nodeRects.set(volume.id, { ...pos, width, height, groupId: groupOf("volume", volume.id) });
+    baseNodeRects.set(volume.id, { ...pos, width, height, groupId: groupOf("volume", volume.id) });
   }
   for (const config of store.unmountedConfigs) {
-    const pos = place("config", config.id);
+    const pos = basePlace("config", config.id);
     const { width, height } = sizeOf(config.id);
-    nodeRects.set(config.id, { ...pos, width, height, groupId: groupOf("config", config.id) });
+    baseNodeRects.set(config.id, { ...pos, width, height, groupId: groupOf("config", config.id) });
   }
 
-  const computedBounds = computeGroupBounds(groups, nodeRects, groupPositions);
-  const bounds = new Map<string, CanvasRect>(computedBounds);
-  if (frozenBounds) {
-    for (const [groupId, rect] of frozenBounds) {
-      const override = dragOverrides?.get(groupId);
-      bounds.set(groupId, override ? { ...rect, x: override.x, y: override.y } : rect);
-    }
-  } else if (dragOverrides) {
+  const baseBounds = computeGroupBounds(groups, baseNodeRects, groupPositions);
+  const anchorBounds = frozenBounds ?? baseBounds;
+
+  // Moving a group translates the group and its entire subtree (nested groups and leaf nodes) by the same delta.
+  const groupDeltas = new Map<string, FlowPosition>();
+  if (dragOverrides) {
     for (const group of groups) {
       const override = dragOverrides.get(group.id);
-      const current = bounds.get(group.id);
-      if (override && current) bounds.set(group.id, { ...current, x: override.x, y: override.y });
+      if (!override) continue;
+      const origin = anchorBounds.get(group.id) ?? baseBounds.get(group.id);
+      if (!origin) continue;
+      const dx = override.x - origin.x;
+      const dy = override.y - origin.y;
+      for (const affectedId of [group.id, ...descendantGroupIds(groups, group.id)]) {
+        const previous = groupDeltas.get(affectedId);
+        groupDeltas.set(affectedId, previous ? { x: previous.x + dx, y: previous.y + dy } : { x: dx, y: dy });
+      }
     }
+  }
+
+  const place = (
+    resourceType: CanvasPlacement["resourceType"],
+    resourceId: string,
+    groupId: string | null = null,
+  ): FlowPosition => {
+    const override = dragOverrides?.get(resourceId);
+    if (override) return override;
+    const base = basePlace(resourceType, resourceId);
+    if (groupId !== null) {
+      const delta = groupDeltas.get(groupId);
+      if (delta) return { x: base.x + delta.x, y: base.y + delta.y };
+    }
+    return base;
+  };
+
+  let bounds: Map<string, CanvasRect>;
+  if (frozenBounds) {
+    bounds = new Map<string, CanvasRect>(baseBounds);
+    for (const [groupId, rect] of frozenBounds) {
+      const delta = groupDeltas.get(groupId);
+      bounds.set(groupId, delta ? { ...rect, x: rect.x + delta.x, y: rect.y + delta.y } : rect);
+    }
+  } else if (dragOverrides && dragOverrides.size > 0) {
+    const effectiveNodeRects = new Map<string, GroupMemberNodeRect>();
+    for (const { service } of store.services) {
+      const gid = groupOf("service", service.id);
+      const pos = place("service", service.id, gid);
+      const { width, height } = sizeOf(service.id);
+      effectiveNodeRects.set(service.id, { ...pos, width, height, groupId: gid });
+    }
+    for (const volume of store.unmountedVolumes) {
+      const gid = groupOf("volume", volume.id);
+      const pos = place("volume", volume.id, gid);
+      const { width, height } = sizeOf(volume.id);
+      effectiveNodeRects.set(volume.id, { ...pos, width, height, groupId: gid });
+    }
+    for (const config of store.unmountedConfigs) {
+      const gid = groupOf("config", config.id);
+      const pos = place("config", config.id, gid);
+      const { width, height } = sizeOf(config.id);
+      effectiveNodeRects.set(config.id, { ...pos, width, height, groupId: gid });
+    }
+    const effectiveGroupPositions = new Map(groupPositions);
+    for (const [groupId, delta] of groupDeltas) {
+      const basePos = groupPositions.get(groupId) ?? baseBounds.get(groupId);
+      if (basePos) effectiveGroupPositions.set(groupId, { x: basePos.x + delta.x, y: basePos.y + delta.y });
+    }
+    bounds = computeGroupBounds(groups, effectiveNodeRects, effectiveGroupPositions);
+  } else {
+    bounds = baseBounds;
   }
 
   const visibleGroups = groups
@@ -300,7 +352,7 @@ export function buildStoreNodes(
     const groupId = groupOf("service", service.service.id);
     if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
     const { height } = sizeOf(service.service.id);
-    const { parentId, position } = relativeTo(place("service", service.service.id), groupId);
+    const { parentId, position } = relativeTo(place("service", service.service.id, groupId), groupId);
     const node: CanvasStoreServiceNode = {
       ...baseLeaf,
       ...sized(height),
@@ -317,7 +369,7 @@ export function buildStoreNodes(
     const groupId = groupOf("volume", volume.id);
     if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
     const { height } = sizeOf(volume.id);
-    const { parentId, position } = relativeTo(place("volume", volume.id), groupId);
+    const { parentId, position } = relativeTo(place("volume", volume.id, groupId), groupId);
     const node: CanvasStoreVolumeNode = {
       ...baseLeaf,
       ...sized(height),
@@ -333,7 +385,7 @@ export function buildStoreNodes(
   const configNodes: CanvasStoreConfigNode[] = store.unmountedConfigs.flatMap((config) => {
     const groupId = groupOf("config", config.id);
     if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
-    const { parentId, position } = relativeTo(place("config", config.id), groupId);
+    const { parentId, position } = relativeTo(place("config", config.id, groupId), groupId);
     const node: CanvasStoreConfigNode = {
       ...baseLeaf,
       id: config.id,
@@ -350,7 +402,7 @@ export function buildStoreNodes(
   const pendingNodes: PendingNode[] = (store.arriving ?? []).flatMap((arriving) => {
     const groupId = groupOf(arriving.node, arriving.id);
     if (!isNodeVisibleInScope(groups, groupId, activeGroupId)) return [];
-    const { parentId, position } = relativeTo(place(arriving.node, arriving.id), groupId);
+    const { parentId, position } = relativeTo(place(arriving.node, arriving.id, groupId), groupId);
     const node: PendingNode = {
       ...SERVICE_NODE_SIZE,
       id: arriving.id,
@@ -374,21 +426,31 @@ export function arrivingNodes(arriving: readonly Arriving[], answered: readonly 
 }
 
 /**
- * Links from each Service to the Services here it reads, from a variable or a file of a Config it mounts: the
- * references that order a Deploy. Each carries the keys read, to say why it exists. A Service reading itself, or one
- * not drawn here, links nothing; two Services reading each other link both ways.
+ * Resolves a selected resource ID (Service, mounted/unmounted Volume or Config, or Volume mirror)
+ * against the full Store to the canvas member node that displays it, even when hidden inside a collapsed group.
  */
-export function buildServiceEdges(services: readonly Pick<StoreCanvasService, "service">[]): ServiceEdge[] {
-  const names = new Map(services.map(({ service }) => [service.id, service.name]));
-  return services.flatMap(({ service: reader }) => (reader.references ?? []).flatMap(({ service: id, keys }) => {
-    const read = names.get(id);
-    if (read === undefined || id === reader.id) return [];
-    const data = { reader: reader.name, read, keys };
-    return [{
-      id: `service:${reader.id}:${id}`, source: reader.id, target: id, type: "service", style: SERVICE_EDGE_STYLE,
-      ariaLabel: serviceEdgeReason(data), data,
-    } satisfies ServiceEdge];
-  }));
+export function storeNodeForSelection(
+  store: CanvasStore,
+  id: string,
+): { resourceType: CanvasResourceType; resourceId: string } | null {
+  const mirror = parseMirrorResourceId(id);
+  const targetId = mirror !== null ? mirror.volumeId : id;
+  for (const item of store.services) {
+    if (
+      item.service.id === targetId
+      || item.trays.some((tray) => tray.volume.id === targetId)
+      || item.configTrays.some((tray) => tray.config.id === targetId)
+    ) {
+      return { resourceType: "service", resourceId: item.service.id };
+    }
+  }
+  if (store.unmountedVolumes.some((volume) => volume.id === targetId)) {
+    return { resourceType: "volume", resourceId: targetId };
+  }
+  if (store.unmountedConfigs.some((config) => config.id === targetId)) {
+    return { resourceType: "config", resourceId: targetId };
+  }
+  return null;
 }
 
 /** The node that shows `id` on the canvas: the node itself, else the first Service with it as a tray; null when none does. */

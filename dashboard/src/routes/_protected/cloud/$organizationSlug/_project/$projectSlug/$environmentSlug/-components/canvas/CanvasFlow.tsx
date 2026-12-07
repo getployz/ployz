@@ -38,7 +38,7 @@ import { useCanvasPositionMutation, useKeepPlacements, type PositionWrite } from
 import { fitViewport, useCanvasNavigation } from "./useCanvasNavigation";
 import { useCanvasInspectorSelection } from "../useCanvasInspectorSelection";
 import { useBlankServiceCreator, useOpenCreatedService } from "../../../../-components/service-create/useServiceCreator";
-import { buildStoreNodes, canvasNodeOf, nodeSizes, SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR } from "./nodes";
+import { buildStoreNodes, canvasNodeOf, nodeSizes, SERVICE_EDGE_COLOR, SERVICE_EDGE_SHOWN_COLOR, storeNodeForSelection } from "./nodes";
 import {
   buildScopedServiceEdges,
   computeGroupBounds,
@@ -46,10 +46,11 @@ import {
   descendantMembers,
   findDropTargetGroup,
   groupAncestorChain,
+  isNodeVisibleInScope,
+  planGroupRemovalReleases,
   resolveGroupSlotPosition,
-  resolveReleasedPositions,
   type GroupMemberNodeRect,
-  type ReleasedNodeInput,
+  type GroupRemovalLeafNode,
 } from "./group-layout";
 import { ServiceEdge } from "./ServiceEdge";
 import { CanvasKeepOut, RoutedStepEdge, useKeepOut, useRoutedEdges } from "#/modules/canvas/routed-edges";
@@ -166,13 +167,9 @@ export function CanvasFlow({
 
   const params = useParams({ from: ENVIRONMENT_ROUTE_FROM });
 
-  const resolveWorldPosition = (node: CanvasResourceNode): FlowPosition =>
-    flow.getInternalNode(node.id)?.internals.positionAbsolute ?? node.position;
-
-  const { onNodeDrag: saveNodeDrag, savePositionsBatch } = useCanvasPositionMutation({
+  const { savePositionsBatch } = useCanvasPositionMutation({
     ...params,
     organizationId,
-    resolvePosition: resolveWorldPosition,
   });
   const groupMutation = useCanvasGroupMutation({
     organizationId,
@@ -227,6 +224,19 @@ export function CanvasFlow({
     }
     return computeGroupBounds(canvasGroups, nodeRects, groupPositions);
   }, [store, worldPositionMap, sizeOf, groupIdByKey, canvasPositions, canvasGroups]);
+
+  const resolveWorldPosition = (
+    node: CanvasResourceNode,
+    boundsSource: ReadonlyMap<string, CanvasRect> = dragSessionRef.current?.frozenBounds ?? currentBounds,
+  ): FlowPosition => {
+    if (!node.parentId) return { x: node.position.x, y: node.position.y };
+    const parentRect = boundsSource.get(node.parentId);
+    if (!parentRect) return { x: node.position.x, y: node.position.y };
+    return {
+      x: node.position.x + parentRect.x,
+      y: node.position.y + parentRect.y,
+    };
+  };
 
   const groupIdOf = (member: CanvasGroupMemberRef): string | null =>
     groupIdByKey.get(canvasPositionKey(member)) ?? null;
@@ -351,66 +361,30 @@ export function CanvasFlow({
     removeGroup: (groupId) => {
       const target = canvasGroups.find((candidate) => candidate.id === groupId);
       if (!target) return;
-      const released: ReleasedNodeInput[] = [];
-      const releasedKeys = new Set<string>();
-
+      const leafNodes: GroupRemovalLeafNode[] = [];
       for (const { service } of store.services) {
         const key = canvasPositionKey({ resourceType: "service", resourceId: service.id });
-        if (groupIdByKey.get(key) !== groupId) continue;
         const pos = worldPositionMap.get(key) ?? { x: 0, y: 0 };
-        released.push({ resourceType: "service", resourceId: service.id, ...pos, ...sizeOf(service.id) });
-        releasedKeys.add(key);
+        leafNodes.push({ resourceType: "service", resourceId: service.id, ...pos, ...sizeOf(service.id), groupId: groupIdByKey.get(key) ?? null });
       }
       for (const volume of store.unmountedVolumes) {
         const key = canvasPositionKey({ resourceType: "volume", resourceId: volume.id });
-        if (groupIdByKey.get(key) !== groupId) continue;
         const pos = worldPositionMap.get(key) ?? { x: 0, y: 0 };
-        released.push({ resourceType: "volume", resourceId: volume.id, ...pos, ...sizeOf(volume.id) });
-        releasedKeys.add(key);
+        leafNodes.push({ resourceType: "volume", resourceId: volume.id, ...pos, ...sizeOf(volume.id), groupId: groupIdByKey.get(key) ?? null });
       }
       for (const config of store.unmountedConfigs) {
         const key = canvasPositionKey({ resourceType: "config", resourceId: config.id });
-        if (groupIdByKey.get(key) !== groupId) continue;
         const pos = worldPositionMap.get(key) ?? { x: 0, y: 0 };
-        released.push({ resourceType: "config", resourceId: config.id, ...pos, ...sizeOf(config.id) });
-        releasedKeys.add(key);
+        leafNodes.push({ resourceType: "config", resourceId: config.id, ...pos, ...sizeOf(config.id), groupId: groupIdByKey.get(key) ?? null });
       }
-      for (const childGroup of canvasGroups) {
-        if (childGroup.parentGroupId !== groupId) continue;
-        const rect = currentBounds.get(childGroup.id);
-        if (!rect) continue;
-        released.push({ resourceType: "group", resourceId: childGroup.id, ...rect });
-        releasedKeys.add(canvasPositionKey({ resourceType: "group", resourceId: childGroup.id }));
+      const groupPositions = new Map<string, FlowPosition>();
+      for (const position of canvasPositions) {
+        if (position.resourceType === "group") {
+          groupPositions.set(position.resourceId, { x: position.x, y: position.y });
+        }
       }
 
-      const obstacles: CanvasRect[] = [];
-      for (const { service } of store.services) {
-        const key = canvasPositionKey({ resourceType: "service", resourceId: service.id });
-        if (releasedKeys.has(key)) continue;
-        const pos = worldPositionMap.get(key);
-        if (pos) obstacles.push({ ...pos, ...sizeOf(service.id) });
-      }
-      for (const volume of store.unmountedVolumes) {
-        const key = canvasPositionKey({ resourceType: "volume", resourceId: volume.id });
-        if (releasedKeys.has(key)) continue;
-        const pos = worldPositionMap.get(key);
-        if (pos) obstacles.push({ ...pos, ...sizeOf(volume.id) });
-      }
-      for (const config of store.unmountedConfigs) {
-        const key = canvasPositionKey({ resourceType: "config", resourceId: config.id });
-        if (releasedKeys.has(key)) continue;
-        const pos = worldPositionMap.get(key);
-        if (pos) obstacles.push({ ...pos, ...sizeOf(config.id) });
-      }
-      for (const otherGroup of canvasGroups) {
-        if (otherGroup.id === groupId || !otherGroup.collapsed) continue;
-        const key = canvasPositionKey({ resourceType: "group", resourceId: otherGroup.id });
-        if (releasedKeys.has(key)) continue;
-        const rect = currentBounds.get(otherGroup.id);
-        if (rect) obstacles.push(rect);
-      }
-
-      const releasedPositions = resolveReleasedPositions(released, obstacles);
+      const releasedPositions = planGroupRemovalReleases(groupId, canvasGroups, currentBounds, leafNodes, groupPositions);
       if (effectiveActiveGroupId === groupId) {
         setActiveGroupId(target.parentGroupId);
       }
@@ -421,22 +395,37 @@ export function CanvasFlow({
     },
   };
 
+  const { selectedNodeId } = useCanvasInspectorSelection();
+
+  // If the selected resource (from Finder or URL) is hidden inside a collapsed group or outside the active scope,
+  // drill straight into its direct group so it renders on the canvas and navigation can pan to it.
+  useEffect(() => {
+    if (selectedNodeId === null) return;
+    if (canvasNodeOf(canvasNodes, selectedNodeId) !== null) return;
+    const target = storeNodeForSelection(store, selectedNodeId);
+    if (!target) return;
+    const targetGroupId = groupIdByKey.get(canvasPositionKey(target)) ?? null;
+    if (isNodeVisibleInScope(canvasGroups, targetGroupId, effectiveActiveGroupId)) return;
+    setActiveGroupId(targetGroupId);
+  }, [selectedNodeId, canvasNodes, store, groupIdByKey, canvasGroups, effectiveActiveGroupId]);
+
   // Fit viewport whenever the user drills into or out of a group scope.
   const previousScopeRef = useRef<string | null>(effectiveActiveGroupId);
   useEffect(() => {
     if (!flowReady) return;
     if (previousScopeRef.current === effectiveActiveGroupId) return;
     previousScopeRef.current = effectiveActiveGroupId;
+    if (selectedNodeId !== null) return;
     if (!flowWidth || !flowHeight || canvasNodes.length === 0) return;
     void flow.setViewport(fitViewport(canvasNodes, flowWidth, flowHeight), {
       duration: prefersReducedMotion() ? 0 : 300,
     });
-  }, [effectiveActiveGroupId, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
+  }, [effectiveActiveGroupId, selectedNodeId, flowReady, flowWidth, flowHeight, canvasNodes, flow]);
 
   const onNodeDragStart: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
     if (node.type === "pending") return;
-    const startWorldPos = resolveWorldPosition(node);
     const frozenBounds = new Map(currentBounds);
+    const startWorldPos = resolveWorldPosition(node, frozenBounds);
     const descendantPositions: ActiveDragSession["descendantPositions"] = [];
 
     if (node.type === "canvasGroup") {
@@ -474,10 +463,10 @@ export function CanvasFlow({
     });
   };
 
-  const onNodeDrag: OnNodeDrag<CanvasResourceNode> = (event, node, nodes) => {
+  const onNodeDrag: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
     if (node.type === "pending") return;
-    const worldPos = resolveWorldPosition(node);
     const session = dragSessionRef.current;
+    const worldPos = resolveWorldPosition(node, session?.frozenBounds ?? currentBounds);
 
     if (session) {
       setDragVisual({
@@ -492,16 +481,13 @@ export function CanvasFlow({
       const hit = findDropTargetGroup(canvasGroups, session.frozenBounds, center, effectiveActiveGroupId, excludeGroupId);
       setDropTargetGroupId(hit?.id ?? null);
     }
-
-    if (node.type !== "canvasGroup") {
-      saveNodeDrag(event, node, nodes);
-    }
   };
 
-  const onNodeDragStop: OnNodeDrag<CanvasResourceNode> = (event, node, nodes) => {
+  const onNodeDragStop: OnNodeDrag<CanvasResourceNode> = (_event, node) => {
     if (node.type === "pending") return;
-    const worldPos = resolveWorldPosition(node);
     const session = dragSessionRef.current;
+    const hitBounds = session?.frozenBounds ?? currentBounds;
+    const worldPos = resolveWorldPosition(node, hitBounds);
     dragSessionRef.current = null;
     setDragVisual(null);
     setDropTargetGroupId(null);
@@ -509,15 +495,21 @@ export function CanvasFlow({
     const width = node.measured?.width ?? node.width ?? SERVICE_NODE_WIDTH;
     const height = node.measured?.height ?? node.height ?? SERVICE_NODE_HEIGHT;
     const center = { x: worldPos.x + width / 2, y: worldPos.y + height / 2 };
-    const hitBounds = session?.frozenBounds ?? currentBounds;
 
     if (node.type === "canvasGroup") {
       const startPos = session?.startWorldPos ?? node.data.bounds;
       const dx = Math.round(worldPos.x - startPos.x);
       const dy = Math.round(worldPos.y - startPos.y);
 
+      const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId, node.id);
+      const nextParentId = hit?.id ?? effectiveActiveGroupId;
+      const oldParentId = node.data.group.parentGroupId;
+      const parents = new Map(canvasGroups.map((group) => [group.id, group.parentGroupId]));
+      const willReparent = nextParentId !== oldParentId && !wouldCreateCanvasGroupCycle(parents, node.id, nextParentId);
+
+      const updates: PositionWrite[] = [];
       if (dx !== 0 || dy !== 0) {
-        const updates: PositionWrite[] = [
+        updates.push(
           {
             environmentId,
             resourceType: "group",
@@ -532,17 +524,29 @@ export function CanvasFlow({
             x: Math.round(desc.x + dx),
             y: Math.round(desc.y + dy),
           })),
-        ];
-        savePositionsBatch(updates);
+        );
       }
 
-      const hit = findDropTargetGroup(canvasGroups, hitBounds, center, effectiveActiveGroupId, node.id);
-      const nextParentId = hit?.id ?? effectiveActiveGroupId;
-      if (nextParentId !== node.data.group.parentGroupId) {
-        const parents = new Map(canvasGroups.map((group) => [group.id, group.parentGroupId]));
-        if (!wouldCreateCanvasGroupCycle(parents, node.id, nextParentId)) {
-          groupMutation.updateGroup({ groupId: node.id, parentGroupId: nextParentId });
+      if (willReparent && oldParentId !== null) {
+        const hasOtherChildGroup = canvasGroups.some((group) => group.parentGroupId === oldParentId && group.id !== node.id);
+        const hasOtherMember = [...groupIdByKey.values()].some((gid) => gid === oldParentId);
+        if (!hasOtherChildGroup && !hasOtherMember) {
+          const oldRect = hitBounds.get(oldParentId);
+          if (oldRect) {
+            updates.push({
+              environmentId,
+              resourceType: "group",
+              resourceId: oldParentId,
+              x: oldRect.x,
+              y: oldRect.y,
+            });
+          }
         }
+      }
+
+      if (updates.length > 0) savePositionsBatch(updates);
+      if (willReparent) {
+        groupMutation.updateGroup({ groupId: node.id, parentGroupId: nextParentId });
       }
       return;
     }
@@ -566,10 +570,20 @@ export function CanvasFlow({
       return;
     }
 
-    saveNodeDrag(event, node, nodes);
+    const nextX = Math.round(worldPos.x);
+    const nextY = Math.round(worldPos.y);
+    const startPos = session?.startWorldPos;
+    if (!startPos || nextX !== Math.round(startPos.x) || nextY !== Math.round(startPos.y)) {
+      savePositionsBatch([{
+        environmentId,
+        resourceType: member.resourceType,
+        resourceId: member.resourceId,
+        x: nextX,
+        y: nextY,
+      }]);
+    }
   };
 
-  const { selectedNodeId } = useCanvasInspectorSelection();
   const renaming = useEnvironmentRenaming();
   const findableNodes = [...store.services.map(({ service }) => ({ id: service.id, name: service.name, type: "service" as const })),
     ...store.volumes.map((volume) => ({ id: volume.id, name: volume.name, type: "volume" as const })),
@@ -585,9 +599,9 @@ export function CanvasFlow({
   const [serviceCreatorOpened, setServiceCreatorOpened] = useState(false);
   if (creator.open === "service" && !serviceCreatorOpened) setServiceCreatorOpened(true);
   const openCreated = useOpenCreatedService(params);
-  const createBlankService = useBlankServiceCreator(params, environmentId);
-  const createVolume = useVolumeCreator(params.organizationSlug, environmentId);
-  const createConfig = useConfigCreator(params, environmentId);
+  const createBlankService = useBlankServiceCreator(params, environmentId, effectiveActiveGroupId);
+  const createVolume = useVolumeCreator(params.organizationSlug, environmentId, effectiveActiveGroupId);
+  const createConfig = useConfigCreator(params, environmentId, effectiveActiveGroupId);
 
   const breadcrumbChain = useMemo(
     () => groupAncestorChain(canvasGroups, effectiveActiveGroupId),
@@ -711,6 +725,7 @@ export function CanvasFlow({
           onOpenChange={(open) => creator.setOpen("service", open)}
           panel={creator.panel}
           position={creator.position}
+          groupId={effectiveActiveGroupId}
           params={params}
           onCreateVolume={() => creator.switchTo("volume")}
           onCreateConfig={() => creator.switchTo("config")}

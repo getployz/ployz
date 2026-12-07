@@ -35,12 +35,19 @@ export type GroupNodeMembership = Pick<CanvasPosition, "resourceType" | "resourc
 export type ReleasedNodeInput = CanvasRect & {
   resourceType: CanvasPositionResourceType;
   resourceId: string;
+  /** Keep the exact origin when clear and shift by grid-aligned deltas (for expanded group frames whose top padding isn't on the 24px grid). */
+  preserveOrigin?: boolean;
 };
 export type ReleasedNodePosition = {
   resourceType: CanvasPositionResourceType;
   resourceId: string;
   x: number;
   y: number;
+};
+export type GroupRemovalLeafNode = CanvasRect & {
+  resourceType: CanvasResourceType;
+  resourceId: string;
+  groupId: string | null;
 };
 
 function indexGroups(groups: readonly CanvasGroup[]): Map<string, CanvasGroup> {
@@ -332,8 +339,8 @@ export function resolveReleasedPositions(
   const resolved: ReleasedNodePosition[] = [];
 
   for (const node of releasedNodes) {
-    const originX = snapToGrid(node.x, GRID_X);
-    const originY = snapToGrid(node.y, GRID_Y);
+    const originX = node.preserveOrigin ? Math.round(node.x) : snapToGrid(node.x, GRID_X);
+    const originY = node.preserveOrigin ? Math.round(node.y) : snapToGrid(node.y, GRID_Y);
     const initial: CanvasRect = { x: originX, y: originY, width: node.width, height: node.height };
 
     let chosen: FlowPosition | null = hasCollision(initial, occupied) ? null : { x: originX, y: originY };
@@ -362,7 +369,9 @@ export function resolveReleasedPositions(
 
     if (chosen === null) {
       const fallback = placeNewNodes(occupied, [{ width: node.width, height: node.height }])[0] ?? { x: originX, y: originY };
-      chosen = { x: snapToGrid(fallback.x, GRID_X), y: snapToGrid(fallback.y, GRID_Y) };
+      chosen = node.preserveOrigin
+        ? { x: originX + snapToGrid(fallback.x - originX, GRID_X), y: originY + snapToGrid(fallback.y - originY, GRID_Y) }
+        : { x: snapToGrid(fallback.x, GRID_X), y: snapToGrid(fallback.y, GRID_Y) };
     }
 
     occupied.push({ x: chosen.x, y: chosen.y, width: node.width, height: node.height });
@@ -375,6 +384,119 @@ export function resolveReleasedPositions(
   }
 
   return resolved;
+}
+
+/**
+ * Computes non-overlapping released positions when removing `groupId`.
+ * Promoted child groups are placed using their full bounds (excluding their own descendants from obstacles);
+ * whenever a promoted child group shifts by `(dx, dy)`, every descendant leaf node and nested child group
+ * translates by the same `(dx, dy)` so expanded child groups move together with their contents.
+ */
+export function planGroupRemovalReleases(
+  groupId: string,
+  groups: readonly CanvasGroup[],
+  bounds: ReadonlyMap<string, CanvasRect>,
+  leafNodes: readonly GroupRemovalLeafNode[],
+  groupPositions: ReadonlyMap<string, FlowPosition>,
+): ReleasedNodePosition[] {
+  const directChildGroups = groups.filter((group) => group.parentGroupId === groupId);
+  const excludedGroupIds = new Set<string>([groupId]);
+  const promotedChildren: {
+    group: CanvasGroup;
+    originRect: CanvasRect;
+    subtreeIds: Set<string>;
+    strictDescendants: string[];
+  }[] = [];
+
+  const released: ReleasedNodeInput[] = [];
+  const excludedLeafKeys = new Set<string>();
+
+  for (const leaf of leafNodes) {
+    if (leaf.groupId !== groupId) continue;
+    released.push({
+      resourceType: leaf.resourceType,
+      resourceId: leaf.resourceId,
+      x: leaf.x,
+      y: leaf.y,
+      width: leaf.width,
+      height: leaf.height,
+    });
+    excludedLeafKeys.add(`${leaf.resourceType}:${leaf.resourceId}`);
+  }
+
+  for (const childGroup of directChildGroups) {
+    const strictDescendants = descendantGroupIds(groups, childGroup.id);
+    const subtreeIds = new Set<string>([childGroup.id, ...strictDescendants]);
+    for (const id of subtreeIds) excludedGroupIds.add(id);
+    const originRect = bounds.get(childGroup.id);
+    if (!originRect) continue;
+    released.push({
+      resourceType: "group",
+      resourceId: childGroup.id,
+      ...originRect,
+      preserveOrigin: !childGroup.collapsed,
+    });
+    promotedChildren.push({ group: childGroup, originRect, subtreeIds, strictDescendants });
+  }
+
+  for (const leaf of leafNodes) {
+    if (leaf.groupId !== null && excludedGroupIds.has(leaf.groupId)) {
+      excludedLeafKeys.add(`${leaf.resourceType}:${leaf.resourceId}`);
+    }
+  }
+
+  const obstacles: CanvasRect[] = [];
+  for (const leaf of leafNodes) {
+    if (excludedLeafKeys.has(`${leaf.resourceType}:${leaf.resourceId}`)) continue;
+    const hiddenByCollapsed = leaf.groupId !== null
+      && groupAncestorChain(groups, leaf.groupId).some((ancestor) => ancestor.collapsed);
+    if (hiddenByCollapsed) continue;
+    obstacles.push({ x: leaf.x, y: leaf.y, width: leaf.width, height: leaf.height });
+  }
+  for (const otherGroup of groups) {
+    if (!otherGroup.collapsed || excludedGroupIds.has(otherGroup.id)) continue;
+    const strictAncestors = groupAncestorChain(groups, otherGroup.id).slice(0, -1);
+    if (strictAncestors.some((ancestor) => ancestor.collapsed)) continue;
+    const rect = bounds.get(otherGroup.id);
+    if (rect) obstacles.push(rect);
+  }
+
+  const resolved = resolveReleasedPositions(released, obstacles);
+  const resolvedGroupById = new Map<string, ReleasedNodePosition>();
+  for (const item of resolved) {
+    if (item.resourceType === "group") resolvedGroupById.set(item.resourceId, item);
+  }
+
+  const finalPositions: ReleasedNodePosition[] = [...resolved];
+  for (const promoted of promotedChildren) {
+    const target = resolvedGroupById.get(promoted.group.id);
+    if (!target) continue;
+    const dx = Math.round(target.x - promoted.originRect.x);
+    const dy = Math.round(target.y - promoted.originRect.y);
+    if (dx === 0 && dy === 0) continue;
+
+    for (const leaf of leafNodes) {
+      if (leaf.groupId === null || !promoted.subtreeIds.has(leaf.groupId)) continue;
+      finalPositions.push({
+        resourceType: leaf.resourceType,
+        resourceId: leaf.resourceId,
+        x: Math.round(leaf.x + dx),
+        y: Math.round(leaf.y + dy),
+      });
+    }
+    for (const subId of promoted.strictDescendants) {
+      const subPos = groupPositions.get(subId) ?? bounds.get(subId);
+      if (!subPos) continue;
+      finalPositions.push({
+        resourceType: "group",
+        resourceId: subId,
+        x: Math.round(subPos.x + dx),
+        y: Math.round(subPos.y + dy),
+      });
+    }
+  }
+
+  return finalPositions;
 }
 
 const GROUP_SLOT_GAP = 24;

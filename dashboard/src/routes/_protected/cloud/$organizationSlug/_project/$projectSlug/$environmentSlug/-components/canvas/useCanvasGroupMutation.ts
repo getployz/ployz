@@ -1,4 +1,5 @@
 import { useServerFn } from "@tanstack/react-start";
+import { DeleteOperationItemNotFoundError } from "@tanstack/query-db-collection";
 import { createOptimisticAction } from "@tanstack/react-db";
 import { toast } from "sonner";
 import { toErrorMessage } from "#/lib/error-message";
@@ -13,7 +14,20 @@ import {
 } from "#/modules/canvas/canvas-groups.functions";
 import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import { nextDefaultGroupName, type ReleasedNodePosition } from "./group-layout";
+import { writeLatestCanvasPositions } from "./useCanvasPositionMutation";
 import type { FlowPosition } from "./types";
+
+async function deleteIfSynced<TKey extends string>(
+  collection: { utils: { writeDelete: (key: TKey) => Promise<void> } },
+  key: TKey,
+) {
+  try {
+    await collection.utils.writeDelete(key);
+  } catch (error) {
+    if (error instanceof DeleteOperationItemNotFoundError) return;
+    throw error;
+  }
+}
 
 type CreateGroupInput = {
   name?: string;
@@ -157,7 +171,7 @@ export function useCanvasGroupMutation(params: {
       const { group, position, members, childGroups } = answer.value.data;
       await groupsCollection.utils.writeUpsert([group, ...childGroups]);
       const positionRows = [...(position ? [position] : []), ...members];
-      if (positionRows.length > 0) await positionsCollection.utils.writeUpsert(positionRows);
+      if (positionRows.length > 0) await writeLatestCanvasPositions(positionsCollection, positionRows);
     },
   });
 
@@ -251,9 +265,9 @@ export function useCanvasGroupMutation(params: {
       }
       const { childGroups, positions } = answer.value.data;
       if (childGroups.length > 0) await groupsCollection.utils.writeUpsert(childGroups);
-      if (positions.length > 0) await positionsCollection.utils.writeUpsert(positions);
-      await positionsCollection.utils.writeDelete(canvasPositionKey({ resourceType: "group", resourceId: input.groupId }));
-      await groupsCollection.utils.writeDelete(input.groupId);
+      if (positions.length > 0) await writeLatestCanvasPositions(positionsCollection, positions);
+      await deleteIfSynced(positionsCollection, canvasPositionKey({ resourceType: "group", resourceId: input.groupId }));
+      await deleteIfSynced(groupsCollection, input.groupId);
     },
   });
 
@@ -298,7 +312,7 @@ export function useCanvasGroupMutation(params: {
         if (answer.reason instanceof Error) throw answer.reason;
         throw new Error(toErrorMessage(answer.reason, "The node couldn't be moved to that group."), { cause: answer.reason });
       }
-      if (answer.value.data.length > 0) await positionsCollection.utils.writeUpsert(answer.value.data);
+      if (answer.value.data.length > 0) await writeLatestCanvasPositions(positionsCollection, answer.value.data);
     },
   });
 

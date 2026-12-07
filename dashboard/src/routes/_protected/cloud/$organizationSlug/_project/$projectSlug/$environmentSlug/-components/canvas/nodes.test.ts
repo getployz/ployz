@@ -5,7 +5,8 @@ import { rowId } from "#/test/ids";
 import { configTrays } from "#/modules/config-store/store-configs";
 import type { CanvasGroup } from "#/modules/canvas/canvas-groups";
 import type { CanvasPosition } from "#/modules/canvas/canvas-positions";
-import { arrivingNodes, buildServiceEdges, buildStoreNodes, canvasNodeOf, canvasPlacements, volumeTrays } from "./nodes";
+import { buildScopedServiceEdges } from "./group-layout";
+import { arrivingNodes, buildStoreNodes, canvasNodeOf, canvasPlacements, storeNodeForSelection, volumeTrays } from "./nodes";
 
 function createCanvasPosition(overrides?: Partial<CanvasPosition>): CanvasPosition {
   return {
@@ -140,7 +141,7 @@ describe("Config Store nodes", () => {
     const reading = (id: string, name: string, references: { service: string; keys: string[] }[]) =>
       ({ service: { ...listing(id, name), references } });
     const links = (services: ReturnType<typeof reading>[]) =>
-      buildServiceEdges(services).map(({ source, target, ariaLabel }) => ({ source, target, ariaLabel }));
+      buildScopedServiceEdges(services, [], [], null).map(({ source, target, ariaLabel }) => ({ source, target, ariaLabel }));
 
     it("links a chain from each Service to the one it reads, saying what it reads", () => {
       expect(links([
@@ -162,9 +163,9 @@ describe("Config Store nodes", () => {
     });
 
     it("links nothing for a Service not drawn here, or one reading itself", () => {
-      expect(buildServiceEdges([
+      expect(buildScopedServiceEdges([
         reading("api", "api", [{ service: "gone", keys: ["URL"] }, { service: "api", keys: ["PORT"] }]),
-      ])).toEqual([]);
+      ], [], [], null)).toEqual([]);
     });
 
     it("links both ways when two Services read each other", () => {
@@ -233,5 +234,79 @@ describe("Config Store nodes", () => {
     // Relative child position + parent positions equals world position (300, 240).
     expect((outerNode?.position.x ?? 0) + (innerNode?.position.x ?? 0) + (s1Node?.position.x ?? 0)).toBe(300);
     expect((outerNode?.position.y ?? 0) + (innerNode?.position.y ?? 0) + (s1Node?.position.y ?? 0)).toBe(240);
+  });
+
+  it("translates nested child groups and services by the same delta when dragging an expanded parent group", () => {
+    const outer: CanvasGroup = {
+      id: "g-outer",
+      organizationId: "org-1",
+      environmentId: "e",
+      parentGroupId: null,
+      name: "Platform",
+      color: "blue",
+      collapsed: false,
+      createdAt: new Date(0),
+      updatedAt: new Date(0),
+    };
+    const inner: CanvasGroup = {
+      ...outer,
+      id: "g-inner",
+      parentGroupId: "g-outer",
+      name: "Data",
+      color: "green",
+    };
+    const positions = [
+      createCanvasPosition({ id: "p1", resourceType: "service", resourceId: "s1", x: 300, y: 240, groupId: "g-inner" }),
+      createCanvasPosition({ id: "p2", resourceType: "service", resourceId: "s2", x: 700, y: 240, groupId: "g-outer" }),
+    ];
+
+    const before = buildStoreNodes(store, positions, "e", { groups: [outer, inner] });
+    const outerBefore = before.find((node) => node.id === "g-outer");
+    const innerBefore = before.find((node) => node.id === "g-inner");
+    const s1Before = before.find((node) => node.id === "s1");
+    const s2Before = before.find((node) => node.id === "s2");
+    if (!outerBefore || outerBefore.type !== "canvasGroup" || !innerBefore || innerBefore.type !== "canvasGroup") {
+      throw new Error("Expected group nodes");
+    }
+
+    const frozenBounds = new Map([
+      ["g-outer", outerBefore.data.bounds],
+      ["g-inner", innerBefore.data.bounds],
+    ]);
+    const dx = 120;
+    const dy = -48;
+    const dragged = buildStoreNodes(store, positions, "e", {
+      groups: [outer, inner],
+      frozenBounds,
+      dragOverrides: new Map([["g-outer", { x: outerBefore.data.bounds.x + dx, y: outerBefore.data.bounds.y + dy }]]),
+    });
+
+    const outerAfter = dragged.find((node) => node.id === "g-outer");
+    const innerAfter = dragged.find((node) => node.id === "g-inner");
+    const s1After = dragged.find((node) => node.id === "s1");
+    const s2After = dragged.find((node) => node.id === "s2");
+
+    // Relative offsets stay locked to the dragged parent frame, so world coordinates all shift by (dx, dy).
+    expect(outerAfter?.position).toEqual({ x: outerBefore.position.x + dx, y: outerBefore.position.y + dy });
+    expect(innerAfter?.position).toEqual(innerBefore.position);
+    expect(s1After?.position).toEqual(s1Before?.position);
+    expect(s2After?.position).toEqual(s2Before?.position);
+
+    const s1WorldX = (outerAfter?.position.x ?? 0) + (innerAfter?.position.x ?? 0) + (s1After?.position.x ?? 0);
+    const s1WorldY = (outerAfter?.position.y ?? 0) + (innerAfter?.position.y ?? 0) + (s1After?.position.y ?? 0);
+    const s2WorldX = (outerAfter?.position.x ?? 0) + (s2After?.position.x ?? 0);
+    const s2WorldY = (outerAfter?.position.y ?? 0) + (s2After?.position.y ?? 0);
+    expect({ x: s1WorldX, y: s1WorldY }).toEqual({ x: 300 + dx, y: 240 + dy });
+    expect({ x: s2WorldX, y: s2WorldY }).toEqual({ x: 700 + dx, y: 240 + dy });
+  });
+
+  it("resolves hidden selections against the full store including mounted trays and mirrors", () => {
+    expect(storeNodeForSelection(store, "s1")).toEqual({ resourceType: "service", resourceId: "s1" });
+    expect(storeNodeForSelection(store, "shared")).toEqual({ resourceType: "service", resourceId: "s1" });
+    expect(storeNodeForSelection(store, "sentry")).toEqual({ resourceType: "service", resourceId: "s2" });
+    expect(storeNodeForSelection(store, "loose")).toEqual({ resourceType: "volume", resourceId: "loose" });
+    expect(storeNodeForSelection(store, "spare")).toEqual({ resourceType: "config", resourceId: "spare" });
+    expect(storeNodeForSelection(store, `shared~${"b2".padEnd(32, "0")}`)).toEqual({ resourceType: "service", resourceId: "s1" });
+    expect(storeNodeForSelection(store, "unknown")).toBeNull();
   });
 });

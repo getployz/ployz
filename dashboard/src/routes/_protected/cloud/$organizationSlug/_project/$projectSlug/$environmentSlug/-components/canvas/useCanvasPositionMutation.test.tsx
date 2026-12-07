@@ -5,15 +5,16 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Outlet, RouterProvider } from "@tanstack/react-router";
 import { expect, it, vi } from "vitest";
 import { createApiCollection, preloadCollection } from "#/collections/query-collection";
-import type { environmentCanvasNodePosition } from "#/modules/canvas/tables";
+import type { environmentCanvasGroup, environmentCanvasNodePosition } from "#/modules/canvas/tables";
 import { canvasPositionKey } from "#/modules/canvas/canvas-positions";
 import * as scopes from "#/collections/use-collection-scope";
 import * as collections from "#/collections/collections";
-import { persistCanvasPositionBatch, useCanvasPositionMutation, useKeepPlacements, usePlaceNewNode } from "./useCanvasPositionMutation";
-import type { CanvasStoreConfigNode } from "./types";
-import { useState, type MouseEvent } from "react";
+import { persistCanvasPositionBatch, useCanvasPositionMutation, useKeepPlacements, usePlaceNewNode, writeLatestCanvasPositions } from "./useCanvasPositionMutation";
+import { useCanvasGroupMutation } from "./useCanvasGroupMutation";
+import { useState } from "react";
 import { toast } from "sonner";
 import * as positionFunctions from "#/modules/canvas/canvas-positions.functions";
+import * as groupFunctions from "#/modules/canvas/canvas-groups.functions";
 import { asTestDouble } from "#/lib/test-double";
 
 /** What a server function rejects with: an encoded PublicError, a plain object. */
@@ -121,32 +122,111 @@ it.each([false, true])("applies committed sibling writes and preserves the batch
   }
 });
 
-it("rolls a drag back and shows the server's sentence when its save is refused", async () => {
+it("rolls a drop back and shows the server's sentence when its save is refused", async () => {
   const { collection, toastError, done } = await positions([{ id: "sentry", organizationId: "org", environmentId: "env", resourceType: "config",
     resourceId: "sentry", x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) }]);
   try {
     const { result } = renderHook(() => useCanvasPositionMutation({ organizationId: "org", organizationSlug: "acme",
       projectSlug: "shop", environmentSlug: "production" }));
-    const node: CanvasStoreConfigNode = { id: "sentry", type: "storeConfig", position: { x: 40, y: 40 }, data: {
-      config: { id: "sentry", name: "sentry", files: [], mounts: [], deployed: true, change: null },
-      environmentId: "env", resourceType: "config", resourceId: "sentry" } };
-    const drag = asTestDouble<MouseEvent>()({});
     act(() => {
-      result.current.onNodeDrag(drag, node, [node]);
-      result.current.onNodeDrag(drag, { ...node, position: { x: 80, y: 80 } }, [node]);
+      result.current.savePositionsBatch([{ environmentId: "env", resourceType: "config", resourceId: "sentry", x: 80, y: 80 }]);
     });
     const toastOnce = { id: "canvas-position-save" };
     await waitFor(() => {
       expect(toastError).toHaveBeenCalledWith(refusal.message, toastOnce);
       expect(collection.get("config:sentry")).toMatchObject({ x: 0, y: 0 });
     });
-    // The drag goes on after the refusal: its next save is refused too, and replaces the toast rather than adding one.
-    act(() => result.current.onNodeDrag(drag, { ...node, position: { x: 120, y: 120 } }, [node]));
+    // A second refused drop replaces the toast rather than adding one.
+    act(() => result.current.savePositionsBatch([{ environmentId: "env", resourceType: "config", resourceId: "sentry", x: 120, y: 120 }]));
     await waitFor(() => expect(toastError).toHaveBeenCalledTimes(2));
     expect(toastError.mock.calls).toEqual([[refusal.message, toastOnce], [refusal.message, toastOnce]]);
     await waitFor(() => expect(collection.get("config:sentry")).toMatchObject({ x: 0, y: 0 }));
   } finally {
     await done();
+  }
+});
+
+it("ignores an older out-of-order position response after a newer drop already committed", async () => {
+  const { collection, done } = await positions([{ id: "web", organizationId: "org", environmentId: "env", resourceType: "service",
+    resourceId: "web", x: 0, y: 0, groupId: null, createdAt: new Date(0), updatedAt: new Date(0) }]);
+  try {
+    const newer: PositionRow = {
+      id: "web", organizationId: "org", environmentId: "env", resourceType: "service", resourceId: "web",
+      x: 480, y: 240, groupId: "g-1", createdAt: new Date(0), updatedAt: new Date(2_000),
+    };
+    const older: PositionRow = {
+      id: "web", organizationId: "org", environmentId: "env", resourceType: "service", resourceId: "web",
+      x: 120, y: 96, groupId: null, createdAt: new Date(0), updatedAt: new Date(1_000),
+    };
+    await writeLatestCanvasPositions(collection, [newer]);
+    await writeLatestCanvasPositions(collection, [older]);
+    expect(collection.get("service:web")).toMatchObject({ x: 480, y: 240, groupId: "g-1" });
+  } finally {
+    await done();
+  }
+});
+
+it("removes a group cleanly whether or not its cached group position row is present", async () => {
+  type GroupRow = typeof environmentCanvasGroup.$inferSelect;
+  const groupWithPos: GroupRow = {
+    id: "g-with-pos", organizationId: "org", environmentId: "env", parentGroupId: null,
+    name: "With Pos", color: "neutral", collapsed: false, createdAt: new Date(0), updatedAt: new Date(0),
+  };
+  const groupWithoutPos: GroupRow = {
+    id: "g-without-pos", organizationId: "org", environmentId: "env", parentGroupId: null,
+    name: "Without Pos", color: "blue", collapsed: false, createdAt: new Date(0), updatedAt: new Date(0),
+  };
+  const queryClient = new QueryClient();
+  const groupsCollection = createApiCollection({
+    queryClient,
+    queryKey: ["canvas-groups-remove"],
+    queryFn: async () => [groupWithPos, groupWithoutPos],
+    getKey: (row: GroupRow) => row.id,
+  });
+  const positionsCollection = createApiCollection({
+    queryClient,
+    queryKey: ["canvas-positions-remove"],
+    queryFn: async (): Promise<PositionRow[]> => [{
+      id: "pos-group", organizationId: "org", environmentId: "env", resourceType: "group", resourceId: "g-with-pos",
+      x: 100, y: 100, groupId: null, createdAt: new Date(0), updatedAt: new Date(0),
+    }],
+    getKey: canvasPositionKey,
+  });
+  vi.spyOn(scopes, "useCollectionScope").mockReturnValue({ queryClient, sessionId: "session", userId: "user" });
+  vi.spyOn(collections, "getCanvasGroupsCollection").mockReturnValue(groupsCollection);
+  vi.spyOn(collections, "getCanvasPositionsCollection").mockReturnValue(positionsCollection);
+  vi.spyOn(groupFunctions, "removeCanvasGroupServerFn").mockResolvedValue(asTestDouble<never>()({
+    data: { removed: true, childGroups: [], positions: [] },
+  }));
+  const toastError = vi.spyOn(toast, "error").mockImplementation(() => "toast");
+  await preloadCollection(groupsCollection);
+  await preloadCollection(positionsCollection);
+
+  try {
+    const { result } = renderHook(() => useCanvasGroupMutation({
+      organizationId: "org",
+      organizationSlug: "acme",
+      environmentId: "env",
+      groups: [groupWithPos, groupWithoutPos],
+    }));
+
+    act(() => {
+      result.current.removeGroup({ groupId: "g-without-pos" });
+      result.current.removeGroup({ groupId: "g-with-pos" });
+    });
+
+    await waitFor(() => {
+      expect(groupsCollection.get("g-without-pos")).toBeUndefined();
+      expect(groupsCollection.get("g-with-pos")).toBeUndefined();
+      expect(positionsCollection.get("group:g-with-pos")).toBeUndefined();
+    });
+    expect(toastError).not.toHaveBeenCalled();
+  } finally {
+    cleanup();
+    vi.restoreAllMocks();
+    await groupsCollection.cleanup();
+    await positionsCollection.cleanup();
+    queryClient.clear();
   }
 });
 

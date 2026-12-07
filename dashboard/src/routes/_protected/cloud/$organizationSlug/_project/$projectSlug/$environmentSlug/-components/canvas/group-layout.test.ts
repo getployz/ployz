@@ -25,9 +25,11 @@ import {
   isGroupVisibleInScope,
   isNodeVisibleInScope,
   nextDefaultGroupName,
+  planGroupRemovalReleases,
   resolveGroupSlotPosition,
   resolveReleasedPositions,
   type GroupMemberNodeRect,
+  type GroupRemovalLeafNode,
 } from "./group-layout";
 
 function makeGroup(overrides: Partial<CanvasGroup> & Pick<CanvasGroup, "id" | "name">): CanvasGroup {
@@ -344,5 +346,52 @@ describe("buildScopedServiceEdges", () => {
     const scopedEdges = buildScopedServiceEdges(services, [backend, data], positions, "g-backend");
     expect(scopedEdges.map((edge) => `${edge.source}->${edge.target}`)).toEqual(["api->g-data", "worker->g-data"]);
     for (const edge of scopedEdges) expect(edge.zIndex).toBe(CANVAS_EDGE_Z_INDEX);
+  });
+});
+
+describe("planGroupRemovalReleases", () => {
+  it("excludes an expanded child group's own descendants from obstacles and translates them when the child shifts", () => {
+    const outer = makeGroup({ id: "g-outer", name: "Outer" });
+    const inner = makeGroup({ id: "g-inner", name: "Inner", parentGroupId: "g-outer" });
+    const nestedCollapsed = makeGroup({ id: "g-sub", name: "Sub", parentGroupId: "g-inner", collapsed: true });
+    const groups = [outer, inner, nestedCollapsed];
+
+    const leafNodes: GroupRemovalLeafNode[] = [
+      { resourceType: "service", resourceId: "s-inner", x: 120, y: 144, width: SERVICE_NODE_WIDTH, height: SERVICE_NODE_HEIGHT, groupId: "g-inner" },
+      // External obstacle overlapping g-inner's frame.
+      { resourceType: "service", resourceId: "s-blocker", x: 120, y: 144, width: SERVICE_NODE_WIDTH, height: SERVICE_NODE_HEIGHT, groupId: null },
+    ];
+    const groupPositions = new Map([["g-sub", { x: 480, y: 144 }]]);
+    const nodeRects = new Map(leafNodes.map((leaf) => [leaf.resourceId, leaf]));
+    const bounds = computeGroupBounds(groups, nodeRects, groupPositions);
+    const innerBefore = bounds.get("g-inner");
+    if (!innerBefore) throw new Error("Expected g-inner bounds");
+
+    // Without the blocker, g-inner must NOT collide with its own descendant s-inner or g-sub.
+    const clearReleases = planGroupRemovalReleases(
+      "g-outer",
+      groups,
+      bounds,
+      leafNodes.filter((leaf) => leaf.resourceId !== "s-blocker"),
+      groupPositions,
+    );
+    expect(clearReleases).toEqual([
+      { resourceType: "group", resourceId: "g-inner", x: innerBefore.x, y: innerBefore.y },
+    ]);
+
+    // With the external blocker, g-inner shifts by (dx, dy) and translates s-inner and g-sub by the exact same delta.
+    const shiftedReleases = planGroupRemovalReleases("g-outer", groups, bounds, leafNodes, groupPositions);
+    const byKey = new Map(shiftedReleases.map((item) => [`${item.resourceType}:${item.resourceId}`, item]));
+    const innerAfter = byKey.get("group:g-inner");
+    const svcAfter = byKey.get("service:s-inner");
+    const subAfter = byKey.get("group:g-sub");
+    expect(innerAfter).toBeDefined();
+    expect(svcAfter).toBeDefined();
+    expect(subAfter).toBeDefined();
+    const dx = (innerAfter?.x ?? 0) - innerBefore.x;
+    const dy = (innerAfter?.y ?? 0) - innerBefore.y;
+    expect(dx !== 0 || dy !== 0).toBe(true);
+    expect(svcAfter).toEqual({ resourceType: "service", resourceId: "s-inner", x: 120 + dx, y: 144 + dy });
+    expect(subAfter).toEqual({ resourceType: "group", resourceId: "g-sub", x: 480 + dx, y: 144 + dy });
   });
 });
