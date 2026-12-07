@@ -17,7 +17,7 @@ import { isCall, isDeploy, removedServer, rolledBack, type StepProgress, stepLos
 import { restoreSignedWithProposal } from "#/modules/volumes/restore";
 import { proposalStatement, signProposal, statementOperation } from "#/modules/proposals/proposal-statement";
 import { denial, DenyReason, DenyWithReasonButton, DestroyedItem, DestroysList, ServerLine } from "./decision-parts";
-import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals, stageRollback } from "#/modules/proposals/proposals.queries";
+import { decideProposal, landProposal, type ProposalView, proposalOptions, refetchProposals, stageRollback, unstageRollback } from "#/modules/proposals/proposals.queries";
 
 const stepsWord = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
 
@@ -151,6 +151,7 @@ function PendingProposal({ organizationSlug, proposal }: { organizationSlug: str
       return removal === null ? signProposal(proposal) : { removal };
     });
     if (signed.ok) return decide({ approve: signed.value });
+    if (restore !== null) await unstageRollback(organizationSlug, proposal.id).catch(() => undefined);
     setSending(false);
     setRefused(signed.problem);
   };
