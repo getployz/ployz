@@ -31,9 +31,11 @@ use crate::ui::{self, Cell, Gaps, Table, Tone};
 mod line;
 pub(in crate::handlers) mod login;
 pub(super) mod members;
+mod repoint;
 mod rotate;
 mod wanted;
 
+pub(in crate::handlers) use repoint::{Replaced, repoint};
 pub(crate) use rotate::{rotate, rotate_command};
 
 use members::{Bundle, Member, Roster};
@@ -96,9 +98,16 @@ pub(crate) fn scope_command(command: Command) -> Command {
         "asking. One that widens it, drops a volume or the name, or misses a server asks ",
         "first.\n\n",
         "Examples:\n",
-        "  ployz key scope mmg42klgyq --env production --service web",
+        "  ployz key scope mmg42klgyq --env production --service web\n",
+        "  ployz key scope mmg42klgyq --add-volume db/data",
     ))
     .arg(code_arg())
+    .arg(
+        many("add-volume", None)
+            .value_name("SERVICE/VOLUME")
+            .help("Add a volume the key's deploys may mount, keeping everything else it holds")
+            .conflicts_with_all(["env", "service", "volume", "name"]),
+    )
     .arg(yes(
         "Fail instead of asking when the change widens the key or drops a volume or its name",
     ))
@@ -460,7 +469,7 @@ fn own_signing(leaf: &ArgMatches) -> Result<DeviceSigning, Error> {
 pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Error> {
     let leaf = leaf_matches(root);
     let code = typed_code(leaf)?;
-    let typed = Typed::of(leaf)?;
+    let asked = Asked::of(leaf)?;
     let signing = own_signing(leaf)?;
     let store = super::store::store(root)?;
     let yes = leaf.get_flag("yes");
@@ -471,17 +480,25 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
     for round in 1..=ROUNDS {
         let roster = runtime.block_on(Roster::read(&mut client))?;
         let (key, kind) = held_key(&roster.members, code)?;
-        let places = match resolved.take() {
-            Some(places) => places,
-            None => wanted::places(&store, &typed)?,
+        let trusted = (roster.trusted()?, roster.cluster()?);
+        let wanted = match &asked {
+            Asked::Whole(typed) => {
+                let places = match resolved.take() {
+                    Some(places) => places,
+                    None => wanted::places(&store, typed)?,
+                };
+                let wanted = wanted::wanted(&store, typed, places.clone(), trusted)?;
+                resolved = Some(places);
+                wanted
+            }
+            Asked::Add(volumes) => wanted::added(
+                &store,
+                code,
+                newest_grant(&roster.members, code)?,
+                volumes,
+                trusted,
+            )?,
         };
-        let wanted = wanted::wanted(
-            &store,
-            &typed,
-            places.clone(),
-            (roster.trusted()?, roster.cluster()?),
-        )?;
-        resolved = Some(places);
         let held: Vec<(&Member, Option<&Grant>)> = roster
             .members
             .iter()
@@ -544,6 +561,39 @@ pub(crate) fn scope(root: &ArgMatches, out: ui::Answer) -> Result<ui::Done, Erro
         ui::note("A server's copy of the key changed while this ran. Reading it again.");
     }
     unreachable!("the last round returns")
+}
+
+/// What `key scope` was asked for: a whole new grant, or Volumes added to the one held.
+enum Asked {
+    Whole(Typed),
+    Add(Vec<(ployz_core::ServiceName, ployz_core::ServiceVolumeReference)>),
+}
+
+impl Asked {
+    fn of(leaf: &ArgMatches) -> Result<Self, Error> {
+        match leaf.get_many::<String>("add-volume") {
+            Some(added) => Ok(Self::Add(
+                added
+                    .map(|typed| wanted::volume(typed))
+                    .collect::<Result<_, _>>()?,
+            )),
+            None => Ok(Self::Whole(Typed::of(leaf)?)),
+        }
+    }
+}
+
+/// The grant for `code` the Members hold, the newest when they differ.
+fn newest_grant(members: &[Member], code: DeviceCode) -> Result<&Grant, Error> {
+    members
+        .iter()
+        .filter_map(|member| member.grant(code))
+        .map(|held| &held.grant)
+        .max_by_key(|grant| grant.issued_at.as_millis())
+        .ok_or_else(|| {
+            Error::not_found(format!(
+                "No server holds a CI or agent key {code}. Nothing changed."
+            ))
+        })
 }
 
 /// Whether a Member refused a key change because the grant it named had moved there,

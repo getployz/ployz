@@ -1064,10 +1064,15 @@ fn failure(view: &DeploymentView, again: Again<'_>, command: impl Fn(&[&str]) ->
     // where a fresh upload is that change.
     if matches!(
         &view.deployment.outcome,
-        Some(ployz_store::Outcome::NotExecuted {
-            same_again: true,
-            ..
-        })
+        Some(
+            ployz_store::Outcome::NotExecuted {
+                same_again: true,
+                ..
+            } | ployz_store::Outcome::Executed {
+                same_again: true,
+                ..
+            }
+        )
     ) {
         return failure;
     }
@@ -1904,6 +1909,7 @@ mod tests {
                 compensation: Vec::new(),
                 cancelled: false,
                 waiting: Vec::new(),
+                same_again: false,
             });
             let rows = &mut view.nodes.first_mut().unwrap().rows;
             rows.truncate(1);
@@ -2157,6 +2163,25 @@ mod tests {
     fn a_refusal_that_fails_the_same_way_again_never_says_to_deploy_again() {
         let mut view = view();
         refused(&mut view, true);
+        assert_eq!(
+            hints(&failure(&view, Again::Services(&["web"]), command)),
+            [""; 0]
+        );
+    }
+
+    #[test]
+    fn a_server_refusal_that_holds_until_a_person_acts_never_says_to_deploy_again() {
+        let mut view = view();
+        view.nodes.clear();
+        view.deployment.outcome = Some(
+            serde_json::from_value(json!({
+                "type": "executed",
+                "summary": {},
+                "reason": "web: The CI key abc may not mount web's volume data.",
+                "same_again": true
+            }))
+            .unwrap(),
+        );
         assert_eq!(
             hints(&failure(&view, Again::Services(&["web"]), command)),
             [""; 0]
@@ -2527,6 +2552,7 @@ mod tests {
                 reason: "Volume data has no writer; fsn-2 holds its only copy".to_owned(),
                 regions: Default::default(),
             }],
+            same_again: false,
         });
         assert_eq!(
             waiting(&view),

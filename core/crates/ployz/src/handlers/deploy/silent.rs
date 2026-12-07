@@ -276,6 +276,7 @@ pub(in crate::handlers) fn sign(
         approved,
         rule: None,
         selected: Vec::new(),
+        replaced: Vec::new(),
     })
 }
 

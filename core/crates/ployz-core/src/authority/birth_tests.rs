@@ -846,22 +846,28 @@ fn a_move_mints_the_birth_that_continues_the_data_its_approved_version_mounted_t
             moved: true,
         },
     )]);
-    let minted = |volumes: &PlannedVolumes| {
+    let signed = |volumes: &PlannedVolumes| {
         let mut target = vec![files(None)];
-        mint(
+        let mut minted = mint(
             &mut target,
             (&namespace(), volumes, Some(&before)),
             at(MADE + DAY),
             |_| BirthNonce::from_bytes([7; 16]),
         )
-        .unwrap()
-        .remove(&declared())
-        .unwrap()
+        .unwrap();
+        (minted.remove(&declared()).unwrap(), target)
     };
     let origin = VolumeOrigin::of(&old).unwrap();
+    let (birth, target) = signed(&moved);
+    let (fresh, unmoved) = signed(&planned("previews", true));
 
-    assert!(minted(&moved).continues(&origin));
-    assert!(!minted(&planned("previews", true)).continues(&origin));
+    assert!(birth.continues(&origin));
+    assert!(!fresh.continues(&origin));
+    let moves = super::moves(&target, &namespace(), &before);
+    assert_eq!(moves.len(), 1, "{moves:?}");
+    assert_eq!(moves[0].from.origin, origin);
+    assert_eq!(moves[0].to.origin, VolumeOrigin::of(&birth).unwrap());
+    assert!(super::moves(&unmoved, &namespace(), &before).is_empty());
 }
 
 #[test]

@@ -5,7 +5,7 @@ use thiserror::Error;
 use super::canonical::Timestamp;
 use super::keys::{Purpose, SigningPublicKey};
 use super::scope::KeyKind;
-use crate::{DeviceCode, DockerVolumeName};
+use crate::{DeviceCode, DockerVolumeName, ResolvedServiceSpec, ServiceName};
 
 #[derive(Clone, Debug, Eq, Error, PartialEq)]
 pub enum AuthorityRefusal {
@@ -38,6 +38,7 @@ pub enum AuthorityRefusal {
         code: DeviceCode,
         kind: KeyKind,
         volume: DockerVolumeName,
+        named: Option<NamedVolume>,
     },
     #[error("nothing signed the spec")]
     NeedsSignature,
@@ -62,6 +63,56 @@ pub enum AuthorityRefusal {
     /// A forget reached this Machine for the Service, signed at `floor`, after the approval.
     #[error("the approval was signed before {}, when this Service's older versions were forgotten", .floor.utc())]
     Forgotten { floor: Timestamp },
+}
+
+/// A Volume as `ployz key scope --add-volume` names it: the Service that mounts it and the
+/// name its birth gave it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NamedVolume {
+    pub service: ServiceName,
+    pub volume: String,
+}
+
+impl NamedVolume {
+    /// The command a person runs to let key `code` mount this Volume too.
+    #[must_use]
+    pub fn scope_line(&self, code: DeviceCode) -> String {
+        format!(
+            "ployz key scope {code} --add-volume {}/{}",
+            self.service, self.volume
+        )
+    }
+}
+
+impl AuthorityRefusal {
+    /// A [`Self::VolumeNotGranted`] naming its Volume as `spec` mounts it; any other
+    /// refusal as it is.
+    #[must_use]
+    pub fn naming_volume(self, spec: &ResolvedServiceSpec) -> Self {
+        let Self::VolumeNotGranted {
+            code, kind, volume, ..
+        } = self
+        else {
+            return self;
+        };
+        let named = spec
+            .volume_graph()
+            .mounted_volumes()
+            .find(|mounted| mounted.source.managed_docker_volume_name() == Some(&volume))
+            .map(|mounted| NamedVolume {
+                service: spec.name.clone(),
+                volume: mounted
+                    .source
+                    .birth()
+                    .map_or_else(|| mounted.reference.to_string(), |birth| birth.name.clone()),
+            });
+        Self::VolumeNotGranted {
+            code,
+            kind,
+            volume,
+            named,
+        }
+    }
 }
 
 /// The first of `checks` that does not hold, as a [`AuthorityRefusal::Mismatch`] naming its field.

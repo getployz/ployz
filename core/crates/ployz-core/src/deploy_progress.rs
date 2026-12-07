@@ -882,7 +882,8 @@ impl Failure {
         Self {
             reason,
             cause,
-            same_again: false,
+            same_again: matches!(error, ExecutionError::Machine { error, .. }
+                if error.gate().and_then(|gate| gate.reason) == Some(crate::GateReason::VolumeNotGranted)),
         }
     }
 }

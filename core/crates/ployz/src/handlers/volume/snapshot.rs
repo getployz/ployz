@@ -289,7 +289,26 @@ pub(in crate::handlers) fn rollback(
         step: step.clone(),
     };
     runtime.block_on(send_until_landed(&writer, &request, &volume))?;
-    store.write(&ployz_store::RecordRestore { environment, step })?;
+    store.write(&ployz_store::RecordRestore {
+        environment: environment.clone(),
+        step,
+    })?;
+    let listed = store.read(&ployz_store::VolumesQuery { environment })?;
+    let service = crate::failover::mounting(&volume, &listed.volumes).next();
+    if let (Some(service), Ok(origin)) = (service, ployz_core::VolumeOrigin::of(&staged.birth)) {
+        crate::handlers::key::repoint(
+            matches,
+            &[crate::handlers::key::Replaced {
+                service: service.clone(),
+                from: staged.source.clone(),
+                to: ployz_core::authority::GrantVolume {
+                    origin,
+                    name: staged.into.clone(),
+                },
+                names: (volume.to_string(), staged.name.to_string()),
+            }],
+        );
+    }
     let restored = staged.name;
     out.reply(
         &json!({ "volume": volume, "server": server, "snapshot": snapshot, "restored": restored }),

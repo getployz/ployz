@@ -286,6 +286,9 @@ pub enum GateReason {
     NoFirstKey,
     /// The GitHub token proving a rule's build had expired when the Server checked it.
     ProofExpired,
+    /// The CI or agent key that signed the version holds no grant for a Volume it mounts,
+    /// so the same deploy is refused until a person widens the key.
+    VolumeNotGranted,
 }
 
 /// What a Machine's refusal of a gated call names: the capability that gates it and the

@@ -194,6 +194,67 @@ fn continued<'a>(
     continued
 }
 
+/// One Volume a move fills, beside the one whose data it continues.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Moved {
+    pub service: ServiceName,
+    pub from: crate::authority::GrantVolume,
+    pub to: crate::authority::GrantVolume,
+    /// Each Volume's name as its birth gave it, or its physical name without one.
+    pub names: (String, String),
+}
+
+/// Each mount of `target` a move fills: where the Service's approved version in `before`
+/// mounts other data at the same path, and the new mount's birth continues it.
+#[must_use]
+pub fn moves(
+    target: &[RequestedServiceSpec],
+    namespace: &Namespace,
+    before: &BTreeMap<ServiceName, Before>,
+) -> Vec<Moved> {
+    let named = |mounted: &Mounted<'_>| {
+        mounted
+            .volume
+            .birth
+            .map_or_else(|| mounted.physical.to_string(), |birth| birth.name.clone())
+    };
+    let mut moves = Vec::new();
+    for spec in target {
+        let Some(Before::Approved(base)) = before.get(&spec.name) else {
+            continue;
+        };
+        let was = mounts_of(namespace, &base.spec);
+        for mounted in mounts_of(namespace, spec) {
+            let (Some(birth), Some(to)) = (mounted.volume.birth, mounted.origin()) else {
+                continue;
+            };
+            let Some((old, from)) = was
+                .iter()
+                .filter(|was| was.mount.target == mounted.mount.target)
+                .find_map(|was| Some((was, was.origin()?)))
+            else {
+                continue;
+            };
+            if old.physical == mounted.physical || !birth.continues(&from) {
+                continue;
+            }
+            moves.push(Moved {
+                service: spec.name.clone(),
+                from: crate::authority::GrantVolume {
+                    origin: from,
+                    name: old.physical.clone(),
+                },
+                to: crate::authority::GrantVolume {
+                    origin: to,
+                    name: mounted.physical.clone(),
+                },
+                names: (named(old), named(&mounted)),
+            });
+        }
+    }
+    moves
+}
+
 /// The nonce minted for the Volume declared as `name` from `seed`, 16 random bytes one
 /// approval draws once for all its births.
 #[must_use]

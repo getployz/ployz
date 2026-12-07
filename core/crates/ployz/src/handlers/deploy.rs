@@ -587,6 +587,11 @@ pub(super) fn upload_and_ship(
         .then(|| forget::everywhere(matches, forgets))
         .transpose()?;
     let mut shipped = execute(matches, store, &admitted, source.as_deref(), events, out)?;
+    if let Some(device) = &device
+        && shipped.view.deployment.status == ployz_store::DeploymentStatus::Applied
+    {
+        crate::handlers::key::repoint(matches, &device.replaced);
+    }
     shipped.approved = device.map(|device| device.approved).unwrap_or_default();
     shipped.forgot = forgot;
     Ok(shipped)

@@ -376,6 +376,7 @@ pub(in crate::handlers) fn failover(
         let listed = store.read(&ployz_store::VolumesQuery {
             environment: at.environment.clone(),
         })?;
+        crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &body.volumes));
         let restored = crate::failover::restored_as(&listed.volumes, &into)
             .map_or_else(|| into.to_string(), ToString::to_string);
         return failed_over(
@@ -503,6 +504,10 @@ pub(in crate::handlers) fn failover(
             }
             Unsent::Refused(error) | Unsent::Failed(error) => error,
         })?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: at.environment.clone(),
+    })?;
+    crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &terms.volumes));
     failed_over(
         out,
         &at,
@@ -675,6 +680,10 @@ pub(in crate::handlers) fn start_anyway(
         let started = pending.finish(&runtime, &client, step, |step| {
             record_start_anyway(&store, &at.environment, step)
         })?;
+        let listed = store.read(&ployz_store::VolumesQuery {
+            environment: at.environment.clone(),
+        })?;
+        crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &body.volumes));
         return started_anyway(
             out,
             &at,
@@ -719,7 +728,47 @@ pub(in crate::handlers) fn start_anyway(
     let started = pending.finish(&runtime, &client, step, |step| {
         record_start_anyway(&store, &at.environment, step)
     })?;
+    let listed = store.read(&ployz_store::VolumesQuery {
+        environment: at.environment.clone(),
+    })?;
+    crate::handlers::key::repoint(matches, &replaced(&at, &listed.volumes, &terms.volumes));
     started_anyway(out, &at, (&on, &silent), &point, started.number)
+}
+
+/// Each Volume a confirmation lands from a Mirror of another, for `at`'s Service, named
+/// as `listed` names them.
+fn replaced(
+    at: &Located,
+    listed: &[ployz_store::VolumeListing],
+    volumes: &[ployz_core::authority::ConfirmedVolume],
+) -> Vec<crate::handlers::key::Replaced> {
+    let named = |physical: &DockerVolumeName| {
+        listed
+            .iter()
+            .find(|listing| {
+                DockerVolumeName::for_resource(listing.volume.id.as_str())
+                    .is_ok_and(|declared| at.namespace.volume_name(&declared) == *physical)
+            })
+            .map_or_else(
+                || physical.to_string(),
+                |listing| listing.volume.name.to_string(),
+            )
+    };
+    volumes
+        .iter()
+        .filter_map(|confirmed| {
+            let mirror = confirmed.mirror.as_ref()?;
+            (mirror.of != confirmed.name).then(|| crate::handlers::key::Replaced {
+                service: at.service.clone(),
+                from: mirror.of.clone(),
+                to: ployz_core::authority::GrantVolume {
+                    origin: confirmed.origin,
+                    name: confirmed.name.clone(),
+                },
+                names: (named(&mirror.of), named(&confirmed.name)),
+            })
+        })
+        .collect()
 }
 
 fn record_start_anyway(

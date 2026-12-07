@@ -52,6 +52,8 @@ pub(in crate::handlers) struct DeviceApproval {
     /// saves.
     pub(in crate::handlers) rule: Option<SavedRule>,
     pub(in crate::handlers) selected: Vec<Signed<SelectedCommit>>,
+    /// Each Volume a move in this Deploy replaces, with the Volume it fills.
+    pub(in crate::handlers) replaced: Vec<crate::handlers::key::Replaced>,
 }
 
 /// The Cluster as this Device sees it: the Sealing key every Server holds and the
@@ -299,6 +301,15 @@ pub(in crate::handlers) fn sign(
             }
         })?;
     show(&approved, flag(matches, "show-signed"));
+    let replaced = birth::moves(&target, &namespace, &before)
+        .into_iter()
+        .map(|moved| crate::handlers::key::Replaced {
+            service: moved.service,
+            from: moved.from.name,
+            to: moved.to,
+            names: moved.names,
+        })
+        .collect();
     let forget_older = flag(matches, "forget-older");
     if forget_older {
         crate::ui::note(forgetting(&approved));
@@ -341,6 +352,7 @@ pub(in crate::handlers) fn sign(
             approved,
             rule: None,
             selected: Vec::new(),
+            replaced: Vec::new(),
         }));
     }
     let pushes = (source.as_ref())
@@ -499,6 +511,7 @@ pub(in crate::handlers) fn sign(
         approved,
         rule,
         selected,
+        replaced,
     }))
 }
 
