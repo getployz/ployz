@@ -39,24 +39,19 @@ pub(crate) async fn key(cloud: &CloudOrigin, code: &InstallCode) -> Result<LineK
 struct Kept {
     code: String,
     token: String,
-    #[serde(default)]
-    key: Option<String>,
+    key: String,
+}
+
+pub(crate) struct KeptCode {
+    pub(crate) token: CloudEnrollToken,
+    pub(crate) key: LineKey,
 }
 
 fn digest(code: &InstallCode) -> String {
     hex::encode(Sha256::digest(code.reveal().as_bytes()))
 }
 
-/// The token this Server already traded `code` for, and the key it named, kept beside
-/// `data_dir`: running the line again, as after an approval, takes no second Server from
-/// the code.
-///
-/// # Errors
-/// Refuses a kept token or key that doesn't read.
-pub(crate) fn kept(
-    code: &InstallCode,
-    data_dir: &Path,
-) -> Result<Option<(CloudEnrollToken, Option<LineKey>)>, Failure> {
+pub(crate) fn kept(code: &InstallCode, data_dir: &Path) -> Result<Option<KeptCode>, Failure> {
     let Some(kept) = std::fs::read(kept_path(data_dir))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Kept>(&bytes).ok())
@@ -64,17 +59,12 @@ pub(crate) fn kept(
     else {
         return Ok(None);
     };
-    let key = kept
-        .key
-        .map(|line| crate::first_key_line::parse(&line))
-        .transpose()?;
-    Ok(Some((CloudEnrollToken::parse(kept.token)?, key)))
+    Ok(Some(KeptCode {
+        token: CloudEnrollToken::parse(kept.token)?,
+        key: crate::first_key_line::parse(&kept.key)?,
+    }))
 }
 
-/// This Server's enrollment token for `code`, from Cloud, kept beside `data_dir` with `key`.
-///
-/// # Errors
-/// Refuses when Cloud refuses the code, or the token can't be kept.
 pub(crate) async fn token(
     cloud: &CloudOrigin,
     code: &InstallCode,
@@ -90,7 +80,7 @@ pub(crate) async fn token(
     let kept = serde_json::to_vec(&Kept {
         code: digest(code),
         token: traded.token.clone(),
-        key: Some(key.to_string()),
+        key: key.to_string(),
     })
     .map_err(|error| Failure::caused(RpcErrorCode::Internal, "Could not keep the token", error))?;
     crate::atomic_file::replace(&path, &kept, 0o600).map_err(|error| {
@@ -184,7 +174,6 @@ mod tests {
             key: ployz_core::DeviceKey::from_bytes([3; 32]),
         };
         token(&origin, &code, &key, &data_dir).await.unwrap();
-        let (_, kept_key) = kept(&code, &data_dir).unwrap().unwrap();
-        assert_eq!(kept_key, Some(key));
+        assert_eq!(kept(&code, &data_dir).unwrap().unwrap().key, key);
     }
 }

@@ -233,15 +233,15 @@ fn with_code(
     let origin = CloudOrigin::new(cloud);
     let layout = ployz_core::MachineLayout::production();
     let data_dir = layout.data_dir();
-    let (token, key) = runtime()?.block_on(async {
+    let kept = runtime()?.block_on(async {
         if let Some(kept) = cloud::install_code::kept(&code, data_dir)? {
             return Ok::<_, Error>(kept);
         }
         let key = cloud::install_code::key(&origin, &code).await?;
         let token = cloud::install_code::token(&origin, &code, &key, data_dir).await?;
-        Ok((token, Some(key)))
+        Ok(cloud::install_code::KeptCode { token, key })
     })?;
-    enroll(root, out, token, cloud, None, &[], key)
+    enroll(root, out, kept.token, cloud, None, &[], Some(kept.key))
 }
 
 fn line_key(root: &ArgMatches) -> Result<Option<ployz_core::first_key::LineKey>, Error> {
