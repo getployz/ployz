@@ -526,7 +526,7 @@ fn discarding_a_variable_or_its_export_stages_a_reversal() {
     set(&store, &who, "web.env.KEY.exported", json!(true));
     publish(&store, &who, None).unwrap();
 
-    discard(&store, &who, Some("web.env.KEY.exported"), None).unwrap();
+    discard(&store, &who, Some("web.env.key.exported"), None).unwrap();
     assert_eq!(
         value(&store, &who, "web.env.KEY.exported"),
         Some(json!(false))
@@ -534,7 +534,7 @@ fn discarding_a_variable_or_its_export_stages_a_reversal() {
     assert_eq!(value(&store, &who, "web.env.KEY"), Some(json!("new")));
     assert!(!diff(&store, &who).published);
 
-    discard(&store, &who, Some("web.env.KEY"), None).unwrap();
+    discard(&store, &who, Some("web.env.key"), None).unwrap();
     assert_eq!(value(&store, &who, "web.env.KEY"), Some(json!("old")));
     let view = diff(&store, &who);
     assert!(view.changes.is_empty());
