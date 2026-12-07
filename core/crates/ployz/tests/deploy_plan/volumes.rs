@@ -3716,34 +3716,40 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
     let web = requested(ServiceMode::Replicated {
         replicas: NonZeroU32::new(1).unwrap(),
     });
-    let intent = DeployIntent::apply_all(
+    let fresh = DeployIntent::apply_all(
         Namespace::parse("app").unwrap(),
         [&web, &db],
         PlanOptions::default(),
-    )
-    .with_deployed_volumes([app_volume("data")].into());
+    );
+    let deployed = fresh
+        .clone()
+        .with_deployed_volumes([app_volume("data")].into());
     let timed_out =
         RpcError::unavailable("target Machine RPC timed out").with_details(Default::default());
-    for (case, copies, silent, down) in [
-        ("copies unknown, not asked", vec![], None, false),
+    for (case, intent, copies, silent, down) in [
+        ("copies unknown, not asked", &deployed, vec![], None, false),
         (
             "writer known, not asked",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             None,
             false,
         ),
         (
             "writer known, timed out",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             Some(timed_out),
             false,
         ),
         (
             "writer known, Server down",
+            &deployed,
             vec![('2', CopyRole::Writer)],
             None,
             true,
         ),
+        ("new volume, Server down", &fresh, vec![], None, true),
     ] {
         let rows = if copies.is_empty() {
             vec![]
@@ -3766,9 +3772,9 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
         }
 
         // A direct preview still refuses as a whole.
-        assert!(preview_deploy(&intent, &snapshot).is_err(), "{case}");
+        assert!(preview_deploy(intent, &snapshot).is_err(), "{case}");
         let preview =
-            runner_preview(&intent, &snapshot).unwrap_or_else(|error| panic!("{case}: {error:?}"));
+            runner_preview(intent, &snapshot).unwrap_or_else(|error| panic!("{case}: {error:?}"));
         let [blocked] = preview.blocked.as_slice() else {
             panic!("{case}: {:?}", preview.blocked)
         };
@@ -3785,6 +3791,48 @@ fn a_silent_volume_server_blocks_only_the_service_that_mounts_its_volume() {
                 .iter()
                 .all(|operation| operation.service_name() != Some(&db.name)),
             "{case}"
+        );
+    }
+}
+
+#[test]
+fn an_answering_servers_storage_refusal_wins_over_a_down_server_in_either_order() {
+    let mut db = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    db.name = ServiceName::parse("db").unwrap();
+    add_named_volume(&mut db, "data");
+    make_provisioned(&mut db, "data", 1_073_741_824);
+    let web = requested(ServiceMode::Replicated {
+        replicas: NonZeroU32::new(1).unwrap(),
+    });
+    let intent = DeployIntent::apply_all(
+        Namespace::parse("app").unwrap(),
+        [&web, &db],
+        PlanOptions::default(),
+    );
+    for (down, refusing) in [('1', '2'), ('2', '1')] {
+        let mut snapshot = copies_snapshot(&[], vec![]);
+        snapshot.storage_capacity.remove(&machine_id(down));
+        snapshot.storage_capacity.insert(
+            machine_id(refusing),
+            Err(RpcError::new(
+                ployz_core::RpcErrorCode::Internal,
+                "zfs list failed",
+            )),
+        );
+        for machine in &mut snapshot.machines {
+            if machine.machine.id == machine_id(down) {
+                machine.membership = MembershipObservation::Down;
+            }
+        }
+
+        let preview = runner_preview(&intent, &snapshot);
+
+        assert!(
+            preview.is_err(),
+            "{down} down, {refusing} refusing: {:?}",
+            preview.map(|plan| plan.blocked)
         );
     }
 }
