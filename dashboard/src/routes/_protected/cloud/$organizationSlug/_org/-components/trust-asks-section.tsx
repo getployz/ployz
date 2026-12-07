@@ -54,13 +54,18 @@ function TrustAskRow({ organizationSlug, ask, terms }: { organizationSlug: strin
     if (terms === null) return;
     setProblem(null);
     try {
-      approved.current = await keptAnswer(approved.current, ask.code,
+      approved.current = await keptAnswer(approved.current, `${ask.code}:${terms.members.map(({ id }) => id).join(",")}`,
         async () => JSON.stringify(await approvePasskey(ask, terms).catch((error) => { throw passkeyDeclined(error); })));
-      const { refused } = await trustMemberPasskeyServerFn({ data: { organizationSlug, userId: ask.userId, code: ask.code, step: approved.current.answer } });
+      const { refused, waiting } = await trustMemberPasskeyServerFn({ data: { organizationSlug, userId: ask.userId, code: ask.code, step: approved.current.answer } });
       await queryClient.invalidateQueries({ queryKey: trustAsksQueryOptions(organizationSlug).queryKey });
       const [first] = refused;
       if (first !== undefined) {
         setProblem({ message: `${first.server} didn't take it: ${first.reason}` });
+        return;
+      }
+      if (waiting.length > 0) {
+        approved.current = null;
+        setProblem({ message: `Not trusted on ${waiting.join(", ")} yet. Try again once ${waiting.length === 1 ? "it's" : "they're"} back.` });
         return;
       }
       setOpen(false);

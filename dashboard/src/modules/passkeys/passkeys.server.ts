@@ -289,14 +289,18 @@ export const trustMemberPasskey = Effect.fn("Passkeys.trustMember")(function* (
   const server = (machine: string) => names.get(machine) ?? machine;
   const trusted = answers.flatMap((answer) => answer.answer === "set" ? [server(answer.machine)] : []);
   const refused = answers.flatMap((answer) => answer.answer === "refused" ? [{ server: server(answer.machine), reason: answer.reason }] : []);
-  const after = refused.length === 0 ? (yield* trustedPasskeys(organization.id)) ?? [] : [];
-  const everywhere = after.length > 0 && after.every(({ passkeys }) => passkeys !== null && approvalOf(passkeys, input.code) !== null);
+  const after = refused.length === 0 && names.size > 0 ? (yield* trustedPasskeys(organization.id)) ?? [] : [];
+  const waiting = [...names].flatMap(([id, name]) => {
+    const read = after.find((answer) => answer.id === id);
+    return read?.passkeys != null && approvalOf(read.passkeys, input.code) !== null ? [] : [name];
+  });
+  const everywhere = refused.length === 0 && names.size > 0 && waiting.length === 0;
   if (everywhere) {
     yield* drizzle.delete(passkeyTrustAsk).where(and(
       eq(passkeyTrustAsk.organizationId, organization.id), eq(passkeyTrustAsk.userId, input.userId), eq(passkeyTrustAsk.passkeyCode, input.code),
     ));
   }
-  return { trusted, refused };
+  return { trusted, refused, waiting: everywhere ? [] : waiting };
 });
 
 type DeviceTrust = { readonly server: string; readonly trusted: boolean | "unanswered" };
