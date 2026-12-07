@@ -193,12 +193,6 @@ it.live("forgetting unreachable Servers clears Cloud's hold, and the next Server
     });
     const secret = "pairing" in enrolled ? enrolled.pairing.secret : "";
     expect(secret).not.toBe(before && encryption.decrypt(before.encryptedPairingSecret));
-    // It publishes its connection under the new pairing, as enrollment's callback does.
-    yield* drizzle.insert(organizationMachine).values({
-      organizationId: ORGANIZATION, machineId: "1".repeat(32) as MachineId, clusterKey: hashEnrollmentToken(secret),
-      encryptedCapability: encryption.encrypt("ployz1:new"), isDialEntry: true,
-    });
-
   }).pipe(Effect.provide(services));
 }), 60_000);
 
