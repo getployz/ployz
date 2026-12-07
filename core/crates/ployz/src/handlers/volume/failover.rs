@@ -497,7 +497,7 @@ pub(in crate::handlers) fn failover(
                     format!(
                         "{} {restored} stays staged for it; discard it with {}.",
                         report.message,
-                        discard_restore(&at.service, (&at.volume, &restored)),
+                        discard_restore(matches, &at.service, (&at.volume, &restored)),
                     ),
                 )
             }
@@ -513,7 +513,11 @@ pub(in crate::handlers) fn failover(
     )
 }
 
-fn in_the_way(listed: &[ployz_store::VolumeListing], named: &VolumeName) -> Result<(), Error> {
+fn in_the_way(
+    matches: &ArgMatches,
+    listed: &[ployz_store::VolumeListing],
+    named: &VolumeName,
+) -> Result<(), Error> {
     for (from, restored) in failover_leftovers(listed, named) {
         let mounted = listed
             .iter()
@@ -524,9 +528,10 @@ fn in_the_way(listed: &[ployz_store::VolumeListing], named: &VolumeName) -> Resu
             return Err(Error::coded(
                 RpcErrorCode::Conflict,
                 format!(
-                    "{restored} is staged in place of {from}, so Start anyway can't start {}. Finish its failover with ployz volume failover {from}, or discard it with {}, then start anyway again. Nothing was sent.",
+                    "{restored} is staged in place of {from}, so Start anyway can't start {}. Finish its failover with {}, or discard it with {}, then start anyway again. Nothing was sent.",
                     mount.service,
-                    discard_restore(&mount.service, (&from, &restored)),
+                    store::next(matches, &["volume", "failover", from.as_str()]),
+                    discard_restore(matches, &mount.service, (&from, &restored)),
                 ),
             ));
         }
@@ -534,8 +539,16 @@ fn in_the_way(listed: &[ployz_store::VolumeListing], named: &VolumeName) -> Resu
     Ok(())
 }
 
-fn discard_restore(service: &ServiceName, (from, restored): (&VolumeName, &VolumeName)) -> String {
-    format!("ployz discard volumes.{restored} and ployz discard {service}.mounts.{from}")
+fn discard_restore(
+    matches: &ArgMatches,
+    service: &ServiceName,
+    (from, restored): (&VolumeName, &VolumeName),
+) -> String {
+    format!(
+        "{} and {}",
+        store::next(matches, &["discard", &format!("volumes.{restored}")]),
+        store::next(matches, &["discard", &format!("{service}.mounts.{from}")]),
+    )
 }
 
 fn failover_leftovers(
@@ -617,7 +630,11 @@ pub(in crate::handlers) fn start_anyway(
     let listed = store.read(&ployz_store::VolumesQuery {
         environment: store::environment(matches)?,
     })?;
-    in_the_way(&listed.volumes, &store::volume_name(matches, "volume")?)?;
+    in_the_way(
+        matches,
+        &listed.volumes,
+        &store::volume_name(matches, "volume")?,
+    )?;
     let at = located_back(root)?;
     crate::failover::one_governed_volume(&at.listed.volumes, &at.service)?;
     let on = matches

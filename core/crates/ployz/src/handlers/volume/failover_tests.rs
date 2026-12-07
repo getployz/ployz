@@ -440,16 +440,33 @@ fn restored_in_place_of_data() -> (ployz_store::VolumesView, VolumeName) {
 fn start_anyway_refuses_before_sending_while_a_staged_restore_holds_the_mount() {
     let (listed, restored) = restored_in_place_of_data();
     let data = VolumeName::parse("data").unwrap();
-    let refused = in_the_way(&listed.volumes, &data).unwrap_err().report();
+    let root = crate::cli::command()
+        .try_get_matches_from([
+            "ployz",
+            "volume",
+            "start-anyway",
+            "data",
+            "--on",
+            "db-b",
+            "--project",
+            "shop",
+            "--env",
+            "staging",
+        ])
+        .unwrap();
+    let matches = crate::handlers::leaf_matches(&root);
+    let refused = in_the_way(matches, &listed.volumes, &data)
+        .unwrap_err()
+        .report();
     assert_eq!(refused.code, ployz_core::RpcErrorCode::Conflict);
-    assert!(
-        refused.message.contains(&format!(
-            "ployz discard volumes.{restored} and ployz discard db.mounts.data"
-        )),
-        "{}",
-        refused.message
-    );
-    assert!(in_the_way(&listed.volumes, &restored).is_ok());
+    for command in [
+        "ployz volume failover data --project shop --env staging".to_owned(),
+        format!("ployz discard volumes.{restored} --project shop --env staging"),
+        "ployz discard db.mounts.data --project shop --env staging".to_owned(),
+    ] {
+        assert!(refused.message.contains(&command), "{}", refused.message);
+    }
+    assert!(in_the_way(matches, &listed.volumes, &restored).is_ok());
 }
 
 #[test]
