@@ -26,7 +26,7 @@ const FAILURE_PHRASES = {
   other: "Request failed",
 } as const satisfies Record<Exclude<FailureClass, "status">, string>;
 
-function failedWith(observations: readonly IncidentObservation[]): string {
+export function failedWith(observations: readonly IncidentObservation[]): string {
   const failure = observations.find((observation) => observation.verdict === "fail");
   if (failure === undefined) return "Unknown";
   const cls = failureClass(failure);

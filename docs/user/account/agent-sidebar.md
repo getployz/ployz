@@ -110,7 +110,8 @@ CLI at once can leave it either running or stopped.
 ## Approve or deny a deploy
 
 While the environment's **Agent deploys** is **Ask first**, the default, every deploy the agent
-starts waits for you, as a card like **Deploy shop/production** with **Review and approve**. A coding agent you connected gives you the same page as a link. The page
+starts waits for you, as a card like **Deploy shop/production** with **Review and approve**. Every card waiting on someone also
+shows under **Needs you** in the **Inbox**, the bell left of **Agent**, which counts them. A coding agent you connected gives you the same page as a link. The page
 shows what the deploy destroys and, when your servers need a signature, each service it
 changes, with **Show** for every detail. Click **Deploy** and tap once, and the deploy starts as whoever asked. Anyone who can deploy to the environment can
 approve it. If the environment changed since the agent asked, the page says **This deploy changed
@@ -135,9 +136,12 @@ from this agent always waits: your servers take it only with your passkey's appr
 3. Or click **Deny**, with a reason if you like. The agent gets it.
 
 If what it would do changed since the agent asked, like a server that now holds another volume,
-nothing runs, and the card under **Recent** reads **Failed: What this would do changed since it
+nothing runs, and the card in the conversation reads **Failed: What this would do changed since it
 was approved, so it didn't run. Ask again.** Otherwise it reads **Done**, or **Started** for a
 server or volume operation, which you follow on that server or volume.
+
+Pending approvals also appear in the top-bar **Inbox** under **Needs you**, so you can review and
+decide them from any page without opening the chat that asked.
 
 A stop, start or restart runs without asking, and so does draining or upgrading a server.
 Some things the agent never does, such as changing these settings, managing members or keys, or
@@ -147,7 +151,7 @@ connecting GitHub: it says a person does them, and where.
 
 An agent can plan several service restarts, stops and starts as one proposal, like stopping
 `web`, restarting `db`, then starting `web` again. It stages the steps, then presents the plan,
-and one card appears under **Waiting on you**, titled like **3 steps in shop/production** and
+and one card appears in its reply and in the top-bar **Inbox** under **Needs you**, titled like **3 steps in shop/production** and
 marked **Proposal**. Nothing runs until you approve.
 
 The card lists every step in the order it runs, like **1. Stop web** and **2. Restart db on
@@ -162,8 +166,8 @@ web until started again**, as a stop or restart card does.
 
 <!-- screenshot: a proposal card for 3 steps in shop/production -->
 
-The steps run one after another, and if one fails, the ones after it don't run. The card moves
-under **Recent** and shows each step as **Done**, **Failed** with why, or **Not run**. You can ask
+The steps run one after another, and if one fails, the ones after it don't run. The card clears
+from **Needs you**, and in the conversation shows each step as **Done**, **Failed** with why, or **Not run**. You can ask
 the agent how far the plan got. A proposal holds only restarts, stops and starts; a deploy or a
 settings change still asks on its own card.
 

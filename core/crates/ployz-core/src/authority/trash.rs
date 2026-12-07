@@ -19,7 +19,9 @@ use super::{
     trusted_key::TrustedKeys,
     validity::{self, MAX_LIFETIME_MILLIS},
 };
-use crate::{EmptyTrashRequest, MachineId, RestoreTrashRequest, SealingPublicKey, TrashId};
+use crate::{
+    EmptyTrashRequest, MachineId, Replace, RestoreTrashRequest, SealingPublicKey, TrashId,
+};
 
 /// What an approval lets the Machine do to its entries.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -27,8 +29,35 @@ use crate::{EmptyTrashRequest, MachineId, RestoreTrashRequest, SealingPublicKey,
 pub enum TrashAction {
     /// Put each entry's data back, as `ployz volume trash restore` does.
     Restore,
+    /// Put each entry's data back in place of the copy of the same data its Server holds
+    /// when that copy holds nothing of its own; the copy goes to the Trash, as
+    /// `ployz volume trash restore --replace` does.
+    Replace,
+    /// [`Self::Replace`] of a copy that holds data of its own too, as
+    /// `ployz volume trash restore --replace --even-with-data` does.
+    ReplaceAny,
     /// Destroy each entry for good.
     Empty,
+}
+
+impl TrashAction {
+    #[must_use]
+    pub const fn of(replace: Option<Replace>) -> Self {
+        match replace {
+            None => Self::Restore,
+            Some(Replace::Empty) => Self::Replace,
+            Some(Replace::Any) => Self::ReplaceAny,
+        }
+    }
+
+    #[must_use]
+    pub const fn replace(self) -> Option<Replace> {
+        match self {
+            Self::Replace => Some(Replace::Empty),
+            Self::ReplaceAny => Some(Replace::Any),
+            Self::Restore | Self::Empty => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, TS)]
@@ -98,14 +127,20 @@ pub struct TrashFacts<'a> {
 #[derive(Clone, Copy, Debug)]
 pub enum TrashAsk<'a> {
     /// One entry restored, in either of its calls.
-    Restore(TrashId),
+    Restore {
+        id: TrashId,
+        replace: Option<Replace>,
+    },
     /// Exactly these entries emptied, never the whole Trash.
     Empty { ids: &'a [TrashId], bulk: bool },
 }
 
 impl<'a> From<&'a RestoreTrashRequest> for TrashAsk<'a> {
     fn from(request: &'a RestoreTrashRequest) -> Self {
-        Self::Restore(request.id)
+        Self::Restore {
+            id: request.id,
+            replace: request.replace,
+        }
     }
 }
 
@@ -145,7 +180,7 @@ pub fn verify(
     facts.trusted.covers(&by, Ask::Trash)?;
     let cluster = facts.cluster.ok_or(AuthorityRefusal::NoClusterIdentity)?;
     let (action, entries) = match ask {
-        TrashAsk::Restore(id) => (TrashAction::Restore, body.ids.contains(&id)),
+        TrashAsk::Restore { id, replace } => (TrashAction::of(replace), body.ids.contains(&id)),
         TrashAsk::Empty { ids, bulk } => {
             let mut asked = ids.to_vec();
             asked.sort_unstable();

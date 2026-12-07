@@ -1,4 +1,4 @@
-/** @data-source remote: Servers waiting for a passkey to approve their join, read when the Servers page opens or its window regains focus, and polled every 5s only while a Server holds a claimed enrollment token it hasn't joined with or a join is shown; until when such a token lives, read once and again when the change stream names a token or pairing change */
+/** @data-source remote: Servers waiting for a passkey to approve their join, read when the Servers page opens or its window regains focus, and by the Inbox while a claim lives; polled every 5s only while a Server holds a claimed enrollment token it hasn't joined with or a join is shown; until when such a token lives, read once and again when the change stream names a token or pairing change */
 import { queryOptions } from "@tanstack/react-query";
 import { defineChange } from "#/collections/change-log/declare";
 import { claimsLiveUntilServerFn, pendingPasskeyJoinsServerFn } from "#/modules/machines/add-server/passkey-join.functions";

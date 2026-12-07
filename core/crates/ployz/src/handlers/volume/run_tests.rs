@@ -199,19 +199,8 @@ fn each_ask_names_its_run() {
     let web = |name: &str| MachineName::parse(name).unwrap();
     let asks = [
         (
-            RunAsk::Mirror { to: web("web-2") },
-            "Mirror of Volume data onto web-2",
-        ),
-        (
             RunAsk::Sync { full: Full },
             "full Sync of Volume data's Mirror",
-        ),
-        (
-            RunAsk::DeleteMirror {
-                slot: web("web-2"),
-                confirm: Some("data".to_owned()),
-            },
-            "deletion of Mirror data-web-2",
         ),
         (
             RunAsk::DeleteOldCopy {
@@ -347,31 +336,10 @@ async fn each_kind_posts_only_its_own_fields() {
         (
             RunRequest {
                 environment: named(),
-                ask: RunAsk::Mirror {
-                    to: MachineName::parse("web-2").unwrap(),
-                },
-            },
-            json!({ "environment": { "project": "shop", "environment": "production" }, "kind": "mirror", "to": "web-2" }),
-            json!({ "to": "web-2" }),
-        ),
-        (
-            RunRequest {
-                environment: named(),
                 ask: RunAsk::Sync { full: Full },
             },
             json!({ "environment": { "project": "shop", "environment": "production" }, "kind": "sync", "full": true }),
             json!({ "full": true }),
-        ),
-        (
-            RunRequest {
-                environment: named(),
-                ask: RunAsk::DeleteMirror {
-                    slot: MachineName::parse("web-2").unwrap(),
-                    confirm: Some("data".to_owned()),
-                },
-            },
-            json!({ "environment": { "project": "shop", "environment": "production" }, "kind": "delete_mirror", "slot": "web-2", "confirm": "data" }),
-            json!({ "slot": "web-2", "confirmed_name": "data" }),
         ),
         (
             RunRequest {
@@ -383,6 +351,17 @@ async fn each_kind_posts_only_its_own_fields() {
             },
             json!({ "environment": { "project": "shop", "environment": "production" }, "kind": "delete_old_copy", "slot": "web-1" }),
             json!({ "slot": "web-1" }),
+        ),
+        (
+            RunRequest {
+                environment: named(),
+                ask: RunAsk::DeleteOldCopy {
+                    slot: MachineName::parse("web-1").unwrap(),
+                    confirm: Some("data".to_owned()),
+                },
+            },
+            json!({ "environment": { "project": "shop", "environment": "production" }, "kind": "delete_old_copy", "slot": "web-1", "confirm": "data" }),
+            json!({ "slot": "web-1", "confirmed_name": "data" }),
         ),
         (
             RunRequest {
@@ -502,10 +481,7 @@ async fn an_old_copy_delete_fails_closed_on_a_cloud_from_before_if_old_copy() {
 
     let bare = RunRequest {
         environment: named(),
-        ask: RunAsk::DeleteMirror {
-            slot,
-            confirm: None,
-        },
+        ask: RunAsk::Move { to: slot },
     };
     assert!(start(&token(&cloud), &volume(), &bare, None).await.is_ok());
 }

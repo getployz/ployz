@@ -50,6 +50,10 @@ fn approval(action: TrashAction, ids: &[TrashId], signer: SignerKey) -> TrashApp
     })
 }
 
+fn restore_of(id: TrashId) -> TrashAsk<'static> {
+    TrashAsk::Restore { id, replace: None }
+}
+
 fn by_device(action: TrashAction, ids: &[TrashId]) -> Signed<TrashApproval> {
     let signer = SignerKey::Device(device().public().into());
     Signed::sign(&approval(action, ids, signer), &device()).unwrap()
@@ -107,7 +111,7 @@ fn a_passkey_or_device_approves_exactly_the_entries_it_names_on_this_server() {
     let restore = by_device(TrashAction::Restore, &ids);
     for id in ids {
         assert_eq!(
-            verify(&restore, TrashAsk::Restore(id), &facts(&trusted)),
+            verify(&restore, restore_of(id), &facts(&trusted)),
             Ok(Approver::Signing(device().public())),
             "each entry's restore is its own request"
         );
@@ -169,7 +173,7 @@ fn an_entry_the_approval_doesnt_name_is_refused() {
     );
     let restore = by_passkey(&passkey, TrashAction::Restore, &[entry(2)]);
     assert_eq!(
-        verify(&restore, TrashAsk::Restore(entry(3)), &facts(&trusted)),
+        verify(&restore, restore_of(entry(3)), &facts(&trusted)),
         mismatch(MismatchField::TrashEntries)
     );
 }
@@ -191,10 +195,51 @@ fn an_approval_replayed_as_the_other_action_or_after_its_window_is_refused() {
     assert_eq!(
         verify(
             &by_passkey(&passkey, TrashAction::Empty, &ids),
-            TrashAsk::Restore(entry(2)),
+            restore_of(entry(2)),
             &facts(&trusted)
         ),
         mismatch(MismatchField::TrashAction)
+    );
+    let replace = TrashAsk::Restore {
+        id: entry(2),
+        replace: Some(crate::Replace::Empty),
+    };
+    assert_eq!(
+        verify(
+            &by_passkey(&passkey, TrashAction::Restore, &ids),
+            replace,
+            &facts(&trusted)
+        ),
+        mismatch(MismatchField::TrashAction),
+        "a restore's approval puts no copy in the Trash"
+    );
+    assert_eq!(
+        verify(
+            &by_passkey(&passkey, TrashAction::Replace, &ids),
+            TrashAsk::Restore {
+                id: entry(2),
+                replace: Some(crate::Replace::Any),
+            },
+            &facts(&trusted)
+        ),
+        mismatch(MismatchField::TrashAction),
+        "an approval to replace an empty copy replaces none with data"
+    );
+    assert_eq!(
+        verify(
+            &by_passkey(&passkey, TrashAction::Replace, &ids),
+            restore_of(entry(2)),
+            &facts(&trusted)
+        ),
+        mismatch(MismatchField::TrashAction)
+    );
+    assert_eq!(
+        verify(
+            &by_passkey(&passkey, TrashAction::Replace, &ids),
+            replace,
+            &facts(&trusted)
+        ),
+        Ok(Approver::Passkey(passkey.passkey().code()))
     );
     let late = TrashFacts {
         now: at(10_000_000),

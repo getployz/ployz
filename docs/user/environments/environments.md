@@ -214,9 +214,10 @@ ployz trash restore my-app
 
 `ployz env restore staging` and `ployz project restore my-app` do the same by name.
 
-It comes back with its settings, but nothing runs until you deploy it. A volume's data waits in
-each server's own trash for 7 days: [get it back](../services/volumes.md#get-deleted-data-back)
-before you deploy.
+It comes back with its settings, but nothing runs until you deploy it. Each volume's data waits in
+its server's own trash for 7 days, and the deploy puts it back on the server the volume first
+started on. A volume you moved to another server keeps its data in that server's trash instead,
+and the deploy doesn't bring it back.
 
 To delete one for good before then, click **Delete** next to it in Trash and type its name, or run
 `ployz trash rm my-app/staging`. Only a person can: Ployz refuses it to the agents it [recognizes](../account/permissions.md#who-counts-as-an-agent). A volume's data stays in its

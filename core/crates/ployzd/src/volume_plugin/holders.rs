@@ -13,6 +13,7 @@
 use std::{collections::HashMap, time::Duration};
 
 use crate::volume_copy::{DOCKER_NOT_ANSWERING, HELD_FOR_OTHER_DATA};
+use bollard::models::ContainerSummaryStateEnum;
 use ployz_core::{DockerVolumeName, MountOrigins, VolumeOrigin, labels};
 
 use super::{VolumeStorage, origin::Origin};
@@ -40,6 +41,7 @@ pub(super) enum Holders {
 pub(super) struct Holder {
     /// Its `ployz.origins` label, absent on a Container from before origins.
     pub(super) origins: Option<String>,
+    pub(super) busy: bool,
 }
 
 /// Why a root may not go under a name.
@@ -94,6 +96,14 @@ async fn mounting(
     Ok(listed
         .into_iter()
         .map(|container| Holder {
+            busy: matches!(
+                container.state,
+                Some(
+                    ContainerSummaryStateEnum::RUNNING
+                        | ContainerSummaryStateEnum::RESTARTING
+                        | ContainerSummaryStateEnum::PAUSED
+                )
+            ),
             origins: container
                 .labels
                 .and_then(|mut labels| labels.remove(labels::VOLUME_ORIGINS)),
@@ -140,6 +150,14 @@ impl VolumeStorage {
             }
         }
         Ok(())
+    }
+
+    pub(super) async fn mount_busy(
+        &self,
+        name: &DockerVolumeName,
+    ) -> std::result::Result<bool, Unheld> {
+        let holders = self.holders.list(name).await.map_err(Unheld::Unlisted)?;
+        Ok(holders.iter().any(|holder| holder.busy))
     }
 }
 

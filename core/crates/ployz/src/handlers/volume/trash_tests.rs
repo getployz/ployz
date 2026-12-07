@@ -79,7 +79,7 @@ fn old_copy() -> VolumeCopy {
 }
 
 fn refused(seen: &[Seen]) -> RpcErrorCode {
-    proven(&name(), entry(), id('1'), &view(), seen)
+    proven(&name(), entry(), id('1'), false, &view(), seen)
         .unwrap_err()
         .report()
         .code
@@ -100,6 +100,7 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_n
         &name(),
         entry(),
         id('1'),
+        false,
         &view(),
         &with(seen("web-2", Ok(None))),
     )
@@ -114,11 +115,30 @@ fn a_deleted_volume_comes_back_only_when_every_server_of_the_view_answers_with_n
     assert_eq!(refused(&[here]), RpcErrorCode::Unavailable);
     let quiet = with(seen("web-2", Ok(None)));
     assert_eq!(
-        proven(&name(), entry(), id('3'), &view(), &quiet)
+        proven(&name(), entry(), id('3'), false, &view(), &quiet)
             .unwrap_err()
             .report()
             .code,
         RpcErrorCode::Unavailable
+    );
+}
+
+#[test]
+fn a_replace_takes_the_place_of_a_copy_here_only() {
+    let mut here = seen("web-1", Ok(Some(old_copy())));
+    here.pinned = Some(vec![entry()]);
+    let quiet = seen("web-2", Ok(None));
+    let both = [here, quiet];
+    assert_eq!(refused(&both), RpcErrorCode::Conflict);
+    proven(&name(), entry(), id('1'), true, &view(), &both).unwrap();
+
+    let held = with(seen("web-2", Ok(Some(old_copy()))));
+    assert_eq!(
+        proven(&name(), entry(), id('1'), true, &view(), &held)
+            .unwrap_err()
+            .report()
+            .code,
+        RpcErrorCode::Conflict
     );
 }
 
@@ -178,7 +198,7 @@ fn a_restore_refuses_an_answer_that_proves_nothing() {
         read: Some(PoolRead::Unheld),
         ..seen("web-2", Ok(None))
     };
-    proven(&name(), entry(), id('1'), &view(), &with(unheld)).unwrap();
+    proven(&name(), entry(), id('1'), false, &view(), &with(unheld)).unwrap();
 }
 
 /// The Server that took the pin must still show it, alone, in the Pool it proves from. An

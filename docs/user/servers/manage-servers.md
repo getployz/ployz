@@ -1392,7 +1392,9 @@ If you deleted all your servers at your provider, forget them:
 2. Ployz lists the servers and their volumes. Type your organization's slug and click **Forget
    servers**.
 
-Ployz refuses while any server answers. Your projects, settings and deployment history stay, but
+Ployz refuses while any server answers, or reported to Ployz Cloud in the last 10 minutes: a server
+that still reports is running, often one that can't reach `relay.ployz.dev`, so the **Servers** page
+doesn't offer to forget it. Your projects, settings and deployment history stay, but
 volume data on the forgotten servers can't be recovered. Forgetting also deletes your organization's
 enrollment tokens, so a `ployz server add` line you printed earlier stops working: make a new one
 for each server you add. When you add a server again, Ployz deploys

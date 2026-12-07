@@ -99,7 +99,7 @@ const resultOf = (tool: string, result: AgentResult, key: string, link: () => st
 const withCard = (outcome: ToolOutcome, url: string): ToolOutcome => {
   const value = asRecord(outcome.ok ? outcome.value : null);
   if (!outcome.ok || value === null) return outcome;
-  const message = `${asString(value["message"]) ?? "Presented."} A human must approve it: open ${url} and approve it under Waiting on you.`;
+  const message = `${asString(value["message"]) ?? "Presented."} A human must approve it: open ${url} and approve it under Needs you in the Inbox.`;
   return { ...outcome, value: { ...value, message, url } };
 };
 
@@ -194,7 +194,7 @@ const serverFor = (caller: AgentCaller, request: Request, origin: CallOrigin, ru
     icons: [{ src: new URL("/assets/logo-mark.svg", appUrl).href, mimeType: "image/svg+xml", sizes: ["any"] }],
   }, { instructions: CATALOG.instructions });
   const headerKey = requestKeyOf(request.headers.get(REQUEST_KEY_HEADER));
-  const link = () => `${new URL(`/cloud/${caller.organization.slug}`, appUrl).href}?chat=${randomUUID()}`;
+  const link = () => `${new URL(`/cloud/${caller.organization.slug}`, appUrl).href}?inbox=needs-you`;
   for (const tool of AGENT_TOOLS) {
     server.registerTool(tool.name, {
       title: tool.title,

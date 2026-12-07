@@ -3,9 +3,12 @@ use std::time::{Duration, Instant};
 use chrono::Utc;
 use clap::{ArgMatches, Command};
 use ployz_core::{
-    DockerVolumeName, MachineId, MachineName, MachineTarget, RpcErrorCode, SlotId, SlotRole,
-    VolumeCopy,
-    authority::{MirrorStopStep, Signed},
+    DockerVolumeName, Hint, MachineId, MachineName, MachineTarget, Namespace, RpcErrorCode,
+    SealingPublicKey, SlotId, SlotRole, VolumeCopy,
+    authority::{
+        MirrorStopStep, MirrorStopTerms, Signed, Signer, SignerKey, Timestamp,
+        validity::MAX_LIFETIME_MILLIS,
+    },
     baton::{MirrorAsk, MirrorVolumeRequest, VolumeMirror, VolumeMirrors, VolumeUsage},
     op,
 };
@@ -33,6 +36,7 @@ struct Servers {
     client: crate::connect::Client,
     seen: Vec<Seen>,
     home: (MachineId, String),
+    cluster: Option<SealingPublicKey>,
 }
 
 impl Servers {
@@ -53,6 +57,50 @@ impl Servers {
         ask: MirrorAsk,
     ) -> Result<VolumeMirrors, Error> {
         asked(&self.client, on, docker, ask, None).await
+    }
+
+    fn mirror_on(
+        &self,
+        volume: &ployz_store::VolumeName,
+        server: &str,
+    ) -> Result<(MachineId, SlotId), Error> {
+        let target = self.named(server)?;
+        let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
+            return Err(Error::not_found(format!(
+                "{} holds no Mirror of {volume}.",
+                target.name
+            )));
+        };
+        Ok((target.id, *slot))
+    }
+
+    async fn stop(
+        &self,
+        docker: &DockerVolumeName,
+        (target, slot): (MachineId, SlotId),
+        approval: Option<&Signed<MirrorStopStep>>,
+        writer: Option<MachineId>,
+    ) -> Result<bool, Error> {
+        asked(
+            &self.client,
+            &target,
+            docker,
+            MirrorAsk::Stop { slot },
+            approval,
+        )
+        .await?;
+        let Some(writer) = writer else {
+            return Ok(false);
+        };
+        Ok(asked(
+            &self.client,
+            &writer,
+            docker,
+            MirrorAsk::Forget { to: target, slot },
+            approval,
+        )
+        .await
+        .is_ok())
     }
 }
 
@@ -92,6 +140,19 @@ async fn servers_on(
     volume: &ployz_store::VolumeName,
     docker: &DockerVolumeName,
 ) -> Result<Servers, Error> {
+    let (servers, home) = seen_on(client, docker).await?;
+    let home = home.ok_or_else(|| {
+        Error::not_found(format!(
+            "No Server holds {volume}'s writer right now, so nothing can mirror it."
+        ))
+    })?;
+    Ok(Servers { home, ..servers })
+}
+
+async fn seen_on(
+    client: crate::connect::Client,
+    docker: &DockerVolumeName,
+) -> Result<(Servers, Option<(MachineId, String)>), Error> {
     let rows = client.runtime_rows().await?;
     let seen = copies(&client, &rows, docker, false).await;
     let home = seen
@@ -105,13 +166,15 @@ async fn servers_on(
                 }))
             )
         })
-        .map(|seen| (seen.id, seen.name.clone()))
-        .ok_or_else(|| {
-            Error::not_found(format!(
-                "No Server holds {volume}'s writer right now, so nothing can mirror it."
-            ))
-        })?;
-    Ok(Servers { client, seen, home })
+        .map(|seen| (seen.id, seen.name.clone()));
+    let cluster = ployz_core::cluster_sealing_key(rows.machines().map(|row| &row.machine));
+    let servers = Servers {
+        client,
+        seen,
+        home: (MachineId::random(), String::new()),
+        cluster,
+    };
+    Ok((servers, home))
 }
 
 fn mirrors(answer: VolumeMirrors) -> Vec<VolumeMirror> {
@@ -262,9 +325,11 @@ async fn start(
     let Seen {
         id: target,
         name: to,
+        copy,
         ..
     } = servers.named(to)?;
     let target = *target;
+    let holds_a_copy = matches!(copy, Ok(Some(VolumeCopy::Slot { .. })));
     if target == servers.home.0 {
         return Err(Error::usage(format!(
             "{to} writes {volume}, so it can't also hold its Mirror; name another Server."
@@ -279,8 +344,13 @@ async fn start(
                 request,
             },
         )
-        .await?
-    {
+        .await
+        .map_err(|refused| match holds_a_copy {
+            true => refused.hint(Hint::Next(format!(
+                "ployz volume mirror rm {volume} --on {to}"
+            ))),
+            false => refused,
+        })? {
         VolumeMirrors::Started { slot } => slot,
         VolumeMirrors::Stopped | VolumeMirrors::Mirrors { .. } => {
             return Err(Error::coded(
@@ -330,41 +400,65 @@ pub(crate) async fn remove_on(
     approval: Option<&Signed<MirrorStopStep>>,
 ) -> Result<bool, Error> {
     let servers = servers_on(client, volume, docker).await?;
-    stop(&servers, volume, docker, server.as_str(), approval).await
+    let mirror = servers.mirror_on(volume, server.as_str())?;
+    let writer = servers.home.0;
+    servers.stop(docker, mirror, approval, Some(writer)).await
 }
 
-async fn stop(
-    servers: &Servers,
+async fn remove_signed(
+    client: crate::connect::Client,
     volume: &ployz_store::VolumeName,
-    docker: &DockerVolumeName,
+    (namespace, docker): (&Namespace, &DockerVolumeName),
     server: &str,
-    approval: Option<&Signed<MirrorStopStep>>,
-) -> Result<bool, Error> {
-    let target = servers.named(server)?;
-    let server = &target.name;
-    let Ok(Some(VolumeCopy::Slot { slot, .. })) = &target.copy else {
-        return Err(Error::not_found(format!(
-            "{server} holds no Mirror of {volume}."
-        )));
-    };
-    let (target, slot) = (target.id, *slot);
-    asked(
-        &servers.client,
-        &target,
-        docker,
-        MirrorAsk::Stop { slot },
-        approval,
+    signer: &Signer,
+    confirm: Option<&str>,
+) -> Result<Option<bool>, Error> {
+    let (servers, writer) = seen_on(client, docker).await?;
+    let mirror = servers.mirror_on(volume, server)?;
+    let writer = writer.map(|(writer, _)| writer);
+    if writer.is_none() && confirm != Some(volume.as_str()) {
+        return Err(Error::coded(
+            RpcErrorCode::ConfirmationRequired,
+            format!(
+                "No Server holds {volume}'s writer right now, so the copy on {server} may be the only one left. Remove it anyway with --confirm {volume}. Nothing changed."
+            ),
+        ));
+    }
+    let cluster = servers.cluster.ok_or_else(|| {
+        Error::coded(
+            RpcErrorCode::Unavailable,
+            format!("No Server named its Cluster's key, so the stop of {volume}'s Mirror can't be signed. Try again once they answer."),
+        )
+    })?;
+    let issued_at = Timestamp::now();
+    let approval = signed_stop(
+        signer,
+        &MirrorStopTerms {
+            cluster,
+            namespace: namespace.clone(),
+            volume_machine: writer.unwrap_or(mirror.0),
+            volume: docker.clone(),
+            mirror_machine: mirror.0,
+            slot: mirror.1,
+            operation: ployz_core::OperationId::random(),
+            issued_at,
+            expires_at: issued_at.plus(MAX_LIFETIME_MILLIS),
+        },
+    )?;
+    let released = servers
+        .stop(docker, mirror, Some(&approval), writer)
+        .await?;
+    Ok(writer.map(|_| released))
+}
+
+fn signed_stop(signer: &Signer, terms: &MirrorStopTerms) -> Result<Signed<MirrorStopStep>, Error> {
+    let (body, bundle) = MirrorStopStep::drafted(terms, SignerKey::Device(signer.public().into()))
+        .map_err(Error::command)?;
+    Signed::proposed(
+        &body,
+        Signed::sign(&bundle, signer).map_err(Error::command)?,
     )
-    .await?;
-    Ok(asked(
-        &servers.client,
-        &servers.home.0,
-        docker,
-        MirrorAsk::Forget { to: target, slot },
-        approval,
-    )
-    .await
-    .is_ok())
+    .map_err(Error::command)
 }
 
 pub(in crate::handlers) fn list(
@@ -514,7 +608,7 @@ pub(crate) async fn places(
             }))
         )
     });
-    let mut listed = Vec::new();
+    let mut listed = None;
     let mut left = Vec::new();
     if let Some(home) = home {
         places.server = Some(home.name.clone());
@@ -527,7 +621,7 @@ pub(crate) async fn places(
             }) => {
                 places.in_use = usage.as_ref().and_then(|usage| usage.running.clone());
                 places.usage = usage;
-                listed = mirrors;
+                listed = Some(mirrors);
                 left = older;
             }
             Ok(_) => {}
@@ -547,7 +641,44 @@ pub(crate) async fn places(
             size(limit)
         ));
     }
-    for seen in &seen {
+    sort(&mut places, volume, &seen, listed.as_deref(), &left);
+    if places.server.is_none() {
+        let left = match moved_from {
+            Some(from) => copies(client, rows, from, false)
+                .await
+                .into_iter()
+                .map(|seen| (seen, from))
+                .collect(),
+            None => Vec::new(),
+        };
+        let roots = seen
+            .iter()
+            .map(|seen| (seen, docker))
+            .chain(left.iter().map(|(seen, from)| (seen, *from)));
+        places.handed_to = handed_to(client, roots).await.map(|to| {
+            let server = seen
+                .iter()
+                .find(|seen| seen.id == to)
+                .map_or_else(|| to.to_string(), |seen| seen.name.clone());
+            let answering = !places.silent.iter().any(|kept| kept.server == server);
+            HandedTo {
+                server,
+                machine: to,
+                answering,
+            }
+        });
+    }
+    places
+}
+
+fn sort(
+    places: &mut Places,
+    volume: &ployz_store::VolumeName,
+    seen: &[Seen],
+    listed: Option<&[VolumeMirror]>,
+    left: &[(MachineId, SlotId)],
+) {
+    for seen in seen {
         let name = seen.name.clone();
         match &seen.copy {
             Err(super::restore::Unseen::Silent(why)) => places.silent.push(Kept {
@@ -578,8 +709,20 @@ pub(crate) async fn places(
                         .to_owned(),
                 });
             }
+            Ok(Some(VolumeCopy::Slot { .. }))
+                if listed
+                    .is_some_and(|listed| !listed.iter().any(|mirror| mirror.to == seen.id)) =>
+            {
+                places.not_in_use.push(Kept {
+                    server: name,
+                    why: "not a Mirror its writer follows; a move can't land on it".to_owned(),
+                });
+            }
             Ok(Some(VolumeCopy::Slot { slot, newest, .. })) => {
-                let tracked = listed.iter().find(|mirror| mirror.to == seen.id);
+                let tracked = listed
+                    .into_iter()
+                    .flatten()
+                    .find(|mirror| mirror.to == seen.id);
                 let (state, tone, kind) = match tracked {
                     Some(mirror) => state(mirror, &name),
                     None => state(
@@ -613,7 +756,7 @@ pub(crate) async fn places(
             }
         }
     }
-    for mirror in &listed {
+    for mirror in listed.into_iter().flatten() {
         if places
             .mirrors
             .iter()
@@ -647,33 +790,6 @@ pub(crate) async fn places(
             size_bytes: mirror.size_bytes,
         });
     }
-    if places.server.is_none() {
-        let left = match moved_from {
-            Some(from) => copies(client, rows, from, false)
-                .await
-                .into_iter()
-                .map(|seen| (seen, from))
-                .collect(),
-            None => Vec::new(),
-        };
-        let roots = seen
-            .iter()
-            .map(|seen| (seen, docker))
-            .chain(left.iter().map(|(seen, from)| (seen, *from)));
-        places.handed_to = handed_to(client, roots).await.map(|to| {
-            let server = seen
-                .iter()
-                .find(|seen| seen.id == to)
-                .map_or_else(|| to.to_string(), |seen| seen.name.clone());
-            let answering = !places.silent.iter().any(|kept| kept.server == server);
-            HandedTo {
-                server,
-                machine: to,
-                answering,
-            }
-        });
-    }
-    places
 }
 
 async fn handed_to<'a>(
@@ -745,7 +861,7 @@ pub(super) fn remove(
     server: &MachineName,
 ) -> Result<crate::ui::Done, Error> {
     let matches = leaf_matches(root);
-    let (_, docker) = located_named(root, volume)?;
+    let (namespace, docker) = located_named(root, volume)?;
     if !matches.get_flag("yes") {
         crate::ui::confirm(
             &format!("Stop the Mirror of {volume} on {server}? Its copy goes to {server}'s Trash."),
@@ -759,10 +875,29 @@ pub(super) fn remove(
             "Nothing changed.",
         )?;
     }
+    let signer = match crate::device::key::load(&crate::device::key::path(
+        &crate::handlers::config_path(root)?,
+    ))? {
+        Some(secret) => Signer::from_seed(&secret),
+        None => {
+            return Err(Error::coded(
+                RpcErrorCode::Unauthenticated,
+                "This CLI has no device key, so it can't sign the Mirror's stop. Run ployz login and approve this computer with your passkey.",
+            ));
+        }
+    };
     let runtime = crate::handlers::runtime()?;
     let released = runtime.block_on(async {
-        let servers = servers(matches, volume, &docker).await?;
-        stop(&servers, volume, &docker, server.as_str(), None).await
+        let client = crate::handlers::route::connect(matches, context(matches)).await?;
+        remove_signed(
+            client,
+            volume,
+            (&namespace, &docker),
+            server.as_str(),
+            &signer,
+            matches.get_one::<String>("confirm").map(String::as_str),
+        )
+        .await
     })?;
     out.reply(
         &json!({ "volume": volume, "server": server, "released": released }),
@@ -770,7 +905,7 @@ pub(super) fn remove(
             crate::ui::stream(format_args!(
                 "Stopped the Mirror of {volume} on {server}; its copy is in {server}'s Trash."
             ));
-            if !released {
+            if released == Some(false) {
                 crate::ui::note(format_args!(
                     "{volume}'s Server lets go of the points it kept for it within 15 minutes."
                 ));
@@ -782,16 +917,14 @@ pub(super) fn remove(
 fn located_named(
     root: &ArgMatches,
     volume: &ployz_store::VolumeName,
-) -> Result<(ployz_store::VolumeName, DockerVolumeName), Error> {
+) -> Result<(Namespace, DockerVolumeName), Error> {
     let matches = leaf_matches(root);
     let store = store::store(root)?;
     let view = store.read(&ployz_store::VolumeQuery {
         environment: store::environment(matches)?,
         volume: volume.clone(),
     })?;
-    let (_, docker) =
-        super::restore::docker_volume(&store, volume, &view.volume.volume.id, &view.environment)?;
-    Ok((volume.clone(), docker))
+    super::restore::docker_volume(&store, volume, &view.volume.volume.id, &view.environment)
 }
 
 pub(in crate::handlers) fn placed(

@@ -7,9 +7,11 @@ A mirror is a read-only copy of a volume on a second server. Ployz Cloud refresh
 deploy and every 15 minutes. It keeps a backup of your data on your own servers and gives the
 volume a [restore point](restore-a-volume.md).
 
-A volume has one mirror for now. Every server with storage needs a newer Ployz before a volume
-can have one. Until then the volume's **Copies** only shows, and names the servers to upgrade,
-for example "Upgrade db-1 to a newer Ployz". The 15-minute refresh waits too.
+`ployz volume mirror` gives a volume a mirror on as many of your servers as you like.
+`ployz volume sync` and `ployz volume move` still take a volume with one mirror. Every server with
+storage needs a newer Ployz before a volume can have one. Until then the volume's **Copies** only
+shows, and names the servers to upgrade, for example "Upgrade db-1 to a newer Ployz". The 15-minute
+refresh waits too.
 
 A volume first deployed on this version of Ployz also needs it on every server that holds or
 takes a copy, and on every server that runs a service mounting it. Adding a copy or syncing it
@@ -77,22 +79,29 @@ See [Confirm a deploy that deletes data](../deploy/deployments.md#confirm-a-depl
 The CLI runs each of these at once, without waiting for a deploy:
 
 ```sh
-ployz volume mirror data --to web-2     # copy data to web-2; it shows as data-web-2
+ployz volume mirror data --to web-2     # start a mirror of data on web-2; it shows as data-web-2
 ployz volume sync data                   # send the mirror what changed since its last refresh
 ployz volume sync data --full            # copy everything again
-ployz volume mirror rm data-web-2        # delete the mirror
+ployz volume mirror rm data-web-2        # stop the mirror on web-2
 ```
 
 `ployz volume sync` without `--full` works like **Refresh now** and prints what it did. If a
 server doesn't answer in time, the sync says the server may still have taken it. Run
-`ployz volume sync data` again to see where each mirror got to. Copying a big volume, for a mirror
-or a move, can take hours. If a copy hasn't finished after six hours, the run fails and says so.
+`ployz volume sync data` again to see where each mirror got to. Copying a big volume, for a full
+sync or a move, can take hours. If a copy hasn't finished after six hours, the run fails and says so.
 
-`ployz volume mirror rm` deletes the copy on that server, whether it's the mirror or an old copy.
-Its data waits in that server's trash for 7 days first, still taking its space.
-Add `--if-old-copy` to delete it only while it is still an old copy. Every cleanup line Ployz
-prints for an old copy includes it. A mirror that is the volume's only copy left is removed only
-with `--confirm data`, because its data goes with it.
+`ployz volume mirror` and `ployz volume mirror rm` work as on a cluster without Ployz Cloud, below,
+and go to the servers you reach, including with `--connect`. A move can land on a mirror
+`ployz volume mirror` started. A copy the volume's writer doesn't follow, such as one an older
+`ployz volume mirror` made, shows as not in use, "not a Mirror its writer follows; a move can't land
+on it". Remove it with `ployz volume mirror rm data-web-2`, then mirror again.
+
+`ployz volume mirror rm` deletes the copy on that server, whether it's a mirror or an old copy.
+Its data waits in that server's trash for 7 days first, still taking its space. When no server
+holds the volume's writer, the copy may be the only one left, so `ployz volume mirror rm` removes it
+only with `--confirm data`. Add
+`--if-old-copy` to delete it only while it is still an old copy a move left. Every cleanup line
+Ployz prints for an old copy includes it.
 
 ## Mirror without Ployz Cloud
 

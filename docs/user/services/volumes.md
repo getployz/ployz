@@ -205,17 +205,26 @@ there read-only and not in use, and the old copy never starts again.
 
 ### When a deploy handed it to a server that stopped answering
 
-If a deploy moved the service and the server it moved to stopped answering, start it again where
-it was, on its own data:
+If a deploy moved the service and the server it moved to stopped answering, the deploy fails. When it
+can't tell where the service is, it says:
+
+```
+db is stopped on web-1: web-2 stopped answering during the move, so Ployz can't tell if db is there. Deploy again once web-2 answers, or start db on web-1 by running ployz volume start-anyway data-2 --on web-1 in this deploy's Project and Environment.
+```
+
+If the deploy printed that, deploy again once web-2 answers, or start it again where it was, on its
+own data:
 
 ```sh
-ployz volume start-anyway data --on web-1
+ployz volume start-anyway data-2 --on web-1
 ```
 
 It asks first, names the point it starts from, and says that anything the silent server wrote
 after it may be lost. It refuses while the server it moved to still answers. If no answer comes
-back, run it again: it sends the same signed Start anyway. Deploy next. A mirror the silent
-server holds from before the move shows under **Copies** as an old copy, not as a mirror.
+back, run it again: it sends the same signed Start anyway. Deploy next. While web-2 is away,
+a deploy holds back only the services that mount a volume web-2 may hold, and deploys the rest.
+A mirror the silent server holds from before the move shows under **Copies** as an old copy, not
+as a mirror.
 
 A failover and Start anyway take a service that mounts one managed volume. A service on two or
 more is refused before anything is signed.
@@ -491,12 +500,33 @@ otherwise the volume's Namespace.
 
 A mirror or a mirror's old data comes back as an old copy.
 
+A deploy of a volume whose data is in its server's trash, as after you restore an environment,
+puts that data back instead of starting the volume empty. If the trash holds two deleted copies
+of it, the deploy stops and names both: restore the one to keep, then deploy again. A deploy that
+says the server has no room for the volume beside its trash counts the deleted data twice: restore
+it with `ployz volume trash restore ID` first, then deploy.
+
 `sudo ployz volume trash empty` deletes everything in the server's trash for good, after you
 confirm, except entries being restored. Name entry IDs to delete only those, restoring ones
 included, or add `--keep-restoring` to leave those out. An entry Ployz can't read stays in the trash, and
 `trash ls` and `trash empty` print the command that deletes it and exit with code 3. Without a
 terminal, `trash empty` with no IDs deletes nothing and prints the command naming each entry it
 can read. It exits with code 4, or 3 while an entry it can't read remains.
+
+### When a volume came back empty
+
+If a volume started empty while its earlier data waited in the trash, as a restored environment's
+deploy did before Ployz 0.4.0, put the data back in its place:
+
+```sh
+ployz volume trash restore ID --server web-1 --replace
+```
+
+It stops the services on `web-1` that use the volume, moves the empty copy to the trash, puts the
+data back and starts them again. The run names the trash entry the empty copy went to, where it
+stays for 7 days. If that copy holds more than 1 MB, it may hold writes made since, so the restore
+refuses and changes nothing. Add `--even-with-data` to replace it anyway; its data goes to the
+trash too.
 
 ## Good to know
 
