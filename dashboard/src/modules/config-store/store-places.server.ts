@@ -14,16 +14,12 @@ export const environmentPlace = Effect.fn("StorePlaces.environmentPlace")(functi
   return place ?? null;
 });
 
-/**
- * The Service an Engine `namespace/name` runs: its id and slug as the Store applied it under that Private DNS name, else
- * as the latest Saved revision names it, with its Project and Environment names. Null when neither has it.
- */
 export const placeService = Effect.fn("StorePlaces.placeService")(function* (organizationId: string, qualifiedName: string) {
   const { drizzle } = yield* Database;
   const privateDns = runtimeName(qualifiedName);
   const [place] = yield* drizzle.execute<{ project: string; environment: string; serviceId: string; slug: string }>(sql`
     select p.name as project, e.name as environment,
-      coalesce(a.id, s.id) as "serviceId", coalesce(a.slug, s.slug) as slug
+      coalesce(applied.id, saved.id) as "serviceId", coalesce(applied.slug, saved.slug) as slug
     from config_namespace n
       join config_environment e on e.id = n.environment_id
       join config_project p on p.id = e.project_id
@@ -31,16 +27,16 @@ export const placeService = Effect.fn("StorePlaces.placeService")(function* (org
         select node_id as id, (node::jsonb)->>'slug' as slug from config_applied
         where environment_id = e.id and node_type = 'service' and (node::jsonb)->'config'->>'privateDns' = ${privateDns}
         limit 1
-      ) a on true
+      ) applied on true
       left join lateral (
         select service->>'id' as id, service->>'slug' as slug
         from (select intent from config_saved where environment_id = e.id order by revision desc limit 1) latest,
           jsonb_array_elements((latest.intent::jsonb)->'services') service
         where service->'config'->>'privateDns' = ${privateDns}
         limit 1
-      ) s on true
+      ) saved on true
     where n.organization_id = ${organizationId} and n.namespace = ${namespaceOf(qualifiedName)}
-      and coalesce(a.id, s.id) is not null`, "objects");
+      and coalesce(applied.id, saved.id) is not null`, "objects");
   return place ?? null;
 });
 
